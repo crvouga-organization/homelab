@@ -14,7 +14,7 @@ It reads a code by where it stands, never by the word it ends with. The CLI
 proxy documents the codes of its own commands in
 [its README](../cliproxy/README.md); the ones converge reports are here.
 
-There are 508 codes; 113 need a person.
+There are 509 codes; 113 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -529,6 +529,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `AGENT_SLICE_MISSING`: the user manager cannot load the T3 agent slice. Check the T3 release and run converge.
 - `AGENT_LIMIT_OVERRIDDEN`: a higher-priority setting overrides an agent slice limit, a running agent scope (`t3code-*.scope`) has another `MemoryHigh` (the line for the worker's size), `MemoryMax` or `MemorySwapMax` than the policy (the summary names the scope, the property and the measured value; remove a local drop-in under `t3code-.scope.d` and reload, [local overrides](ubuntu-sync.md)), a per-server slice is still on an older memory, swap or task cap, the application slice has a stale swap cap, `app-t3code.slice` allows fewer tasks than the agent budget, or the per-user slice's task cap is below the policy. The check also fails when the runtime limit watcher is inactive. Run converge and inspect the effective properties and `systemctl status personal-fleet-agent-limits.path`.
 - `AGENT_MEMORY_LIMIT_MISSING`: agent memory limit missing.
+- `HEAVY_ADMITTED`: informational. The waiting shell acquired a build slot. Memory admission still runs; if refused, wait for other jobs to finish or use another compatible worker.
 - `PROXY_RECONCILE_UNVERIFIED`: proxy reconcile unverified.
 
 ## Vault and credentials

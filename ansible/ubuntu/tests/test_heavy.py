@@ -1,6 +1,9 @@
 """The heavy tool queue: slots follow the cores, a tool waits instead of
 failing, and a worker under pressure admits nothing new."""
 import importlib.util
+import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -24,6 +27,58 @@ class Clock:
 
 
 class Queue(unittest.TestCase):
+    def test_commands_not_quoted_arguments_determine_the_queue(self):
+        names = json.loads((Path(__file__).parents[1] / 'policy.json').read_text())['resourceSafety']['heavyTools']['names']
+        for script in ('cd src && pnpm --filter @scope/web run build:browser', './gradlew assemble',
+                       'node --import tsx scripts/run-e2e.mjs', 'pnpm -r --filter=app typecheck',
+                       'npx expo export', 'bash -c "bun test"', 'env CI=1 npm run test:e2e',
+                       'pnpm --filter web exec node scripts/run-e2e.mjs', 'node --test smoke.mjs',
+                       'pwd\nnode ./node_modules/typescript/bin/tsc', 'pnpm exec playwright test',
+                       '# check the app\npnpm --filter web build'):
+            self.assertEqual(HEAVY.workload(['-lc', script], names), 'heavy', script)
+        for script in ('git status', 'printf "pnpm build; gradle test"', 'echo "node run-e2e.js"', 'echo ";" gradle test'):
+            self.assertEqual(HEAVY.workload(['-c', script], names), 'inspection')
+        self.assertEqual(HEAVY.workload(['-c', 'node -e "console.log(\'build\')"'], names), 'ordinary')
+
+    def test_hot_queue_counts_high_slots_and_recovers_only_after_cooling(self):
+        slots = self.root / 'slots'
+        first = self.wait()[0]
+        second = self.wait()[0]
+        self.addCleanup(second.close)
+        first.close()
+        chip = self.root / 'hwmon0'
+        chip.mkdir()
+        (chip / 'name').write_text('k10temp')
+        sensor = chip / 'temp1_input'
+        sensor.write_text('88000')
+        policy = dict(POLICY, hotC=88, coolC=82)
+        def transition(seconds):
+            self.clock.sleep(seconds)
+            if self.clock.now == 1:
+                sensor.unlink()
+            else:
+                sensor.write_text('85000' if self.clock.now == 2 else '82000')
+        handle, waited = HEAVY.queue(policy, slots, self.proc, 32, 'expo', self.said.append,
+                                     self.clock, transition, self.root)
+        self.addCleanup(handle.close)
+        self.assertEqual(waited, 3)
+        self.assertTrue(self.said[0].startswith('HEAVY_HOT'))
+
+    def test_timeout_does_not_launch_and_nested_commands_do_not_wait(self):
+        with patch.object(Path, 'read_text', return_value=json.dumps({'heavy': POLICY})), \
+             patch.object(os, 'sched_getaffinity', return_value={0}, create=True), \
+             patch.object(HEAVY, 'queue', return_value=(None, 5)) as queue, \
+             patch.object(HEAVY.subprocess, 'Popen') as launch, \
+             patch.object(os, 'execv', side_effect=SystemExit) as execute, patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('HOMELAB_HEAVY_ACTIVE', None)
+            self.assertEqual(HEAVY.main(['/bin/sh']), 75)
+            launch.assert_not_called()
+            os.environ['HOMELAB_HEAVY_ACTIVE'] = '1'
+            with self.assertRaises(SystemExit):
+                HEAVY.main(['/bin/sh'])
+            execute.assert_called_once()
+            queue.assert_called_once()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

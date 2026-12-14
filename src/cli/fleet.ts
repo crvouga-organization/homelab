@@ -134,7 +134,11 @@ async function placementCommand(
       roster ? enrolledRoster(fleet, roster) : null
     )
   );
-  const placement = await workerPlacement(eligible, services.run);
+  const placement = await workerPlacement(
+    eligible,
+    services.run,
+    fleet.manager.placement
+  );
   return result(
     placement,
     placement.node

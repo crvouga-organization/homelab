@@ -58,6 +58,8 @@ Feature: The fleet configuration
 
       Examples: Exactly one manager, on macOS, kept awake
         | rule                              | field                     | value   | code               | path                        |
+        | unknown worker | manager.placement | {"worker":"missing","architecture":"aarch64"} | DEFINITION_INVALID | $.manager.placement.worker |
+        | positive capacity floor | manager.placement | {"worker":"worker-one","architecture":"aarch64","diskGiB":0} | DEFINITION_INVALID | $.manager.placement.diskGiB |
         | the manager runs macOS            | manager.os                | "linux" | DEFINITION_INVALID | $.manager.os                |
         | the manager never sleeps on power | manager.neverSleepOnPower | false   | DEFINITION_INVALID | $.manager.neverSleepOnPower |
 

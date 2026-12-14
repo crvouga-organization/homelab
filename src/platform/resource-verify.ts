@@ -309,6 +309,9 @@ const agentsBounded: Probe = async (run) => {
     '/etc/systemd/user/t3code-codex-.scope.d/60-personal-fleet.conf',
     '/usr/local/lib/personal-fleet-agent-tool/agent-tool.bash',
     '/usr/local/lib/personal-fleet-agent-tool/agent-tool.py',
+    '/usr/local/lib/personal-fleet-agent-tool/heavy.py',
+    '/usr/local/lib/personal-fleet-agent-tool/maintenance.py',
+    '/usr/local/bin/homelab-maintenance',
     '/usr/local/lib/personal-fleet-agent-tool/agent-tool-policy.json',
   ]) {
     if (!(await run(['test', '-f', path])).ok)

@@ -6,3 +6,31 @@ Feature: New T3 work can choose a worker with spare capacity
   Scenario: No start is placed from a stale sample
     When two clients request placement with worker samples aged 45 seconds
     Then their placement decisions are "queue,queue"
+
+  Scenario Outline: Only compatible independent checks prefer the configured worker
+    Given the example fleet configuration
+    And the fleet configuration sets "manager.placement" to {"worker":"worker-one","architecture":"aarch64"}
+    When placement for "<scope>" sees the preferred worker report "<sample>" and a healthy alternative
+    Then their placement decisions are "<decision>"
+
+    Examples:
+      | scope      | sample                | decision          |
+      | all        | platform=Linux/aarch64| prefer:worker-one |
+      | all        | platform=Linux/x86_64 | prefer:worker-b   |
+      | all        | platform=Darwin/arm64 | prefer:worker-b   |
+      | all        | temperature=88        | prefer:worker-b   |
+      | all        | cpupressure=35        | prefer:worker-b   |
+      | all        | iopressure=35         | prefer:worker-b   |
+      | all        | availablemb=8191      | prefer:worker-b   |
+      | all        | diskmb=20479          | prefer:worker-b   |
+      | all        | epoch=955             | prefer:worker-b   |
+      | all        | offline               | prefer:worker-b   |
+      | worker-b   | platform=Linux/aarch64| prefer:worker-b   |
+      | worker-one | offline               | queue             |
+      | worker-one | platform=Linux/x86_64 | queue             |
+
+  Scenario: The fleet can raise its available memory floor
+    Given the example fleet configuration
+    And the fleet configuration sets "manager.placement" to {"worker":"worker-one","architecture":"aarch64","memoryGiB":12}
+    When placement for "worker-one" sees the preferred worker report "availablemb=11000" and a healthy alternative
+    Then their placement decisions are "queue"

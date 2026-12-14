@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr
 import importlib.util
 import io
+import json
 from unittest.mock import patch
 from pathlib import Path
 import tempfile
@@ -13,6 +14,27 @@ SPEC.loader.exec_module(TOOL)
 
 
 class Admission(unittest.TestCase):
+    def test_working_sets_refuse_instead_of_shrinking_below_the_floor(self):
+        policy = json.loads((Path(__file__).parents[1] / 'policy.json').read_text())['resourceSafety']['agentTool']
+        for kind, capacity, minimum, maximum in [('inspection', 16384, 256, 1024), ('ordinary', 16384, 2048, 4096),
+                                                 ('heavy', 16384, 4096, 6144), ('heavy', 49152, 4096, 8192),
+                                                 ('heavy', 2048, 4096, 1024)]:
+            unit = TOOL.MIB
+            settings = TOOL.envelope(policy, capacity * unit, kind)
+            requested, reserve = TOOL.limits(settings, capacity * unit)
+            self.assertEqual(requested, maximum * unit)
+            self.cap(self.group, capacity * unit, 0)
+            for available in (minimum - 1, minimum, maximum):
+                (self.proc / 'meminfo').write_text(f'MemAvailable: {(available + reserve // unit) * 1024} kB\n')
+                with redirect_stderr(io.StringIO()):
+                    granted = TOOL.admit(self.group, self.proc, settings, requested, reserve)
+                self.assertEqual(granted, available * unit if minimum <= available <= maximum else 0)
+
+    def test_large_caches_do_not_make_reclaim_unbounded(self):
+        self.cap(self.group, 65536 * TOOL.MIB, 65536 * TOOL.MIB)
+        self.stats(self.group, 48000)
+        self.assertEqual(TOOL.available(self.group, self.proc, 0)[1].credit, 8192 * TOOL.MIB)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -187,9 +209,7 @@ print(json.dumps(dict(shell_exit=first.returncode, runaway_exit=hog.returncode, 
 
 @unittest.skipUnless(__import__('os').environ.get('HOMELAB_TEST_SYSTEMD') == '1', 'disposable systemd scopes only when opted in')
 class HookReach(unittest.TestCase):
-    """The T3 units set the hook for every shell under them: only an agent's
-    command is isolated, and a worker that cannot admit runs it instead of
-    refusing every command."""
+    """Only an agent's command is isolated; failed measurement refuses it."""
 
     def fixture(self, directory, policy):
         import json
@@ -221,21 +241,26 @@ class HookReach(unittest.TestCase):
                 self.assertNotIn('/homelab-tool-', result.stdout)
                 self.assertEqual(result.stderr, '')
 
-    def test_an_agent_command_runs_when_admission_cannot_be_measured(self):
+    def test_an_agent_command_is_refused_when_admission_cannot_be_measured(self):
         import uuid
         with tempfile.TemporaryDirectory() as directory:
             hook = self.fixture(directory, '{not json')
             result = self.run_in('t3code-claude-homelab-fixture-%s.scope' % uuid.uuid4().hex,
                                  'app-t3code-agents.slice', hook, 'printf "%s" "$0"; exit 7')
-            self.assertEqual(result.returncode, 7, result.stderr)
-            self.assertTrue(result.stdout.endswith('bash'), result.stdout)
-            self.assertIn('AGENT_TOOL_UNISOLATED', result.stderr)
+            self.assertEqual(result.returncode, 75, result.stderr)
+            self.assertNotIn('bash', result.stdout)
+            self.assertIn('AGENT_TOOL_REFUSED', result.stderr)
 
 
 class Limits(unittest.TestCase):
     """CPU and tool defaults scale with the worker; nothing else is assumed."""
 
     policy = {'agentCpu': {'toolPercentOfCores': 25}}
+
+    def test_hot_scope_limits_cpu_and_build_parallelism(self):
+        policy = dict(self.policy, heavy={'hotCpus': 2})
+        self.assertEqual(TOOL.cpu_limits(policy, 32, 1, True), (200, 1))
+        self.assertEqual(TOOL.cpu_limits(policy, 2, 1, True), (100, 1))
 
     def test_a_tool_takes_a_quarter_of_the_cores(self):
         self.assertEqual(TOOL.cpu_limits(self.policy, 32, 1), (800, 8))

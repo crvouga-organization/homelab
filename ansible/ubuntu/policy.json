@@ -264,6 +264,11 @@
     "tmpMaxSize": "25%",
     "tmpAge": "2d",
     "varTmpAge": "14d",
+    "maintenance": {
+      "treeDays": 30,
+      "cacheDays": 30,
+      "idleHours": 24
+    },
     "worktreeReaper": {
       "graceMinutes": 30,
       "termSeconds": 5,
@@ -346,12 +351,19 @@
       "toolPercentOfCores": 25
     },
     "heavyTools": {
-      "coresPerSlot": 8,
-      "pressureThreshold": 60,
+      "coresPerSlot": 16,
+      "pressureThreshold": 35,
+      "hotC": 88,
+      "coolC": 82,
+      "hotCpus": 2,
       "maxWaitSeconds": 900,
       "reportEverySeconds": 30,
       "names": [
         "gradle",
+        "gradlew",
+        "expo",
+        "vite",
+        "playwright",
         "turbo",
         "tsc",
         "biome",
@@ -369,6 +381,13 @@
       ]
     },
     "agentTool": {
+      "inspectionMiB": 1024,
+      "ordinaryMinimumMiB": 2048,
+      "heavyMinimumMiB": 4096,
+      "heavyMiB": 8192,
+      "smallHeavyMiB": 6144,
+      "smallSliceMiB": 32768,
+      "cacheCreditMiB": 8192,
       "memoryMiB": 4096,
       "minimumMemoryMiB": 256,
       "reserveMiB": 2048,

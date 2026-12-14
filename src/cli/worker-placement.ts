@@ -2,23 +2,29 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomInt } from 'node:crypto';
 import { PACKAGE_ROOT } from '../package-info';
-import { parseProbe } from '../machine-health';
+import { parseProbe, type HealthSample } from '../machine-health';
 import { supportedSessions } from '../worker-sizing';
 import { declaredFromKernel } from '../agent-session-limit';
 import { sshArgs } from '../ssh';
 import { mapBounded } from '../report';
 import type { FleetNode, Runner } from '../types';
+import type { ManagerDefinition } from '../definition';
+import policy from '../../ansible/macos/policy.json';
 
 export async function workerPlacement(
   nodes: FleetNode[],
   run: Runner,
-  now = Date.now,
-  choose = randomInt
+  preference?: ManagerDefinition['placement'],
+  {
+    now = Date.now,
+    choose = randomInt,
+  }: { now?: () => number; choose?: (total: number) => number } = {}
 ) {
   const probe = await readFile(
     join(PACKAGE_ROOT, 'ansible/net/remote-probe.sh'),
     'utf8'
   );
+  const { pressurePercent } = { ...policy.placementDefaults, ...preference };
   const candidates = await mapBounded(nodes, async (node) => {
     const result = await run([...sshArgs(node), 'sh -s -- placement'], {
       input: probe,
@@ -43,9 +49,12 @@ export async function workerPlacement(
       return { ...base, slots: 0, reason: 'telemetry unavailable or stale' };
     if (!environmentId)
       return { ...base, slots: 0, reason: 'T3 environment unavailable' };
+    const reason = capacityRefusal(preference, sample, result.stdout);
+    if (reason) return { ...base, slots: 0, reason };
     const slots = spareSlots(
       { ncpu, load, runnable, memFreePct, cpuPressure },
-      sample
+      sample,
+      pressurePercent
     );
     return {
       ...base,
@@ -55,12 +64,17 @@ export async function workerPlacement(
       runnable,
       cpuPressure,
       memFreePct,
+      temperatureC: sample.temperature,
     };
   });
   const total = candidates.reduce((sum, c) => sum + c.slots, 0);
   // Weight independent simultaneous starts by spare capacity. Admission belongs to T3.
   let draw = total ? choose(total) : 0;
-  const selected = candidates.find((c) => (draw -= c.slots) < 0);
+  const selected =
+    candidates.find(
+      (candidate) =>
+        candidate.node === preference?.worker && candidate.slots > 0
+    ) ?? candidates.find((c) => (draw -= c.slots) < 0);
   return {
     version: 1,
     decision: selected ? 'prefer' : 'queue',
@@ -68,6 +82,36 @@ export async function workerPlacement(
     environmentId: selected?.environmentId ?? null,
     candidates,
   };
+}
+
+function capacityRefusal(
+  preference: ManagerDefinition['placement'],
+  sample: HealthSample,
+  output: string
+) {
+  if (!preference) return;
+  const limits = { ...policy.placementDefaults, ...preference };
+  if (!output.split('\n').includes(`platform=Linux/${preference.architecture}`))
+    return 'incompatible OS or architecture';
+  if (
+    sample.availableMb === undefined ||
+    sample.diskMb === undefined ||
+    sample.ioPressure === undefined
+  )
+    return 'incomplete capacity sample';
+  if (
+    sample.availableMb < limits.memoryGiB * 1024 ||
+    sample.diskMb < limits.diskGiB * 1024
+  )
+    return 'insufficient available memory or disk';
+  if (
+    Math.max(sample.cpuPressure ?? 100, sample.ioPressure) >=
+    limits.pressurePercent
+  )
+    return 'worker under pressure';
+  if (sample.temperature !== undefined && sample.temperature >= limits.hotC)
+    return 'worker too hot';
+  return undefined;
 }
 
 function spareSlots(
@@ -81,7 +125,8 @@ function spareSlots(
     'ncpu' | 'load' | 'runnable' | 'memFreePct' | 'cpuPressure',
     number
   >,
-  sample: ReturnType<typeof parseProbe>
+  sample: ReturnType<typeof parseProbe>,
+  pressurePercent: number
 ) {
   const { agentLimitHeld, agentScopes } = sample;
   return Math.max(
@@ -89,7 +134,7 @@ function spareSlots(
     Math.min(
       Math.floor(ncpu - Math.max(load, runnable)),
       supportedSessions((memFreePct * (sample.memTotalMb ?? 0)) / 100),
-      cpuPressure >= 20 ? 0 : ncpu,
+      cpuPressure >= pressurePercent ? 0 : ncpu,
       agentLimitHeld === undefined
         ? ncpu
         : (declaredFromKernel(String(agentLimitHeld)) ?? 0) -

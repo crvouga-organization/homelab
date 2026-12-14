@@ -363,6 +363,7 @@ export async function convergeManagerPolicy(
       timeoutMs: 300_000,
       input: JSON.stringify({
         fleet_watch_minutes: scheduleIntervals(definition.manager).watchMinutes,
+        fleet_placement: definition.manager.placement,
         // The disk GC's policy (storage.disposable in fleet.json).
         fleet_storage_disposable: disposableStorage(definition),
         fleet_storage_target_used_percent:
