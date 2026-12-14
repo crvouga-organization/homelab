@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { replicaCheck } from '../../../src/state/check';
 import {
@@ -121,6 +121,31 @@ Given('the bucket was emptied', (world) => {
 Given("the bucket's latest version was cut short", (world) => {
   world.litestream.truncate();
 });
+Given(
+  /^the documents in (?:the bucket|manager "([^"]+)") were damaged but the version is readable$/,
+  (world, name?: string) => {
+    const file = name
+      ? world.manager(name).database
+      : join(world.remote, 'fleet.db');
+    const before = readHead(file);
+    const db = new Database(file, { readonly: true });
+    let offset: number;
+    try {
+      const page = db
+        .query("SELECT rootpage FROM sqlite_schema WHERE name='documents'")
+        .get() as { rootpage: number };
+      const size = db.query('PRAGMA page_size').get() as { page_size: number };
+      offset = (page.rootpage - 1) * size.page_size;
+    } finally {
+      db.close();
+    }
+    // Damage just the page header of the documents table.
+    const bytes = readFileSync(file);
+    bytes[offset] = 0;
+    writeFileSync(file, bytes);
+    expect(readHead(file)).toEqual(before);
+  }
+);
 
 When(
   'manager {string} restores the version the bucket held at the noted time',

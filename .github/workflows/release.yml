@@ -197,13 +197,21 @@ jobs:
         run: |
           # A version is one commit: the fleet converges to the commit the
           # package names, and the tag below must name the same one.
-          published=$(npm view "$NAME@$VERSION" gitHead 2>/dev/null || true)
-          if [ -z "$published" ]; then
-            npm publish "$TARBALL" --provenance --access public
-          elif [ "$published" = "$COMMIT" ]; then
-            echo "$NAME@$VERSION is already published from this commit"
+          if metadata=$(npm view "$NAME@$VERSION" gitHead --json 2>/dev/null); then
+            published=$(jq -r 'strings' <<< "$metadata")
+            if [ "$published" = "$COMMIT" ]; then
+              echo "$NAME@$VERSION is already published from this commit"
+            else
+              echo "::error::$NAME@$VERSION exists without a matching commit. Verify its gitHead before tagging."
+              exit 1
+            fi
+          elif jq -e '.error.code == "E404" and (.error.summary | startswith("No match found for version "))' <<< "$metadata" >/dev/null; then
+            npm publish "$TARBALL" --provenance --access public || {
+              echo "::error::Publish failed. For an E404 on PUT, verify the npm trusted publisher for $GITHUB_REPOSITORY and release.yml as described in docs/releasing.md."
+              exit 1
+            }
           else
-            echo "::error::$NAME@$VERSION is on npm from commit $published, not $COMMIT. The release of $published published and did not finish: re-run it so it pushes its tag, then re-run this one, which will take the next version."
+            echo "::error::Could not verify whether $NAME@$VERSION exists. Stopping before publication."
             exit 1
           fi
       - name: Tag and release
@@ -215,6 +223,9 @@ jobs:
           if ! git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
             git tag "$TAG" HEAD
             git push origin "refs/tags/$TAG"
+          elif [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::$TAG already names another commit."
+            exit 1
           fi
           gh release view "$TAG" >/dev/null 2>&1 ||
             gh release create "$TAG" --notes-file "$NOTES" --verify-tag

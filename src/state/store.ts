@@ -199,19 +199,32 @@ export function listDocuments(file: string): DocumentInfo[] {
   );
 }
 
+function currentHead(db: Database): Head | null {
+  return db
+    .query('SELECT id, sequence, written_at AS writtenAt FROM head')
+    .get() as Head | null;
+}
+
 export function readHead(file: string): Head | null {
+  return reading(file, (db) => (tables(db) ? currentHead(db) : null));
+}
+
+/** A readable head alone says nothing about the pages holding the documents.
+ * Check those too before trusting a download or keeping a copy on restore.
+ */
+export function verifiedHead(file: string): Head | null {
   return reading(file, (db) => {
-    if (!tables(db)) return null;
-    return db
-      .query('SELECT id, sequence, written_at AS writtenAt FROM head')
-      .get() as Head | null;
+    if (
+      !tables(db) ||
+      db.query('PRAGMA quick_check(1)').values()[0]?.[0] !== 'ok'
+    )
+      throw unreadable();
+    return currentHead(db);
   });
 }
 
 function nextHead(db: Database): Head {
-  const head = db
-    .query('SELECT id, sequence, written_at AS writtenAt FROM head')
-    .get() as Head | null;
+  const head = currentHead(db);
   const next: Head = {
     id: randomUUID(),
     sequence: (head?.sequence ?? 0) + 1,
@@ -239,9 +252,7 @@ export function writeDocument(
     const current = db
       .query('SELECT body FROM documents WHERE name = ?1')
       .get(name) as { body: string } | null;
-    const head = db
-      .query('SELECT id, sequence, written_at AS writtenAt FROM head')
-      .get() as Head | null;
+    const head = currentHead(db);
     if (head && current?.body === body) return head;
     const next = nextHead(db);
     db.query(

@@ -334,6 +334,14 @@ Then('their placement decisions are {string}', (world, expected: string) =>
   expect(world.text).toBe(expected)
 );
 
+Given(
+  'the preferred worker answers at second {int} and the alternative {int} seconds later',
+  (world, start: number, seconds: number) => {
+    world.clock = start * 1000;
+    world.waitedMs = seconds * 1000;
+  }
+);
+
 When(
   'placement for {string} sees the preferred worker report {string} and a healthy alternative',
   async (world, scope: string, sample: string) => {
@@ -341,12 +349,17 @@ When(
     const nodes = [preference.worker, 'worker-b']
       .filter((id) => scope === 'all' || id === scope)
       .map((id) => ({ ...NODE, id, ssh: id }));
+    let now = world.clock ?? 1000000;
     const run: Runner = async (command) => {
       const preferred = command.includes(preference.worker);
       if (preferred && sample === 'offline') return failed();
+      if (!preferred && world.waitedMs) {
+        await new Promise<void>((done) => setImmediate(done));
+        now += world.waitedMs;
+      }
       const values = [
         'platform=Linux/aarch64',
-        'epoch=1000',
+        `epoch=${now / 1000}`,
         'ncpu=8',
         'load=1',
         'runnable=1',
@@ -370,7 +383,7 @@ When(
       );
     };
     const answer = await workerPlacement(nodes, run, preference, {
-      now: () => 1000000,
+      now: () => now,
       choose: (total) => total - 1,
     });
     world.text = [answer.decision, answer.node].filter(Boolean).join(':');

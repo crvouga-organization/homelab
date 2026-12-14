@@ -16,12 +16,12 @@ will not run TypeScript from `node_modules`, so the `homelab` entry is a small
 JavaScript launcher (`bin/homelab.mjs`) that runs the CLI on the Bun this
 release pins (a dependency of the package), falling back to a Bun on `PATH`.
 
-Machines do not run the package. `sync` rebuilds every machine from one
+Machines do not run the package. `converge` rebuilds every machine from one
 git commit of this repository, and the package says which: the Release
 workflow writes the commit it publishes from, and that commit's date, into
 the package's `package.json` as `gitHead` and `gitCommittedAt`
 ([`src/package-info.ts`](../src/package-info.ts) reads them). Run
-from the package, `sync` fetches that commit from the repository
+from the package, `converge` fetches that commit from the repository
 `fleet.json` names under `source` into a cache the manager owns, and converges
 the manager and every worker from checkouts of it. So a version of the package
 is a revision of the fleet, and the commit a release names must stay reachable
@@ -91,8 +91,11 @@ CI never receives an npm token: it publishes through npm Trusted Publishing
 
 ## When a release fails
 
-A release that fails publishes nothing, and neither does any merge after it
-until one passes: npm stays at the last version. The failed job opens or
+A failure before publication leaves npm at the last version. If npm accepted
+the package before the tag push failed, rerun the release at the same commit.
+The workflow checks the recorded commit and finishes the tag and GitHub
+Release without publishing a second version. An inconclusive registry lookup
+stops publication. The failed job opens or
 updates one issue, `CI failure: publish / <job>`, and the next release that
 passes that job closes it. `gh run list --workflow release.yml` finds the
 run. A failed VM test keeps its redacted results and the guest's logs as an
@@ -104,10 +107,9 @@ minutes, and a stopped job fails and is queued like any other.
 A pull request is merged by a workflow, and a merge made with a workflow's
 own token starts no CI on `main`. [`catch-up.yml`](../.github/workflows/catch-up.yml)
 starts it when the newest commit on `main` has no run: each time a pull
-request opens (called by `auto-merge.yml`) and once a day. A run started that
+request opens (called by `auto-merge.yml`) and on a half-hour schedule. A run started that
 way starts no workflow when it ends either, so its last job starts the
-release once every job passed. A merge is therefore released after the next
-pull request opens, or within a day. With an `AUTO_MERGE_TOKEN` secret (a
+release once every job passed. With an `AUTO_MERGE_TOKEN` secret (a
 maintainer's token) the merge itself starts CI and the release at once.
 
 `Publish to npm` failing with `E404 Not Found - PUT` after provenance was
@@ -118,6 +120,20 @@ repository in `package.json` a trusted publisher and revokes any that name
 something else, which could otherwise still publish. Then re-run the release:
 npm validates a new trusted publisher on its first publish, which it expects
 within two days.
+
+## When a pin update cannot open a pull request
+
+If GitHub reports that Actions cannot create pull requests, check the
+repository's Actions workflow permissions and the organization policy.
+The repository setting for creating and approving pull requests applies to
+every workflow with the necessary write permission. Alternatively, give
+`PINS_TOKEN` access to this repository with contents and pull requests
+write permissions. Renovate shares this secret and needs issues and
+workflows write access for its full set of updates.
+
+Run Pins again after restoring access. If the proposed tree is unchanged,
+the workflow reuses the existing branch and opens the missing pull request.
+An open pull request with the same tree keeps its checks.
 
 ## One-time setup
 

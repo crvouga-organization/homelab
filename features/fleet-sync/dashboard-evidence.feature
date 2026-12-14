@@ -32,6 +32,7 @@ Feature: The health of the workers includes what the dashboard knows of them
       And the hub knows every machine as the system "aaaaaaaaaaaaaaa" with the status "up", and has just received a sample
       When the evidence of the dashboard is added to the health reports
       Then the dashboard is at "https://manager-mac-1.tail0a1b2c.ts.net:8443"
+      And the manager asked the hub for its version 1 time
       And the health report of "dashboard" has exactly these checks:
         | check                  | status |
         | beszel:hub             | pass   |
@@ -50,6 +51,29 @@ Feature: The health of the workers includes what the dashboard knows of them
         | beszel:connection   | pass   |
         | beszel:agent-version | pass   |
         | beszel:freshness    | pass   |
+
+    Scenario: A failed registration lookup leaves the other worker's measurements intact
+      Given health reports, without any check yet, for:
+        | worker-one |
+        | worker-two |
+      And the hub and its public address answer their health checks
+      And the hub, at version "0.21.2" with the key "ssh-ed25519 x", accepts the fleet login
+      And the hub knows every machine as the system "aaaaaaaaaaaaaaa" with the status "up", and has just received a sample
+      And the hub fails to return the registration of "worker-one" with "private registration detail"
+      When the evidence of the dashboard is added to the health reports
+      Then the manager asked the hub for its version 1 time
+      And the health report of "worker-one" has exactly these checks:
+        | check          | status |
+        | beszel:version | pass   |
+        | beszel:api     | fail   |
+      And the health report of "worker-two" has exactly these checks:
+        | check                | status |
+        | beszel:version       | pass   |
+        | beszel:registration  | pass   |
+        | beszel:connection    | pass   |
+        | beszel:agent-version | pass   |
+        | beszel:freshness     | pass   |
+      And the health reports do not mention "private registration detail"
 
     Scenario: A system that matches no declared worker is a leftover
       A worker destroyed outside homelab, or removed from fleet.json by

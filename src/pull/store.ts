@@ -173,10 +173,12 @@ export const readCurrentPointer = async (
 export const readDeploymentManifest = async (
   store: PullStore,
   deploymentId: string
-): Promise<WorkerDeploymentManifest | null> =>
-  parseDeploymentManifest(
+): Promise<WorkerDeploymentManifest | null> => {
+  const manifest = parseDeploymentManifest(
     await store.readText(manifestObjectKey(deploymentId))
   );
+  return manifest?.id === deploymentId ? manifest : null;
+};
 
 export const readWorkerStatus = async (
   store: PullStore,
@@ -184,7 +186,7 @@ export const readWorkerStatus = async (
 ): Promise<WorkerPullStatus | null> => {
   const text = await store.readText(workerStatusObjectKey(node));
   const value = parseWorkerStatus(text);
-  if (text !== null && !value)
+  if (text !== null && value?.node !== node)
     throw new Error('Invalid pull report in storage');
   return value;
 };

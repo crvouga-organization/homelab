@@ -1,4 +1,4 @@
-import { discoverTailnet } from './tailscale';
+import { discoverTailnet, type Tailnet } from './tailscale';
 import type { Check, FleetNode, Runner } from './types';
 
 /** An origin no browser of the fleet uses: the private route must not let
@@ -13,10 +13,11 @@ export const FOREIGN_ORIGIN = 'https://origin-check.invalid';
  */
 export async function verifyT3Endpoint(
   node: FleetNode,
-  run: Runner,
+  source: Runner | Tailnet,
   request: (url: string, options: RequestInit) => Promise<Response> = fetch
 ): Promise<Check[]> {
-  const tailnet = await discoverTailnet(run);
+  const tailnet =
+    typeof source === 'function' ? await discoverTailnet(source) : source;
   const peer = tailnet.computers.find((entry) => entry.id === node.tailscaleId);
   if (!peer || !/^[a-z0-9.-]+\.ts\.net$/.test(peer.dns))
     return pending('T3_MANAGER_IDENTITY_UNVERIFIED');

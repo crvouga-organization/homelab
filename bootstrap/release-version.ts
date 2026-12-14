@@ -98,7 +98,8 @@ export type Finished = (tag: string) => boolean;
 export function decide(
   git: Git,
   published: string | null = null,
-  finished: Finished = () => true
+  finished: Finished = () => true,
+  publishedFromHead: (version: string) => boolean = () => false
 ): Decision {
   const unfinished = releaseTags(
     git(['tag', '--list', 'v*', '--points-at', 'HEAD', '--sort=-v:refname'])
@@ -126,6 +127,14 @@ export function decide(
       : (tag ?? `v${published}`);
   if (tag && git(['merge-base', '--is-ancestor', 'HEAD', tag]) !== null)
     return { release: false, reason: `HEAD is already in ${tag}.` };
+  // A full rerun after npm accepted the tarball but the tag push failed
+  // must finish this version. A later commit still advances past it.
+  if (
+    published &&
+    (!tag || semver.gt(published, tag.slice(1))) &&
+    publishedFromHead(published)
+  )
+    return { release: true, version: published, previous: tag ?? 'no tag' };
   const log = git(['log', '--format=%B%x00', tag ? `${tag}..HEAD` : 'HEAD']);
   if (log === null) throw new Error('Could not read release commit history.');
   const messages = log
@@ -146,28 +155,20 @@ const system: Git = (args) => {
   return result.status === 0 ? (result.stdout ?? '') : null;
 };
 
-/** The versions of the package on npm; empty when it is not there. */
-function npmVersions(): string[] {
-  const name = (
-    JSON.parse(
-      readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')
-    ) as { name: string }
-  ).name;
+/** Never choose a version from an incomplete registry read. */
+function npmVersions(name: string): string[] {
   const result = spawnSync('npm', ['view', name, 'versions', '--json'], {
     encoding: 'utf8',
   });
-  if (result.status !== 0) return [];
-  let versions: unknown;
-  try {
-    versions = JSON.parse(result.stdout || '[]');
-  } catch {
-    return [];
+  if (result.status !== 0) {
+    if (/\bE404\b/.test(result.stderr ?? '')) return [];
+    throw new Error('Could not read the published versions from npm.');
   }
-  return Array.isArray(versions)
-    ? versions.filter((v): v is string => typeof v === 'string')
-    : typeof versions === 'string'
-      ? [versions]
-      : [];
+  const versions: unknown = JSON.parse(result.stdout);
+  if (typeof versions === 'string') return [versions];
+  if (!Array.isArray(versions) || !versions.every((v) => typeof v === 'string'))
+    throw new Error('Invalid version list from npm.');
+  return versions;
 }
 
 /** Whether the tag has a GitHub Release, as `gh` sees it with the run's token. */
@@ -175,10 +176,26 @@ const hasGitHubRelease: Finished = (tag) =>
   spawnSync('gh', ['release', 'view', tag], { stdio: 'ignore' }).status === 0;
 
 if (import.meta.main) {
+  const { name } = JSON.parse(
+    readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')
+  ) as { name: string };
   const decision = decide(
     system,
-    newestPublished(npmVersions()),
-    hasGitHubRelease
+    newestPublished(npmVersions(name)),
+    hasGitHubRelease,
+    (version) => {
+      const result = spawnSync(
+        'npm',
+        ['view', `${name}@${version}`, 'gitHead'],
+        {
+          encoding: 'utf8',
+        }
+      );
+      if (result.status !== 0)
+        throw new Error('Could not verify the published commit on npm.');
+      const head = system(['rev-parse', 'HEAD'])?.trim();
+      return !!head && result.stdout.trim() === head;
+    }
   );
   const summary = process.env['GITHUB_STEP_SUMMARY'];
   const note = (line: string) => {

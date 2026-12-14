@@ -128,6 +128,14 @@ Feature: The version a release publishes
       When the release is decided
       Then the version "0.3.0" is released, after "v0.2.0"
 
+    Scenario: A full rerun finishes the original version after npm accepted it but the tag push failed
+      Given git lists the tags "v0.2.0", newest first
+      And npm holds the versions "0.2.0", "0.3.0"
+      And npm recorded HEAD for version "0.3.0"
+      And the commits since the last tag are "feat: add a flag"
+      When the release is decided
+      Then the version "0.3.0" is released, after "v0.2.0"
+
     Scenario: A version already on npm without its git tag advances past npm instead of colliding
       Given git lists the tags "v0.2.0", newest first
       And npm holds the versions "0.2.0", "0.2.1"

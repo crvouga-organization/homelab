@@ -112,12 +112,17 @@ async function t3(text: string, upstream: Upstream): Promise<Change> {
     ['t3_desktop_arm64_sha256', `T3-Code-${to}-arm64.deb`],
   ];
   let next = replace(text, 't3_version', to);
-  for (const [name, asset] of artifacts)
-    next = replace(
-      next,
-      name,
-      digest(await upstream.sha256(`${base}/${asset}`), asset)
+  // These downloads are independent. Bound the bandwidth used on a runner
+  // and wait for all six checks before the caller writes the pin.
+  for (let i = 0; i < artifacts.length; i += 2) {
+    const batch = await Promise.all(
+      artifacts.slice(i, i + 2).map(async ([name, asset]) => ({
+        name,
+        hash: digest(await upstream.sha256(`${base}/${asset}`), asset),
+      }))
     );
+    for (const { name, hash } of batch) next = replace(next, name, hash);
+  }
   return { pin: 't3', from, to, text: next };
 }
 
@@ -168,8 +173,16 @@ export function githubUpstream(token = process.env['GH_TOKEN']): Upstream {
       return (await fetchOk(url)).text();
     },
     async sha256(url) {
-      const bytes = await (await fetchOk(url)).arrayBuffer();
-      return createHash('sha256').update(new Uint8Array(bytes)).digest('hex');
+      const { body } = await fetchOk(url);
+      if (!body) throw new Error(`Missing download body for ${url}.`);
+      const hash = createHash('sha256');
+      let size = 0;
+      for await (const chunk of body) {
+        hash.update(chunk);
+        size += chunk.byteLength;
+      }
+      if (!size) throw new Error(`Empty download for ${url}.`);
+      return hash.digest('hex');
     },
   };
 }

@@ -5,12 +5,23 @@ import { T3_WATCHDOG_LOG } from './platform/t3-service';
 import policy from '../ansible/ubuntu/policy.json';
 import type { Check, FleetNode, Runner } from './types';
 
+export async function listT3Links(run: Runner): Promise<unknown[]> {
+  const result = await run(['t3', 'environment', 'list', '--json'], {
+    timeoutMs: 30_000,
+  });
+  if (!result.ok) return [];
+  const links: unknown = JSON.parse(result.stdout);
+  return Array.isArray(links) ? links : [];
+}
+
 /** Correlate a live SSH-verified server identity with the native manager's authenticated link. */
 export async function verifyT3Linked(
   node: FleetNode,
   run: Runner,
   options: {
     now?: () => number;
+    /** A shared listing for a single health report. Reconnects always re-read. */
+    list?: () => Promise<unknown[]>;
     /** After this sync restarted the node's T3, give its link time to reconnect. */
     reconnectMs?: number;
     pause?: () => Promise<void>;
@@ -18,7 +29,7 @@ export async function verifyT3Linked(
 ): Promise<Check> {
   const now = options.now ?? Date.now;
   const deadline = now() + (options.reconnectMs ?? 0);
-  let once = await linkedOnce(node, run, now());
+  let once = await linkedOnce(node, run, now(), options.list);
   while (once.check.status === 'fail' && now() < deadline) {
     await (
       options.pause ?? (() => new Promise((done) => setTimeout(done, 10_000)))
@@ -66,7 +77,8 @@ async function explained(
 async function linkedOnce(
   node: FleetNode,
   run: Runner,
-  now: number
+  now: number,
+  list = () => listT3Links(run)
 ): Promise<Linked> {
   const unavailable: Check = {
     id: 't3:paired-access',
@@ -82,11 +94,7 @@ async function linkedOnce(
     const identity =
       node.t3EnvironmentId ?? (await observedIdentity(node, run));
     if (!identity) return missing;
-    const result = await run(['t3', 'environment', 'list', '--json'], {
-      timeoutMs: 30_000,
-    });
-    const links: unknown = JSON.parse(result.stdout);
-    if (!result.ok || !Array.isArray(links)) return missing;
+    const links = await list();
     const check = linkedEvidence(links, identity, unavailable, now);
     const link = links.find(
       (value) => record(value) && value['environmentId'] === identity

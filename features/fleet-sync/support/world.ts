@@ -206,6 +206,9 @@ export function rosterEntry(row: Record<string, string>): FleetNode {
       ? { bootstrapViaSsh: row['bootstrapViaSsh'] === 'true' }
       : {}),
     ...(row['tailscaleId'] ? { tailscaleId: row['tailscaleId'] } : {}),
+    ...(row['t3EnvironmentId']
+      ? { t3EnvironmentId: row['t3EnvironmentId'] }
+      : {}),
   };
 }
 

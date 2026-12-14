@@ -101,10 +101,12 @@ Given(
   phrase('the pinned Litestream is not installed where ', WHO, ' runs'),
   (world, name: string | undefined) => {
     const { commands } = seen(world);
+    const available = world.manager(name).run;
     let installed = false;
     // mise answers; it finds Litestream only once it was asked to install it.
-    const run: Runner = async (argv) => {
+    const run: Runner = async (argv, options) => {
       commands.push(argv);
+      if (argv[0] !== 'mise') return available(argv, options);
       if (argv[1] === 'install') installed = true;
       return {
         ok: argv[1] === 'install' || (argv[1] === 'which' && installed),
@@ -264,4 +266,14 @@ Then(/^(only )?"([^"]+)" was run$/, (world, only: string | undefined, line) => {
   const command = (line as string).split(' ');
   if (only) expect(seen(world).commands).toEqual([command]);
   else expect(seen(world).commands).toContainEqual(command);
+});
+
+Given('bucket downloads are counted from now on', (world) => {
+  world.litestream.calls.length = 0;
+});
+
+Then('the manager requested {int} bucket download', (world, count: number) => {
+  expect(
+    world.litestream.calls.filter(({ argv }) => argv[1] === 'restore')
+  ).toHaveLength(count);
 });

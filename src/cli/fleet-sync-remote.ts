@@ -653,12 +653,14 @@ export async function waitForPulledWorker(
   }
   if (!prior || (ui.targeted && staleVerification(prior.verifiedAt)))
     return null;
+  // The enrollment lookup is already the first poll. Reuse fresh evidence
+  // and keep a known failure visible to a scheduled run even when stale.
+  if (
+    prior.deploymentId === manifest.id &&
+    ((!ui.wait && !prior.ok) || !staleVerification(prior.verifiedAt))
+  )
+    return pulledWorkerReport(node, manifest, prior);
   if (!ui.wait) {
-    if (
-      prior.deploymentId === manifest.id &&
-      (!prior.ok || !staleVerification(prior.verifiedAt))
-    )
-      return pulledWorkerReport(node, manifest, prior);
     return {
       node: node.id,
       verificationPending: true,

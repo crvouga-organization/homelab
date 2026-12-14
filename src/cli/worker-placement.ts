@@ -25,17 +25,24 @@ export async function workerPlacement(
     'utf8'
   );
   const { pressurePercent } = { ...policy.placementDefaults, ...preference };
-  const candidates = await mapBounded(nodes, async (node) => {
+  const responses = await mapBounded(nodes, async (node) => {
     const result = await run([...sshArgs(node), 'sh -s -- placement'], {
       input: probe,
       timeoutMs: 15000,
     });
-    const sample = parseProbe(result.ok ? result.stdout : '');
+    return {
+      node,
+      output: result.ok ? result.stdout : '',
+      received: now() / 1000,
+    };
+  });
+  // An early sample can expire as later workers answer. Keep rejecting
+  // clocks that were too far ahead when the sample arrived, too.
+  const decisionTime = now() / 1000;
+  const candidates = responses.map(({ node, output, received }) => {
+    const sample = parseProbe(output);
     const { ncpu, load, cpuPressure, runnable, epoch, memFreePct } = sample;
-    const environmentId = verifiedEnvironment(
-      result.stdout,
-      node.t3EnvironmentId
-    );
+    const environmentId = verifiedEnvironment(output, node.t3EnvironmentId);
     const base = { node: node.id, environmentId };
     if (
       !ncpu ||
@@ -44,12 +51,13 @@ export async function workerPlacement(
       runnable === undefined ||
       cpuPressure === undefined ||
       epoch === undefined ||
-      Math.abs(now() / 1000 - epoch) > 30
+      Math.abs(received - epoch) > 30 ||
+      Math.abs(decisionTime - epoch) > 30
     )
       return { ...base, slots: 0, reason: 'telemetry unavailable or stale' };
     if (!environmentId)
       return { ...base, slots: 0, reason: 'T3 environment unavailable' };
-    const reason = capacityRefusal(preference, sample, result.stdout);
+    const reason = capacityRefusal(preference, sample, output);
     if (reason) return { ...base, slots: 0, reason };
     const slots = spareSlots(
       { ncpu, load, runnable, memFreePct, cpuPressure },

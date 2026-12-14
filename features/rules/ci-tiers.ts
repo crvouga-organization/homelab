@@ -10,11 +10,67 @@ import {
   shardWeight,
   type Plan,
 } from '../../.github/scripts/affected';
-import { issueTitle, queueAction } from '../../.github/scripts/ci-issues';
+import {
+  issueTitle,
+  queueAction,
+  updateQueue,
+} from '../../.github/scripts/ci-issues';
 import type { DataTable } from '../support/gherkin';
 import { rules, type RulesWorld } from './steps';
 
-const { When, Then } = rules;
+const { Given, When, Then } = rules;
+
+const queues = new WeakMap<
+  RulesWorld,
+  { issues: string; calls: string[][]; ok?: boolean }
+>();
+
+Given('these open CI issues:', (world, table: DataTable) => {
+  const issues = table
+    .hashes()
+    .map((row) => ({ number: Number(row['number']), title: row['title'] }));
+  queues.set(world, { issues: JSON.stringify(issues), calls: [] });
+});
+
+Given('the CI issue list is unreadable', (world) => {
+  queues.set(world, { issues: 'invalid', calls: [] });
+});
+
+When(
+  'the {string} tier reports these results:',
+  (world, tier: string, table: DataTable) => {
+    const queue = queues.get(world)!;
+    const results = Object.fromEntries(
+      table.hashes().map((row) => [row['job']!, row['result']!])
+    );
+    queue.ok = updateQueue(tier, results, (args) => {
+      queue.calls.push(args);
+      return { ok: true, stdout: queue.issues };
+    });
+  }
+);
+
+Then('the queue reads the issue list once', (world) => {
+  expect(
+    queues.get(world)!.calls.filter((args) => args[1] === 'list')
+  ).toHaveLength(1);
+});
+
+Then('the queue makes only these changes:', (world, table: DataTable) => {
+  const queue = queues.get(world)!;
+  expect(queue.ok).toBe(true);
+  expect(
+    queue.calls
+      .filter((args) => args[1] !== 'list')
+      .map((args) => args.slice(0, 3).join(' '))
+  ).toEqual(table.list());
+});
+
+Then('the queue reports failure without writing', (world) => {
+  const queue = queues.get(world)!;
+  expect(queue.ok).toBe(false);
+  expect(queue.calls.every((args) => args[1] === 'list')).toBe(true);
+});
 const root = resolve(import.meta.dir, '../..');
 const plans = new WeakMap<RulesWorld, Plan>();
 const plan = (world: RulesWorld): Plan => {

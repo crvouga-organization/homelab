@@ -40,6 +40,7 @@ Feature: A pin that carries digests moves with them
       | v0.1.10-nightly.20261111.4544/T3-Code-0.1.10-nightly.20261111.4544-arm64.zip     | 6      |
     When the "t3" pin is updated
     Then the pin moved from "0.1.8-nightly.20261106.4262" to "0.1.10-nightly.20261111.4544"
+    And at most 2 downloads ran together and that limit was reached
     And mise.toml now reads:
       | name                    | value                        |
       | t3_version              | 0.1.10-nightly.20261111.4544 |

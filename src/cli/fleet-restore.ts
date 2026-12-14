@@ -8,7 +8,7 @@ import { runCommand } from '../runner';
 import { connection } from '../state/connection';
 import { managerHolder } from '../state/holder';
 import { stateRoot } from '../state/paths';
-import { pull, standing, type StateContext } from '../state/sync';
+import { refresh, standing, type StateContext } from '../state/sync';
 import type { Check, Runner } from '../types';
 import type { CommandOutcome } from './contracts';
 
@@ -43,8 +43,8 @@ export const RESTORES = [
     how: 'Recreated by homelab converge with its accounts and systems; metric history is lost.',
   },
   {
-    what: 'T3 ownership record',
-    how: 'Adopted again with homelab t3-reconcile --import ID.',
+    what: 'T3 Code provider accounts',
+    how: 'Sign in to each provider in T3 Code on the replacement manager.',
   },
 ];
 
@@ -72,42 +72,32 @@ function definition(services: FleetRestoreServices): FleetDefinition | null {
   }
 }
 
-/** Every prerequisite of a manager restore, read-only. */
+/** Check the machine before installing Litestream or accepting a download. */
 async function prerequisites(
   services: FleetRestoreServices,
   context: StateContext
 ): Promise<Check[]> {
   const fleet = definition(services);
-  const reached = connection(services.env, services.home);
   const checks: Check[] = [
     check('restore:configuration', fleet !== null, [
       'The project’s fleet.json is found and valid.',
       'No valid fleet.json was found.',
       'Run this from the project that holds your fleet.json, after git clone and npm ci.',
     ]),
-    check('restore:bucket', reached.bucket !== null, [
+    check('restore:bucket', context.bucket !== null, [
       'The bucket is named, with credentials for it.',
       'No bucket is configured.',
       `Name it under "state" in ${fleetJson(services.env, services.home)} and pass HOMELAB_BUCKET_ACCESS_KEY_ID and HOMELAB_BUCKET_SECRET_ACCESS_KEY.`,
     ]),
   ];
-  if (reached.bucket) {
-    const stands = await standing(context);
-    checks.push(
-      check(
-        'restore:state',
-        stands === 'bucket-ahead' || stands === 'in-sync',
-        [
-          'The bucket answers and holds the fleet state.',
-          `The fleet state cannot be restored from the bucket: it stands "${stands}".`,
-          'See the state:replica remedy of homelab state; a corrupt replica is restored with --restore --timestamp.',
-        ]
-      )
-    );
-  }
-  if (fleet) {
-    const host = managerHost(fleet.manager.os);
-    const name = await host.localHostName(services.run);
+  const host = fleet && managerHost(fleet.manager.os);
+  const [name, git, tailscale, docker] = await Promise.all([
+    host?.localHostName(services.run),
+    services.run(['git', '--version']),
+    services.run(['tailscale', 'status', '--json']),
+    services.run(['docker', 'version']),
+  ]);
+  if (fleet && host) {
     checks.push(
       check('restore:host-name', name === fleet.manager.id, [
         `This machine’s local host name is the manager’s id (${fleet.manager.id}).`,
@@ -118,7 +108,6 @@ async function prerequisites(
       ])
     );
   }
-  const git = await services.run(['git', '--version']);
   checks.push(
     check('restore:git', git.ok, [
       'Git is installed.',
@@ -126,7 +115,6 @@ async function prerequisites(
       'Install Git; converge installs everything else.',
     ])
   );
-  const tailscale = await services.run(['tailscale', 'status', '--json']);
   checks.push(
     check(
       'restore:tailscale',
@@ -139,7 +127,6 @@ async function prerequisites(
       ]
     )
   );
-  const docker = await services.run(['docker', 'version']);
   checks.push(
     check('restore:container-engine', docker.ok, [
       'The container engine answers.',
@@ -171,18 +158,39 @@ export async function fleetRestore(
     holder: services.holder ?? null,
   };
   const checks = await prerequisites(services, context);
-  const ready = !checks.some((entry) => entry.status === 'fail');
   const done: string[] = [];
-  if (ready && !options.dryRun) {
-    const after = await pull(context);
-    checks.push(
-      check('restore:applied', after === 'in-sync', [
-        'This machine holds the fleet state from the bucket. Next: homelab converge (it may need --take-over while the old manager’s lease runs), then homelab proxy install.',
-        `The fleet state was not restored: it stands "${after}".`,
-        'Run homelab state for the remedy.',
-      ])
+  if (context.bucket) {
+    // Check and adopt one snapshot under the same lock. A forced pull after
+    // a separate check could discard changes made between the two commands.
+    const apply =
+      !options.dryRun && !checks.some((entry) => entry.status === 'fail');
+    const stands = apply
+      ? (await refresh(context)).standing
+      : await standing(context);
+    checks.splice(
+      2,
+      0,
+      check(
+        'restore:state',
+        stands === 'bucket-ahead' || stands === 'in-sync',
+        [
+          'The bucket answers and holds the fleet state.',
+          `The fleet state cannot be restored from the bucket: it stands "${stands}".`,
+          stands === 'unreachable'
+            ? 'Check mise and the bucket credentials. A dry run needs the pinned Litestream already installed. With mise available, recover installs it on first use.'
+            : 'See the state:replica remedy of homelab state. Use state --restore --timestamp for a corrupt replica.',
+        ]
+      )
     );
-    done.push('Restored the fleet state from the bucket.');
+    if (apply && stands === 'in-sync') {
+      checks.push({
+        id: 'restore:applied',
+        status: 'pass',
+        summary:
+          'This machine holds the fleet state from the bucket. Run homelab converge (it may need --take-over while the old manager’s lease runs), then homelab proxy install.',
+      });
+      done.push('Restored the fleet state from the bucket.');
+    }
   }
   const data = {
     ...makeReport('recover', [{ node: 'manager', checks }]),
@@ -196,7 +204,7 @@ export async function fleetRestore(
       ...done,
       renderReport(data),
       '',
-      options.dryRun ? 'Would restore, in this order:' : 'Restored in order:',
+      'Recovery steps in order:',
       ...RESTORES.map(
         (entry, index) => `${index + 1}. ${entry.what}: ${entry.how}`
       ),

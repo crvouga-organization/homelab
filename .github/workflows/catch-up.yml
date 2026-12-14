@@ -6,7 +6,7 @@ name: Catch up main
 # itself when it passes) and closes the issues merged pull requests fix.
 #
 # It runs each time a pull request from this repository opens (called by
-# auto-merge.yml, in the same run) and once a day for quiet days.
+# auto-merge.yml, in the same run) and on a half-hour schedule.
 on:
   schedule:
     - cron: '*/30 * * * *'

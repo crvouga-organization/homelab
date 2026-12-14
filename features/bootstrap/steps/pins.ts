@@ -25,6 +25,8 @@ const upstream = part(() => ({
   tags: {} as Record<string, string[]>,
   sums: {} as Record<string, string>,
   files: {} as Record<string, string>,
+  active: 0,
+  peak: 0,
   change: undefined as Change | undefined,
 }));
 
@@ -67,8 +69,12 @@ When('the {string} pin is updated', async (world, pin: string) => {
         const tag = /\/download\/([^/]+)\/SHASUMS256\.txt$/.exec(url)?.[1];
         return state.sums[tag ?? ''] ?? '';
       },
-      sha256: async (url) =>
-        state.files[url.split('/download/')[1] ?? ''] ?? '',
+      sha256: async (url) => {
+        state.peak = Math.max(state.peak, ++state.active);
+        await Promise.resolve();
+        state.active--;
+        return state.files[url.split('/download/')[1] ?? ''] ?? '';
+      },
     });
   });
 });
@@ -79,6 +85,13 @@ Then(
     expect(world.refusal).toBeUndefined();
     const { change } = upstream(world);
     expect([change?.from, change?.to]).toEqual([from, to]);
+  }
+);
+
+Then(
+  'at most {int} downloads ran together and that limit was reached',
+  (world, limit: number) => {
+    expect(upstream(world).peak).toBe(limit);
   }
 );
 

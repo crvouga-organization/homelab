@@ -311,6 +311,7 @@ const release = part(() => ({
   released: false,
   messages: [] as string[],
   npm: [] as string[],
+  publishedFromHead: undefined as string | undefined,
   bump: undefined as Bump | undefined,
   version: undefined as string | undefined,
   latest: undefined as string | null | undefined,
@@ -402,12 +403,17 @@ Given(/^npm holds the versions (.+)$/, (world, versions: string) => {
   release(world).npm = quoted(versions);
 });
 
+Given('npm recorded HEAD for version {string}', (world, version: string) => {
+  release(world).publishedFromHead = version;
+});
+
 When('the release is decided', (world) => {
   const state = release(world);
   state.decision = decide(
     releaseGit(world),
     newestPublished(state.npm),
-    (tag) => !state.unfinished.includes(tag)
+    (tag) => !state.unfinished.includes(tag),
+    (version) => version === state.publishedFromHead
   );
 });
 

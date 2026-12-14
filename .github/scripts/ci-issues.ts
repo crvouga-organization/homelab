@@ -72,57 +72,78 @@ function gh(args: string[]): { ok: boolean; stdout: string } {
   }
 }
 
-function findOpen(title: string): { ok: boolean; number?: number } {
-  const listed = gh([
+type Github = typeof gh;
+
+// The required check sits on the path to every merge. Read the tier once,
+// including unlabelled issues left by a run without permission to label.
+function openIssues(tier: string, run: Github): Map<string, number> | null {
+  const listed = run([
     'issue',
     'list',
     '--state',
     'open',
     '--limit',
-    '20',
+    '100',
     '--json',
     'number,title',
     '--search',
-    `${title} in:title`,
+    `"CI failure: ${tier} /" in:title`,
   ]);
-  if (!listed.ok) return { ok: false };
+  if (!listed.ok) return null;
   try {
     const issues = JSON.parse(listed.stdout) as Listed[];
-    const found = issues.find((issue) => issue.title === title);
-    return found ? { ok: true, number: found.number } : { ok: true };
+    // Never infer that an issue is absent from an incomplete response.
+    if (!Array.isArray(issues) || issues.length >= 100) return null;
+    const open = new Map<string, number>();
+    for (const { title, number } of issues) {
+      if (typeof title !== 'string' || !Number.isSafeInteger(number))
+        return null;
+      if (!open.has(title)) open.set(title, number);
+    }
+    return open;
   } catch {
-    return { ok: false };
+    return null;
   }
 }
 
-function upsertIssue(title: string, body: string): boolean {
-  const found = findOpen(title);
-  if (!found.ok) return false;
-  if (found.number !== undefined)
-    return gh(['issue', 'comment', String(found.number), '--body', body]).ok;
-  gh(['label', 'create', 'ci-failure', '--color', 'B60205', '--force']);
-  const created = gh([
+function upsertIssue(
+  run: Github,
+  number: number | undefined,
+  title: string,
+  body: string
+): boolean {
+  if (number !== undefined)
+    return run(['issue', 'comment', String(number), '--body', body]).ok;
+  const labelled = run([
+    'label',
+    'create',
+    'ci-failure',
+    '--color',
+    'B60205',
+    '--force',
+  ]).ok;
+  // A lost response does not mean the write failed. Never submit it twice.
+  return run([
     'issue',
     'create',
     '--title',
     title,
     '--body',
     body,
-    '--label',
-    'ci-failure',
-  ]);
-  if (created.ok) return true;
-  return gh(['issue', 'create', '--title', title, '--body', body]).ok;
+    ...(labelled ? ['--label', 'ci-failure'] : []),
+  ]).ok;
 }
 
-function closeIssue(title: string, body: string): boolean {
-  const found = findOpen(title);
-  if (!found.ok) return false;
-  if (found.number === undefined) return true;
-  return gh([
+function closeIssue(
+  run: Github,
+  number: number | undefined,
+  body: string
+): boolean {
+  if (number === undefined) return true;
+  return run([
     'issue',
     'close',
-    String(found.number),
+    String(number),
     '--reason',
     'completed',
     '--comment',
@@ -130,19 +151,35 @@ function closeIssue(title: string, body: string): boolean {
   ]).ok;
 }
 
-function apply(tier: string, job: string, result: string): boolean {
-  const action = queueAction(result);
-  if (action === 'leave') return true;
-  const title = issueTitle(tier, job);
-  const body = issueBody({
-    tier,
-    job,
-    result,
-    sha: process.env['HEAD_SHA'] ?? '',
-    url: process.env['RUN_URL'] ?? '',
-  });
-  if (action === 'close') return closeIssue(title, body);
-  return upsertIssue(title, body);
+export function updateQueue(
+  tier: string,
+  results: Record<string, string>,
+  run: Github
+): boolean {
+  const jobs = Object.entries(results).filter(
+    ([, result]) => queueAction(result) !== 'leave'
+  );
+  if (!jobs.length) return true;
+  const open = openIssues(tier, run);
+  if (!open) return false;
+  let ok = true;
+  for (const [job, result] of jobs) {
+    const title = issueTitle(tier, job);
+    const number = open.get(title);
+    const body = issueBody({
+      tier,
+      job,
+      result,
+      sha: process.env['HEAD_SHA'] ?? '',
+      url: process.env['RUN_URL'] ?? '',
+    });
+    const updated =
+      queueAction(result) === 'close'
+        ? closeIssue(run, number, body)
+        : upsertIssue(run, number, title, body);
+    if (!updated) ok = false;
+  }
+  return ok;
 }
 
 function main(): number {
@@ -161,10 +198,7 @@ function main(): number {
     process.stderr.write(`${message}\n`);
     return 1;
   }
-  let failed = false;
-  for (const [job, result] of Object.entries(results))
-    if (!apply(tier, job, result)) failed = true;
-  if (failed)
+  if (!updateQueue(tier, results, gh))
     process.stderr.write(
       'The failure queue could not be updated. A fork token cannot open issues.\n'
     );
