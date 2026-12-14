@@ -150,7 +150,7 @@ npx --yes @crvouga/homelab --version
 
 If `npm trust` is unavailable, set the publisher in the browser instead:
 <https://www.npmjs.com/package/@crvouga/homelab/access> → Trusted Publisher →
-GitHub Actions → organization `crvouga`, repository `homelab`, workflow
+GitHub Actions → organization `crvouga-organization`, repository `homelab`, workflow
 filename `release.yml`, environment empty.
 
 ## Why the package looks like this

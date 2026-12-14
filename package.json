@@ -3,10 +3,10 @@
   "version": "0.0.0-development",
   "description": "Keeps a set of development machines in sync: one manager and many workers",
   "license": "MIT",
-  "repository": "github:crvouga/homelab",
-  "homepage": "https://github.com/crvouga/homelab#readme",
+  "repository": "github:crvouga-organization/homelab",
+  "homepage": "https://github.com/crvouga-organization/homelab#readme",
   "bugs": {
-    "url": "https://github.com/crvouga/homelab/issues"
+    "url": "https://github.com/crvouga-organization/homelab/issues"
   },
   "type": "module",
   "bin": {
