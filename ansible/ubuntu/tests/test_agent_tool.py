@@ -1,5 +1,8 @@
 """Memory admission accounting: deterministic synthetic cgroups, no live jobs."""
+from contextlib import redirect_stderr
 import importlib.util
+import io
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -27,15 +30,76 @@ class Admission(unittest.TestCase):
     def test_smallest_ancestor_headroom_wins(self):
         self.cap(self.group, 900000, 100000)
         self.cap(self.group.parent, 500000, 400000)
-        self.assertEqual(TOOL.available(self.group, self.proc), 100000)
+        self.assertEqual(TOOL.available(self.group, self.proc, 0)[1].headroom, 100000)
 
     def test_unlimited_scope_retains_host_limit(self):
         self.cap(self.group, 'max', 900000)
-        self.assertEqual(TOOL.available(self.group, self.proc), 1024000)
+        self.assertEqual(TOOL.available(self.group, self.proc, 0), (1024000, None))
 
     def test_exhausted_ancestor_cannot_grant_memory(self):
         self.cap(self.group, 100, 101)
-        self.assertEqual(TOOL.available(self.group, self.proc), 0)
+        self.assertEqual(TOOL.available(self.group, self.proc, 0)[1].headroom, -1)
+
+    def stats(self, group, inactive, dirty=0, writing=0):
+        (group / 'memory.stat').write_text(
+            f'inactive_file {inactive * TOOL.MIB}\nfile_dirty {dirty * TOOL.MIB}\n'
+            f'file_writeback {writing * TOOL.MIB}\n')
+
+    def decision(self, host, requested=4096):
+        (self.proc / 'meminfo').write_text(f'MemAvailable: {host * 1024} kB\n')
+        stderr = io.StringIO()
+        reads = []
+        read = Path.read_text
+
+        def once(path):
+            self.assertNotIn(path, reads)
+            reads.append(path)
+            return read(path)
+
+        with redirect_stderr(stderr), patch.object(Path, 'read_text', once):
+            result = TOOL.admit(self.group, self.proc, {}, requested * TOOL.MIB, 2048 * TOOL.MIB)
+        return result // TOOL.MIB, stderr.getvalue()
+
+    def test_credit_is_bounded_per_ancestor_and_never_added_to_host(self):
+        m = TOOL.MIB
+        self.cap(self.group, 16384*m, 15360*m)
+        self.stats(self.group, 14000)
+        self.cap(self.group.parent, 49152*m, 44032*m)
+        self.stats(self.group.parent, 23552)
+        self.assertEqual(self.decision(40960)[0], 3072)
+        self.assertEqual(self.decision(40960, 2500), (2500, ''))
+        self.assertEqual(self.decision(2200)[0], 0)
+        self.cap(self.group.parent, 49152*m, 47104*m)
+        self.stats(self.group.parent, 14000, 10000, 2000)
+        self.assertEqual(self.decision(40960)[0], 1000)
+
+    def test_missing_or_unusable_statistics_give_no_credit(self):
+        self.cap(self.group, 8192*TOOL.MIB, 6144*TOOL.MIB)
+        for data in (None, 'inactive_file 999999999', 'broken', 'inactive_file 999999999\n'
+                     'file_dirty -1\nfile_writeback 0'):
+            if data:
+                (self.group / 'memory.stat').write_text(data)
+            self.assertEqual(self.decision(8192)[0], 0)
+
+    def test_live_cache_cannot_fund_another_grant_and_reports_use_one_snapshot(self):
+        m = TOOL.MIB
+        self.cap(self.group, 16384*m, 14336*m)
+        self.stats(self.group, 4096)
+        scope = self.group / 'homelab-tool-private.scope'
+        scope.mkdir()
+        self.cap(scope, 4096*m, 3072*m)
+        (scope / 'cgroup.events').write_text('populated 1')
+        self.stats(scope, 1024)
+        detail = ('MiB: host_available=8192 ancestor_raw=2048 inactive_file=4096 credit=1536 '
+                  'ancestor_headroom=3584 live_unused=1024 reserve=2048 minimum=256 grant=')
+        self.assertEqual(self.decision(8192), (512, 'AGENT_TOOL_BUDGET: reduced memory cap to '
+                         '512 MiB. Reduce build workers or retry later. ' + detail + '512\n'))
+        self.stats(scope, 3072)
+        refused = detail.replace('credit=1536', 'credit=512').replace('headroom=3584', 'headroom=2560')
+        self.assertEqual(self.decision(8192), (0, 'AGENT_TOOL_REFUSED: insufficient unreserved memory. '
+                         'Finish jobs or move work to another worker. ' + refused + '0\n'))
+        (scope / 'memory.stat').unlink()
+        self.assertEqual(self.decision(8192)[0], 0)
 
     def test_small_worker_scales_the_envelope(self):
         policy = dict(memoryMiB=4096, reserveMiB=2048, providerReserveMiB=1024)
@@ -49,33 +113,33 @@ class Admission(unittest.TestCase):
             (group / 'memory.current').write_text(str(current))
             (group / 'memory.max').write_text('1000')
             (group / 'cgroup.events').write_text('populated ' + str(populated))
-        self.assertEqual(TOOL.reserved(self.group, 1000), 1600)
+        self.assertEqual(TOOL.reserved(self.group, 1000), (1600, 400))
 
     def test_unrelated_provider_and_jobs_do_not_create_tool_reservations(self):
         (self.group / 't3code-codex-fixture.scope').mkdir()
-        self.assertEqual(TOOL.reserved(self.group, 1000), 0)
+        self.assertEqual(TOOL.reserved(self.group, 1000), (0, 0))
 
     def test_small_shell_can_run_when_full_build_reservation_does_not_fit(self):
         mib = 1024 * 1024
-        self.assertEqual(TOOL.grant({}, 4096*mib, 2048*mib, 3072*mib, 512*mib), 512*mib)
+        self.assertEqual(TOOL.grant(256*mib, 4096*mib, 2048*mib, 3072*mib, 512*mib), 512*mib)
 
     def test_grant_preserves_full_cap_when_capacity_is_available(self):
         mib = 1024 * 1024
-        self.assertEqual(TOOL.grant({}, 4096*mib, 2048*mib, 8192*mib, 1024*mib), 4096*mib)
+        self.assertEqual(TOOL.grant(256*mib, 4096*mib, 2048*mib, 8192*mib, 1024*mib), 4096*mib)
 
     def test_grant_refuses_when_minimum_cannot_fit_after_live_reservations(self):
         mib = 1024 * 1024
-        self.assertEqual(TOOL.grant({}, 4096*mib, 2048*mib, 3072*mib, 800*mib), 0)
+        self.assertEqual(TOOL.grant(256*mib, 4096*mib, 2048*mib, 3072*mib, 800*mib), 0)
 
     def test_smaller_configured_cap_remains_supported(self):
         mib = 1024 * 1024
-        self.assertEqual(TOOL.grant({}, 64*mib, 64*mib, 128*mib, 0), 64*mib)
+        self.assertEqual(TOOL.grant(64*mib, 64*mib, 64*mib, 128*mib, 0), 64*mib)
 
     def test_admitted_jobs_cannot_spend_the_same_headroom_twice(self):
         mib = 1024 * 1024
-        first = TOOL.grant({}, 4096*mib, 2048*mib, 3072*mib, 0)
+        first = TOOL.grant(256*mib, 4096*mib, 2048*mib, 3072*mib, 0)
         self.assertEqual(first, 1024*mib)
-        self.assertEqual(TOOL.grant({}, 4096*mib, 2048*mib, 3072*mib, first), 0)
+        self.assertEqual(TOOL.grant(256*mib, 4096*mib, 2048*mib, 3072*mib, first), 0)
 
 
 @unittest.skipUnless(__import__('os').environ.get('HOMELAB_TEST_SYSTEMD') == '1', 'disposable systemd scopes only when opted in')
