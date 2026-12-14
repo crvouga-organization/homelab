@@ -98,8 +98,11 @@ class Maintenance(unittest.TestCase):
         self.assertTrue(self.tree.exists())
 
     def test_only_idle_private_gradle_entries_can_be_removed(self):
-        directory = self.home / '.gradle/caches/build-cache-1'
-        directory.mkdir(parents=True)
+        # Every component must be private even on workers with umask 0002.
+        directory = self.home
+        for part in ('.gradle', 'caches', 'build-cache-1'):
+            directory /= part
+            directory.mkdir(mode=0o700)
         entry = directory / ('a' * 32)
         self.enterContext(patch.object(os, 'O_NOATIME', getattr(os, 'O_NOATIME', 0), create=True))
         def inspect(apply=True):
@@ -108,6 +111,10 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(inspect()['status'], 'skipped')
         entry.write_bytes(gzip.compress(tarfile.TarInfo('METADATA').tobuf()))
         self.assertEqual(inspect(False)['status'], 'preview')
+        directory.chmod(0o770)
+        self.assertIn('unsafe', inspect()['reason'])
+        self.assertTrue(entry.exists())
+        directory.chmod(0o700)
         other = self.home / 'shared'
         os.link(entry, other)
         self.assertEqual(inspect()['status'], 'skipped')
