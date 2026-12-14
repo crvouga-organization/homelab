@@ -149,7 +149,7 @@ Feature: converge started on a worker is handed to the manager
       And what the manager is asked to run names "fleet-source-guard" directly followed by "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       And what the manager is asked to run contains:
         | remote get-url origin                    |
-        | https://github.com/crvouga/homelab.git |
+        | https://github.com/crvouga-organization/homelab.git |
 
       Examples:
         | command                            | next                 |

@@ -532,7 +532,7 @@ under `source`: the commit a package names must be reachable there.
 ## Bugs and feature requests
 
 A defect in homelab, or something it cannot do yet, is raised as an
-[issue](https://github.com/crvouga/homelab/issues). From your project that
+[issue](https://github.com/crvouga-organization/homelab/issues). From your project that
 is the only way to change homelab, for you and for the coding agents working
 there. Do not patch the installed package, a checkout `converge` put on a
 machine or a file it manages: the next install or `converge` replaces them.
@@ -548,7 +548,7 @@ The fleet is managed with homelab (`npx homelab`, pinned in package.json).
 Read `npx homelab commands --json` before using it. Never edit homelab
 itself: not node_modules, not a clone, not what it installs on a machine. A
 bug in `homelab` or a feature it lacks is a GitHub issue at
-https://github.com/crvouga/homelab/issues; tell me what is blocked and link
+https://github.com/crvouga-organization/homelab/issues; tell me what is blocked and link
 it. Issues are public: no credentials, hostnames, accounts, domains or
 fleet.json contents.
 ```
@@ -607,7 +607,7 @@ fleet.json contents.
 Working on homelab itself is the only reason to clone it:
 
 ```sh
-git clone https://github.com/crvouga/homelab.git && cd homelab
+git clone https://github.com/crvouga-organization/homelab.git && cd homelab
 bash bootstrap/bootstrap.sh
 bun install --frozen-lockfile
 bun run check

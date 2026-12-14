@@ -54,7 +54,7 @@ export function agentGuide(release: Release) {
     invocation: 'homelab <command> --json --non-interactive',
     discovery: 'homelab commands --json',
     setup:
-      'Setting up a fleet from a project: llms.txt and docs/consumer-setup.md in this package (node_modules/@crvouga/homelab/), also at https://github.com/crvouga/homelab/blob/main/docs/consumer-setup.md',
+      'Setting up a fleet from a project: llms.txt and docs/consumer-setup.md in this package (node_modules/@crvouga/homelab/), also at https://github.com/crvouga-organization/homelab/blob/main/docs/consumer-setup.md',
     defaultCommand: 'help',
     help: 'homelab <command> --help',
     interactive:
