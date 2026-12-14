@@ -648,12 +648,19 @@ sets the hook runs without it until its session ends.
 
 Before creating a tool scope, a worker-wide lock serializes admission. The
 helper checks host available memory and every ancestor cgroup's remaining
-hard-limit headroom, subtracts unused reservations for already admitted tools,
+hard-limit headroom. Each finite cgroup gets credit for half its inactive file
+bytes after subtracting dirty pages, writeback and live tool cache, capped at
+a quarter of its limit. Missing statistics earn no credit. The smallest
+adjusted headroom and host available memory both constrain admission.
+The helper subtracts unused reservations for already admitted tools
 and requires a further reserve of up to 2 GiB. On small workers, the
 reserve and provider allowance each use at most a quarter of the agent slice,
 and the tool cap shrinks to fit the remaining half. It refuses excess demand with
 `AGENT_TOOL_REFUSED` and exit 75; finish jobs or move work to another worker
-before retrying. When it cannot measure admission at all (no bounded agent
+before retrying. Reductions and refusals show the same decision in MiB.
+Compare `host_available` with `ancestor_headroom` (raw headroom plus credit),
+then subtract `live_unused` and `reserve`. Below `minimum` the grant is zero.
+When it cannot measure admission at all (no bounded agent
 slice, an unreadable budget, a user manager that does not answer) before a
 tool scope was asked for, it runs the command without one and says so on stderr
 (`AGENT_TOOL_UNISOLATED`): the agent slice's own limits still hold, and a

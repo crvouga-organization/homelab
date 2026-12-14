@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Admit one shell tool into its own bounded scope; never cap the shared provider."""
+from typing import NamedTuple
 import fcntl
 import json
 import os
@@ -11,53 +12,108 @@ import time
 import uuid
 
 
-def available(root, proc):
+MIB = 1024 * 1024
+
+
+def cache(group, current):
+    # Optional counters must never send the launcher down the unisolated path.
+    try:
+        stats = dict(line.split() for line in (group / 'memory.stat').read_text().splitlines())
+        inactive, dirty, writing = (int(stats[key]) for key in
+                                    ('inactive_file', 'file_dirty', 'file_writeback'))
+        if min(inactive, dirty, writing) < 0:
+            return None
+        return min(current, inactive), dirty + writing
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+class Ancestor(NamedTuple):
+    raw: int
+    inactive: int
+    credit: int
+
+    @property
+    def headroom(self):
+        return self.raw + self.credit
+
+
+def available(root, proc, live_cache):
     info = dict(line.split(':', 1) for line in (proc / 'meminfo').read_text().splitlines())
-    headroom = int(info['MemAvailable'].split()[0]) * 1024
-    # Include every ancestor, not just the aggregate agent budget.
+    host = int(info['MemAvailable'].split()[0]) * 1024
+    tightest = None
     group = root
     while group != Path('/sys/fs') and group != group.parent:
         maximum = group / 'memory.max'
         if maximum.exists():
             value = maximum.read_text().strip()
             if value != 'max':
-                headroom = min(headroom, int(value) - int((group / 'memory.current').read_text()))
+                limit = int(value)
+                current = int((group / 'memory.current').read_text())
+                inactive, dirty = cache(group, current) or (0, 0)
+                # Hierarchical counters overlap. Discount uncertain reclaim and
+                # bound the allowance separately at each finite limit.
+                clean = max(0, inactive - dirty - live_cache)
+                candidate = Ancestor(limit - current, inactive, min(clean // 2, limit // 4))
+                if tightest is None or candidate.headroom < tightest.headroom:
+                    tightest = candidate
         group = group.parent
-    return max(0, headroom)
+    return host, tightest
 
 
 def limits(policy, capacity):
-    mib = 1024 * 1024
     # Small supported workers need a smaller envelope, not a permanent refusal
     # because one default tool budget exceeds the whole agent slice.
-    reserve = min(policy['reserveMiB'] * mib, capacity // 4)
-    provider = min(policy.get('providerReserveMiB', 1024) * mib, capacity // 4)
-    return min(policy['memoryMiB'] * mib, capacity - reserve - provider), reserve
+    reserve = min(policy['reserveMiB'] * MIB, capacity // 4)
+    provider = min(policy.get('providerReserveMiB', 1024) * MIB, capacity // 4)
+    return min(policy['memoryMiB'] * MIB, capacity - reserve - provider), reserve
 
 
 def reserved(root, budget):
     # Empty scopes are no longer running. Reservations are the unused part of
     # each live tool's hard cap, so simultaneous launches cannot overcommit.
-    total = 0
+    total = live_cache = 0
     for group in root.glob('homelab-tool-*.scope'):
         try:
             if 'populated 1' in (group / 'cgroup.events').read_text():
                 maximum = (group / 'memory.max').read_text().strip()
                 cap = int(maximum) if maximum != 'max' else budget
-                total += max(0, cap - int((group / 'memory.current').read_text()))
+                current = int((group / 'memory.current').read_text())
+                total += max(0, cap - current)
+                # Reclaim inside a live scope creates room it can spend again.
+                # Exclude that cache (all its charges if stats are unavailable).
+                stats = cache(group, current)
+                live_cache += stats[0] if stats else current
         except FileNotFoundError:
             pass
-    return total
+    return total, live_cache
 
 
-def grant(policy, budget, reserve, headroom, reservations):
+def grant(minimum, budget, reserve, headroom, reservations):
     # A shell's maximum is an upper bound, not its minimum working set. Keep
     # small inspection/recovery commands usable without overcommitting memory.
-    mib = 1024 * 1024
-    minimum = min(budget, policy.get('minimumMemoryMiB', 256) * mib)
     granted = min(budget, max(0, headroom - reservations - reserve))
-    granted = granted // mib * mib
+    granted = granted // MIB * MIB
     return granted if granted >= minimum else 0
+
+
+def admit(root, proc, policy, requested, reserve):
+    reservations, live_cache = reserved(root, requested)
+    host, ancestor = available(root, proc, live_cache)
+    if ancestor is None:
+        raise ValueError('agent slice is not bounded')
+    minimum = min(requested, policy.get('minimumMemoryMiB', 256) * MIB)
+    budget = grant(minimum, requested, reserve, min(host, ancestor.headroom), reservations)
+    if budget < requested:
+        reason = ('AGENT_TOOL_BUDGET: reduced memory cap to %d MiB. Reduce build workers or retry later.'
+                  % (budget // MIB) if budget else
+                  'AGENT_TOOL_REFUSED: insufficient unreserved memory. Finish jobs or move work to another worker.')
+        sys.stderr.write(
+            f'{reason} MiB: host_available={host // MIB} ancestor_raw={ancestor.raw // MIB} '
+            f'inactive_file={ancestor.inactive // MIB} credit={ancestor.credit // MIB} '
+            f'ancestor_headroom={ancestor.headroom // MIB} live_unused={reservations // MIB} '
+            f'reserve={reserve // MIB} minimum={minimum // MIB} grant={budget // MIB}\n')
+    return budget
 
 
 def cpu_limits(policy, cpus, agents):
@@ -178,15 +234,9 @@ def main():
     # section. Kernel hard caps enforce every granted reservation afterwards.
     with (runtime / 'homelab-tool-admission.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        requested = budget
-        budget = grant(policy, requested, reserve, available(root, Path('/proc')),
-                       reserved(root, requested))
+        budget = admit(root, Path('/proc'), policy, budget, reserve)
         if budget == 0:
-            sys.stderr.write('AGENT_TOOL_REFUSED: insufficient unreserved memory for a bounded shell job. Finish other jobs or move work to another worker, then retry.\n')
             return 75
-        if budget < requested:
-            sys.stderr.write('AGENT_TOOL_BUDGET: reduced memory cap to ' +
-                             str(budget // (1024 * 1024)) + ' MiB; reduce build workers or retry later if this job exceeds it.\n')
         unit = 'homelab-tool-' + uuid.uuid4().hex + '.scope'
         env = dict(os.environ)
         env.pop('BASH_ENV', None)
