@@ -13,7 +13,8 @@ if [[ -r /proc/$$/cgroup ]]; then
         mapfile -d '' -t homelab_shell_argv < /proc/$$/cmdline
         exec /usr/bin/python3 -I -B /usr/local/lib/personal-fleet-agent-tool/agent-tool.py "${homelab_shell_argv[@]:1}"
       fi
-      printf '%s\n' 'AGENT_TOOL_UNISOLATED: cannot identify the shell command; it runs without a tool scope.' >&2
+      printf '%s\n' 'AGENT_TOOL_REFUSED: cannot identify the shell command.' >&2
+      exit 75
       ;;
   esac
   unset homelab_shell_cgroup

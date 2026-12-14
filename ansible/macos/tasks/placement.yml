@@ -1,0 +1,22 @@
+---
+- name: Keep one placement preference alongside personal guidance
+  vars:
+    preference: '{{ placementDefaults | combine(fleet_placement | default({})) }}'
+  ansible.builtin.blockinfile:
+    path: "{{ lookup('ansible.builtin.env', 'HOME') }}/{{ item }}"
+    create: '{{ fleet_placement is defined }}'
+    mode: '0600'
+    state: "{{ 'present' if fleet_placement is defined else 'absent' }}"
+    marker: '<!-- {mark} homelab: worker placement -->'
+    block: |
+      Advisory only. For already authorized independent tests, lint, type checks
+      and analysis, prefer {{ preference.worker | default('') }} only after verifying Linux
+      {{ preference.architecture | default('') }} compatibility, the exact revision and required tool versions.
+      Check `homelab check --placement --json` for fresh capacity: at least
+      {{ preference.memoryGiB }} GiB available memory and {{ preference.diskGiB }} GiB free disk, CPU and I/O pressure
+      below {{ preference.pressurePercent }}%. Avoid new builds at or above {{ preference.hotC }} C.
+      Respect explicit targets. Keep active worktrees, local edits, secrets,
+      device jobs and architecture-specific work in place. If offline, stale,
+      incompatible or uncertain, explain why and stay put or wait. Never infer
+      permission to connect, transfer data or start agents from this preference.
+  loop: [.codex/AGENTS.md, .claude/CLAUDE.md]

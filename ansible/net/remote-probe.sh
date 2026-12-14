@@ -11,6 +11,14 @@ else
     awk '/^some /{split($2,a,"="); print "cpupressure=" a[2]}' /proc/pressure/cpu
   fi
   if [ "${1:-}" = placement ]; then
+    echo "platform=$(uname -s)/$(uname -m)"
+    awk '/^MemAvailable:/{print "availablemb=" int($2/1024)}' /proc/meminfo
+    awk '/^some /{split($2,a,"="); print "iopressure=" a[2]}' /proc/pressure/io
+    for chip in /sys/class/hwmon/hwmon*; do
+      case "$(cat "$chip/name" 2>/dev/null)" in
+        k10temp|zenpower|coretemp|cpu_thermal|soc_thermal) cat "$chip"/temp*_input 2>/dev/null ;;
+      esac
+    done | awk '$1>max && $1<150000{max=$1} END{if(max)print "temperature=" max/1000}'
     awk '{split($4,a,"/"); print "runnable=" (a[1]>0 ? a[1]-1 : 0)}' /proc/loadavg
     curl --silent --fail --max-time 2 http://127.0.0.1:3773/.well-known/t3/environment |
       python3 -c 'import json,sys,uuid; print("environment=" + str(uuid.UUID(json.load(sys.stdin)["environmentId"])))' 2>/dev/null

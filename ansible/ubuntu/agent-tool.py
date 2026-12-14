@@ -2,6 +2,7 @@
 """Admit one shell tool into its own bounded scope; never cap the shared provider."""
 from typing import NamedTuple
 import fcntl
+from contextlib import ExitStack
 import json
 import os
 import signal
@@ -38,7 +39,7 @@ class Ancestor(NamedTuple):
         return self.raw + self.credit
 
 
-def available(root, proc, live_cache):
+def available(root, proc, live_cache, credit_cap=8192*MIB):
     info = dict(line.split(':', 1) for line in (proc / 'meminfo').read_text().splitlines())
     host = int(info['MemAvailable'].split()[0]) * 1024
     tightest = None
@@ -54,11 +55,20 @@ def available(root, proc, live_cache):
                 # Hierarchical counters overlap. Discount uncertain reclaim and
                 # bound the allowance separately at each finite limit.
                 clean = max(0, inactive - dirty - live_cache)
-                candidate = Ancestor(limit - current, inactive, min(clean // 2, limit // 4))
+                candidate = Ancestor(limit - current, inactive, min(clean // 2, limit // 4, credit_cap))
                 if tightest is None or candidate.headroom < tightest.headroom:
                     tightest = candidate
         group = group.parent
     return host, tightest
+
+
+def envelope(policy, capacity, kind):
+    if kind == 'inspection':
+        return dict(policy, memoryMiB=policy['inspectionMiB'])
+    if kind == 'heavy':
+        ceiling = 'smallHeavyMiB' if capacity <= policy['smallSliceMiB'] * MIB else 'heavyMiB'
+        return dict(policy, memoryMiB=policy[ceiling], minimumMemoryMiB=policy['heavyMinimumMiB'])
+    return dict(policy, minimumMemoryMiB=policy['ordinaryMinimumMiB'])
 
 
 def limits(policy, capacity):
@@ -99,10 +109,12 @@ def grant(minimum, budget, reserve, headroom, reservations):
 
 def admit(root, proc, policy, requested, reserve):
     reservations, live_cache = reserved(root, requested)
-    host, ancestor = available(root, proc, live_cache)
+    host, ancestor = available(root, proc, live_cache, policy.get('cacheCreditMiB', 8192)*MIB)
     if ancestor is None:
         raise ValueError('agent slice is not bounded')
-    minimum = min(requested, policy.get('minimumMemoryMiB', 256) * MIB)
+    minimum = policy.get('minimumMemoryMiB', 256) * MIB
+    if 'ordinaryMinimumMiB' not in policy:
+        minimum = min(requested, minimum)
     budget = grant(minimum, requested, reserve, min(host, ancestor.headroom), reservations)
     if budget < requested:
         reason = ('AGENT_TOOL_BUDGET: reduced memory cap to %d MiB. Reduce build workers or retry later.'
@@ -116,11 +128,13 @@ def admit(root, proc, policy, requested, reserve):
     return budget
 
 
-def cpu_limits(policy, cpus, agents):
+def cpu_limits(policy, cpus, agents, hot=False):
     """The CPU quota of one tool scope, in percent of one CPU, and the number of
     parallel jobs a tool should start by default: the quota in cores shared by
     the agents that are running. Never below one CPU or one job."""
     quota = max(100, cpus * policy.get('agentCpu', {}).get('toolPercentOfCores', 25))
+    if hot:
+        return min(quota, policy['heavy']['hotCpus'] * 100), 1
     return quota, max(1, (quota // 100) // max(1, agents))
 
 
@@ -130,6 +144,8 @@ def default_environment(env, jobs):
     sizes its heap from the memory cap of the scope, so none is set here.)"""
     out = dict(env)
     out.setdefault('TURBO_CONCURRENCY', str(jobs))
+    out.setdefault('CARGO_BUILD_JOBS', str(jobs))
+    out.setdefault('CMAKE_BUILD_PARALLEL_LEVEL', str(jobs))
     out.setdefault('UV_THREADPOOL_SIZE', str(max(4, jobs)))
     if 'org.gradle.workers.max' not in out.get('GRADLE_OPTS', ''):
         out['GRADLE_OPTS'] = (out.get('GRADLE_OPTS', '') + ' -Dorg.gradle.workers.max=%d' % jobs).strip()
@@ -205,30 +221,35 @@ def read_events(path):
         return {}
 
 
-def unisolated(argv, reason):
-    """Run the command as it was asked, without a tool scope, and say why.
-    Used only before a tool scope was asked for: a worker whose admission
-    cannot be measured (a converge in progress, a user manager that does not
-    answer) keeps its agents working instead of refusing every command. The
-    agent slice's own limits still hold."""
-    sys.stderr.write('AGENT_TOOL_UNISOLATED: %s; the command runs without a tool scope.\n' % reason)
-    env = dict(os.environ)
-    env.pop('BASH_ENV', None)
-    os.execve('/bin/bash', ['/bin/bash', *argv], env)
-
-
-def main():
-    global STARTED
+def main(stack):
     policy = json.loads(Path(__file__).with_name('agent-tool-policy.json').read_text())
     runtime = Path(os.environ['XDG_RUNTIME_DIR'])
     own = (Path('/proc/self/cgroup').read_text().strip().split('0::', 1)[1])
     prefix = own.split('/app-t3code-agents.slice/', 1)
     if len(prefix) != 2:
-        unisolated(sys.argv[1:], 'the shell is outside the managed agent budget')
+        raise ValueError('outside the managed agent budget')
     root = Path('/sys/fs/cgroup' + prefix[0] + '/app-t3code-agents.slice')
     maximum = (root / 'memory.max').read_text().strip()
     if maximum == 'max':
         raise ValueError('agent slice is not bounded')
+    cpus = len(os.sched_getaffinity(0))
+    directory = runtime / 'homelab-heavy'
+    queued = False
+    if 'heavy' in policy:
+        sys.path.insert(0, str(Path(__file__).parent))
+        import heavy
+        settings = policy['heavy']
+        kind = heavy.workload(sys.argv[1:], settings['names'])
+        policy = envelope(policy, int(maximum), kind)
+        queued = kind == 'heavy'
+        if queued:
+            handle, waited = heavy.queue(settings, directory, Path('/proc'), cpus, 'build',
+                                         lambda line: print(line, file=sys.stderr, flush=True))
+            if not handle:
+                return 75
+            stack.enter_context(handle)
+            if waited >= 1:
+                print(f'HEAVY_ADMITTED: waited {int(waited)} seconds.', file=sys.stderr)
     budget, reserve = limits(policy, int(maximum))
     # Scope creation and the admission check form one worker-wide critical
     # section. Kernel hard caps enforce every granted reservation afterwards.
@@ -242,7 +263,11 @@ def main():
         env.pop('BASH_ENV', None)
         # T3 may start agents in a slice of their own under the agent slice.
         agents = sum(1 for _ in root.rglob('t3code-*.scope'))
-        quota, jobs = cpu_limits(policy, len(os.sched_getaffinity(0)), agents)
+        thermal = 'heavy' in policy and heavy.hot(settings, directory, Path('/sys/class/hwmon'))
+        quota, jobs = cpu_limits(policy, cpus, agents, thermal)
+        env.pop('HOMELAB_HEAVY_ACTIVE', None)
+        if queued:
+            env['HOMELAB_HEAVY_ACTIVE'] = '1'
         env = default_environment(env, jobs)
         env.update(heavy_functions(policy.get('heavy', {}).get('names', [])))
         child = subprocess.Popen([
@@ -257,7 +282,6 @@ def main():
             '--property=OOMPolicy=stop', '--property=IOAccounting=yes',
             '--property=TimeoutStopSec=10s',
             '--', '/bin/bash', *sys.argv[1:]], env=env)
-        STARTED = True
         def cancel(signum, _frame):
             subprocess.run(['/usr/bin/systemctl', '--user', 'stop', unit], check=False)
             child.wait()
@@ -297,16 +321,10 @@ def main():
     return code
 
 
-# Whether a tool scope was asked for. After that the command may already be
-# running, so a failure is never answered by running it a second time.
-STARTED = False
-
-
 if __name__ == '__main__':
     try:
-        sys.exit(main())
-    except (OSError, ValueError, KeyError):
-        if not STARTED:
-            unisolated(sys.argv[1:], 'memory admission could not be measured (run homelab converge)')
+        with ExitStack() as stack:
+            sys.exit(main(stack))
+    except (OSError, ValueError, KeyError, ImportError, IndexError):
         sys.stderr.write('AGENT_TOOL_REFUSED: memory admission could not be measured; run homelab converge.\n')
         sys.exit(75)

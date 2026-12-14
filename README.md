@@ -127,8 +127,41 @@ For a new remote T3 turn, clients can run `homelab check --placement --json`.
 Pass eligible worker IDs with `--node`, including only the pinned worker when
 the caller chose an environment. The reply names a preferred environment or
 says to queue, and gives the measurements behind each decision. Concurrent
-callers sample in proportion to available capacity. T3 must perform admission
+callers normally sample in proportion to available capacity. T3 must perform admission
 when it starts a turn and retry placement if another start took the last slot.
+
+For independent tests, lint, type checks and analysis you can add this
+optional `placement` object inside `manager` in `fleet.json` (replace the
+example ID with a declared worker):
+
+```json
+{
+  "placement": {
+    "worker": "worker-one",
+    "architecture": "aarch64",
+    "memoryGiB": 8,
+    "diskGiB": 20,
+    "pressurePercent": 20,
+    "hotC": 88
+  }
+}
+```
+
+Only `worker` and `architecture` (`aarch64` or `x86_64`) are required. The
+other fields show the defaults. `converge` manages a marked block in the
+manager's Codex and Claude instructions; removing the object removes that
+block. The preference breaks ties before weighted sampling. It never overrides
+`--node`. The probe checks Linux, architecture, available RAM, free home disk,
+CPU and I/O pressure and reported CPU temperature. No sensor means no heat
+reading, not proof of cooling. Offline workers, samples older than 30 seconds
+and incompatible workers lose eligibility; `candidates` explains why. If none
+qualify, wait. This is advice, not routing: verify the exact project revision,
+required tools and job compatibility yourself before choosing a worker. Keep
+active worktrees, edits, secrets, device jobs and architecture-specific builds
+where they are. No new access, agent or data transfer is authorized.
+
+See [worker admission and manual maintenance](docs/ubuntu-sync.md#manual-worker-maintenance)
+for the preview and recovery procedure.
 
 ## Worker monitoring snapshot
 

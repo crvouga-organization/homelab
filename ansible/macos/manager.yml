@@ -19,6 +19,9 @@
   vars_files:
     - policy.json
   tasks:
+    - name: Manage the advisory worker preference
+      ansible.builtin.import_tasks: tasks/placement.yml
+      tags: [placement]
     - name: Inspect effective power management settings
       ansible.builtin.command:
         argv: [/usr/bin/pmset, -g, custom]

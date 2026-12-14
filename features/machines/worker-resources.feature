@@ -31,6 +31,9 @@ Feature: A worker's memory and disk guards are measured where they run
       | test -f /etc/systemd/user/t3code-codex-.scope.d/60-personal-fleet.conf | succeeds |
       | test -f /usr/local/lib/personal-fleet-agent-tool/agent-tool.bash | succeeds |
       | test -f /usr/local/lib/personal-fleet-agent-tool/agent-tool.py | succeeds |
+      | test -f /usr/local/lib/personal-fleet-agent-tool/heavy.py | succeeds |
+      | test -f /usr/local/lib/personal-fleet-agent-tool/maintenance.py | succeeds |
+      | test -f /usr/local/bin/homelab-maintenance | succeeds |
       | test -f /usr/local/lib/personal-fleet-agent-tool/agent-tool-policy.json | succeeds |
       | systemctl --user show t3code-codex-*.scope … | prints MemoryMax=infinity\nMemoryMin=1073741824 |
       | systemctl --user show t3code-*.scope … | prints Id=t3code-claude-fixture.scope\nMemoryHigh=1889785610\nMemoryMax=2576980377\nMemorySwapMax=2147483648\n\nId=t3code-codex-fixture.scope\nMemoryHigh=1889785610\nMemoryMax=infinity\nMemorySwapMax=infinity |

@@ -46,7 +46,7 @@ Feature: A worker's disk and memory lines scale with the machine
   Rule: Agents are limited to the cores of the machine, not to a number
     Together the agents leave 2 cores to T3 and the system, and one agent
     scope takes at most half of the cores (never under 2). Heavy tools queue
-    for one slot per 8 cores. A worker is never limited below one CPU or one
+    for one slot per 16 cores. A worker is never limited below one CPU or one
     slot, whatever its size.
 
     Scenario: A worker of 32 cores keeps two for T3 and runs four heavy tools at once
@@ -54,7 +54,7 @@ Feature: A worker's disk and memory lines scale with the machine
         | limit        | value |
         | slicePercent | 3000  |
         | scopePercent | 1600  |
-        | heavySlots   | 4     |
+        | heavySlots   | 2     |
 
     Scenario: A worker of 12 cores gives one agent six of them and one heavy tool at a time
       Then a worker with 12 CPUs limits agents to these CPU quotas and queue slots:

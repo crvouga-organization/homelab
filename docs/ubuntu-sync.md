@@ -638,7 +638,7 @@ noninteractive Bash that T3 or an agent starts reads it first. The hook acts
 only on a shell inside `app-t3code-agents.slice` that is not a person's
 terminal (`t3code-terminal-*`): that command is re-executed in a
 `homelab-tool-*.scope` under the combined agent slice, with its own memory cap
-of up to 4 GiB, 512 MiB swap cap and `OOMPolicy=stop`. Every other shell, T3's
+of up to 8 GiB, 512 MiB swap cap and `OOMPolicy=stop`. Every other shell, T3's
 own among them, runs unchanged, and a missing hook is ignored by Bash. Nested
 shells stay in that tool's cap. An oversized tool fails without killing the
 provider. The hook preserves shell arguments, stdin/stdout and exit status.
@@ -650,7 +650,7 @@ Before creating a tool scope, a worker-wide lock serializes admission. The
 helper checks host available memory and every ancestor cgroup's remaining
 hard-limit headroom. Each finite cgroup gets credit for half its inactive file
 bytes after subtracting dirty pages, writeback and live tool cache, capped at
-a quarter of its limit. Missing statistics earn no credit. The smallest
+a quarter of its limit and never more than 8 GiB. Missing statistics earn no credit. The smallest
 adjusted headroom and host available memory both constrain admission.
 The helper subtracts unused reservations for already admitted tools
 and requires a further reserve of up to 2 GiB. On small workers, the
@@ -660,13 +660,12 @@ and the tool cap shrinks to fit the remaining half. It refuses excess demand wit
 before retrying. Reductions and refusals show the same decision in MiB.
 Compare `host_available` with `ancestor_headroom` (raw headroom plus credit),
 then subtract `live_unused` and `reserve`. Below `minimum` the grant is zero.
-When it cannot measure admission at all (no bounded agent
-slice, an unreadable budget, a user manager that does not answer) before a
-tool scope was asked for, it runs the command without one and says so on stderr
-(`AGENT_TOOL_UNISOLATED`): the agent slice's own limits still hold, and a
-worker in that state keeps its agents working instead of refusing every
-command. This is a bounded supported workload envelope, not a guarantee for
-unlimited work.
+Inspection commands such as `free`, `ps` and `git status` request 256 MiB–1 GiB;
+ordinary work needs 2–4 GiB. Heavy builds need 4–8 GiB (6 GiB ceiling on an
+agent slice of 32 GiB or less). The floors still apply when the slice is too
+small. A broken budget or unreadable admission counters refuse the command
+rather than retrying outside isolation. Use a terminal for recovery. A
+refusal is not a kill; even a granted budget cannot guarantee cache reclaim.
 
 A tool scope has no `MemoryHigh`: a tool above that line that cannot reclaim
 is throttled by the kernel for hours instead of being killed, a hang an agent
@@ -729,11 +728,61 @@ percent, waits in the queue and says so instead of failing or hanging:
 - `HEAVY_QUEUED`: the tool waits for a slot (how many are busy).
 - `HEAVY_WAITING`: repeated every `heavyTools.reportEverySeconds`.
 - `HEAVY_ADMITTED`: the slot was taken after the wait named.
-- `HEAVY_QUEUE_TIMEOUT`: after `heavyTools.maxWaitSeconds` the tool runs anyway,
-  because a queue that never ends is a silent hang. The worker is overloaded.
+- `HEAVY_QUEUE_TIMEOUT`: exit 75 without starting the tool. Retry later.
 
-A slot is held by `homelab-heavy` only, never by the tool or the daemons it starts.
+The wrapper recognizes direct Node E2E runners, filtered pnpm builds, Expo,
+Gradle wrappers, browser builds and type checks before reserving memory. It
+holds the slot for that shell; nested commands share it. Shell parsing is
+best effort, not a sandbox. Use `homelab-heavy` explicitly for opaque scripts.
+A late wrapper inside an already admitted scope tries once rather than
+waiting while holding memory. The launcher, not a daemon, holds the lock.
+
+Defaults in `resourceSafety` in `ansible/ubuntu/policy.json`: one slot per
+16 logical CPUs (minimum one), CPU or I/O PSI `some avg10` above 35% blocks
+starts, normal tool quota 25% of cores (at least one CPU). At 88°C, new scopes
+get at most two CPUs and one default build job. Only one heavy slot total may
+be occupied, including older high-numbered slots. Recovery requires 82°C or
+less. A missing CPU sensor retains the last thermal state for this login,
+initially normal. `HEAVY_HOT` reports outside workloads present, not proof of
+causation. Containers, emulators and terminals can keep heating the worker;
+the queue neither moves nor stops them. Existing scopes retain their quotas.
 `worker:agent-oom` reports what the kernel killed inside agent scopes.
+
+### Manual worker maintenance
+
+Run as the development user during an idle window, never with sudo. No timer
+runs this helper. It is independent of process reaping and existing disk GC.
+Choose one trusted repository and one absolute agent checkout, or one Gradle
+local build-cache key. Preview first, review `status`, `reason` when skipped,
+and `estimatedBytes`, then repeat **the same command** with `--apply`:
+
+```sh
+homelab-maintenance --repo "$repo" --tree "$tree"
+homelab-maintenance --repo "$repo" --tree "$tree" --apply
+homelab-maintenance --gradle-key "$key" --cache-days 30 --idle-hours 24
+homelab-maintenance --gradle-key "$key" --cache-days 30 --idle-hours 24 --apply
+```
+
+Only detached, registered `.t3/worktrees/<project>/t3-*` checkouts with old
+settled T3 evidence qualify. Never designate a deployment checkout. Missing,
+locked, incomplete, dirty, ignored, linked, recently modified or open content
+is skipped. The default age is 30 days. Each apply checks again immediately
+before ordinary `git worktree remove`. It never forces removal, deletes a
+branch or prunes registrations. For a missing checkout, inspect `git worktree
+list --porcelain` and the matching Git admin directory. Preserve its index and
+HEAD, anchor any unique commit with `git branch recovery-name <commit>`, and
+restore the checkout or use `git worktree repair` if it moved. Do not prune
+while staged or detached work might still need recovery.
+
+Prefer Gradle's own cleanup. The manual exception is a single 32-hex key
+under `~/.gradle/caches/build-cache-1` with a Gradle archive header, old
+modification and access times, an idle directory and no detected JVM/build
+or open file. It never traverses dependency stores or volumes. Stop if other
+users or containers share the paths: process evidence covers this user on
+the worker, not other namespaces. Checks are not a transaction with new
+jobs. `freedBytes` is the observed increase in free filesystem bytes, which
+can be zero or include concurrent writes; the preview estimates allocated
+blocks, not guaranteed savings.
 
 `homelab converge --no-restart-busy` defers a T3 restart until idle, subject
 to the existing 24 hour recovery deadline. Use it when running a rollout from

@@ -6,6 +6,9 @@ import { threshold } from './worker-sizing';
 export type HealthSample = {
   readonly ncpu?: number;
   readonly cpuPressure?: number;
+  readonly ioPressure?: number;
+  readonly temperature?: number;
+  readonly availableMb?: number;
   readonly runnable?: number;
   readonly load?: number;
   readonly memFreePct?: number;
@@ -55,6 +58,9 @@ const PROBE_KEYS = {
   ncpu: 'ncpu',
   runnable: 'runnable',
   cpupressure: 'cpuPressure',
+  iopressure: 'ioPressure',
+  temperature: 'temperature',
+  availablemb: 'availableMb',
   load: 'load',
   memfree: 'memFreePct',
   swap: 'swapPct',

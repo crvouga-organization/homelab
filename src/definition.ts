@@ -128,6 +128,14 @@ export interface ManagerDefinition {
   os: 'macOS';
   network: { tailscaleName: string; user: string };
   neverSleepOnPower: true;
+  placement?: {
+    worker: string;
+    architecture: 'aarch64' | 'x86_64';
+    memoryGiB?: number;
+    diskGiB?: number;
+    hotC?: number;
+    pressurePercent?: number;
+  };
   /** How often its scheduled jobs run, when not the policy's default. */
   schedule?: { syncMinutes?: number; watchMinutes?: number };
 }
@@ -623,7 +631,11 @@ export function features(value: unknown, path: string): FeaturesDefinition {
 function manager(value: unknown): ManagerDefinition {
   const path = '$.manager';
   const fields = object(value, path);
-  keys(fields, ['id', 'os', 'network', 'neverSleepOnPower', 'schedule'], path);
+  keys(
+    fields,
+    ['id', 'os', 'network', 'neverSleepOnPower', 'schedule', 'placement'],
+    path
+  );
   const id = text(fields['id'], ID, `${path}.id`, 'a lowercase id');
   // The manager must be the Mac: a Linux machine is a worker.
   constant(fields['os'], 'macOS', `${path}.os`);
@@ -647,10 +659,53 @@ function manager(value: unknown): ManagerDefinition {
     os: 'macOS',
     network: { tailscaleName, user },
     neverSleepOnPower: true,
+    ...(fields['placement'] === undefined
+      ? {}
+      : { placement: placement(fields['placement']) }),
     ...(fields['schedule'] === undefined
       ? {}
       : { schedule: schedule(fields['schedule'], `${path}.schedule`) }),
   };
+}
+
+function placement(
+  value: unknown
+): NonNullable<ManagerDefinition['placement']> {
+  const path = '$.manager.placement';
+  const fields = object(value, path);
+  const thresholds = [
+    'memoryGiB',
+    'diskGiB',
+    'hotC',
+    'pressurePercent',
+  ] as const;
+  keys(fields, ['worker', 'architecture', ...thresholds], path);
+  const worker = text(fields['worker'], ID, `${path}.worker`, 'a worker id');
+  const architecture = fields['architecture'];
+  if (architecture !== 'aarch64' && architecture !== 'x86_64')
+    return fail(`${path}.architecture`, 'aarch64 or x86_64', architecture);
+  const result: NonNullable<ManagerDefinition['placement']> = {
+    worker,
+    architecture,
+  };
+  for (const key of thresholds) {
+    const threshold = fields[key];
+    if (threshold === undefined) continue;
+    const maximum = key === 'pressurePercent' || key === 'hotC' ? 100 : 1048576;
+    if (
+      typeof threshold !== 'number' ||
+      !Number.isInteger(threshold) ||
+      threshold < 1 ||
+      threshold > maximum
+    )
+      return fail(
+        `${path}.${key}`,
+        `whole number from 1 to ${maximum}`,
+        threshold
+      );
+    result[key] = threshold;
+  }
+  return result;
 }
 
 function schedule(
@@ -673,6 +728,15 @@ function schedule(
   }
   return result;
 }
+function validatePlacement(
+  lead: ManagerDefinition,
+  workers: MachineDefinition[]
+) {
+  const preferred = lead.placement?.worker;
+  if (preferred && !workers.some((entry) => entry.id === preferred))
+    fail('$.manager.placement.worker', 'a declared worker', preferred);
+}
+
 export function parseDefinition(value: unknown): FleetDefinition {
   const fields = object(value, '$');
   keys(
@@ -722,6 +786,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
       );
     seen.add(entry.id);
   });
+  validatePlacement(lead, workers);
   const definition: FleetDefinition = {
     version: 3,
     source: source(fields['source']),

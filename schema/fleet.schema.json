@@ -54,6 +54,27 @@
           "const": true,
           "description": "Workers depend on the manager's singleton services, so it never sleeps on AC power."
         },
+        "placement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["worker", "architecture"],
+          "properties": {
+            "worker": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+            "architecture": { "enum": ["aarch64", "x86_64"] },
+            "memoryGiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1048576
+            },
+            "diskGiB": { "type": "integer", "minimum": 1, "maximum": 1048576 },
+            "hotC": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "pressurePercent": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        },
         "schedule": {
           "type": "object",
           "additionalProperties": false,

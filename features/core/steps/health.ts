@@ -5,7 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { DataTable } from '../../support/gherkin';
-import { succeeded } from '../../support/commands';
+import { failed, succeeded } from '../../support/commands';
+import { parseDefinition } from '../../../src/definition';
 import { managerHealth } from '../../../src/manager-health';
 import { inspectBootstrap } from '../../../src/manager-sync';
 import { NODE } from '../../support/fixtures';
@@ -318,12 +319,10 @@ When(
       );
     const answers = await Promise.all(
       [false, true].map((last) =>
-        workerPlacement(
-          nodes,
-          run,
-          () => 1000000,
-          (total) => (last ? total - 1 : 0)
-        )
+        workerPlacement(nodes, run, undefined, {
+          now: () => 1000000,
+          choose: (total) => (last ? total - 1 : 0),
+        })
       )
     );
     world.text = answers
@@ -333,4 +332,47 @@ When(
 );
 Then('their placement decisions are {string}', (world, expected: string) =>
   expect(world.text).toBe(expected)
+);
+
+When(
+  'placement for {string} sees the preferred worker report {string} and a healthy alternative',
+  async (world, scope: string, sample: string) => {
+    const preference = parseDefinition(world.written).manager.placement!;
+    const nodes = [preference.worker, 'worker-b']
+      .filter((id) => scope === 'all' || id === scope)
+      .map((id) => ({ ...NODE, id, ssh: id }));
+    const run: Runner = async (command) => {
+      const preferred = command.includes(preference.worker);
+      if (preferred && sample === 'offline') return failed();
+      const values = [
+        'platform=Linux/aarch64',
+        'epoch=1000',
+        'ncpu=8',
+        'load=1',
+        'runnable=1',
+        'cpupressure=1',
+        'iopressure=1',
+        'availablemb=24576',
+        'memfree=75',
+        'memtotalmb=32768',
+        'diskmb=40960',
+        'temperature=60',
+        'environment=00000000-0000-0000-0000-000000000001',
+      ];
+      return succeeded(
+        values
+          .map((value) =>
+            preferred && value.split('=')[0] === sample.split('=')[0]
+              ? sample
+              : value
+          )
+          .join('\n')
+      );
+    };
+    const answer = await workerPlacement(nodes, run, preference, {
+      now: () => 1000000,
+      choose: (total) => total - 1,
+    });
+    world.text = [answer.decision, answer.node].filter(Boolean).join(':');
+  }
 );

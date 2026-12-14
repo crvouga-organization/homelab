@@ -418,6 +418,7 @@ ssh_keys:
         first = run(ssh + [command])
         (ROOT / 'first-apply.log').write_text(first.stdout + first.stderr)
         test_pull_user_bus(ssh)
+        check_admission(ssh)
         if DESKTOP and not SOAK_SECONDS:
             setup = run(ssh + [fixture_setup])
             (ROOT / 'fixture-before-reboot.log').write_text(setup.stdout + setup.stderr)
@@ -456,6 +457,7 @@ done
         run(ssh + ['test "$(cat migration-user-service.pid)" = "$(systemctl show user@$(id -u).service -p MainPID --value)"'])
         third = run(ssh + [command])
         assert 'changed=0' in third.stdout, 'post-migration run changed configuration'
+        check_admission(ssh)
         test_drift(ssh, command)
         run(ssh + ['test "$(cat work/uncommitted)" = preserved && sudo visudo -c && test "$(systemctl is-enabled sleep.target)" = masked'])
         # No tailnet here and the session arrives from outside it: the firewall
@@ -538,6 +540,11 @@ def download(url, target, digest):
 
 def variables(**extra):
     return json.dumps({'development_user': 'fleettest', 'development_uid': 1000, 'development_home': HOME, 'development_source': f'{HOME}/source', **extra})
+
+
+def check_admission(ssh):
+    evidence = run(ssh + ['python3 -I -B baseline/tests/admission_fixture.py'], timeout=60)
+    print(evidence.stdout.strip(), flush=True)
 
 
 def play(ssh, playbook, **extra):
