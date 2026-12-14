@@ -35,7 +35,7 @@ Feature: A pull request reaches a release with nobody attending
 
   Scenario: A merge that started no checks on main gets them, and its release
     A merge made with a workflow's own token starts no workflow. Each pull
-    request that opens, and once a day, starts CI on main when its newest
+    request that opens, and a half-hour schedule, start CI on main when its newest
     commit has no run. That run, started with the same token, starts no
     release when it ends, so its last job starts the release.
     Then the "Catch up main" workflow runs on "schedule"
@@ -57,6 +57,12 @@ Feature: A pull request reaches a release with nobody attending
     Then the "Pins" workflow runs on "schedule"
     And its "pin" job runs "gh workflow run ci.yml --ref \"$branch\""
     And its "pin" job runs "gh pr merge --auto --squash"
+
+  Scenario: Hourly pin updates preserve an unchanged branch and refuse to overwrite a concurrent push
+    When the "Open the pull request" step of the "Pins" workflow is read
+    Then it runs "git write-tree" before "git commit"
+    And it runs "git ls-remote" before "git push --force-with-lease"
+    And it runs "gh pr create" before "already has the same update under review"
 
   Scenario: A failed VM test keeps its evidence
     Then the "Ubuntu VM" workflow runs on "workflow_dispatch"

@@ -7,6 +7,18 @@ Feature: New T3 work can choose a worker with spare capacity
     When two clients request placement with worker samples aged 45 seconds
     Then their placement decisions are "queue,queue"
 
+  Scenario Outline: The preferred worker's sample must still be fresh when placement is decided
+    Given the example fleet configuration
+    And the fleet configuration sets "manager.placement" to {"worker":"worker-one","architecture":"aarch64"}
+    And the preferred worker answers at second 1000 and the alternative <delay> seconds later
+    When placement for "all" sees the preferred worker report "epoch=975" and a healthy alternative
+    Then their placement decisions are "<decision>"
+
+    Examples:
+      | delay | decision          |
+      | 5     | prefer:worker-one |
+      | 6     | prefer:worker-b   |
+
   Scenario Outline: Only compatible independent checks prefer the configured worker
     Given the example fleet configuration
     And the fleet configuration sets "manager.placement" to {"worker":"worker-one","architecture":"aarch64"}

@@ -84,10 +84,32 @@ Feature: The bucket is the source of truth and a manager's copy is disposable
       Then the refresh reports "in-sync" and a replaced copy
       And the fleet state of manager "b" holds the configuration "from a"
 
+    Scenario: Connecting to an existing bucket downloads its unchanged state once
+      Given bucket downloads are counted from now on
+      When the operator runs "state --init --directory $BUCKET" on manager "b"
+      Then the command exits 0
+      And the manager requested 1 bucket download
+      And the fleet state of manager "b" holds the configuration "from a"
+
     Scenario: A copy that already matches the bucket is not replaced
       Given manager "b" refreshed its copy
       When manager "b" refreshes its copy
       Then the refresh reports "in-sync" and an unchanged copy
+
+    Scenario: Damage beyond the version record never replaces a good local copy
+      Given manager "b" refreshed its copy
+      And manager "a" changed the configuration to "later"
+      And the documents in the bucket were damaged but the version is readable
+      When manager "b" refreshes its copy
+      Then the refresh reports "corrupt" and an unchanged copy
+      And the fleet state of manager "b" holds the configuration "from a"
+      And manager "b" keeps no download and no lock in its state directory
+
+    Scenario: An explicit restore repairs damaged local documents even if the version matches
+      Given the documents in manager "a" were damaged but the version is readable
+      When manager "a" restores its copy from the bucket
+      Then it reports "in-sync"
+      And the fleet state of manager "a" holds the configuration "from a"
 
     Scenario: A manager that did not see another's change is behind the bucket
       Given manager "b" refreshed its copy

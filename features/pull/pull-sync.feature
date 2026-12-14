@@ -109,6 +109,24 @@ Feature: Workers automatically pull the approved deployment from the bucket
       Then the reconcile outcome is "deferred-canary"
       And no local commands ran during the reconcile
 
+    Scenario: A different worker's success stored under the canary's name cannot unlock rollout
+      Given a pull bucket and a worker "worker-two"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with canary "worker-one"
+      And worker "worker-three" reported "converged" for the current deployment
+      And the report for "worker-three" was copied to the status of "worker-one"
+      When worker "worker-two" reconciles at "2026-12-01T10:02:00Z"
+      Then the reconcile outcome is "deferred-canary"
+      And no local commands ran during the reconcile
+
+    Scenario: A valid manifest for an older configuration of the same revision cannot replace the approved one
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"old"}'
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"new"}'
+      And the previous manifest was copied over the current manifest
+      When worker "worker-one" reconciles
+      Then worker "worker-one" reported failure "PULL_MANIFEST_INVALID"
+      And no local commands ran during the reconcile
+
     Scenario: A non-canary worker proceeds once the canary reports converged
       Given a pull bucket and a worker "worker-two"
       And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with canary "worker-one"
@@ -138,6 +156,14 @@ Feature: Workers automatically pull the approved deployment from the bucket
       And no local commands ran during the reconcile
 
   Rule: Manager visibility and worker-scoped credentials
+
+    Scenario: A fresh worker verification satisfies a waiting manager on the first read
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3}'
+      And worker "worker-one" reconciles
+      When the manager waits for worker "worker-one"
+      Then the manager confirms the worker pulled the deployment
+      And the manager read the worker status 1 time
 
     Scenario: Watch overview summarizes converged, failed, parked and pending workers
       Given a pull bucket

@@ -32,16 +32,15 @@ import {
   listDocuments,
   readDocument,
   writeDocument,
+  type DocumentInfo,
   type DocumentName,
 } from '../state/store';
 import {
   mutateState,
   pending,
-  leaseConflict,
   leaseHeldMessage,
   pull,
   pullAt,
-  refresh,
   push,
   standing,
   type Standing,
@@ -177,13 +176,12 @@ function definitionCheck(
 
 function documentCheck(
   name: DocumentName,
+  documents: DocumentInfo[],
   services: FleetStateServices,
   missing: 'fail' | 'warn'
 ): Check {
   const id = `state:${name}`;
-  const stored = listDocuments(
-    databasePath(stateRoot(services.env, services.home))
-  ).find((document) => document.name === name);
+  const stored = documents.find((document) => document.name === name);
   // The project's file is what runs, whatever is stored.
   const named =
     name === 'definition' &&
@@ -272,16 +270,18 @@ function report(
   input: { standing: Standing; done?: string[]; missing?: 'warn' }
 ): CommandOutcome {
   const reached = reach(services);
+  const root = stateRoot(services.env, services.home);
+  const documents = listDocuments(databasePath(root));
   const checks = [
     bucketCheck(reached, services),
     replicaCheck(input.standing),
     ...DOCUMENTS.map((name) =>
-      documentCheck(name, services, input.missing ?? 'fail')
+      documentCheck(name, documents, services, input.missing ?? 'fail')
     ),
   ];
   const data = {
     ...makeReport('state', [{ node: 'state', checks }]),
-    root: stateRoot(services.env, services.home),
+    root,
     bucket: describeConnection(reached),
     standing: input.standing,
     ...(input.done ? { done: input.done } : {}),
@@ -392,24 +392,19 @@ async function init(
   const had = listDocuments(databasePath(target.root)).length > 0;
   // A replacement connects to restore. While another manager holds the
   // lease this one only takes the bucket's version and writes nothing.
-  const fresh = await refresh(target);
-  const held = leaseConflict(target);
-  if (held) {
-    if (!had && fresh.replaced)
-      done.push('Restored the fleet state from the bucket.');
-    done.push(leaseHeldMessage(held));
-    return report(services, {
-      standing: fresh.standing,
-      done,
-      missing: 'warn',
-    });
-  }
-  const { value, standing: after } = await mutateState(target, (before) => {
-    // A state the bucket already holds is the fleet's; this machine's
-    // earlier files only ever seed an empty one.
-    if (before === 'in-sync' || before === 'unreachable') return [];
-    return adoptEarlier(services.env, services.home);
-  });
+  const { value, standing: after } = await mutateState(
+    target,
+    (before) => {
+      // A state the bucket already holds is the fleet's; this machine's
+      // earlier files only ever seed an empty one.
+      if (before === 'in-sync' || before === 'unreachable') return [];
+      return adoptEarlier(services.env, services.home);
+    },
+    (held) => {
+      done.push(leaseHeldMessage(held));
+      return [];
+    }
+  );
   if (value.length)
     done.push(
       `Moved into the fleet state from this machine's earlier files: ${value.join(', ')}.`

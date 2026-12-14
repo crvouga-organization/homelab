@@ -61,20 +61,39 @@ jobs:
           SUMMARY: ${{ steps.update.outputs.summary }}
           OWN_TOKEN: ${{ secrets.PINS_TOKEN == '' }}
         run: |
+          set -euo pipefail
           git diff --quiet && { echo "$SUMMARY"; exit 0; }
           branch="pins/$PIN"
           # GitHub's own Actions account, by its public id.
           bot='github-actions[bot]'
           git config user.name "$bot"
           git config user.email "41898282+${bot}@users.noreply.github.com"
-          git switch -C "$branch"
           git add -- mise.toml mise.lock .mise/locks
-          git commit --all --message "chore(deps): $SUMMARY"
-          git push --force origin "$branch"
+          git add --update
+          # Keep the checked commit across hourly runs, including when the
+          # previous run pushed successfully but could not open its PR.
+          ref="refs/heads/$branch"
+          previous=$(git ls-remote --heads origin "$ref" | cut -f1)
+          if [ -n "$previous" ]; then
+            git fetch --no-tags --depth=1 origin "$previous"
+          fi
+          unchanged=false
+          if [ -n "$previous" ] && [ "$(git rev-parse "$previous^{tree}")" = "$(git write-tree)" ]; then
+            unchanged=true
+          else
+            git commit --message "chore(deps): $SUMMARY"
+            git push --force-with-lease="$ref:$previous" origin "HEAD:$ref"
+          fi
           open=$(gh pr list --base main --head "$branch" --state open --json number --jq length)
           if [ "$open" = 0 ]; then
             gh pr create --head "$branch" --label deps --title "chore(deps): $SUMMARY" \
-              --body "Moves the $PIN pin, with every digest, to its newest release: $SUMMARY."
+              --body "Moves the $PIN pin, with every digest, to its newest release: $SUMMARY." || {
+              echo "::error::Could not open the pin PR. Check the Actions pull request policy or PINS_TOKEN permissions in docs/releasing.md."
+              exit 1
+            }
+          elif [ "$unchanged" = true ]; then
+            echo "$branch already has the same update under review."
+            exit 0
           fi
           # A pull request opened with the workflow's own token starts no
           # auto-merge.yml run, so auto-merge is enabled here.

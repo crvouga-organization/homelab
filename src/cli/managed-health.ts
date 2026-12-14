@@ -1,13 +1,13 @@
 import { sshTarget } from '../definition';
 import { mapBounded } from '../report';
 import { workerRouteChecks } from '../worker-route-checks';
-import { verifyT3Linked } from '../t3-linked-check';
+import { listT3Links, verifyT3Linked } from '../t3-linked-check';
 import { verifyT3Endpoint } from '../t3-endpoint';
 import type { Check, NodeReport, Runner } from '../types';
 import { fleet as definition } from '../fleet-config';
 import { enrolledRoster } from '../enrolled-roster';
 import { readParked } from '../state/workers';
-import type { Tailnet } from '../tailscale';
+import { discoverTailnet, type Tailnet } from '../tailscale';
 import type { FleetNode } from '../types';
 import {
   publicHubUrl,
@@ -57,9 +57,12 @@ export async function appendDashboardEvidence(
     return null;
   }
   const fetcher = options.fetcher ?? fetch;
-  dashboard.checks.push(await hubReachable(hub, fetcher));
-  dashboard.checks.push(await publicEndpoint(fetcher));
-  await nodeEvidence(reports, dashboard, hub, options.access ?? hubAccess);
+  const [privateCheck, publicCheck] = await Promise.all([
+    hubReachable(hub, fetcher),
+    publicEndpoint(fetcher),
+    nodeEvidence(reports, dashboard, hub, options.access ?? hubAccess),
+  ]);
+  dashboard.checks.unshift(privateCheck, publicCheck);
   return hub;
 }
 
@@ -72,8 +75,16 @@ async function nodeEvidence(
   const canonical = definition;
   try {
     const { request } = await access(hub);
-    for (const machine of canonical.workers) {
-      const evidence = await verifyBeszel(hub, machine.id, request);
+    // The hub version is shared by this audit. Registration and metrics are
+    // specific to each worker, even if several lookups finish out of order.
+    let info: Promise<unknown> | undefined;
+    const read: BeszelRequest = (path) =>
+      path === '/api/beszel/info' ? (info ??= request(path)) : request(path);
+    const results = await mapBounded(canonical.workers, async (machine) => ({
+      machine,
+      evidence: await verifyBeszel(hub, machine.id, read),
+    }));
+    for (const { machine, evidence } of results) {
       const report =
         reports.find(
           (entry) =>
@@ -236,18 +247,30 @@ export function managedHealthScope(
 export async function appendManagerLinks(
   reports: NodeReport[],
   registered: FleetNode[],
-  run: Runner
+  run: Runner,
+  request: Parameters<typeof verifyT3Endpoint>[2] = fetch
 ): Promise<void> {
-  for (const node of registered) {
+  const targets = registered.flatMap((node) => {
     const machine = definition.workers.find((entry) => entry.id === node.id);
     const report = reports.find(
       (entry) =>
         entry.node === machine?.network?.tailscaleName || entry.node === node.id
     );
-    if (!report) continue;
-    report.checks.push(...(await verifyT3Endpoint(node, run)));
-    report.checks.push(await verifyT3Linked(node, run));
-  }
+    return report ? [{ node, report }] : [];
+  });
+  if (!targets.length) return;
+  // Take fresh manager inventories once for this report. Every endpoint
+  // and enrolled identity still gets its own independent checks.
+  const tailnet = await discoverTailnet(run);
+  let links: Promise<unknown[]> | undefined;
+  const list = () => (links ??= listT3Links(run));
+  await mapBounded(targets, async ({ node, report }) => {
+    const [endpoint, linked] = await Promise.all([
+      verifyT3Endpoint(node, tailnet, request),
+      verifyT3Linked(node, run, { list }),
+    ]);
+    report.checks.push(...endpoint, linked);
+  });
 }
 
 /** Each active worker gets route checks, even when discovery or SSH fails. */

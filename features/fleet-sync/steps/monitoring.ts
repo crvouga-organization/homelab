@@ -8,6 +8,7 @@ import {
 } from '../../../src/cli/fleet-sync-monitoring';
 import {
   appendDashboardEvidence,
+  appendManagerLinks,
   dashboardUrl,
   managedHealthScope,
 } from '../../../src/cli/managed-health';
@@ -29,6 +30,9 @@ const { Given, When, Then } = fleetSync;
 
 /** What only these steps keep between them. */
 interface Monitoring {
+  hubInfoReads: number;
+  failedRegistration?: { id: string; error: string };
+  peakRequests: number;
   fetcher: typeof fetch | undefined;
   install: ((node: string, hubUrl: string) => Check[]) | undefined;
   installs: { node: string; hubUrl: string }[];
@@ -42,6 +46,8 @@ function state(world: FleetSyncWorld): Monitoring {
   let found = states.get(world);
   if (!found) {
     found = {
+      hubInfoReads: 0,
+      peakRequests: 0,
       fetcher: undefined,
       install: undefined,
       installs: [],
@@ -163,8 +169,10 @@ function access(world: FleetSyncWorld) {
           world.hubRecords.push(body);
           return body;
         }
-        if (path.endsWith('/info'))
+        if (path.endsWith('/info')) {
+          state(world).hubInfoReads += 1;
           return { v: described.version, key: described.key };
+        }
         // The list of every system, by name: the declared workers and any
         // the scenario says the hub also watches.
         if (path.includes('/systems/') && path.includes('perPage=500'))
@@ -178,6 +186,9 @@ function access(world: FleetSyncWorld) {
               host: `${name}.tail0a1b2c.ts.net`,
             })),
           };
+        const failed = state(world).failedRegistration;
+        if (failed && decodeURIComponent(path).includes(`name="${failed.id}"`))
+          throw new Error(failed.error);
         if (path.includes('/systems/'))
           return {
             items: described.system
@@ -281,6 +292,20 @@ Given('the hub and its public address answer their health checks', (world) => {
 });
 
 Given(
+  'the hub fails to return the registration of {string} with {string}',
+  (world, id: string, error: string) => {
+    state(world).failedRegistration = { id, error };
+  }
+);
+
+Then(
+  'the manager asked the hub for its version {int} time',
+  (world, count: number) => {
+    expect(state(world).hubInfoReads).toBe(count);
+  }
+);
+
+Given(
   'every request to the hub fails with {string}',
   (world, message: string) => {
     state(world).fetcher = (async () => {
@@ -342,6 +367,44 @@ Then('the health reports do not mention {string}', (world, text: string) => {
 });
 
 // ── The scope of managed health ──────────────────────────────────────────
+
+Given('the manager lists these T3 links:', (world, links: string) => {
+  world.commands.answer('t3 environment list --json', succeeded(links));
+});
+
+When(
+  'the manager checks the links with these endpoint responses:',
+  async (world, table: DataTable) => {
+    const responses = table.rowsHash();
+    const metrics = state(world);
+    let active = 0;
+    await appendManagerLinks(
+      world.reports,
+      world.roster,
+      world.commands.run,
+      async (url) => {
+        const code = responses[url];
+        if (!code) return forbid(world, 'request an unexpected endpoint')();
+        metrics.peakRequests = Math.max(metrics.peakRequests, ++active);
+        // Keep each request pending through the current turn without timing a network.
+        await new Promise<void>((done) => setImmediate(done));
+        active--;
+        return new Response(null, { status: Number(code) });
+      }
+    );
+  }
+);
+
+Then('the manager checked {int} endpoints at once', (world, count: number) => {
+  expect(state(world).peakRequests).toBe(count);
+});
+
+Then(
+  'the manager ran {string} {int} time',
+  (world, command: string, count: number) => {
+    expect(world.commands.ran(command)).toHaveLength(count);
+  }
+);
 
 When("the scope of the managed fleet's health is worked out", (world) => {
   state(world).scope = managedHealthScope(world.tailnet, world.roster);

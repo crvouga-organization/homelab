@@ -171,6 +171,33 @@ Feature: Checks run in tiers, inside hard time limits, and a failure stays queue
     Then the "Tailnet" workflow runs on "schedule"
     And every job of it is stopped after at most 30 minutes
 
+  Scenario: A whole run shares one issue lookup and only changes matching jobs in its tier
+    Given these open CI issues:
+      | number | title                         |
+      | 11     | CI failure: release / static  |
+      | 12     | CI failure: release / state   |
+      | 13     | CI failure: release / ansible |
+      | 14     | CI failure: pr / static       |
+    When the "release" tier reports these results:
+      | job      | result  |
+      | static   | success |
+      | state    | failure |
+      | ansible  | skipped |
+      | features | success |
+    Then the queue reads the issue list once
+    And the queue makes only these changes:
+      | issue close 11   |
+      | issue comment 12 |
+
+  Scenario: A missing issue list does not cause duplicate issues
+    Given the CI issue list is unreadable
+    When the "pr" tier reports these results:
+      | job    | result  |
+      | static | failure |
+      | state  | failure |
+    Then the queue reads the issue list once
+    And the queue reports failure without writing
+
   Scenario: A failed publish is queued, and a run that released nothing is not
     A failed job of a release is work, the same way a failed check is. One
     open issue names the tier and the job, and the next green run of that

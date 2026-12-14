@@ -29,7 +29,9 @@ import {
 } from '../../src/pull/reconcile';
 import {
   bundleObjectKey,
+  manifestObjectKey,
   sha256Hex,
+  workerStatusObjectKey,
   type WorkerPullState,
 } from '../../src/pull/types';
 import { inspectPullFleet, type FleetPullOverview } from '../../src/pull/watch';
@@ -52,7 +54,8 @@ export class PullWorld extends World {
   outcome?: ReconcileOutcome;
   commands: string[][] = [];
   overview?: FleetPullOverview | null;
-  noWaitReport?: WorkerDeployment | null;
+  pullReport?: WorkerDeployment | null;
+  statusReads = 0;
   serializedWorkerBucket?: string;
   cleanRevisions = new Set<string>();
 
@@ -339,6 +342,29 @@ Given('the revision bundle in the bucket is corrupted', async (world) => {
   );
 });
 
+Given(
+  'the report for {string} was copied to the status of {string}',
+  async (world, from: string, to: string) => {
+    const store = world.ensureBucket();
+    const report = await store.readText(workerStatusObjectKey(from));
+    await store.writeText(workerStatusObjectKey(to), report!);
+  }
+);
+
+Given(
+  'the previous manifest was copied over the current manifest',
+  async (world) => {
+    const store = world.ensureBucket();
+    const previous = await store.readText(
+      manifestObjectKey(world.previousDeploymentId!)
+    );
+    await store.writeText(
+      manifestObjectKey(world.published!.manifest.id),
+      previous!
+    );
+  }
+);
+
 When('worker {string} reconciles', async (world, id: string) => {
   world.commands = [];
   world.outcome = await reconcileWorker({
@@ -517,28 +543,55 @@ Then(
   }
 );
 
+async function checkPull(world: PullWorld, node: string, wait: boolean) {
+  const store = world.ensureBucket();
+  world.pullReport = await waitForPulledWorker(
+    {
+      ...store,
+      readText: async (key) => {
+        if (key === workerStatusObjectKey(node)) world.statusReads++;
+        return store.readText(key);
+      },
+    },
+    { id: node, ssh: node, workspace: '~', required: [] },
+    world.published!.manifest,
+    {
+      wait,
+      targeted: false,
+      progress: syncProgress(false),
+      waitTimeoutMs: 1000,
+    }
+  );
+}
+
 When(
   'the manager checks worker {string} without waiting',
-  async (world, node: string) => {
-    world.noWaitReport = await waitForPulledWorker(
-      world.ensureBucket(),
-      { id: node, ssh: node, workspace: '~', required: [] },
-      world.published!.manifest,
-      {
-        wait: false,
-        targeted: false,
-        progress: syncProgress(false),
-        waitTimeoutMs: 0,
-      }
-    );
+  (world, node: string) => checkPull(world, node, false)
+);
+
+When('the manager waits for worker {string}', (world, node: string) =>
+  checkPull(world, node, true)
+);
+
+Then('the manager confirms the worker pulled the deployment', (world) => {
+  expect(world.pullReport?.verificationPending).toBeUndefined();
+  expect(world.pullReport?.checks).toContainEqual(
+    expect.objectContaining({ id: 'worker:pull-sync', status: 'pass' })
+  );
+});
+
+Then(
+  'the manager read the worker status {int} time',
+  (world, count: number) => {
+    expect(world.statusReads).toBe(count);
   }
 );
 
 Then(
   'the no-wait pull check reports failure {string}',
   (world, code: string) => {
-    expect(world.noWaitReport?.verificationPending).toBeUndefined();
-    expect(world.noWaitReport?.checks).toContainEqual(
+    expect(world.pullReport?.verificationPending).toBeUndefined();
+    expect(world.pullReport?.checks).toContainEqual(
       expect.objectContaining({
         id: 'worker:pull-sync',
         status: 'fail',

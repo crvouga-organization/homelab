@@ -714,7 +714,7 @@ A pull request needs nobody attending
   the workflow's own token starts no workflow, so
   [`catch-up.yml`](.github/workflows/catch-up.yml) starts CI on `main` when
   the newest commit there has no run (each time a pull request opens, and
-  once a day), and that run starts the release when it passes.
+  on a half-hour schedule), and that run starts the release when it passes.
 
 Some scenarios need something a laptop may not have, and are skipped there:
 

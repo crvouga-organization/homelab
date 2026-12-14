@@ -29,6 +29,7 @@ const { Given, When, Then } = fleetSync;
 
 interface Unattended {
   roster: string;
+  peakPlaybooks: number;
   result?: EnrollmentResult;
   report?: ManagerReport;
 }
@@ -39,6 +40,7 @@ function unattended(world: FleetSyncWorld): Unattended {
   if (!found) {
     found = {
       roster: join(temporary(world, 'homelab-enroll-'), 'roster.json'),
+      peakPlaybooks: 0,
     };
     runs.set(world, found);
   }
@@ -125,7 +127,9 @@ Given(
   (world, alias: string, home: string) => {
     world.commands.answer(session(alias, '"$HOME"'), () =>
       arrival(world).applied.some(
-        (entry) => entry.name === 'ubuntu/worker-account.yml'
+        (entry) =>
+          entry.name === 'ubuntu/worker-account.yml' &&
+          entry.variables['target'] === alias
       )
         ? succeeded(home)
         : failed(`${alias}: Permission denied (publickey).`)
@@ -147,18 +151,20 @@ Given('{string} asks for a sudo password', (world, alias: string) => {
 When('converge enrolls without a person', async (world) => {
   const state = unattended(world);
   const config = controlPlane(world).config;
+  let running = 0;
   state.result = await enrollManager(state.roster, world.commands.run, {
     interactive: false,
     joinable: Boolean(config),
     definition: config ? { ...definition, tailnet: config } : definition,
-    playbook: (name, variables) => {
+    playbook: async (name, variables) => {
+      state.peakPlaybooks = Math.max(state.peakPlaybooks, ++running);
+      await Promise.resolve();
+      running--;
       arrival(world).applied.push({
         name,
         variables: variables as Record<string, unknown>,
       });
-      return Promise.resolve(
-        arrival(world).playbooks.get(name) ?? failed('no answer')
-      );
+      return arrival(world).playbooks.get(name) ?? failed('no answer');
     },
   });
 });
@@ -176,9 +182,28 @@ Then('the run enrolled:', (world, table: DataTable) => {
   expect(result(world).enrolled).toEqual(table.list());
 });
 
+Then(
+  'the SSH probe of {string} began before the sudo check on {string}',
+  (world, probe: string, sudo: string) => {
+    const commands = world.commands.calls.map(({ command }) => command);
+    const start = commands.findIndex(session(probe, '"$HOME"'));
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(commands.findIndex(session(sudo, 'sudo -n true'))).toBeGreaterThan(
+      start
+    );
+  }
+);
+
 Then('the run enrolled nobody', (world) => {
   expect(result(world).enrolled).toEqual([]);
 });
+
+Then(
+  'the manager ran at most {int} account playbook at once',
+  (world, count: number) => {
+    expect(unattended(world).peakPlaybooks).toBeLessThanOrEqual(count);
+  }
+);
 
 Then(
   'the run reports {string} with {string}',

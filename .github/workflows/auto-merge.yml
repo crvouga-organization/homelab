@@ -9,7 +9,7 @@ name: Auto-merge
 # is set, and with the workflow's own token otherwise. A merge made with the
 # workflow's own token starts no workflow at all: no CI on main, and so no
 # release. So each pull request that opens also starts CI on main when the
-# newest commit there has no run (catch-up.yml, which also runs once a day),
+# newest commit there has no run (catch-up.yml, also scheduled half-hourly),
 # and CI on main started that way starts the release itself when it passes.
 # Set AUTO_MERGE_TOKEN to have every merge start CI and its release at once.
 on:

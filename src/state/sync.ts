@@ -23,6 +23,7 @@ import {
   StateNewerError,
   readHead,
   readLease,
+  verifiedHead,
   writeLease,
   type Head,
   type Lease,
@@ -149,7 +150,7 @@ async function fetchRemote(
   );
   if (outcome === 'absent') return { status: 'absent' };
   try {
-    const head = outcome === 'restored' ? readHead(file) : null;
+    const head = outcome === 'restored' ? verifiedHead(file) : null;
     if (head) return { status: 'present', file, head };
     discard(file);
     // A replica that holds no version yet is the same as no replica.
@@ -186,7 +187,7 @@ function readLocalHead(
   tolerateCorrupt: boolean
 ): Head | null {
   try {
-    return readHead(database);
+    return tolerateCorrupt ? verifiedHead(database) : readHead(database);
   } catch (error) {
     if (tolerateCorrupt && !(error instanceof StateNewerError)) return null;
     throw error;
@@ -501,12 +502,17 @@ export const DIVERGED_REMEDY =
  */
 export function mutateState<T>(
   context: StateContext,
-  change: (before: Standing) => T | Promise<T>
+  change: (before: Standing) => T | Promise<T>,
+  // Connecting a replacement manager can finish after the download even
+  // when another manager owns the lease. Never call change or upload then.
+  onHeld?: (lease: Lease) => T
 ): Promise<{ value: T; standing: Standing }> {
   return locked(context.root, async () => {
     const before = await observed(context, false);
+    const held = leaseConflict(context);
+    if (held && onHeld) return { value: onHeld(held), standing: before };
     if (before === 'diverged') throw new FleetUsageError(DIVERGED_REMEDY);
-    refuseHeldLease(context);
+    if (held) throw new LeaseHeldError(leaseHeldMessage(held));
     const value = await change(before);
     claimLease(context);
     return { value, standing: await settle(context, before) };

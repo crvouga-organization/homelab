@@ -20,10 +20,10 @@ these exist elsewhere:
 
 ## Restore
 
-On the new machine, with Git, Node and Docker installed:
+On the new machine, have Git, Node, Docker and mise available.
 
 1. Give it the manager's local host name: `manager.id` in `fleet.json`
-   (`sudo scutil --set LocalHostName ID` on macOS). `sync` refuses to
+   (`sudo scutil --set LocalHostName ID` on macOS). `converge` refuses to
    run on any other machine.
 2. Sign in to Tailscale and approve the device. Sign in to Docker Desktop if
    your plan needs it.
@@ -35,8 +35,10 @@ On the new machine, with Git, Node and Docker installed:
    npx @crvouga/homelab recover --dry-run
    ```
 
-   It fails on anything missing (`restore:*` checks, each with its remedy)
-   and lists what will be restored, in order.
+   The preview checks the machine and reads the bucket without installing
+   tools. A fresh manager may still need the pinned Litestream. In that case
+   the preview reports `restore:state` as unreachable. The restore below
+   uses mise to install Litestream after the local prerequisites pass.
 
 4. Restore, then converge:
 
@@ -47,6 +49,9 @@ On the new machine, with Git, Node and Docker installed:
    npx homelab proxy install           # the proxy, from its snapshots
    ```
 
+   Wait for `restore:applied` to pass before running `converge`. Recovery
+   validates the downloaded database and preserves any local changes waiting
+   for the bucket. If recovery stops, `homelab state` reports the remedy.
    The proxy's own steps are in [its migration runbook](../cliproxy/docs/migration.md).
    `--take-over` is needed while the old manager's lease runs (seven days
    after its last change). Use it only once the old machine is gone: an old
@@ -55,7 +60,7 @@ On the new machine, with Git, Node and Docker installed:
 Workers need nothing: they reach the manager by its Tailscale name, so they
 follow it once the new machine holds that name. If the Tailscale name
 changed, change `manager.network.tailscaleName` in `fleet.json` and run
-`sync`, which re-points every worker.
+`converge`, which re-points every worker.
 
 ## What is lost
 

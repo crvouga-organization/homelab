@@ -1,8 +1,10 @@
 import { mkdir, rm } from 'node:fs/promises';
+import pLimit from 'p-limit';
 import { loadRoster } from './roster';
 import { sshTarget, type FleetDefinition } from '../definition';
 import { enrolledRoster } from '../enrolled-roster';
 import { FleetUsageError } from '../errors';
+import { mapBounded } from '../report';
 import { dirname } from 'node:path';
 import { fleet, fleetJson } from '../fleet-config';
 import { discoverTailnet } from '../tailscale';
@@ -75,13 +77,20 @@ export async function enrollManager(
   if (!pending.length) return result;
   const tailnet = await discoverTailnet(run);
   const matches = await matchComputers(nodes, tailnet.computers, run);
-  const enrolled: FleetNode[] = [];
-  for (const node of pending) {
+  // An offline worker should not hold up the other SSH probes. Keep account
+  // creation serial and collect results in fleet order for the single write.
+  const create = pLimit(1);
+  const playbook = options.playbook ?? packagePlaybook(run);
+  const serialPlaybook: PackagePlaybook = (...args) =>
+    create(playbook, ...args);
+  const probes = await mapBounded(pending, async (node) => {
     // A worker already in the roster reports its own state in the run.
     const known = saved.some((entry) => entry.id === node.id);
+    const checks: EnrollmentResult['checks'] = [];
     const connection = await enrollOne(node, {
       run,
       options,
+      playbook: serialPlaybook,
       peers: tailnet.computers
         .filter((peer) =>
           matches.get(peer.id)?.some((candidate) => candidate.id === node.id)
@@ -91,9 +100,14 @@ export async function enrollManager(
       user: canonical.workers.find((worker) => worker.id === node.id)?.network
         ?.user,
       note: (check) => {
-        if (!known) result.checks.push({ node: node.id, check });
+        if (!known) checks.push({ node: node.id, check });
       },
     });
+    return { connection, checks };
+  });
+  const enrolled: FleetNode[] = [];
+  for (const { connection, checks } of probes) {
+    result.checks.push(...checks);
     if (connection) enrolled.push(connection);
   }
   const merged = mergeEnrollment(saved, enrolled);
@@ -121,6 +135,7 @@ async function enrollOne(
   context: {
     run: Runner;
     options: EnrollmentOptions;
+    playbook: PackagePlaybook;
     /** The tailnet devices that match this worker. */
     peers: string[];
     matches: Map<string, FleetNode[]>;
@@ -139,7 +154,7 @@ async function enrollOne(
   }
   const connection = await inspectConnection(node, peers[0], {
     run,
-    options,
+    playbook: context.playbook,
     user: context.user,
     note,
     quiet: !options.interactive,
@@ -202,7 +217,7 @@ async function inspectConnection(
   peerId: string | undefined,
   context: {
     run: Runner;
-    options: EnrollmentOptions;
+    playbook: PackagePlaybook;
     user: string | undefined;
     note: (check: Check) => void;
     quiet: boolean;
@@ -216,7 +231,7 @@ async function inspectConnection(
     const account = await createWorkerAccount(
       { id: node.id, ssh: node.ssh, login: 'root' },
       context.user,
-      context.options.playbook ?? packagePlaybook(run)
+      context.playbook
     );
     // Only an account that was created is reported here: a root login that
     // is refused as well stays the SSH failure below.

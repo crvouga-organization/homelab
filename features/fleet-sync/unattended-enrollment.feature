@@ -10,7 +10,6 @@ Feature: A run without a person enrolls a worker only when every fact is verifie
   Background:
     Given the manager has enrolled no worker yet
     And every SSH alias resolves to its own name in the tailnet "example.ts.net"
-    And "worker-two" cannot be reached over SSH
 
   Scenario: A worker on the tailnet with passwordless sudo is enrolled with its device
     Given the tailnet shows these devices:
@@ -22,6 +21,23 @@ Feature: A run without a person enrolls a worker only when every fact is verifie
     Then the run enrolled:
       | worker-one |
     And the roster binds "worker-one" to the tailnet device "nWorkerOne", with the workspace "/home/dev/.local/share/personal/fleet"
+
+  Scenario: Enrollment opens SSH sessions together but creates accounts one at a time
+    Given the tailnet shows these devices:
+      | id         | dns                       |
+      | nWorkerOne | worker-one.example.ts.net |
+      | nWorkerTwo | worker-two.example.ts.net |
+    And "worker-one" refuses the declared account until the account playbook runs, then answers with the home "/home/dev"
+    And "worker-two" refuses the declared account until the account playbook runs, then answers with the home "/home/dev"
+    And the playbook "ubuntu/worker-account.yml" succeeds
+    And "worker-one" has passwordless sudo
+    And "worker-two" has passwordless sudo
+    When converge enrolls without a person
+    Then the SSH probe of "worker-two" began before the sudo check on "worker-one"
+    And the manager ran at most 1 account playbook at once
+    And the run enrolled:
+      | worker-one |
+      | worker-two |
 
   Scenario: Two devices that match one worker enroll nothing
     Given the tailnet shows these devices:
@@ -58,6 +74,7 @@ Feature: A run without a person enrolls a worker only when every fact is verifie
       { "api": "tailscale", "tag": "tag:fleet-worker" }
       """
     And the tailnet shows no devices
+    And "worker-two" cannot be reached over SSH
     And "worker-one" answers a fresh SSH session with the home "/home/dev"
     And "worker-one" has passwordless sudo
     When converge enrolls without a person

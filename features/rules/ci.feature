@@ -141,6 +141,11 @@ Feature: Every pull request is checked the way machines run
     Then it runs "npm view \"$NAME@$VERSION\" gitHead" before "npm publish"
     And it runs "[ \"$published\" = \"$COMMIT\" ]" before "exit 1"
 
+  Scenario: A registry outage is not evidence that a version can be published
+    When the "Publish to npm" step of the "Release" workflow is read
+    Then it runs ".error.code == \"E404\"" before "npm publish"
+    And it runs "No match found for version" before "npm publish"
+
   Scenario: A release is described by the commits it contains
     When the "Tag and release" step of the "Release" workflow is read
     Then it runs "gh release create" before "--notes-file"
