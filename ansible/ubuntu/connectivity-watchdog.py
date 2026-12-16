@@ -65,6 +65,13 @@ def save_state(path, state):
     os.replace(tmp, path)
 
 
+def moment(value, now):
+    # bool is an int, and a JSON true must not become a timestamp of 1.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value > now:
+        return None
+    return value
+
+
 def clear_state(path):
     try:
         os.remove(path)
@@ -198,8 +205,8 @@ def main():
         return 0
 
     state = load_state(args.state)
-    first_offline = state.get('firstOfflineAt')
-    if not isinstance(first_offline, (int, float)) or first_offline > now:
+    first_offline = moment(state.get('firstOfflineAt'), now)
+    if first_offline is None:
         first_offline = now
         state = {'firstOfflineAt': first_offline, 'lastRestartAt': None}
 
@@ -225,12 +232,8 @@ def main():
         )
         return subprocess.run(args.reboot_command).returncode
 
-    last_restart = state.get('lastRestartAt')
-    since_restart = (
-        (now - last_restart) / 60.0
-        if isinstance(last_restart, (int, float)) and last_restart <= now
-        else None
-    )
+    last_restart = moment(state.get('lastRestartAt'), now)
+    since_restart = None if last_restart is None else (now - last_restart) / 60.0
     if offline_minutes >= args.restart_after_minutes and (
         since_restart is None or since_restart >= args.restart_after_minutes
     ):
