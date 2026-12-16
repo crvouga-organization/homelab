@@ -14,12 +14,12 @@ def verify():
     assert Path('/etc/homelab-disposable-vm').read_text().strip() == 'homelab-disposable-vm'
     root = Path('/usr/local/lib/personal-fleet-agent-tool')
     policy = json.loads((root / 'agent-tool-policy.json').read_text())
-    command = 'cat /sys/fs/cgroup"$(cut -c4- /proc/self/cgroup)"/{memory.max,cpu.max,memory.events}'
+    command = 'cd /sys/fs/cgroup"$(cut -c4- /proc/self/cgroup)" && cat memory.max ../memory.max cpu.max memory.events'
     result = subprocess.check_output(['systemd-run', '--user', '--scope', '--quiet', '--collect',
                                       '--slice=app-t3code-agents.slice', '--', 'env', 'BASH_ENV=' + str(root / 'agent-tool.bash'),
-                                      '/bin/bash', '-c', command], text=True, timeout=20)
-    memory, cpu, *events = result.splitlines()
-    assert 256 <= int(memory) // 1048576 <= policy['inspectionMiB']
+                                      '/bin/bash', '-lc', command], text=True, timeout=20)
+    memory, parent, cpu, *events = result.splitlines()
+    assert int(memory) == min(int(parent) // 2, policy['memoryMiB'] * 1048576)
     quota, period = map(int, cpu.split())
     assert quota == period
     assert 'oom_kill 0' in events

@@ -317,7 +317,7 @@ const agentsBounded: Probe = async (run) => {
     if (!(await run(['test', '-f', path])).ok)
       return [
         'AGENT_MEMORY_LIMIT_MISSING',
-        'Run homelab converge to install shared-provider protection and shell tool memory admission.',
+        'Run homelab converge to install shared-provider protection and bounded shell tool scopes.',
       ];
   }
   const scopes = await run([

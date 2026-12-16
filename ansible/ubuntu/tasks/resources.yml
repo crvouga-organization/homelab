@@ -202,8 +202,8 @@
       OOMPolicy=continue
       IOAccounting=yes
   register: agent_policy
-# Codex app-server serves many threads. Its shell tools are separately admitted
-# and capped; protecting the provider does not remove the aggregate hard cap.
+# Codex app-server serves many threads. Each shell tool has its own cap
+# under the aggregate hard cap.
 - name: Create shared-provider and tool policy directories
   ansible.builtin.file:
     path: '{{ item }}'
@@ -229,7 +229,7 @@
       MemoryLow={{ resourceSafety.agentTool.providerReserveMiB }}M
       OOMPolicy=continue
   register: shared_provider_policy
-- name: Install bounded shell tool admission
+- name: Install bounded shell tools
   ansible.builtin.copy:
     src: '{{ playbook_dir }}/{{ item }}'
     dest: '/usr/local/lib/personal-fleet-agent-tool/{{ item }}'
@@ -257,7 +257,7 @@
       # Managed by personal converge. Queues one heavy tool behind a worker-wide
       # number of slots, instead of letting every agent start one at once.
       exec /usr/bin/python3 -I -B /usr/local/lib/personal-fleet-agent-tool/heavy.py "$@"
-- name: Declare shell tool admission budgets
+- name: Declare shell tool limits
   ansible.builtin.copy:
     dest: /usr/local/lib/personal-fleet-agent-tool/agent-tool-policy.json
     owner: root

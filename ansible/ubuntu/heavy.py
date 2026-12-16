@@ -22,7 +22,6 @@ import fcntl
 import json
 import os
 import re
-import shlex
 from pathlib import Path
 import shutil
 import signal
@@ -33,71 +32,6 @@ import time
 
 def slot_count(policy, cpus):
     return max(1, cpus // max(1, policy['coresPerSlot']))
-
-
-def workload(argv, names):
-    for index, flag in enumerate(argv[:-1]):
-        if re.fullmatch('-[a-zA-Z]*c[a-zA-Z]*', flag):
-            return shell_workload(argv[index + 1], names)
-    return 'ordinary'
-
-
-def command_words(script):
-    """Mark only unquoted shell separators before shlex removes the quotes."""
-    tokens = r'''[^'"\\;&|()\n]+|'[^']*'|"(?:[^"\\]|\\.)*"|\\.|([;&|()\n]+)'''
-    marked = re.sub(tokens, lambda match: '\n\0 ' if match[1] else match[0], script)
-    commands = [[]]
-    for token in shlex.split(marked, comments=True):
-        if token == '\0':
-            commands.append([])
-        else:
-            commands[-1].append(token)
-    return commands
-
-
-def shell_workload(script, names, depth=0):
-    if depth > 4:
-        return 'ordinary'
-    try:
-        commands = command_words(script)
-    except ValueError:
-        return 'ordinary'
-    for words in commands:
-        while words and (words[0] in ('exec', 'command', 'env', 'time', 'nice') or
-                         re.match(r'^[A-Za-z_]\w*=', words[0])):
-            words.pop(0)
-        if not words:
-            continue
-        tool = os.path.basename(words[0])
-        args = words[1:]
-        if tool in ('bash', 'sh', 'zsh') and len(args) >= 2 and args[0] in ('-c', '-lc'):
-            if shell_workload(args[1], names, depth + 1) == 'heavy':
-                return 'heavy'
-        if tool in names or tool == 'homelab-heavy' or (args and tool + ' ' + args[0] in names):
-            return 'heavy'
-        if tool in ('node', 'pnpm', 'pnpx', 'npm', 'npx', 'yarn', 'bun', 'bunx', 'corepack', 'deno'):
-            while args:
-                arg = args.pop(0)
-                if arg == '--test' and tool == 'node':
-                    return 'heavy'
-                if arg in ('--filter', '-F', '-C', '--dir', '--cwd', '--workspace', '--import', '--require') or (arg == '-r' and tool == 'node'):
-                    args = args[1:]
-                elif arg in ('-e', '--eval', '-p', '--print'):
-                    break
-                elif arg in ('node', 'pnpm', 'bun', 'npx'):
-                    tool = arg
-                elif arg.startswith('-') or arg in ('run', 'exec', 'dlx'):
-                    continue
-                else:
-                    if re.search(r'(^|[./:_-])(e2e|build|test|type-?check|tsc|expo|gradlew?|vite|vitest|next|jest|playwright|turbo|webpack|browser|lint)([./:_@-]|$)', arg, re.I):
-                        return 'heavy'
-                    break
-    if len(commands) == 1 and commands[0]:
-        tool = os.path.basename(commands[0][0])
-        if tool in ('ls', 'cat', 'head', 'tail', 'pwd', 'ps', 'free', 'df', 'uptime', 'whoami', 'echo', 'printf', 'true', 'stat', 'uname') or (
-                tool == 'git' and commands[0][1:2] in (['status'], ['log'], ['diff'], ['show'], ['rev-parse'])):
-            return 'inspection'
-    return 'ordinary'
 
 
 def temperature(hwmon):
@@ -245,8 +179,6 @@ def main(argv):
 
     if os.environ.get('HOMELAB_HEAVY_ACTIVE') == '1':
         os.execv(executable, argv)
-    if 'homelab-tool-' in Path('/proc/self/cgroup').read_text():
-        policy['maxWaitSeconds'] = 0
     handle, waited = queue(policy, runtime / 'homelab-heavy', Path('/proc'), cpus, os.path.basename(argv[0]), say)
     if not handle:
         return 75

@@ -1,8 +1,5 @@
 #!/usr/bin/python3
-"""Admit one shell tool into its own bounded scope; never cap the shared provider."""
-from typing import NamedTuple
-import fcntl
-from contextlib import ExitStack
+"""Run each shell tool in a bounded scope under the shared agent slice."""
 import json
 import os
 import signal
@@ -10,122 +7,28 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-import uuid
 
 
 MIB = 1024 * 1024
 
 
-def cache(group, current):
-    # Optional counters must never send the launcher down the unisolated path.
-    try:
-        stats = dict(line.split() for line in (group / 'memory.stat').read_text().splitlines())
-        inactive, dirty, writing = (int(stats[key]) for key in
-                                    ('inactive_file', 'file_dirty', 'file_writeback'))
-        if min(inactive, dirty, writing) < 0:
-            return None
-        return min(current, inactive), dirty + writing
-    except (OSError, ValueError, KeyError):
-        return None
-
-
-class Ancestor(NamedTuple):
-    raw: int
-    inactive: int
-    credit: int
-
-    @property
-    def headroom(self):
-        return self.raw + self.credit
-
-
-def available(root, proc, live_cache, credit_cap=8192*MIB):
-    info = dict(line.split(':', 1) for line in (proc / 'meminfo').read_text().splitlines())
-    host = int(info['MemAvailable'].split()[0]) * 1024
-    tightest = None
-    group = root
-    while group != Path('/sys/fs') and group != group.parent:
-        maximum = group / 'memory.max'
-        if maximum.exists():
-            value = maximum.read_text().strip()
-            if value != 'max':
-                limit = int(value)
-                current = int((group / 'memory.current').read_text())
-                inactive, dirty = cache(group, current) or (0, 0)
-                # Hierarchical counters overlap. Discount uncertain reclaim and
-                # bound the allowance separately at each finite limit.
-                clean = max(0, inactive - dirty - live_cache)
-                candidate = Ancestor(limit - current, inactive, min(clean // 2, limit // 4, credit_cap))
-                if tightest is None or candidate.headroom < tightest.headroom:
-                    tightest = candidate
-        group = group.parent
-    return host, tightest
-
-
-def envelope(policy, capacity, kind):
-    if kind == 'inspection':
-        return dict(policy, memoryMiB=policy['inspectionMiB'])
-    if kind == 'heavy':
-        ceiling = 'smallHeavyMiB' if capacity <= policy['smallSliceMiB'] * MIB else 'heavyMiB'
-        return dict(policy, memoryMiB=policy[ceiling], minimumMemoryMiB=policy['heavyMinimumMiB'])
-    return dict(policy, minimumMemoryMiB=policy['ordinaryMinimumMiB'])
-
-
-def limits(policy, capacity):
-    # Small supported workers need a smaller envelope, not a permanent refusal
-    # because one default tool budget exceeds the whole agent slice.
-    reserve = min(policy['reserveMiB'] * MIB, capacity // 4)
-    provider = min(policy.get('providerReserveMiB', 1024) * MIB, capacity // 4)
-    return min(policy['memoryMiB'] * MIB, capacity - reserve - provider), reserve
-
-
-def reserved(root, budget):
-    # Empty scopes are no longer running. Reservations are the unused part of
-    # each live tool's hard cap, so simultaneous launches cannot overcommit.
-    total = live_cache = 0
-    for group in root.glob('homelab-tool-*.scope'):
-        try:
-            if 'populated 1' in (group / 'cgroup.events').read_text():
-                maximum = (group / 'memory.max').read_text().strip()
-                cap = int(maximum) if maximum != 'max' else budget
-                current = int((group / 'memory.current').read_text())
-                total += max(0, cap - current)
-                # Reclaim inside a live scope creates room it can spend again.
-                # Exclude that cache (all its charges if stats are unavailable).
-                stats = cache(group, current)
-                live_cache += stats[0] if stats else current
-        except FileNotFoundError:
-            pass
-    return total, live_cache
-
-
-def grant(minimum, budget, reserve, headroom, reservations):
-    # A shell's maximum is an upper bound, not its minimum working set. Keep
-    # small inspection/recovery commands usable without overcommitting memory.
-    granted = min(budget, max(0, headroom - reservations - reserve))
-    granted = granted // MIB * MIB
-    return granted if granted >= minimum else 0
-
-
-def admit(root, proc, policy, requested, reserve):
-    reservations, live_cache = reserved(root, requested)
-    host, ancestor = available(root, proc, live_cache, policy.get('cacheCreditMiB', 8192)*MIB)
-    if ancestor is None:
-        raise ValueError('agent slice is not bounded')
-    minimum = policy.get('minimumMemoryMiB', 256) * MIB
-    if 'ordinaryMinimumMiB' not in policy:
-        minimum = min(requested, minimum)
-    budget = grant(minimum, requested, reserve, min(host, ancestor.headroom), reservations)
-    if budget < requested:
-        reason = ('AGENT_TOOL_BUDGET: reduced memory cap to %d MiB. Reduce build workers or retry later.'
-                  % (budget // MIB) if budget else
-                  'AGENT_TOOL_REFUSED: insufficient unreserved memory. Finish jobs or move work to another worker.')
-        sys.stderr.write(
-            f'{reason} MiB: host_available={host // MIB} ancestor_raw={ancestor.raw // MIB} '
-            f'inactive_file={ancestor.inactive // MIB} credit={ancestor.credit // MIB} '
-            f'ancestor_headroom={ancestor.headroom // MIB} live_unused={reservations // MIB} '
-            f'reserve={reserve // MIB} minimum={minimum // MIB} grant={budget // MIB}\n')
+def memory_limit(policy, root):
+    # Leave room for the provider even on a small worker. Only actual use
+    # counts towards the slice's aggregate limit, including during reclaim.
+    capacity = int((root / 'memory.max').read_text())
+    budget = min(policy['memoryMiB'] * MIB, capacity // 2)
+    if budget <= 0:
+        raise ValueError('invalid memory limit')
     return budget
+
+
+def agent_count(root):
+    # Only descend into slices. A tool scope and its children are not agents.
+    count = 0
+    for _, groups, _ in os.walk(root):
+        count += sum(name.startswith('t3code-') and name.endswith('.scope') for name in groups)
+        groups[:] = [name for name in groups if name.endswith('.slice')]
+    return count
 
 
 def cpu_limits(policy, cpus, agents, hot=False):
@@ -176,18 +79,15 @@ def heavy_functions(names):
     return functions
 
 
-def oom_message(returncode, events, cap_mib, tool):
-    """What the agent is told when a tool ended with SIGKILL: the cause when the
-    scope's memory events say so, and what to do about it. None otherwise."""
-    if returncode not in (137, -9):
-        return None
+def oom_message(events, cap_mib, tool):
+    """Report a kernel OOM only when the scope has evidence for it."""
     if events.get('oom_kill', 0) > 0:
-        return ('AGENT_TOOL_OOM_KILLED: %s used more than its memory cap of %d MiB and the kernel killed it. '
+        return ('AGENT_TOOL_OOM_KILLED: the kernel killed %s under memory pressure (scope cap %d MiB). '
                 'Start fewer parallel jobs (TURBO_CONCURRENCY, gradle --max-workers, bun test --concurrency) '
-                'and run it again; the cap is shared out by what other agents on the worker use.'
+                'or move the work to a larger worker.'
                 % (tool, cap_mib))
-    return ('AGENT_TOOL_KILLED: %s ended with SIGKILL. If memory was the cause, its cap was %d MiB; '
-            'start fewer parallel jobs and run it again.'
+    return ('AGENT_TOOL_KILLED: %s exited with status 137 (possible SIGKILL). Its cap was %d MiB. '
+            'If memory was the cause, start fewer parallel jobs and run it again.'
             % (tool, cap_mib))
 
 
@@ -196,8 +96,10 @@ def tool_name(argv):
     the first word of the `-c` string, as a name and never with its arguments."""
     for at, argument in enumerate(argv[:-1]):
         if argument.startswith('-') and not argument.startswith('--') and 'c' in argument:
-            words = argv[at + 1].split()
-            return os.path.basename(words[0]) if words else 'the tool'
+            words = argv[at + 1].split(None, 1)
+            if words and '=' not in words[0]:
+                return os.path.basename(words[0])
+            break
     return 'the tool'
 
 
@@ -221,110 +123,68 @@ def read_events(path):
         return {}
 
 
-def main(stack):
+def main():
     policy = json.loads(Path(__file__).with_name('agent-tool-policy.json').read_text())
-    runtime = Path(os.environ['XDG_RUNTIME_DIR'])
-    own = (Path('/proc/self/cgroup').read_text().strip().split('0::', 1)[1])
-    prefix = own.split('/app-t3code-agents.slice/', 1)
-    if len(prefix) != 2:
+    own = Path('/proc/self/cgroup').read_text().strip().split('0::', 1)[1]
+    prefix, managed, _ = own.partition('/app-t3code-agents.slice/')
+    if not managed:
         raise ValueError('outside the managed agent budget')
-    root = Path('/sys/fs/cgroup' + prefix[0] + '/app-t3code-agents.slice')
-    maximum = (root / 'memory.max').read_text().strip()
-    if maximum == 'max':
-        raise ValueError('agent slice is not bounded')
-    cpus = len(os.sched_getaffinity(0))
-    directory = runtime / 'homelab-heavy'
-    queued = False
-    if 'heavy' in policy:
+    return run_tool(policy, Path('/sys/fs/cgroup' + prefix + managed), sys.argv[1:])
+
+
+def run_tool(policy, root, argv):
+    budget = memory_limit(policy, root)
+    thermal = False
+    # The launcher can be installed before the thermal helper and its policy.
+    if 'hotC' in policy.get('heavy', {}):
         sys.path.insert(0, str(Path(__file__).parent))
         import heavy
-        settings = policy['heavy']
-        kind = heavy.workload(sys.argv[1:], settings['names'])
-        policy = envelope(policy, int(maximum), kind)
-        queued = kind == 'heavy'
-        if queued:
-            handle, waited = heavy.queue(settings, directory, Path('/proc'), cpus, 'build',
-                                         lambda line: print(line, file=sys.stderr, flush=True))
-            if not handle:
-                return 75
-            stack.enter_context(handle)
-            if waited >= 1:
-                print(f'HEAVY_ADMITTED: waited {int(waited)} seconds.', file=sys.stderr)
-    budget, reserve = limits(policy, int(maximum))
-    # Scope creation and the admission check form one worker-wide critical
-    # section. Kernel hard caps enforce every granted reservation afterwards.
-    with (runtime / 'homelab-tool-admission.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        budget = admit(root, Path('/proc'), policy, budget, reserve)
-        if budget == 0:
-            return 75
-        unit = 'homelab-tool-' + uuid.uuid4().hex + '.scope'
-        env = dict(os.environ)
-        env.pop('BASH_ENV', None)
-        # T3 may start agents in a slice of their own under the agent slice.
-        agents = sum(1 for _ in root.rglob('t3code-*.scope'))
-        thermal = 'heavy' in policy and heavy.hot(settings, directory, Path('/sys/class/hwmon'))
-        quota, jobs = cpu_limits(policy, cpus, agents, thermal)
-        env.pop('HOMELAB_HEAVY_ACTIVE', None)
-        if queued:
-            env['HOMELAB_HEAVY_ACTIVE'] = '1'
-        env = default_environment(env, jobs)
-        env.update(heavy_functions(policy.get('heavy', {}).get('names', [])))
-        child = subprocess.Popen([
-            '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect',
-            '--slice=app-t3code-agents.slice', '--unit=' + unit,
-            # No MemoryHigh: above it the kernel throttles a tool that cannot
-            # reclaim for hours instead of killing it, a hang the agent cannot
-            # tell from work. At the cap it is killed and told why at once.
-            '--property=MemoryMax=' + str(budget),
-            '--property=CPUQuota=%d%%' % quota,
-            '--property=MemorySwapMax=' + str(policy['swapMiB']) + 'M',
-            '--property=OOMPolicy=stop', '--property=IOAccounting=yes',
-            '--property=TimeoutStopSec=10s',
-            '--', '/bin/bash', *sys.argv[1:]], env=env)
-        def cancel(signum, _frame):
-            subprocess.run(['/usr/bin/systemctl', '--user', 'stop', unit], check=False)
-            child.wait()
-            sys.exit(128 + signum)
-        signal.signal(signal.SIGTERM, cancel)
-        signal.signal(signal.SIGINT, cancel)
-        deadline = time.monotonic() + 10
-        while child.poll() is None:
-            try:
-                if 'populated 1' in (root / unit / 'cgroup.events').read_text():
-                    break
-            except FileNotFoundError:
-                pass
-            if time.monotonic() >= deadline:
-                # Do not release admission while an unobserved job may start.
-                subprocess.run(['/usr/bin/systemctl', '--user', 'stop', unit], check=False)
-                child.terminate()
-                child.wait()
-                sys.stderr.write('AGENT_TOOL_REFUSED: tool scope startup was not observed.\n')
-                return 75
-            time.sleep(0.02)
-    # Keep the scope's memory events while it runs: it is gone once it ends,
-    # and they say whether the kernel killed the tool for its memory. wait()
-    # returns the moment the tool ends, so a short command is not delayed.
-    events = {}
-    while True:
-        try:
-            code = child.wait(timeout=0.25)
-            break
-        except subprocess.TimeoutExpired:
-            events = read_events(root / unit / 'memory.events') or events
-    tool = tool_name(sys.argv[1:])
-    message = oom_message(code, events, budget // (1024 * 1024), tool)
-    if message:
+        thermal = heavy.hot(policy['heavy'], Path(os.environ['XDG_RUNTIME_DIR']) / 'homelab-heavy',
+                            Path('/sys/class/hwmon'))
+    quota, jobs = cpu_limits(policy, len(os.sched_getaffinity(0)), agent_count(root), thermal)
+    env = default_environment(os.environ, jobs)
+    env.pop('BASH_ENV', None)
+    env.pop('HOMELAB_HEAVY_ACTIVE', None)
+    env.update(heavy_functions(policy.get('heavy', {}).get('names', [])))
+    unit = 'homelab-tool-' + os.urandom(16).hex() + '.scope'
+    child = subprocess.Popen([
+        '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect',
+        '--slice=app-t3code-agents.slice', '--unit=' + unit,
+        # A per-tool MemoryHigh can leave a build stalled in reclaim for hours.
+        '--property=MemoryMax=' + str(budget),
+        '--property=CPUQuota=%d%%' % quota,
+        '--property=MemorySwapMax=' + str(policy['swapMiB']) + 'M',
+        '--property=OOMPolicy=stop', '--property=IOAccounting=yes',
+        '--property=TimeoutStopSec=10s',
+        '--', '/bin/bash', *argv], env=env)
+
+    cancelled = None
+
+    def cancel(signum, _frame):
+        nonlocal cancelled
+        cancelled = signum
+        if subprocess.run(['/usr/bin/systemctl', '--user', 'stop', unit]).returncode:
+            # systemd-run may still be setting up the scope.
+            child.terminate()
+
+    signal.signal(signal.SIGTERM, cancel)
+    signal.signal(signal.SIGINT, cancel)
+    code = child.wait()
+    if cancelled:
+        return 128 + cancelled
+    if code in (137, -signal.SIGKILL):
+        # A collected scope may already be gone. Never infer OOM from SIGKILL alone.
+        events = read_events(root / unit / 'memory.events')
+        tool = tool_name(argv)
+        message = oom_message(events, budget // MIB, tool)
         sys.stderr.write(message + '\n')
-        record_oom(message.split(':', 1)[0], tool, budget // (1024 * 1024))
-    return code
+        record_oom(message.split(':', 1)[0], tool, budget // MIB)
+    return 128 - code if code < 0 else code
 
 
 if __name__ == '__main__':
     try:
-        with ExitStack() as stack:
-            sys.exit(main(stack))
+        sys.exit(main())
     except (OSError, ValueError, KeyError, ImportError, IndexError):
-        sys.stderr.write('AGENT_TOOL_REFUSED: memory admission could not be measured; run homelab converge.\n')
+        print('AGENT_TOOL_REFUSED: cannot set up a bounded tool scope. Run homelab converge.', file=sys.stderr)
         sys.exit(75)
