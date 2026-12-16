@@ -2,11 +2,8 @@
  * Prints the version the Release workflow should publish for `HEAD`, or
  * nothing when there is nothing to release (the reason goes to stderr).
  *
- * The newest `vX.Y.Z` tag is the last release. Without one, the newest
- * version on npm is: it was published by hand before the workflow tagged
- * anything, and npm may not have recorded its commit, so every commit up to
- * `HEAD` counts. Commits since the last release pick the bump, Conventional
- * Commits style:
+ * The newest `vX.Y.Z` tag is the last release. Commits since it pick the
+ * bump, Conventional Commits style:
  *
  *   `feat!:` / `BREAKING CHANGE:`  major (minor while the major is 0)
  *   `feat:`                         minor
@@ -16,15 +13,14 @@
  * tag has no GitHub Release: a run that pushed the tag and then failed is
  * finished by any re-run of it, not only by re-running its failed jobs.
  *
- * Exits 1 when nothing can be released because publishing was never set up
- * (no tag and nothing on npm), so the Release workflow does not report a
- * skipped release as a success.
+ * Exits 1 when nothing can be released because there is no release tag to
+ * count from (push the first one, `v0.1.0`, by hand), so the Release workflow
+ * does not report a skipped release as a success.
  *
  *   bun bootstrap/release-version.ts
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync } from 'node:fs';
 import semver from 'semver';
 
 export interface Git {
@@ -80,27 +76,10 @@ export function latestTag(git: Git): string | null {
   );
 }
 
-/** The newest stable `X.Y.Z` of these npm versions, or null. */
-export function newestPublished(versions: string[]): string | null {
-  return semver.maxSatisfying(
-    versions.filter((v) => releaseTag(`v${v}`)),
-    '*'
-  );
-}
-
 /** Whether the release tag has its GitHub Release. */
 export type Finished = (tag: string) => boolean;
 
-/**
- * `published` is the newest stable version on npm, or null when the package
- * is not there.
- */
-export function decide(
-  git: Git,
-  published: string | null = null,
-  finished: Finished = () => true,
-  publishedFromHead: (version: string) => boolean = () => false
-): Decision {
+export function decide(git: Git, finished: Finished = () => true): Decision {
   const unfinished = releaseTags(
     git(['tag', '--list', 'v*', '--points-at', 'HEAD', '--sort=-v:refname'])
   ).find((tag) => !finished(tag));
@@ -114,39 +93,27 @@ export function decide(
         ) ?? unfinished,
     };
   const tag = latestTag(git);
-  if (!tag && !published)
+  if (!tag)
     return {
       release: false,
       setup: true,
       reason:
-        'No vX.Y.Z tag and nothing on npm yet: run `bun run bootstrap` once first.',
+        'No vX.Y.Z tag to count from: push the first release tag (v0.1.0) once.',
     };
-  const previous =
-    tag && published && semver.gt(published, tag.slice(1))
-      ? `v${published}`
-      : (tag ?? `v${published}`);
-  if (tag && git(['merge-base', '--is-ancestor', 'HEAD', tag]) !== null)
+  if (git(['merge-base', '--is-ancestor', 'HEAD', tag]) !== null)
     return { release: false, reason: `HEAD is already in ${tag}.` };
-  // A full rerun after npm accepted the tarball but the tag push failed
-  // must finish this version. A later commit still advances past it.
-  if (
-    published &&
-    (!tag || semver.gt(published, tag.slice(1))) &&
-    publishedFromHead(published)
-  )
-    return { release: true, version: published, previous: tag ?? 'no tag' };
-  const log = git(['log', '--format=%B%x00', tag ? `${tag}..HEAD` : 'HEAD']);
+  const log = git(['log', '--format=%B%x00', `${tag}..HEAD`]);
   if (log === null) throw new Error('Could not read release commit history.');
   const messages = log
     .split('\0')
     .map((message) => message.trim())
     .filter(Boolean);
   if (messages.length === 0)
-    return { release: false, reason: `No commits since ${previous}.` };
+    return { release: false, reason: `No commits since ${tag}.` };
   return {
     release: true,
-    version: bumpVersion(previous, bumpFor(messages)),
-    previous,
+    version: bumpVersion(tag, bumpFor(messages)),
+    previous: tag,
   };
 }
 
@@ -155,48 +122,12 @@ const system: Git = (args) => {
   return result.status === 0 ? (result.stdout ?? '') : null;
 };
 
-/** Never choose a version from an incomplete registry read. */
-function npmVersions(name: string): string[] {
-  const result = spawnSync('npm', ['view', name, 'versions', '--json'], {
-    encoding: 'utf8',
-  });
-  if (result.status !== 0) {
-    if (/\bE404\b/.test(result.stderr ?? '')) return [];
-    throw new Error('Could not read the published versions from npm.');
-  }
-  const versions: unknown = JSON.parse(result.stdout);
-  if (typeof versions === 'string') return [versions];
-  if (!Array.isArray(versions) || !versions.every((v) => typeof v === 'string'))
-    throw new Error('Invalid version list from npm.');
-  return versions;
-}
-
 /** Whether the tag has a GitHub Release, as `gh` sees it with the run's token. */
 const hasGitHubRelease: Finished = (tag) =>
   spawnSync('gh', ['release', 'view', tag], { stdio: 'ignore' }).status === 0;
 
 if (import.meta.main) {
-  const { name } = JSON.parse(
-    readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')
-  ) as { name: string };
-  const decision = decide(
-    system,
-    newestPublished(npmVersions(name)),
-    hasGitHubRelease,
-    (version) => {
-      const result = spawnSync(
-        'npm',
-        ['view', `${name}@${version}`, 'gitHead'],
-        {
-          encoding: 'utf8',
-        }
-      );
-      if (result.status !== 0)
-        throw new Error('Could not verify the published commit on npm.');
-      const head = system(['rev-parse', 'HEAD'])?.trim();
-      return !!head && result.stdout.trim() === head;
-    }
-  );
+  const decision = decide(system, hasGitHubRelease);
   const summary = process.env['GITHUB_STEP_SUMMARY'];
   const note = (line: string) => {
     if (summary) appendFileSync(summary, `${line}\n`);

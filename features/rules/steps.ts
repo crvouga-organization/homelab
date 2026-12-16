@@ -747,6 +747,34 @@ Then(
   }
 );
 
+Then(
+  /^the "([^"]+)" workflow's "([^"]+)" job uses "([^"]+)" before it runs "([^"]+)"$/,
+  async (
+    world,
+    workflowName: string,
+    name: string,
+    action: string,
+    command: string
+  ) => {
+    world.workflow = await workflow(workflowName);
+    const all = job(world, name).steps ?? [];
+    const uses = all.findIndex((step) => step.uses?.startsWith(action));
+    const runs = all.findIndex((step) => step.run?.includes(command));
+    expect(uses).toBeGreaterThan(-1);
+    expect(uses).toBeLessThan(runs);
+  }
+);
+
+Then(
+  'no step of the {string} workflow runs {string}',
+  async (_world, name: string, command: string) => {
+    const runs = Object.values((await workflow(name)).jobs)
+      .flatMap((entry) => entry.steps ?? [])
+      .map((step) => step.run ?? '');
+    expect(runs.some((run) => run.includes(command))).toBe(false);
+  }
+);
+
 When(
   'the {string} step of the {string} workflow is read',
   async (world, step: string, name: string) => {
@@ -824,10 +852,10 @@ Then(
 
 /** Bootstrap tooling that does not change a machine. */
 const NOT_CONVERGENCE = [
-  'bootstrap/npm.ts',
   'bootstrap/release-version.ts',
   'bootstrap/release-notes.ts',
-  'bootstrap/package-smoke.ts',
+  'bootstrap/release-smoke.ts',
+  'bootstrap/release-pack.sh',
   'bootstrap/pins.ts',
   'bootstrap/doctor.ts',
   'bootstrap/harness-handoff.ts',

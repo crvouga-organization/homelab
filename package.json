@@ -35,7 +35,6 @@
   },
   "scripts": {
     "homelab": "bun src/cli/cli.ts",
-    "bootstrap": "bun bootstrap/npm.ts",
     "tc": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --check .",

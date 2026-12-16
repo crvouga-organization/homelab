@@ -16,11 +16,10 @@ on:
         description: Commit SHA on the default branch to release (defaults to branch HEAD)
         required: false
         type: string
+# Each job asks for what it needs; the release job alone writes, and proves
+# who built the tarball with a short-lived OIDC token (no stored secret).
 permissions:
-  contents: write
-  # npm Trusted Publishing: the job proves who it is with a short-lived OIDC
-  # token. No npm token is stored anywhere.
-  id-token: write
+  contents: read
 # A release is checked and published within five minutes of the merge: CI on
 # main (the release tier of ci.yml) takes at most two or three of them, and
 # each job here is stopped after two. The real machines (the Ubuntu VM, the
@@ -34,7 +33,7 @@ concurrency:
   group: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && 'release' || format('release-nothing-{0}', github.run_id) }}
   cancel-in-progress: false
 jobs:
-  # Choose the version, stamp it and the commit into the package, and pack it
+  # Choose the version, stamp it and the commit into the release, and pack it
   # once. Every later job tests or publishes this one tarball.
   # CI on main runs on a push, or is dispatched by catch-up.yml after a merge
   # made with the workflow's own token (which starts no push workflow). A run
@@ -52,7 +51,6 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
-      name: ${{ steps.version.outputs.name }}
       commit: ${{ steps.pack.outputs.commit }}
       tarball: ${{ steps.pack.outputs.tarball }}
     steps:
@@ -79,10 +77,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          registry-url: https://registry.npmjs.org
       - run: bun install --frozen-lockfile
       - name: Choose the version
         id: version
@@ -95,20 +89,7 @@ jobs:
           else
             version=$(bun bootstrap/release-version.ts)
           fi
-          name=$(node -p "require('./package.json').name")
-          # Bootstrap uses this same repository to configure npm trust.
-          if [ "$(node -p "require('./package.json').repository")" != "github:$GITHUB_REPOSITORY" ]; then
-            echo "::error::Update package.json to github:$GITHUB_REPOSITORY and verify the npm trusted publisher for release.yml."
-            exit 1
-          fi
-          # A release that cannot be published fails the run: a skipped
-          # release must never be reported as a success.
-          if [ -n "$version" ] && ! npm view "$name" name >/dev/null 2>&1; then
-            echo "::error::$name is not on npm yet: run \`bun run bootstrap\` once."
-            exit 1
-          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
       - name: Pack the release
         id: pack
         if: steps.version.outputs.version != ''
@@ -116,13 +97,9 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           # The version lives in the tag; package.json keeps 0.0.0-development.
-          npm version "$VERSION" --no-git-tag-version
-          # The package says which commit it is: converge run from it
-          # converges every machine to exactly this revision.
-          npm pkg set gitHead="$(git rev-parse HEAD)"
-          npm pkg set gitCommittedAt="$(git log -1 --format=%cs HEAD)"
-          mkdir -p "$RUNNER_TEMP/release"
-          tarball=$(npm pack --silent --pack-destination "$RUNNER_TEMP/release" | tail -n 1)
+          # The tarball says which commit it is (gitHead): a worker that
+          # installs it converges to exactly this revision.
+          tarball=$(sh bootstrap/release-pack.sh "$VERSION" "$RUNNER_TEMP/release")
           bun bootstrap/release-notes.ts > "$RUNNER_TEMP/release/notes.md"
           echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -132,9 +109,9 @@ jobs:
           name: release
           path: ${{ runner.temp }}/release
           if-no-files-found: error
-  # The packed tarball, installed in an empty directory the way a fleet
-  # project installs it, runs on every supported Node. A broken bin path or a
-  # file missing from the package fails here, before anything is published.
+  # The packed tarball, checked against its digest, unpacked and installed the
+  # way a worker installs it, runs on every supported Node. A file missing
+  # from the release fails here, before anything is published.
   smoke:
     needs: pack
     if: needs.pack.outputs.version != ''
@@ -165,61 +142,47 @@ jobs:
           TARBALL: ${{ runner.temp }}/release/${{ needs.pack.outputs.tarball }}
           VERSION: ${{ needs.pack.outputs.version }}
           COMMIT: ${{ needs.pack.outputs.commit }}
-        run: bun bootstrap/package-smoke.ts "$TARBALL" "$VERSION" "$COMMIT"
-  # Publish the tarball the jobs above passed, then tag. A re-run after a
-  # failed tag push finds the version on npm, skips the publish and pushes
-  # the tag.
+        run: bun bootstrap/release-smoke.ts "$TARBALL" "$VERSION" "$COMMIT"
+  # Attest the tarball the jobs above passed, then tag and publish it as an
+  # immutable GitHub Release: the tarball, SHA256SUMS and the attestation
+  # bundle are attached to a draft first, and publishing the draft freezes
+  # them (immutable releases are on for this repository). A re-run finds a
+  # draft and finishes it, or finds the release published and checks that it
+  # holds this same tarball.
   release:
     needs: [pack, smoke]
     if: needs.pack.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 4
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.pack.outputs.commit }}
           fetch-depth: 0
           fetch-tags: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          registry-url: https://registry.npmjs.org
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: ${{ runner.temp }}/release
-      - name: Publish to npm
-        env:
-          NAME: ${{ needs.pack.outputs.name }}
-          VERSION: ${{ needs.pack.outputs.version }}
-          TARBALL: ${{ runner.temp }}/release/${{ needs.pack.outputs.tarball }}
-          COMMIT: ${{ needs.pack.outputs.commit }}
-        run: |
-          # A version is one commit: the fleet converges to the commit the
-          # package names, and the tag below must name the same one.
-          if metadata=$(npm view "$NAME@$VERSION" gitHead --json 2>/dev/null); then
-            published=$(jq -r 'strings' <<< "$metadata")
-            if [ "$published" = "$COMMIT" ]; then
-              echo "$NAME@$VERSION is already published from this commit"
-            else
-              echo "::error::$NAME@$VERSION exists without a matching commit. Verify its gitHead before tagging."
-              exit 1
-            fi
-          elif jq -e '.error.code == "E404" and (.error.summary | startswith("No match found for version "))' <<< "$metadata" >/dev/null; then
-            npm publish "$TARBALL" --provenance --access public || {
-              echo "::error::Publish failed. For an E404 on PUT, verify the npm trusted publisher for $GITHUB_REPOSITORY and release.yml as described in docs/releasing.md."
-              exit 1
-            }
-          else
-            echo "::error::Could not verify whether $NAME@$VERSION exists. Stopping before publication."
-            exit 1
-          fi
+      - name: Attest the release
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/${{ needs.pack.outputs.tarball }}
       - name: Tag and release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.pack.outputs.version }}
-          NOTES: ${{ runner.temp }}/release/notes.md
+          DIR: ${{ runner.temp }}/release
+          TARBALL: ${{ needs.pack.outputs.tarball }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
+          cp "$BUNDLE" "$DIR/$TARBALL.sigstore.json"
+          assets="$DIR/$TARBALL $DIR/SHA256SUMS $DIR/$TARBALL.sigstore.json"
           if ! git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
             git tag "$TAG" HEAD
             git push origin "refs/tags/$TAG"
@@ -227,8 +190,22 @@ jobs:
             echo "::error::$TAG already names another commit."
             exit 1
           fi
-          gh release view "$TAG" >/dev/null 2>&1 ||
-            gh release create "$TAG" --notes-file "$NOTES" --verify-tag
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" = false ]; then
+              # Published releases are frozen: it must be this same tarball.
+              gh release download "$TAG" --pattern SHA256SUMS --output - | cmp -s - "$DIR/SHA256SUMS" || {
+                echo "::error::$TAG is published with another tarball."
+                exit 1
+              }
+              exit 0
+            fi
+            # shellcheck disable=SC2086
+            gh release upload "$TAG" $assets --clobber
+          else
+            # shellcheck disable=SC2086
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file "$DIR/notes.md" $assets
+          fi
+          gh release edit "$TAG" --draft=false --latest
   # A failed job is work to queue: one open issue, closed by the next
   # green run of that same job. A run that releases nothing, because CI
   # on main did not pass, skips pack and leaves any open issue as it is.
