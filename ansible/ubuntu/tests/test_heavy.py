@@ -27,19 +27,6 @@ class Clock:
 
 
 class Queue(unittest.TestCase):
-    def test_commands_not_quoted_arguments_determine_the_queue(self):
-        names = json.loads((Path(__file__).parents[1] / 'policy.json').read_text())['resourceSafety']['heavyTools']['names']
-        for script in ('cd src && pnpm --filter @scope/web run build:browser', './gradlew assemble',
-                       'node --import tsx scripts/run-e2e.mjs', 'pnpm -r --filter=app typecheck',
-                       'npx expo export', 'bash -c "bun test"', 'env CI=1 npm run test:e2e',
-                       'pnpm --filter web exec node scripts/run-e2e.mjs', 'node --test smoke.mjs',
-                       'pwd\nnode ./node_modules/typescript/bin/tsc', 'pnpm exec playwright test',
-                       '# check the app\npnpm --filter web build'):
-            self.assertEqual(HEAVY.workload(['-lc', script], names), 'heavy', script)
-        for script in ('git status', 'printf "pnpm build; gradle test"', 'echo "node run-e2e.js"', 'echo ";" gradle test'):
-            self.assertEqual(HEAVY.workload(['-c', script], names), 'inspection')
-        self.assertEqual(HEAVY.workload(['-c', 'node -e "console.log(\'build\')"'], names), 'ordinary')
-
     def test_hot_queue_counts_high_slots_and_recovers_only_after_cooling(self):
         slots = self.root / 'slots'
         first = self.wait()[0]

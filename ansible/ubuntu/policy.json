@@ -381,16 +381,7 @@
       ]
     },
     "agentTool": {
-      "inspectionMiB": 1024,
-      "ordinaryMinimumMiB": 2048,
-      "heavyMinimumMiB": 4096,
-      "heavyMiB": 8192,
-      "smallHeavyMiB": 6144,
-      "smallSliceMiB": 32768,
-      "cacheCreditMiB": 8192,
-      "memoryMiB": 4096,
-      "minimumMemoryMiB": 256,
-      "reserveMiB": 2048,
+      "memoryMiB": 8192,
       "swapMiB": 512,
       "providerReserveMiB": 1024
     }
