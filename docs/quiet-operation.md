@@ -7,7 +7,7 @@ The adapter validates all required CPU interfaces before any writes.
 | Tested hardware                       | Policy                                                                      | Owner                       |
 | ------------------------------------- | --------------------------------------------------------------------------- | --------------------------- |
 | MS-A2, Ryzen 9 9955HX, amd-pstate-epp | performance governor, performance EPP, hardware minimum frequency, boost on | homelab-quiet-amd.service   |
-| Mac14,13, M2 Max, apple-cpufreq       | performance governor; fans at the exposed maximum RPM                       | homelab-quiet-apple.service |
+| Mac14,13, M2 Max, apple-cpufreq       | performance governor, P-core boost on; fans at the exposed maximum RPM      | homelab-quiet-apple.service |
 
 These are boot-time oneshot services without polling. Hardware and the kernel
 respond to work and return to idle automatically. Repeat provisioning repairs
@@ -15,15 +15,61 @@ runtime drift. AMD power-profiles-daemon is stopped, disabled and masked to
 ensure a single owner; this also removes its desktop power-profile selector.
 Existing TuneD, TLP, auto-cpufreq or system76-power ownership is refused. Apple
 power-profiles-daemon has a placeholder driver on the tested hardware and does
-not manage its frequency domains.
+not manage its frequency domains; `homelab-quiet-apple.service` orders
+`After=systemd-modules-load.service` rather than `power-profiles-daemon.service`
+(which itself orders `After=multi-user.target` and otherwise created a systemd
+ordering cycle that dropped the service at boot).
 
 Thermal limits, boost maxima, CPU idle states, PCIe policy, networking and GPU
-control are unchanged. On the M2 Max Studio, the service turns on the
-macsmc-hwmon `fan_control` switch. Speed files created while that switch was
-off stay read-only, so the service rebinds only that hwmon device and then
-sets each fan target to the maximum RPM the SMC exposes. The MS-A2s have no
-OS fan interface; their fan mode stays in firmware. No packages, firmware
-tools, PPT overrides or undervolts are introduced.
+control are unchanged. On the M2 Max Studio, `quiet-cpu.py` enables `boost=1`
+only on frequency domains that expose `scaling_boost_frequencies` (the P-core
+clusters), leaving E-core domains untouched. `tasks/quiet.yml` also declares
+`/etc/modprobe.d/60-homelab-macsmc-fan.conf` (`options macsmc_hwmon
+fan_control=1`) so fan targets are writable from boot, and `quiet-cpu.py` keeps
+a runtime fallback that enables the `macsmc-hwmon` `fan_control` switch,
+rebinds only that hwmon device when its speed files were created read-only, and
+sets each fan target to the maximum RPM the SMC exposes. The MS-A2s have no OS
+fan interface; their fan mode stays in firmware. No packages, firmware tools,
+PPT overrides or undervolts are introduced.
+
+## Worker-wide performance, cooling and longevity policy
+
+`ansible/ubuntu/policy.json` (`performance` and `resourceSafety.zram`),
+`ansible/ubuntu/tasks/power.yml`, `ansible/ubuntu/tasks/resources.yml` and
+`src/worker-performance.ts` (`worker:performance`) apply and measure the same
+baseline across every non-container Ubuntu worker:
+
+- **Kernel, VM and I/O sysctl (`/etc/sysctl.d/60-personal-fleet-perf.conf`):**
+  raised watcher, file-handle and memory-map headroom (`fs.inotify.*`,
+  `fs.file-max`, `vm.max_map_count`), cache-friendly VFS retention
+  (`vm.vfs_cache_pressure=50`), tighter background dirty writeback thresholds
+  (`vm.dirty_background_ratio=5`, `vm.dirty_ratio=15`,
+  `vm.dirty_writeback_centisecs=1500`, `vm.dirty_expire_centisecs=3000`) to
+  avoid large stall spikes, `-kernel.sched_autogroup_enabled=0` for predictable
+  multi-process build scheduling, and enlarged socket buffers and connection
+  queues (`net.core.rmem_max`, `net.core.wmem_max`, `net.core.somaxconn`,
+  `net.core.netdev_max_backlog`, `net.ipv4.tcp_*`, `tcp_mtu_probing=1`,
+  `tcp_fastopen=3`, `tcp_slow_start_after_idle=0`). `vm.swappiness` is owned
+  solely by `60-personal-fleet-zram.conf` (`180`) so compressed memory swap is
+  not overridden back down.
+- **TCP BBR + FQ pacing (`/etc/modules-load.d/60-personal-fleet-bbr.conf` and
+  `/etc/sysctl.d/60-personal-fleet-bbr.conf`):** enables `net.core.default_qdisc
+= fq` and `net.ipv4.tcp_congestion_control = bbr` wherever the kernel provides
+  `tcp_bbr` and `sch_fq`.
+- **Compressed swap (`/etc/systemd/zram-generator.conf`):** sets
+  `compression-algorithm = zstd` for higher compression efficiency on `zram0`.
+- **Open-file limits:** declares `DefaultLimitNOFILE=1048576` in both
+  `/etc/systemd/system.conf.d/61-personal-fleet-nofile.conf` and
+  `/etc/systemd/user.conf.d/61-personal-fleet-nofile.conf` so user-scoped
+  T3 agents and language servers inherit the limit.
+- **Daily SSD TRIM (`/etc/systemd/system/fstrim.timer.d/60-personal-fleet.conf`):**
+  runs `fstrim.timer` daily with randomized delay for SSD wear-leveling and
+  sustained write performance.
+
+`homelab check --workers` measures live kernel sysctls, TCP BBR, system and
+user open-file drop-ins, `fstrim.timer`, and tested AMD/Apple CPU and fan
+cooling state under the required `worker:performance` check (repaired by
+`power`, which applies both `tasks/power.yml` and `tasks/quiet.yml`).
 
 ## Measurements and limits
 
@@ -77,28 +123,28 @@ The audited MS-A2s expose no supported writable firmware fan or platform-power
 interface. In a maintenance window, press Delete at startup, then Setup, and
 record the previous settings:
 
-1. Advanced → Hardware Monitor → FAN Mode is firmware-only. Ubuntu cannot
-   raise these fans. The previously recorded preset is **Quiet**, with CPU,
-   system and SSD fans on **auto**. A louder preset is not verified from
-   Linux; read the labels at the console before changing one.
+1. Advanced → Hardware Monitor → FAN Mode is firmware-only: Linux exposes no
+   writable fan interface on the MS-A2. For maximum cooling, component longevity
+   and sustained boost (fans do not need to stay quiet), switch **FAN Mode**
+   from **Quiet** to **Performance** and keep CPU, system and SSD fans on active
+   automatic/higher presets as the board offers. Read the labels at the console
+   before changing one.
 2. Advanced → AMD CBS → CPU Common Options: keep Global C-state Control and
    Core Performance Boost on **Auto**. Idle residency already confirms deep
    states work.
-3. If load noise remains unacceptable, separately evaluate Advanced → ACPI
-   setting → PowerLimit Setting → **Silent Mode**, or Advanced → AMD CBS →
-   SMU Common Options → System Configuration → **55W**. These are alternative,
-   unvalidated firmware experiments. Change one setting at a time, measure
-   build performance and actual sound, and retain factory thermal/voltage limits.
+3. Optional longevity tuning: if sustained multi-core builds drive peak CPU
+   temperatures near thermal limits even with **Performance** fan mode and
+   clean airflow, evaluate setting Advanced → AMD CBS → SMU Common Options →
+   **TjMAX** (for example `78`–`80`°C) during a maintenance window. Measure build
+   throughput and temperatures before and after, changing one setting at a time.
 
 These labels are documented for BIOS 1.02 in the
 [MS-A2 menu reference](https://thedxt.ca/2025/07/minisforum-ms-a2-bios-options/).
 The audited machines run 1.03: confirm labels locally. Fan hysteresis is not
 exposed through the observed OS ABI or that reference; do not invent register
 settings. The Studio service holds the fans at the SMC maximum instead of
-automatic control. Keep rack intake/exhaust
-clear, prevent recirculation, inspect dust and check the hotter MS-A2's fan and
-heatsink before reducing cooling. Sound improvements require measurement at
-the listening position.
+automatic control. Keep rack intake/exhaust clear, prevent recirculation,
+inspect dust and check fan/heatsink cooling on hotter machines.
 
 ## Apply and rollback
 
@@ -111,11 +157,14 @@ ansible-playbook -i INVENTORY ansible/ubuntu/quiet-rollback.yml
 ```
 
 Rollback removes enabled quiet units, restores AMD power-profiles-daemon with
-its balanced profile, and restores Apple's previous ondemand governor. No
-reboot is required. Also revert the baseline quiet-policy import to retain
-rollback through future convergence. Select the released revision through the
-fleet's normal package/pin workflow for new provisioning. Enabled units declare
-boot persistence; a live reboot test must wait for active development to finish.
+its balanced profile, and on Apple hardware removes
+`/etc/modprobe.d/60-homelab-macsmc-fan.conf`, restores the `ondemand` governor,
+sets `boost` back to `0` on boost-capable domains, and returns writable fans to
+automatic SMC control. No reboot is required. Also revert the baseline
+quiet-policy import to retain rollback through future convergence. Select the
+released revision through the fleet's normal package/pin workflow for new
+provisioning. Enabled units declare boot persistence; a live reboot test must
+wait for active development to finish.
 
 See the [kernel AMD EPP reference](https://docs.kernel.org/admin-guide/pm/amd-pstate.html)
 for the supported hardware preference mechanism.

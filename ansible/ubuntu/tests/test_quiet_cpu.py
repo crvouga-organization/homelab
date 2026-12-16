@@ -1,5 +1,8 @@
 """Safety boundaries for the CPU policy adapter, against an isolated fake sysfs."""
+import contextlib
 import importlib.util
+import io
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -189,6 +192,55 @@ class QuietPolicySafety(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'incomplete'):
             quiet.desired('apple')
         self.assertEqual(self.tree(), before)
+
+    def test_apple_performance_enables_boost_only_on_policies_with_boost_frequencies(self):
+        self.apple_domain()
+        # Policy 0 (E-cores): empty boost frequencies, boost should stay untouched.
+        self.put('/sys/devices/system/cpu/cpufreq/policy0/boost', '0')
+        self.put('/sys/devices/system/cpu/cpufreq/policy0/scaling_boost_frequencies', '')
+        # Policy 4 (P-cores): non-empty boost frequencies, boost should become 1.
+        base4 = '/sys/devices/system/cpu/cpufreq/policy4/'
+        self.put(base4 + 'scaling_driver', 'apple-cpufreq')
+        self.put(base4 + 'scaling_available_governors', 'ondemand schedutil performance')
+        self.put(base4 + 'scaling_governor', 'schedutil')
+        self.put(base4 + 'boost', '0')
+        self.put(base4 + 'scaling_boost_frequencies', '3360000 3408000 3504000')
+
+        writes = quiet.desired('apple')
+        self.assertEqual(
+            [(path.parent.name + '/' + path.name, value) for path, value, _ in writes],
+            [
+                ('policy0/scaling_governor', 'performance'),
+                ('policy4/scaling_governor', 'performance'),
+                ('policy4/boost', '1'),
+            ],
+        )
+
+    def test_apple_main_inspect_detects_boost_drift_and_convergence(self):
+        self.apple_domain()
+        self.put('/sys/devices/system/cpu/cpufreq/policy0/boost', '0')
+        self.put('/sys/devices/system/cpu/cpufreq/policy0/scaling_boost_frequencies', '')
+        base4 = '/sys/devices/system/cpu/cpufreq/policy4/'
+        self.put(base4 + 'scaling_driver', 'apple-cpufreq')
+        self.put(base4 + 'scaling_available_governors', 'ondemand schedutil performance')
+        self.put(base4 + 'scaling_governor', 'performance')
+        self.put(base4 + 'boost', '0')
+        self.put(base4 + 'scaling_boost_frequencies', '3360000 3408000 3504000')
+        self.put('/sys/devices/system/cpu/cpufreq/policy0/scaling_governor', 'performance')
+        self.put('/sys/module/macsmc_hwmon/parameters/fan_control', 'Y')
+        self.put('/sys/class/hwmon/hwmon2/fan1_target', '3500')
+        self.put('/sys/class/hwmon/hwmon2/fan1_max', '3500')
+
+        buf = io.StringIO()
+        with patch.object(sys, 'argv', ['quiet-cpu.py', 'apple', '--inspect']), contextlib.redirect_stdout(buf):
+            quiet.main()
+        self.assertEqual(buf.getvalue().strip(), 'drift')
+
+        self.put(base4 + 'boost', '1')
+        buf = io.StringIO()
+        with patch.object(sys, 'argv', ['quiet-cpu.py', 'apple', '--inspect']), contextlib.redirect_stdout(buf):
+            quiet.main()
+        self.assertEqual(buf.getvalue().strip(), 'converged')
 
 
 if __name__ == '__main__':

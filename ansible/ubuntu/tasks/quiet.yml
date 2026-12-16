@@ -106,6 +106,22 @@
     - quiet_product.content is defined
     - (quiet_product.content | b64decode | trim) == 'Mac14,13'
   block:
+    - name: Ensure modprobe configuration directory exists
+      ansible.builtin.file:
+        path: /etc/modprobe.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+    - name: Enable Apple SMC fan control module parameter from boot
+      ansible.builtin.copy:
+        dest: /etc/modprobe.d/60-homelab-macsmc-fan.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          # Managed by homelab: allow macsmc-hwmon fan speed targets from boot.
+          options macsmc_hwmon fan_control=1
     - name: Validate Apple CPU controls and inspect drift
       ansible.builtin.command:
         argv:
@@ -130,10 +146,10 @@
         group: root
         mode: '0644'
         content: |
-          # Managed by homelab: Apple cpufreq at performance; fans at their exposed maximum.
+          # Managed by homelab: Apple cpufreq at performance with boost; fans at their exposed maximum.
           [Unit]
-          Description=Run Apple CPUs at performance and fans at maximum
-          After=power-profiles-daemon.service
+          Description=Run Apple CPUs at performance with boost and fans at maximum
+          After=systemd-modules-load.service
           ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/scaling_driver
           [Service]
           Type=oneshot

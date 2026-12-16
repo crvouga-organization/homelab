@@ -13,7 +13,7 @@ const REMEDY = {
   command: 'homelab converge --node <worker>',
 };
 
-function hasIniSetting(
+export function hasIniSetting(
   content: string,
   key: string,
   expected: string
