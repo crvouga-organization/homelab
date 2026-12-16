@@ -202,6 +202,29 @@
   failed_when: false
   register: kernel_recovery_settings
   when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Declare remote-dev server limits
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-personal-fleet-perf.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by personal converge: headroom for remote builds, file watchers and SSH.
+      fs.inotify.max_user_watches = 1048576
+      fs.inotify.max_user_instances = 8192
+      fs.file-max = 2097152
+      vm.max_map_count = 1048576
+      vm.swappiness = 10
+      net.core.rmem_max = 16777216
+      net.core.wmem_max = 16777216
+      net.ipv4.tcp_rmem = 4096 131072 16777216
+      net.ipv4.tcp_wmem = 4096 131072 16777216
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Apply remote-dev server limits
+  ansible.builtin.command:
+    argv: [/usr/sbin/sysctl, --system]
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+  changed_when: false
 - name: Apply kernel panic and lockup recovery settings
   ansible.builtin.command:
     argv: [/usr/sbin/sysctl, -p, /etc/sysctl.d/60-personal-fleet-recovery.conf]

@@ -6,3 +6,44 @@
   tasks:
     - name: Apply quiet policy
       ansible.builtin.import_tasks: tasks/quiet.yml
+    - name: Declare remote-dev server limits
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/60-personal-fleet-perf.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by homelab: headroom for remote builds, file watchers and SSH.
+          fs.inotify.max_user_watches = 1048576
+          fs.inotify.max_user_instances = 8192
+          fs.file-max = 2097152
+          vm.max_map_count = 1048576
+          vm.swappiness = 10
+          net.core.rmem_max = 16777216
+          net.core.wmem_max = 16777216
+          net.ipv4.tcp_rmem = 4096 131072 16777216
+          net.ipv4.tcp_wmem = 4096 131072 16777216
+    - name: Apply remote-dev server limits
+      ansible.builtin.command:
+        argv: [/usr/sbin/sysctl, -p, /etc/sysctl.d/60-personal-fleet-perf.conf]
+      changed_when: false
+    - name: Ensure the systemd manager drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+    - name: Raise the default open-file limit for new services
+      ansible.builtin.copy:
+        dest: /etc/systemd/system.conf.d/61-personal-fleet-nofile.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by homelab: remote dev servers open many files.
+          [Manager]
+          DefaultLimitNOFILE=1048576
+    - name: Reload systemd after raising the open-file limit
+      ansible.builtin.systemd_service:
+        daemon_reload: true
