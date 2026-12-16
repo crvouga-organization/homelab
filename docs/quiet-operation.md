@@ -4,10 +4,10 @@ The Ubuntu baseline imports `tasks/quiet.yml`. `ansible/ubuntu/quiet.yml`
 applies only this policy to existing workers. Unknown hardware keeps its policy.
 The adapter validates all required CPU interfaces before any writes.
 
-| Tested hardware                       | Policy                                                                             | Owner                       |
-| ------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------- |
+| Tested hardware                       | Policy                                                                      | Owner                       |
+| ------------------------------------- | --------------------------------------------------------------------------- | --------------------------- |
 | MS-A2, Ryzen 9 9955HX, amd-pstate-epp | performance governor, performance EPP, hardware minimum frequency, boost on | homelab-quiet-amd.service   |
-| Mac14,13, M2 Max, apple-cpufreq       | performance governor; fans at the exposed maximum RPM                            | homelab-quiet-apple.service |
+| Mac14,13, M2 Max, apple-cpufreq       | performance governor; fans at the exposed maximum RPM                       | homelab-quiet-apple.service |
 
 These are boot-time oneshot services without polling. Hardware and the kernel
 respond to work and return to idle automatically. Repeat provisioning repairs

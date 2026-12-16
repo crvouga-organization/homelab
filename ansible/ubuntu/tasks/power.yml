@@ -223,7 +223,10 @@
 - name: Apply remote-dev server limits
   ansible.builtin.command:
     argv: [/usr/sbin/sysctl, --system]
-  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+  # Reloads live kernel settings. A dry run must not do that.
+  when:
+    - ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+    - not ansible_check_mode
   changed_when: false
 - name: Apply kernel panic and lockup recovery settings
   ansible.builtin.command:
@@ -263,10 +266,22 @@
       RebootWatchdogSec={{ unattendedRecovery.rebootWatchdogSec }}
   register: systemd_watchdog_config
   when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Raise the default open-file limit for new services
+  ansible.builtin.copy:
+    dest: /etc/systemd/system.conf.d/61-personal-fleet-nofile.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by personal converge: remote dev servers open many files.
+      [Manager]
+      DefaultLimitNOFILE=1048576
+  register: nofile_config
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
 - name: Reload systemd manager configuration after updating watchdog policy
   ansible.builtin.systemd_service:
     daemon_reload: true
-  when: systemd_watchdog_config is changed
+  when: systemd_watchdog_config is changed or nofile_config is changed
 # After an unclean power loss, GRUB recordfail can block boot at an interactive
 # menu and systemd-fsck can drop to an emergency shell without SSH. Bound the
 # GRUB timeout and pass fsck.repair=yes so boots complete unattended.
