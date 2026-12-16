@@ -155,6 +155,10 @@ def desired(profile):
             if 'performance' not in (p / 'scaling_available_governors').read_text().split():
                 raise ValueError('Required governor unavailable')
             writes.append((p / 'scaling_governor', 'performance'))
+            boost = p / 'boost'
+            boost_freqs = p / 'scaling_boost_frequencies'
+            if boost.is_file() and boost_freqs.is_file() and boost_freqs.read_text().strip():
+                writes.append((boost, '1'))
         writes.extend(apple_fans())
     # Read every target before writing anything: a missing ABI fails preflight.
     return [(path, value, path.read_text().strip()) for path, value in writes]

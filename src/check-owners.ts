@@ -87,6 +87,7 @@ export const CHECK_OWNERS: CheckOwner[] = [
   },
   { pattern: 'worker:power-loss-recovery', repair: 'power' },
   { pattern: 'worker:wifi-powersave', repair: 'power' },
+  { pattern: 'worker:performance', repair: 'power' },
   {
     pattern: 'worker:egress',
     manual:

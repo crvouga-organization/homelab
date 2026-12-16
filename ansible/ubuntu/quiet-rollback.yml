@@ -69,12 +69,36 @@
           ansible.builtin.file:
             path: /etc/systemd/system/homelab-quiet-apple.service
             state: absent
-        - name: Restore ondemand on Apple frequency domains
+        - name: Remove Apple SMC fan control boot option
+          ansible.builtin.file:
+            path: /etc/modprobe.d/60-homelab-macsmc-fan.conf
+            state: absent
+        - name: Restore ondemand and automatic fan control on Apple hardware
           ansible.builtin.command:
             argv:
               - /usr/bin/python3
               - '-c'
-              - "from pathlib import Path; [(p/'scaling_governor').write_text('ondemand') for p in Path('/sys/devices/system/cpu/cpufreq').glob('policy*') if (p/'scaling_driver').read_text().strip() == 'apple-cpufreq']"
+              - |
+                from pathlib import Path
+                w = lambda p: p.is_file() and bool(p.stat().st_mode & 0o222)
+                for p in Path('/sys/devices/system/cpu/cpufreq').glob('policy*'):
+                    if (p / 'scaling_driver').read_text().strip() == 'apple-cpufreq':
+                        (p / 'scaling_governor').write_text('ondemand')
+                        b, f = p / 'boost', p / 'scaling_boost_frequencies'
+                        if w(b) and f.is_file() and f.read_text().strip():
+                            b.write_text('0')
+                hw = Path('/sys/class/hwmon')
+                manuals = [m for m in sorted(hw.glob('hwmon*/fan*_manual')) if w(m)]
+                for m in manuals:
+                    m.write_text('0')
+                if not manuals:
+                    for t in sorted(hw.glob('hwmon*/fan*_target')):
+                        if w(t):
+                            t.write_text('0')
+                for name in ('macsmc_hwmon', 'macsmc-hwmon'):
+                    sw = Path(f'/sys/module/{name}/parameters/fan_control')
+                    if w(sw):
+                        sw.write_text('0')
           changed_when: true
         - name: Reload systemd after removing quiet policy
           ansible.builtin.systemd_service:

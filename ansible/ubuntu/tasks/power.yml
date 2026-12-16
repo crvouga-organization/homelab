@@ -209,25 +209,131 @@
     group: root
     mode: '0644'
     content: |
-      # Managed by personal converge: headroom for remote builds, file watchers and SSH.
-      fs.inotify.max_user_watches = 1048576
-      fs.inotify.max_user_instances = 8192
-      fs.file-max = 2097152
-      vm.max_map_count = 1048576
-      vm.swappiness = 10
-      net.core.rmem_max = 16777216
-      net.core.wmem_max = 16777216
-      net.ipv4.tcp_rmem = 4096 131072 16777216
-      net.ipv4.tcp_wmem = 4096 131072 16777216
+      # Managed by personal converge: headroom for remote builds, file watchers and network throughput.
+      # vm.swappiness is owned by 60-personal-fleet-zram.conf.
+      {% for item in performance.sysctl | dict2items %}
+      {{ '-' if item.key == 'kernel.sched_autogroup_enabled' else '' }}{{ item.key }} = {{ item.value }}
+      {% endfor %}
+  register: perf_sysctl_config
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Read the running remote-dev server limits
+  ansible.builtin.command:
+    argv: "{{ ['/usr/sbin/sysctl', '-n'] + (performance.sysctl | dict2items | rejectattr('key', 'equalto', 'kernel.sched_autogroup_enabled') | map(attribute='key') | list) }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: perf_sysctl_live
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Read the running kernel autogroup setting
+  ansible.builtin.slurp:
+    src: /proc/sys/kernel/sched_autogroup_enabled
+  failed_when: false
+  changed_when: false
+  register: sched_autogroup_live
   when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
 - name: Apply remote-dev server limits
   ansible.builtin.command:
-    argv: [/usr/sbin/sysctl, --system]
+    argv: [/usr/sbin/sysctl, -e, --system]
+  vars:
+    perf_expected: "{{ performance.sysctl | dict2items | rejectattr('key', 'equalto', 'kernel.sched_autogroup_enabled') | map(attribute='value') | map('string') | map('regex_replace', '\\s+', ' ') | list }}"
+    perf_observed: "{{ (perf_sysctl_live.stdout_lines | default([])) | map('regex_replace', '\\s+', ' ') | map('trim') | list }}"
   # Reloads live kernel settings. A dry run must not do that.
   when:
     - ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
     - not ansible_check_mode
+    - >-
+      (perf_sysctl_config is changed) or
+      (perf_sysctl_live is not skipped and perf_sysctl_live.rc != 0) or
+      (perf_observed != perf_expected) or
+      (sched_autogroup_live.content is defined and (sched_autogroup_live.content | b64decode | trim) != (performance.sysctl['kernel.sched_autogroup_enabled'] | string))
+  changed_when: true
+- name: Inspect available TCP congestion control algorithms
+  ansible.builtin.slurp:
+    src: /proc/sys/net/ipv4/tcp_available_congestion_control
+  failed_when: false
   changed_when: false
+  register: tcp_avail_cc
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Inspect active TCP congestion control algorithm
+  ansible.builtin.slurp:
+    src: /proc/sys/net/ipv4/tcp_congestion_control
+  failed_when: false
+  changed_when: false
+  register: tcp_active_cc
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Inspect active default network packet scheduler
+  ansible.builtin.slurp:
+    src: /proc/sys/net/core/default_qdisc
+  failed_when: false
+  changed_when: false
+  register: net_default_qdisc
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Check whether TCP BBR kernel module is available
+  ansible.builtin.command:
+    argv: [/usr/sbin/modinfo, tcp_bbr]
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: modinfo_bbr
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Check whether FQ packet scheduler kernel module is available
+  ansible.builtin.command:
+    argv: [/usr/sbin/modinfo, sch_fq]
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: modinfo_fq
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Enable TCP BBR congestion control with fair-queue pacing
+  when:
+    - ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+    - "(performance.bbr.congestionControl in (tcp_avail_cc.content | default('') | b64decode).split()) or (modinfo_bbr.rc | default(1) == 0 and modinfo_fq.rc | default(1) == 0)"
+  block:
+    - name: Ensure modules-load configuration directory exists
+      ansible.builtin.file:
+        path: /etc/modules-load.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+    - name: Load TCP BBR and FQ modules at boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/60-personal-fleet-bbr.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          # Managed by personal converge: load TCP BBR congestion control and FQ pacing at boot.
+          tcp_bbr
+          sch_fq
+    - name: Load TCP BBR kernel module
+      ansible.builtin.command:
+        argv: [/usr/sbin/modprobe, tcp_bbr]
+      when:
+        - not ansible_check_mode
+        - performance.bbr.congestionControl not in (tcp_avail_cc.content | default('') | b64decode).split()
+      changed_when: true
+    - name: Declare TCP BBR and FQ packet pacing
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/60-personal-fleet-bbr.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          # Managed by personal converge: use FQ pacing and TCP BBR for higher throughput and lower latency under load.
+          net.core.default_qdisc = {{ performance.bbr.qdisc }}
+          net.ipv4.tcp_congestion_control = {{ performance.bbr.congestionControl }}
+      register: bbr_sysctl_config
+    - name: Apply TCP BBR and FQ packet pacing
+      ansible.builtin.command:
+        argv: [/usr/sbin/sysctl, -p, /etc/sysctl.d/60-personal-fleet-bbr.conf]
+      when:
+        - not ansible_check_mode
+        - >-
+          (bbr_sysctl_config is changed) or
+          ((tcp_active_cc.content | default('') | b64decode | trim) != performance.bbr.congestionControl) or
+          ((net_default_qdisc.content | default('') | b64decode | trim) != performance.bbr.qdisc)
+      changed_when: true
 - name: Apply kernel panic and lockup recovery settings
   ansible.builtin.command:
     argv: [/usr/sbin/sysctl, -p, /etc/sysctl.d/60-personal-fleet-recovery.conf]
@@ -275,13 +381,88 @@
     content: |
       # Managed by personal converge: remote dev servers open many files.
       [Manager]
-      DefaultLimitNOFILE=1048576
+      DefaultLimitNOFILE={{ performance.nofileLimit }}
   register: nofile_config
   when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
 - name: Reload systemd manager configuration after updating watchdog policy
   ansible.builtin.systemd_service:
     daemon_reload: true
   when: systemd_watchdog_config is changed or nofile_config is changed
+- name: Ensure systemd user manager drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/user.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Raise the default open-file limit for user services
+  ansible.builtin.copy:
+    dest: /etc/systemd/user.conf.d/61-personal-fleet-nofile.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by personal converge: agent scopes and remote dev servers open many files.
+      [Manager]
+      DefaultLimitNOFILE={{ performance.nofileLimit }}
+  register: user_nofile_config
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Reload user systemd manager configuration after updating open-file policy
+  become: true
+  become_user: '{{ development_user }}'
+  environment:
+    XDG_RUNTIME_DIR: '/run/user/{{ development_uid }}'
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+  when:
+    - ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+    - user_nofile_config is changed
+    - development_user is defined
+    - development_uid is defined
+  failed_when: false
+- name: Inspect the system SSD TRIM timer unit
+  ansible.builtin.stat:
+    path: /usr/lib/systemd/system/fstrim.timer
+  register: fstrim_unit
+  when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+- name: Ensure SSD TRIM timer drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/fstrim.timer.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  when:
+    - ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+    - fstrim_unit.stat.exists | default(false)
+- name: Schedule daily SSD TRIM for wear leveling and sustained write speed
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/fstrim.timer.d/60-personal-fleet.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by personal converge: trim freed SSD blocks daily for wear leveling and sustained write speed.
+      [Timer]
+      OnCalendar=
+      OnCalendar=daily
+      RandomizedDelaySec=1h
+      Persistent=true
+  register: fstrim_dropin
+  when:
+    - ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+    - fstrim_unit.stat.exists | default(false)
+- name: Enable daily SSD TRIM timer
+  ansible.builtin.systemd_service:
+    name: fstrim.timer
+    daemon_reload: '{{ fstrim_dropin is changed }}'
+    enabled: true
+    state: '{{ "restarted" if fstrim_dropin is changed else "started" }}'
+  when:
+    - ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+    - fstrim_unit.stat.exists | default(false)
 # After an unclean power loss, GRUB recordfail can block boot at an interactive
 # menu and systemd-fsck can drop to an emergency shell without SSH. Bound the
 # GRUB timeout and pass fsck.repair=yes so boots complete unattended.
