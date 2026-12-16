@@ -515,7 +515,11 @@ installation still awaiting handoff. GC keeps two homelab checkouts under
 `revisions/` and `manager-runs/` (`diskGcCheckoutsKept`): the one
 `fleet/current` points at and the most recently used other, never one a
 process runs in. Entries of `~/.t3/scratch` nothing was written in for 24
-hours go (`diskGcExpireHours`). Idle worktrees qualify sooner under pressure
+hours go (`diskGcExpireHours`). Whole agent scratch directories in the host
+`/var/tmp` (`verify-run-*`, `tmp.*` and agent session scratchpads under
+`claude-<uid>/`; `diskGcScratch`) go once nothing in them was written for
+24 hours, never one a process uses; the rest of `/var/tmp` keeps its
+`varTmpAge`. Idle worktrees qualify sooner under pressure
 and Git still verifies that their work is saved. The final journal event
 reports reclaimed MiB by category, and the run leaves a report
 (`diskGcReport` on a worker, `diskGc.report` on the manager) that
@@ -729,9 +733,9 @@ Use `homelab-heavy` explicitly for scripts or paths such as `./gradlew`.
 
 Defaults in `resourceSafety` in `ansible/ubuntu/policy.json`: one slot per
 16 logical CPUs (minimum one), CPU or I/O PSI `some avg10` above 35% blocks
-starts, normal tool quota 25% of cores (at least one CPU). At 88°C, new scopes
+starts, normal tool quota 25% of cores (at least one CPU). At 84°C, new scopes
 get at most two CPUs and one default build job. Only one heavy slot total may
-be occupied, including older high-numbered slots. Recovery requires 82°C or
+be occupied, including older high-numbered slots. Recovery requires 78°C or
 less. A missing CPU sensor retains the last thermal state for this login,
 initially normal. `HEAVY_HOT` reports outside workloads present, not proof of
 causation. Containers, emulators and terminals can keep heating the worker;

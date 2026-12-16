@@ -233,6 +233,83 @@ Given('old, open and recent files in the host temporary caches', (world) => {
   options.push('--host-var-tmp', root, '--home-cache-mib', '32');
 });
 
+Given(
+  'the host temporary directory holds, with scratch expiring after {int} hours:',
+  (world, hours: number, table: DataTable) => {
+    const { home, proc, options } = collector(world);
+    const root = join(home, 'host-tmp');
+    const uid = String(process.getuid?.() ?? 0);
+    const now = Date.now() / 1000;
+    let pid = 200;
+    for (const row of table.hashes()) {
+      const entry = row['entry']!.replaceAll('{uid}', uid);
+      const dir = join(root, entry);
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, 'output.log');
+      writeFileSync(file, 'scratch');
+      const when = now - Number(row['changed hours ago']) * 3600;
+      utimesSync(file, when, when);
+      utimesSync(dir, when, when);
+      if (row['opened'] === 'yes') {
+        const process = join(proc, String(pid++));
+        mkdirSync(join(process, 'fd'), { recursive: true });
+        symlinkSync(home, join(process, 'cwd'));
+        symlinkSync(
+          '/var/tmp/' + entry + '/output.log',
+          join(process, 'fd', '3')
+        );
+        writeFileSync(join(process, 'maps'), '');
+      }
+    }
+    // Parents are as old as the oldest entry: only the entries qualify.
+    for (const parent of [
+      join(root, 'claude-' + uid, '-home-project'),
+      join(root, 'claude-' + uid),
+    ])
+      if (existsSync(parent))
+        utimesSync(parent, now - 48 * 3600, now - 48 * 3600);
+    const bin = world.directory('fixture-processes-');
+    writeFileSync(join(bin, 'ps'), '#!/bin/sh\necho idle', { mode: 0o755 });
+    collector(world).bin = bin;
+    options.push(
+      '--host-var-tmp',
+      root,
+      '--home-cache-mib',
+      '32',
+      '--scratch-hours',
+      String(hours),
+      '--scratch',
+      'verify-run-*',
+      '--scratch',
+      'tmp.*',
+      '--scratch',
+      'claude-{uid}/*/*'
+    );
+  }
+);
+
+Given(
+  'a file in {string} changed {float} hours ago',
+  (world, entry: string, hours: number) => {
+    const file = join(
+      collector(world).home,
+      'host-tmp',
+      entry,
+      'nested',
+      'fresh.log'
+    );
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'fresh');
+    const now = Date.now() / 1000;
+    utimesSync(file, now - hours * 3600, now - hours * 3600);
+    // Only the file is recent: its directories keep the entry's old time.
+    const top = join(collector(world).home, 'host-tmp', entry);
+    const old = statSync(join(top, 'output.log')).mtimeMs / 1000;
+    utimesSync(dirname(file), old, old);
+    utimesSync(top, old, old);
+  }
+);
+
 When(/^the disk GC runs( as a dry run)?$/, (world, dry: string | undefined) =>
   runCollector(world, Boolean(dry))
 );
@@ -599,7 +676,8 @@ Then('the stand-in for mise was run with {string}', (world, args: string) => {
 Then(
   /^the cache child "([^"]+)" is (removed|kept)$/,
   (world, child: string, state: string) => {
-    expect(existsSync(join(collector(world).home, child))).toBe(
+    const path = child.replaceAll('{uid}', String(process.getuid?.() ?? 0));
+    expect(existsSync(join(collector(world).home, path))).toBe(
       state === 'kept'
     );
   }

@@ -49,6 +49,17 @@
           ansible.builtin.command:
             argv: [powerprofilesctl, set, balanced]
           changed_when: true
+        - name: Lift the quiet frequency ceiling to the hardware maximum
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - -I
+              - -c
+              - |
+                from pathlib import Path
+                for p in Path('/sys/devices/system/cpu/cpufreq').glob('policy*'):
+                    (p / 'scaling_max_freq').write_text((p / 'cpuinfo_max_freq').read_text())
+          changed_when: true
     - name: Restore Apple frequency policy
       when:
         - (quiet_driver.content | b64decode | trim) == 'apple-cpufreq'

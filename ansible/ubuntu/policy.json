@@ -320,6 +320,10 @@
     "diskGcExpireHours": {
       ".t3/scratch": 24
     },
+    "diskGcScratch": {
+      "hours": 24,
+      "patterns": ["verify-run-*", "tmp.*", "claude-{uid}/*/*"]
+    },
     "diskGcReport": "/var/lib/personal-fleet-disk-gc/report.json",
     "diskGcIntervalMinutes": 60,
     "diskGcDisposable": {
@@ -354,8 +358,8 @@
     "heavyTools": {
       "coresPerSlot": 16,
       "pressureThreshold": 35,
-      "hotC": 88,
-      "coolC": 82,
+      "hotC": 84,
+      "coolC": 78,
       "hotCpus": 2,
       "maxWaitSeconds": 900,
       "reportEverySeconds": 30,
