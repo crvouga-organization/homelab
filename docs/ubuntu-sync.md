@@ -637,8 +637,9 @@ set `BASH_ENV` to the fleet's tracked startup hook
 noninteractive Bash that T3 or an agent starts reads it first. The hook acts
 only on a shell inside `app-t3code-agents.slice` that is not a person's
 terminal (`t3code-terminal-*`): that command is re-executed in a
-`homelab-tool-*.scope` under the combined agent slice, with its own memory cap
-of up to 8 GiB, 512 MiB swap cap and `OOMPolicy=stop`. Every other shell, T3's
+`homelab-tool-*.scope` under the combined agent slice. Each scope has a
+`MemoryMax` of 8 GiB or half the agent slice's hard limit, whichever is
+smaller, a 512 MiB swap cap and `OOMPolicy=stop`. Every other shell, T3's
 own among them, runs unchanged, and a missing hook is ignored by Bash. Nested
 shells stay in that tool's cap. An oversized tool fails without killing the
 provider. The hook preserves shell arguments, stdin/stdout and exit status.
@@ -646,26 +647,18 @@ Cancellation stops its tool scope. The managed Python helper and budget are
 installed by Ansible. An agent started before T3 restarted into the unit that
 sets the hook runs without it until its session ends.
 
-Before creating a tool scope, a worker-wide lock serializes admission. The
-helper checks host available memory and every ancestor cgroup's remaining
-hard-limit headroom. Each finite cgroup gets credit for half its inactive file
-bytes after subtracting dirty pages, writeback and live tool cache, capped at
-a quarter of its limit and never more than 8 GiB. Missing statistics earn no credit. The smallest
-adjusted headroom and host available memory both constrain admission.
-The helper subtracts unused reservations for already admitted tools
-and requires a further reserve of up to 2 GiB. On small workers, the
-reserve and provider allowance each use at most a quarter of the agent slice,
-and the tool cap shrinks to fit the remaining half. It refuses excess demand with
-`AGENT_TOOL_REFUSED` and exit 75; finish jobs or move work to another worker
-before retrying. Reductions and refusals show the same decision in MiB.
-Compare `host_available` with `ancestor_headroom` (raw headroom plus credit),
-then subtract `live_unused` and `reserve`. Below `minimum` the grant is zero.
-Inspection commands such as `free`, `ps` and `git status` request 256 MiB–1 GiB;
-ordinary work needs 2–4 GiB. Heavy builds need 4–8 GiB (6 GiB ceiling on an
-agent slice of 32 GiB or less). The floors still apply when the slice is too
-small. A broken budget or unreadable admission counters refuse the command
-rather than retrying outside isolation. Use a terminal for recovery. A
-refusal is not a kill; even a granted budget cannot guarantee cache reclaim.
+The kernel charges actual use to the combined slice. Idle tools leave their
+unused capacity available, so quick commands such as `git diff --check` can
+run alongside builds. The same limit applies to every shell regardless of
+its command line. If several tools grow together, the slice can reach
+`MemoryHigh` and reclaim memory or reach `MemoryMax` and trigger an OOM
+kill before any one tool reaches its own limit. Reduce build parallelism or
+move work to another worker if that happens.
+
+An unreadable policy or a missing or unlimited agent slice stops the launch
+with `AGENT_TOOL_REFUSED` and exit 75. Use a terminal to inspect the slice
+and run `homelab converge` to restore the policy. The launcher never retries
+outside the bounded scope.
 
 A tool scope has no `MemoryHigh`: a tool above that line that cannot reclaim
 is throttled by the kernel for hours instead of being killed, a hang an agent
@@ -706,12 +699,12 @@ agent, which reads one of these lines on its stderr, and the kill is recorded in
 `~/.local/state/personal/agent-oom.ndjson` (time, program name and cap, never the
 arguments):
 
-- `AGENT_TOOL_OOM_KILLED`: the kernel killed the tool because it used more than
-  the memory cap of its scope. The line names the tool and the cap. Start fewer
+- `AGENT_TOOL_OOM_KILLED`: the scope recorded a kernel OOM kill. The line
+  names the tool and the cap. Start fewer
   parallel jobs (`TURBO_CONCURRENCY`, `gradle --max-workers`, `bun test --concurrency`)
   and run it again.
-- `AGENT_TOOL_KILLED`: the tool ended with SIGKILL and the scope's memory events
-  do not say why. If memory was the cause its cap was the one named.
+- `AGENT_TOOL_KILLED`: the tool ended with SIGKILL or status 137 without
+  evidence of an OOM kill. The scope may already have been collected.
 
 The tool also starts with defaults for its parallelism, from the cores its quota
 allows shared by the agents that run (`TURBO_CONCURRENCY`, `UV_THREADPOOL_SIZE`,
@@ -730,12 +723,9 @@ percent, waits in the queue and says so instead of failing or hanging:
 - `HEAVY_ADMITTED`: the slot was taken after the wait named.
 - `HEAVY_QUEUE_TIMEOUT`: exit 75 without starting the tool. Retry later.
 
-The wrapper recognizes direct Node E2E runners, filtered pnpm builds, Expo,
-Gradle wrappers, browser builds and type checks before reserving memory. It
-holds the slot for that shell; nested commands share it. Shell parsing is
-best effort, not a sandbox. Use `homelab-heavy` explicitly for opaque scripts.
-A late wrapper inside an already admitted scope tries once rather than
-waiting while holding memory. The launcher, not a daemon, holds the lock.
+Only a call through a configured Bash function or `homelab-heavy` takes a
+slot. The slot lasts for that invocation and covers its nested commands.
+Use `homelab-heavy` explicitly for scripts or paths such as `./gradlew`.
 
 Defaults in `resourceSafety` in `ansible/ubuntu/policy.json`: one slot per
 16 logical CPUs (minimum one), CPU or I/O PSI `some avg10` above 35% blocks
@@ -800,5 +790,5 @@ kernel shared-provider OOM kills as well as pressure guard and oomd activity.
 
 Run `HOMELAB_TEST_SYSTEMD=1 python3 -B -m unittest discover -s
 ansible/ubuntu/tests -p test_agent_tool.py` on a Linux development worker for a
-small disposable-scope check of arguments, exit status, runaway containment and
-provider survival. No production unit is stopped by that check.
+small disposable-scope check of arguments, exit status, cancellation, runaway
+containment and provider survival. No production unit is stopped by that check.

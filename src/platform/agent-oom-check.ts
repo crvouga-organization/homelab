@@ -98,7 +98,7 @@ export async function agentOomCheck(
     summary: `AGENT_OOM_KILLS: the kernel killed ${kills.length} processes inside agent scopes in the last 24 hours${kills.length ? ` (${top(kills)})` : ''}; agents were told the reason for ${reported} killed tools.`,
     remedy: {
       action:
-        'A scope reached its memory cap although the worker as a whole had memory left. Heavy tools are slowed at memory.high before they are killed at memory.max. Run fewer builds at once on this worker (homelab-heavy queues them), lower their parallelism (TURBO_CONCURRENCY, gradle --max-workers), or move the work to a larger worker.',
+        'Check memory pressure and the scope limit. Run fewer builds at once on this worker (homelab-heavy queues them), lower their parallelism (TURBO_CONCURRENCY, gradle --max-workers), or move the work to a larger worker.',
     },
   };
 }
