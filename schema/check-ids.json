@@ -2134,7 +2134,7 @@
     },
     {
       "id": "worker:performance",
-      "meaning": "Kernel performance limits, TCP BBR, system and user open-file limits, daily SSD TRIM and tested hardware CPU/fan cooling policy are active.",
+      "meaning": "Kernel performance limits, TCP BBR, system and user open-file limits, daily SSD TRIM and tested hardware CPU policy (fans and power limits stay with firmware) are active.",
       "severity": "required",
       "repair": {
         "recipe": "power"

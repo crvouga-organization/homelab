@@ -4,10 +4,10 @@ The Ubuntu baseline imports `tasks/quiet.yml`. `ansible/ubuntu/quiet.yml`
 applies only this policy to existing workers. Unknown hardware keeps its policy.
 The adapter validates all required CPU interfaces before any writes.
 
-| Tested hardware                       | Policy                                                                      | Owner                       |
-| ------------------------------------- | --------------------------------------------------------------------------- | --------------------------- |
-| MS-A2, Ryzen 9 9955HX, amd-pstate-epp | performance governor, performance EPP, hardware minimum frequency, boost on | homelab-quiet-amd.service   |
-| Mac14,13, M2 Max, apple-cpufreq       | performance governor, P-core boost on; fans at the exposed maximum RPM      | homelab-quiet-apple.service |
+| Tested hardware                       | Policy                                                                             | Owner                       |
+| ------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------- |
+| MS-A2, Ryzen 9 9955HX, amd-pstate-epp | powersave governor, balance_power EPP, hardware minimum, boost on, 3.6 GHz ceiling | homelab-quiet-amd.service   |
+| Mac14,13, M2 Max, apple-cpufreq       | schedutil governor; boost and fans left to the kernel and SMC firmware             | homelab-quiet-apple.service |
 
 These are boot-time oneshot services without polling. Hardware and the kernel
 respond to work and return to idle automatically. Repeat provisioning repairs
@@ -20,17 +20,20 @@ not manage its frequency domains; `homelab-quiet-apple.service` orders
 (which itself orders `After=multi-user.target` and otherwise created a systemd
 ordering cycle that dropped the service at boot).
 
-Thermal limits, boost maxima, CPU idle states, PCIe policy, networking and GPU
-control are unchanged. On the M2 Max Studio, `quiet-cpu.py` enables `boost=1`
-only on frequency domains that expose `scaling_boost_frequencies` (the P-core
-clusters), leaving E-core domains untouched. `tasks/quiet.yml` also declares
-`/etc/modprobe.d/60-homelab-macsmc-fan.conf` (`options macsmc_hwmon
-fan_control=1`) so fan targets are writable from boot, and `quiet-cpu.py` keeps
-a runtime fallback that enables the `macsmc-hwmon` `fan_control` switch,
-rebinds only that hwmon device when its speed files were created read-only, and
-sets each fan target to the maximum RPM the SMC exposes. The MS-A2s have no OS
-fan interface; their fan mode stays in firmware. No packages, firmware tools,
-PPT overrides or undervolts are introduced.
+The policy is chosen for a long hardware life, not peak speed: a worker that
+runs agents around the clock should hold steady temperatures well below the
+CPU's thermal limit. On the MS-A2 the `scaling_max_freq` ceiling (3.6 GHz,
+`AMD_MAX_KHZ` in `quiet-cpu.py`) is what does it; boost stays on below the
+ceiling. Without it a short build burst reaches 94–95°C Tctl and sustained
+all-core work settles at the chip's own limit around 88°C. Idle states, PCIe
+policy, networking and GPU control are unchanged. On the Studio,
+`quiet-cpu.py` sets only `schedutil`: boost and fan speeds stay with the kernel
+and the SMC, and `tasks/quiet.yml` removes any
+`/etc/modprobe.d/60-homelab-macsmc-fan.conf` an earlier release left. Holding
+fans at their maximum around the clock wore the bearings for no gain: the
+Studio idles near 28°C at 1000 RPM. The MS-A2s have no OS fan interface; their
+fan mode stays in firmware. No packages, firmware tools, PPT overrides or
+undervolts are introduced: a power limit is a BIOS setting (below).
 
 ## Worker-wide performance, cooling and longevity policy
 
@@ -67,7 +70,7 @@ baseline across every non-container Ubuntu worker:
   sustained write performance.
 
 `homelab check --workers` measures live kernel sysctls, TCP BBR, system and
-user open-file drop-ins, `fstrim.timer`, and tested AMD/Apple CPU and fan
+user open-file drop-ins, `fstrim.timer`, and tested AMD/Apple CPU policy and
 cooling state under the required `worker:performance` check (repaired by
 `power`, which applies both `tasks/power.yml` and `tasks/quiet.yml`).
 
@@ -117,6 +120,30 @@ sharing, Redis and safety monitors were preserved. No unnecessary workload was
 established strongly enough to justify termination. The fanless macOS manager
 retains its awake policy and its available proxy/monitoring containers.
 
+### Longevity ceiling (December 2026)
+
+Measured on MS-A2 B (BIOS 1.03, kernel 7.0.0-48) with agents still running,
+so each figure is the median of repeated runs. Sustained: `stress-ng --cpu 16
+--cpu-method matrixprod` for 240 s, Tctl sampled every 2 s, package power from
+RAPL energy. Real job: this repository's `bun run test` three times in a row,
+three runs per ceiling.
+
+| Ceiling             | Sustained Tctl avg / peak | Package power | stress-ng ops/s | Real job       | Real job Tctl peak / avg |
+| ------------------- | ------------------------- | ------------- | --------------- | -------------- | ------------------------ |
+| none (5.06 GHz)     | 87.5–88.0 / 89–92°C       | 79–82 W       | 19,989–20,639   | 31.0 s         | 94 / 87.6°C              |
+| boost off (2.5 GHz) | 75.0 / 76°C               | 42 W          | 8,965 (−55%)    | not deployable |                          |
+| EPP `power`         | 87.5 / 92°C               | 77 W          | 20,207          | —              | —                        |
+| 4.0 GHz             | 87.3 / 90°C               | 74 W          | 20,086          | 34.0 s (+9%)   | 75 / 73°C                |
+| 3.8 GHz             | 87.4 / 91°C               | 67 W          | 18,491 (−9%)    | 35.5 s (+14%)  | 73 / 72°C                |
+| **3.6 GHz**         | **79.5 / 82°C**           | **58 W**      | 17,650 (−12%)   | 35.9 s (+16%)  | **69 / 68°C**            |
+| 3.5 GHz             | 78.4 / 81°C               | 52 W          | 17,496 (−13%)   | —              | —                        |
+
+EPP alone changes nothing under load. Between 4.0 and 3.8 GHz the sustained
+temperature does not move, because the chip already settles there at its
+thermal limit; 3.6 GHz is the highest ceiling that keeps sustained work below
+80°C and bursts below 85°C. The heavy-tool thermal gate (`heavyTools.hotC` /
+`coolC`) now holds new heavy tools at 84°C and releases them at 78°C.
+
 ## Manual firmware and physical work
 
 The audited MS-A2s expose no supported writable firmware fan or platform-power
@@ -124,26 +151,23 @@ interface. In a maintenance window, press Delete at startup, then Setup, and
 record the previous settings:
 
 1. Advanced → Hardware Monitor → FAN Mode is firmware-only: Linux exposes no
-   writable fan interface on the MS-A2. For maximum cooling, component longevity
-   and sustained boost (fans do not need to stay quiet), switch **FAN Mode**
-   from **Quiet** to **Performance** and keep CPU, system and SSD fans on active
-   automatic/higher presets as the board offers. Read the labels at the console
-   before changing one.
+   writable fan interface on the MS-A2. Choose **Performance** (or the most
+   aggressive automatic curve offered), never a fixed duty, so the fans follow
+   temperature. Read the labels at the console before changing one.
 2. Advanced → AMD CBS → CPU Common Options: keep Global C-state Control and
-   Core Performance Boost on **Auto**. Idle residency already confirms deep
-   states work.
-3. Optional longevity tuning: if sustained multi-core builds drive peak CPU
-   temperatures near thermal limits even with **Performance** fan mode and
-   clean airflow, evaluate setting Advanced → AMD CBS → SMU Common Options →
-   **TjMAX** (for example `78`–`80`°C) during a maintenance window. Measure build
-   throughput and temperatures before and after, changing one setting at a time.
+   Core Performance Boost on **Auto**.
+3. Power limit: if the board offers a power mode or cTDP (or AMD CBS → NBIO /
+   SMU Common Options → PPT, TDC, EDC), set the package power to about 55 W,
+   which is what the 3.6 GHz ceiling draws under sustained load. A firmware
+   limit also covers work the OS ceiling does not, such as the integrated GPU.
+4. Optional: AMD CBS → SMU Common Options → **TjMAX** 85°C as a hard backstop.
+   Measure build time and temperature before and after, one setting at a time.
 
 These labels are documented for BIOS 1.02 in the
 [MS-A2 menu reference](https://thedxt.ca/2025/07/minisforum-ms-a2-bios-options/).
 The audited machines run 1.03: confirm labels locally. Fan hysteresis is not
 exposed through the observed OS ABI or that reference; do not invent register
-settings. The Studio service holds the fans at the SMC maximum instead of
-automatic control. Keep rack intake/exhaust clear, prevent recirculation,
+settings. Keep rack intake/exhaust clear, prevent recirculation,
 inspect dust and check fan/heatsink cooling on hotter machines.
 
 ## Apply and rollback
