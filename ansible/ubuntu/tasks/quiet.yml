@@ -74,9 +74,9 @@
         group: root
         mode: '0644'
         content: |
-          # Managed by homelab: single CPU policy owner; firmware retains thermal control.
+          # Managed by homelab: single CPU policy owner; firmware retains fan and power-limit control.
           [Unit]
-          Description=MS-A2 performance CPU scheduling with boost available
+          Description=MS-A2 CPU policy for a long hardware life (efficient preference, frequency ceiling)
           ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference
           [Service]
           Type=oneshot
@@ -106,22 +106,10 @@
     - quiet_product.content is defined
     - (quiet_product.content | b64decode | trim) == 'Mac14,13'
   block:
-    - name: Ensure modprobe configuration directory exists
+    - name: Leave Apple fan speeds to the SMC firmware
       ansible.builtin.file:
-        path: /etc/modprobe.d
-        state: directory
-        owner: root
-        group: root
-        mode: '0755'
-    - name: Enable Apple SMC fan control module parameter from boot
-      ansible.builtin.copy:
-        dest: /etc/modprobe.d/60-homelab-macsmc-fan.conf
-        owner: root
-        group: root
-        mode: '0644'
-        content: |
-          # Managed by homelab: allow macsmc-hwmon fan speed targets from boot.
-          options macsmc_hwmon fan_control=1
+        path: /etc/modprobe.d/60-homelab-macsmc-fan.conf
+        state: absent
     - name: Validate Apple CPU controls and inspect drift
       ansible.builtin.command:
         argv:
@@ -146,9 +134,9 @@
         group: root
         mode: '0644'
         content: |
-          # Managed by homelab: Apple cpufreq at performance with boost; fans at their exposed maximum.
+          # Managed by homelab: Apple cpufreq at schedutil; boost and fans stay with the kernel and SMC.
           [Unit]
-          Description=Run Apple CPUs at performance with boost and fans at maximum
+          Description=Scheduler-driven Apple CPU frequency; firmware keeps fan control
           After=systemd-modules-load.service
           ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/scaling_driver
           [Service]

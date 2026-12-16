@@ -162,6 +162,32 @@ Feature: The disk GC removes only what a node can rebuild
       And the cache child "host-tmp/.123abc-1.project" is kept
       And the cache child "host-tmp/.123abc-1.manifest-only" is kept
 
+    @linux
+    Scenario: Agent scratch in the host temporary directory goes a day after its last change
+      Verification runs, mktemp directories and agent session scratchpads are
+      left behind by agents and can hold hundreds of gigabytes. A whole
+      directory goes once nothing in it changed for the scratch age and no
+      process uses it; anything else in /var/tmp keeps the older rule.
+      Given the host temporary directory holds, with scratch expiring after 24 hours:
+        | entry                                       | changed hours ago | opened |
+        | verify-run-stale                            | 30                | no     |
+        | verify-run-recent                           | 30                | no     |
+        | verify-run-open                             | 30                | yes    |
+        | tmp.AbC123                                  | 48                | no     |
+        | claude-{uid}/-home-project/session-old      | 30                | no     |
+        | claude-{uid}/-home-project/session-live     | 0.5               | no     |
+        | geviti-node-contract-environments           | 30                | no     |
+      And a file in "verify-run-recent" changed 0.5 hours ago
+      When the disk GC runs
+      Then the cache child "host-tmp/verify-run-stale" is removed
+      And the cache child "host-tmp/tmp.AbC123" is removed
+      And the cache child "host-tmp/claude-{uid}/-home-project/session-old" is removed
+      But the cache child "host-tmp/verify-run-recent" is kept
+      And the cache child "host-tmp/verify-run-open" is kept
+      And the cache child "host-tmp/claude-{uid}/-home-project/session-live" is kept
+      And the cache child "host-tmp/claude-{uid}/-home-project" is kept
+      And the cache child "host-tmp/geviti-node-contract-environments" is kept
+
     Scenario: A cache over the total budget loses rebuildable children while exclusions survive
       Given the cache ".cache/rebuildable" holds 3 files of 1 MiB, written an hour apart
       And the cache ".cache/mise" holds 2 files of 1 MiB, written an hour apart

@@ -1,8 +1,9 @@
 Feature: A worker applies and verifies performance, cooling and longevity tuning
   Workers run builds, language servers and remote agent scopes at high
   concurrency. Kernel limits, TCP BBR congestion control, open-file limits for
-  system and user services, daily SSD TRIM and tested CPU/fan cooling policies
-  are declared in ansible/ubuntu/policy.json and measured at runtime.
+  system and user services, daily SSD TRIM and tested CPU policies that keep
+  the hardware cool for a long life are declared and measured at runtime. Fan
+  speeds and power limits stay with the firmware.
 
   Scenario: A container reports worker performance tuning as not applicable
     Given every command fails
@@ -94,14 +95,14 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
         | CPU policy drift        | /usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py amd --inspect | prints drift  | amd-cpu-policy |
         | Competing PPD running   | systemctl is-active power-profiles-daemon.service                        | prints active | amd-ppd-active |
 
-    Scenario: Tested Apple Silicon hardware passes when unit, modprobe switch and fan/boost policy are converged
+    Scenario: Tested Apple Silicon hardware passes when its unit and CPU policy are converged and fans are left to firmware
       Given these commands answer:
         | command                                                                    | answer                               |
         | cat /sys/class/dmi/id/product_name                                         | prints Mac14,13                      |
         | cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver                 | prints apple-cpufreq                 |
         | systemctl is-active homelab-quiet-apple.service                            | prints active                        |
         | systemctl is-enabled homelab-quiet-apple.service                           | prints enabled                       |
-        | cat /etc/modprobe.d/60-homelab-macsmc-fan.conf                             | prints options macsmc_hwmon fan_control=1 |
+        | test -e /etc/modprobe.d/60-homelab-macsmc-fan.conf                         | fails                                |
         | /usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py apple --inspect | prints converged                     |
       When the performance of the worker is checked
       Then the check passes
@@ -113,7 +114,7 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
         | cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver                 | prints apple-cpufreq                 |
         | systemctl is-active homelab-quiet-apple.service                            | prints active                        |
         | systemctl is-enabled homelab-quiet-apple.service                           | prints enabled                       |
-        | cat /etc/modprobe.d/60-homelab-macsmc-fan.conf                             | prints options macsmc_hwmon fan_control=1 |
+        | test -e /etc/modprobe.d/60-homelab-macsmc-fan.conf                         | fails                                |
         | /usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py apple --inspect | prints converged                     |
       And the command "<command>" <answer>
       When the performance of the worker is checked
@@ -123,5 +124,5 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
       Examples:
         | fault                   | command                                                                    | answer                  | finding               |
         | Ordering cycle inactive | systemctl is-active homelab-quiet-apple.service                            | fails printing inactive | apple-cpu-unit        |
-        | Missing fan modprobe    | cat /etc/modprobe.d/60-homelab-macsmc-fan.conf                             | fails                   | apple-fan-modprobe    |
-        | Fan or boost drift      | /usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py apple --inspect | prints drift            | apple-cpu-fan-policy  |
+        | Fan override left over  | test -e /etc/modprobe.d/60-homelab-macsmc-fan.conf                         | succeeds                | apple-fan-override    |
+        | Governor drift          | /usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py apple --inspect | prints drift            | apple-cpu-policy      |

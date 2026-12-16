@@ -28,6 +28,9 @@ What it deletes:
     runs in;
   * entries of each --expire DIR=HOURS directory nothing was written in for
     that long, never one a process runs in (agents' scratch space);
+  * whole directories of the host /var/tmp matching a --scratch pattern
+    (verification runs, mktemp directories, agent session scratchpads) that
+    the worker owns, nothing changed for --scratch-hours and no process uses;
   * whole children of each --cache-root directory (~/.cache, and
     ~/Library/Caches on macOS) beyond --home-cache-mib, oldest first;
   * tool versions no mise configuration uses (--mise, run as --user).
@@ -63,12 +66,14 @@ Usage: disk-gc.py --home H [--path P ...] [--idle-days N] [--pressure-mib N]
                   [--worktree-root DIR ...] [--worktree-idle-days N] [--disposable]
                   [--recovery-node NAME] [--cache-cap DIR=MIB ...] [--keep-newest DIR=N ...]
                   [--keep-checkouts DIR=N ...] [--current LINK ...] [--expire DIR=HOURS ...]
+                  [--scratch PATTERN ...] [--scratch-hours N]
                   [--cache-root DIR ...] [--mise PATH] [--user NAME] [--report FILE]
                   [--max-depth N] [--proc DIR | --lsof] [--home-only] [--dry-run]
 
 --home-only skips the machine-wide Docker and apt steps.
 """
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -1212,6 +1217,90 @@ def collect_temp_files(root, busy, cutoff, dry_run):
     return freed
 
 
+def scratch_candidates(root, patterns, uid):
+    """Relative paths under root that match a --scratch pattern segment by
+    segment ({uid} is the worker's uid). Every level is a real directory the
+    worker owns: never a link, never another user's directory."""
+    found = []
+    for pattern in patterns:
+        level = ['']
+        for segment in pattern.replace('{uid}', str(uid)).split('/'):
+            deeper = []
+            for parent in level:
+                try:
+                    with os.scandir(os.path.join(root, parent) if parent else root) as entries:
+                        for entry in entries:
+                            if (fnmatch.fnmatchcase(entry.name, segment)
+                                    and entry.is_dir(follow_symlinks=False)
+                                    and entry.stat(follow_symlinks=False).st_uid == uid):
+                                deeper.append(os.path.join(parent, entry.name) if parent else entry.name)
+                except OSError:
+                    continue
+            level = deeper
+        found.extend(level)
+    return sorted(set(found))
+
+
+def latest_change(fd):
+    """The newest write to a directory or anything in it, without following
+    links or crossing into another filesystem. Not atime: reading a directory,
+    as this walk does, would keep it forever."""
+    top = os.fstat(fd)
+    newest = top.st_mtime
+    for _, dirs, files, current in os.fwalk('.', dir_fd=fd):
+        if os.fstat(current).st_dev != top.st_dev:
+            dirs.clear()
+            continue
+        for name in dirs + files:
+            try:
+                item = os.stat(name, dir_fd=current, follow_symlinks=False)
+            except OSError:
+                continue
+            newest = max(newest, item.st_mtime)
+    return newest
+
+
+def collect_scratch(root, busy, cutoff, patterns, dry_run):
+    """Removes whole agent scratch directories (--scratch PATTERN) nothing has
+    changed since cutoff and no process uses: a verification run, a mktemp
+    directory, an agent session's scratchpad. Only the worker user removes them."""
+    if busy is None or not patterns:
+        return 0
+    uid = os.getuid()
+    if uid == 0:
+        raise ValueError('agent scratch must be collected as the worker user')
+    freed = 0
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    for relative in scratch_candidates(root, patterns, uid):
+        if any(p == relative or p.startswith(relative + "/") for p in busy):
+            continue
+        parent_path, name = os.path.split(os.path.join(root, relative))
+        try:
+            parent = os.open(parent_path, flags)
+        except OSError:
+            continue
+        try:
+            fd = os.open(name, flags, dir_fd=parent)
+            try:
+                if os.fstat(fd).st_dev != os.fstat(parent).st_dev or latest_change(fd) >= cutoff:
+                    continue
+                size = sum(os.stat(f, dir_fd=current, follow_symlinks=False).st_blocks * 512
+                           for _, _, files, current in os.fwalk('.', dir_fd=fd) for f in files)
+                if not os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False)):
+                    continue
+            finally:
+                os.close(fd)
+            if not dry_run:
+                shutil.rmtree(name, dir_fd=parent)
+            freed += size
+            log(event='scratch_expired', path=relative, mib=size // MIB, dry_run=dry_run)
+        except (OSError, ValueError):
+            continue
+        finally:
+            os.close(parent)
+    return freed
+
+
 def base36(value):
     """Jest names the user's cache with the uid encoded in base 36."""
     digits = '0123456789abcdefghijklmnopqrstuvwxyz'
@@ -1312,6 +1401,8 @@ def main(argv):
     parser.add_argument('--store-cap', action='append', default=[], type=lambda text: pair(text, 'MIB'))
     parser.add_argument('--host-var-tmp')
     parser.add_argument('--host-tmp')
+    parser.add_argument('--scratch', action='append', default=[])
+    parser.add_argument('--scratch-hours', type=float, default=24)
     parser.add_argument('--mise-cache-mib', type=int)
     parser.add_argument('--user-caches-only', action='store_true')
     parser.add_argument('--no-docker', action='store_true')
@@ -1372,6 +1463,10 @@ def main(argv):
             staging += collect_staging(args.host_var_tmp, opened, now - idle, args.dry_run)
             temporary = collect_temp_files(args.host_var_tmp, opened,
                                            now - idle, args.dry_run)
+            # At least an hour, whatever the policy says: never a fresh write.
+            temporary += collect_scratch(args.host_var_tmp, opened,
+                                         now - max(args.scratch_hours, 1) * HOUR,
+                                         args.scratch, args.dry_run)
         caches = sum(cache_children(os.path.join(home, root), args.home_cache_mib * MIB,
                                     args.exclude_cache, pressure, idle, now, args.dry_run)
                      for root in cache_roots)

@@ -43,6 +43,8 @@ class QuietPolicySafety(unittest.TestCase):
             'energy_performance_preference': 'balance_performance',
             'scaling_min_freq': '1493903',
             'cpuinfo_min_freq': '1219513',
+            'cpuinfo_max_freq': '5060976',
+            'scaling_max_freq': '5060976',
             'boost': '1',
         }.items():
             self.put(base + name, value)
@@ -66,181 +68,63 @@ class QuietPolicySafety(unittest.TestCase):
         self.assertEqual(self.tree(), before)
 
     def test_inspection_has_no_side_effects_and_bounds_mutations(self):
-        sentinel = self.put('/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq', '5060976')
         self.put('/sys/class/hwmon/hwmon0/pwm1', '255')
         before = self.tree()
         writes = quiet.desired('amd')
         self.assertEqual(self.tree(), before)
-        self.assertEqual({p.name for p, _, _ in writes}, {
-            'scaling_governor', 'energy_performance_preference', 'scaling_min_freq', 'boost'
+        self.assertEqual({p.name: v for p, v, _ in writes}, {
+            'scaling_governor': quiet.AMD_GOVERNOR,
+            'energy_performance_preference': quiet.AMD_EPP,
+            'scaling_min_freq': '1219513',
+            'boost': '1',
+            'scaling_max_freq': str(quiet.AMD_MAX_KHZ),
         })
         for path, value, current in writes:
             if value != current:
                 path.write_text(value)
-        self.assertEqual(sentinel.read_text(), '5060976')
+        # Fans and power limits stay with the firmware.
         self.assertEqual((self.root / 'sys/class/hwmon/hwmon0/pwm1').read_text(), '255')
         self.assertTrue(all(value == current for _, value, current in quiet.desired('amd')))
+
+    def test_ceiling_outside_the_hardware_range_is_refused_without_writes(self):
+        self.put('/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq', str(quiet.AMD_MAX_KHZ - 1))
+        before = self.tree()
+        with self.assertRaisesRegex(ValueError, 'Frequency ceiling'):
+            quiet.desired('amd')
+        self.assertEqual(self.tree(), before)
 
     def apple_domain(self):
         self.put('/sys/class/dmi/id/product_name', 'Mac14,13')
         base = '/sys/devices/system/cpu/cpufreq/policy0/'
         self.put(base + 'scaling_driver', 'apple-cpufreq')
         self.put(base + 'scaling_available_governors', 'ondemand schedutil performance')
-        self.put(base + 'scaling_governor', 'schedutil')
+        self.put(base + 'scaling_governor', 'ondemand')
+        self.put(base + 'boost', '0')
+        self.put(base + 'scaling_boost_frequencies', '3504000')
 
-    def test_apple_performance_sets_maximum_fans(self):
+    def test_apple_uses_schedutil_and_leaves_boost_and_fans_to_firmware(self):
         self.apple_domain()
         self.put('/sys/module/macsmc_hwmon/parameters/fan_control', 'N')
         self.put('/sys/class/hwmon/hwmon2/fan1_target', '994')
-        self.put('/sys/class/hwmon/hwmon2/fan1_max', '5500')
-        self.put('/sys/class/hwmon/hwmon2/fan2_target', '997')
-        self.put('/sys/class/hwmon/hwmon2/fan2_max', '5400')
-        writes = quiet.desired('apple')
-        self.assertEqual(
-            [(path.name, value) for path, value, _ in writes],
-            [
-                ('scaling_governor', 'performance'),
-                ('fan_control', '1'),
-                ('fan1_target', '5500'),
-                ('fan2_target', '5400'),
-            ],
-        )
-
-    def test_apple_fan_switch_already_on_is_not_rewritten(self):
-        self.apple_domain()
-        self.put('/sys/module/macsmc_hwmon/parameters/fan_control', 'Y')
-        self.put('/sys/class/hwmon/hwmon2/fan1_target', '5500')
-        self.put('/sys/class/hwmon/hwmon2/fan1_max', '5500')
-        writes = quiet.desired('apple')
-        switch = [item for item in writes if item[0].name == 'fan_control']
-        self.assertEqual(switch, [(
-            self.root / 'sys/module/macsmc_hwmon/parameters/fan_control',
-            'Y',
-            'Y',
-        )])
-
-    def test_missing_apple_fan_switch_refuses_without_writes(self):
-        self.apple_domain()
-        self.put('/sys/class/hwmon/hwmon2/fan1_target', '994')
-        self.put('/sys/class/hwmon/hwmon2/fan1_max', '5500')
-        before = self.tree()
-        with self.assertRaisesRegex(ValueError, 'switch is missing'):
-            quiet.desired('apple')
-        self.assertEqual(self.tree(), before)
-
-    def fan_topology(self, driver_name='macsmc-hwmon', mode=0o444):
-        self.put('/sys/module/macsmc_hwmon/parameters/fan_control', 'N')
-        hwmon = self.root / 'sys/class/hwmon/hwmon1'
-        hwmon.mkdir(parents=True, exist_ok=True)
-        target = self.put('/sys/class/hwmon/hwmon1/fan1_target', '1000')
-        self.put('/sys/class/hwmon/hwmon1/fan1_max', '3500')
-        target.chmod(mode)
-        device = self.root / 'sys/devices/platform/macsmc-hwmon.0'
-        device.mkdir(parents=True)
-        (hwmon / 'device').symlink_to(device)
-        driver = self.root / 'sys/bus/platform/drivers' / driver_name
-        driver.mkdir(parents=True)
-        (device / 'driver').symlink_to(driver)
-        (driver / device.name).symlink_to(device)
-        (driver / 'unbind').write_text('')
-        (driver / 'bind').write_text('')
-        return driver
-
-    def test_prepare_enables_the_switch_without_rebinding_writable_targets(self):
-        driver = self.fan_topology(mode=0o644)
-        quiet.prepare_apple_fans()
-        switch = self.root / 'sys/module/macsmc_hwmon/parameters/fan_control'
-        self.assertEqual(switch.read_text(), '1')
-        self.assertEqual((driver / 'unbind').read_text(), '')
-        self.assertEqual((driver / 'bind').read_text(), '')
-
-    def test_prepare_rebinds_read_only_targets(self):
-        driver = self.fan_topology()
-
-        def rebound(_targets):
-            for path in (self.root / 'sys/class/hwmon').rglob('fan*_target'):
-                path.chmod(0o644)
-
-        with patch.object(quiet, 'rebind_hwmon', side_effect=rebound) as rebind:
-            quiet.prepare_apple_fans()
-        rebind.assert_called_once()
-        switch = self.root / 'sys/module/macsmc_hwmon/parameters/fan_control'
-        self.assertEqual(switch.read_text(), '1')
-        self.assertEqual((driver / 'unbind').read_text(), '')
-
-    def test_rebind_refuses_an_unexpected_driver_without_unbind(self):
-        driver = self.fan_topology(driver_name='macsmc')
-        with self.assertRaisesRegex(ValueError, 'unexpected'):
-            quiet.prepare_apple_fans()
-        self.assertEqual((driver / 'unbind').read_text(), '')
-        switch = self.root / 'sys/module/macsmc_hwmon/parameters/fan_control'
-        self.assertEqual(switch.read_text(), '1')
-
-    def test_read_only_targets_stay_unchanged_when_rebind_does_not_open_them(self):
-        driver = self.fan_topology()
-        with self.assertRaisesRegex(ValueError, 'not writable'):
-            quiet.prepare_apple_fans()
-        self.assertEqual((driver / 'unbind').read_text(), 'macsmc-hwmon.0\n')
-        self.assertEqual((driver / 'bind').read_text(), 'macsmc-hwmon.0\n')
-        target = self.root / 'sys/class/hwmon/hwmon1/fan1_target'
-        self.assertEqual(target.read_text(), '1000')
-
-    def test_incomplete_apple_fan_refuses_without_writes(self):
-        self.apple_domain()
-        self.put('/sys/class/hwmon/hwmon2/fan1_target', '994')
-        before = self.tree()
-        with self.assertRaisesRegex(ValueError, 'incomplete'):
-            quiet.desired('apple')
-        self.assertEqual(self.tree(), before)
-
-    def test_apple_performance_enables_boost_only_on_policies_with_boost_frequencies(self):
-        self.apple_domain()
-        # Policy 0 (E-cores): empty boost frequencies, boost should stay untouched.
-        self.put('/sys/devices/system/cpu/cpufreq/policy0/boost', '0')
-        self.put('/sys/devices/system/cpu/cpufreq/policy0/scaling_boost_frequencies', '')
-        # Policy 4 (P-cores): non-empty boost frequencies, boost should become 1.
-        base4 = '/sys/devices/system/cpu/cpufreq/policy4/'
-        self.put(base4 + 'scaling_driver', 'apple-cpufreq')
-        self.put(base4 + 'scaling_available_governors', 'ondemand schedutil performance')
-        self.put(base4 + 'scaling_governor', 'schedutil')
-        self.put(base4 + 'boost', '0')
-        self.put(base4 + 'scaling_boost_frequencies', '3360000 3408000 3504000')
-
-        writes = quiet.desired('apple')
-        self.assertEqual(
-            [(path.parent.name + '/' + path.name, value) for path, value, _ in writes],
-            [
-                ('policy0/scaling_governor', 'performance'),
-                ('policy4/scaling_governor', 'performance'),
-                ('policy4/boost', '1'),
-            ],
-        )
-
-    def test_apple_main_inspect_detects_boost_drift_and_convergence(self):
-        self.apple_domain()
-        self.put('/sys/devices/system/cpu/cpufreq/policy0/boost', '0')
-        self.put('/sys/devices/system/cpu/cpufreq/policy0/scaling_boost_frequencies', '')
-        base4 = '/sys/devices/system/cpu/cpufreq/policy4/'
-        self.put(base4 + 'scaling_driver', 'apple-cpufreq')
-        self.put(base4 + 'scaling_available_governors', 'ondemand schedutil performance')
-        self.put(base4 + 'scaling_governor', 'performance')
-        self.put(base4 + 'boost', '0')
-        self.put(base4 + 'scaling_boost_frequencies', '3360000 3408000 3504000')
-        self.put('/sys/devices/system/cpu/cpufreq/policy0/scaling_governor', 'performance')
-        self.put('/sys/module/macsmc_hwmon/parameters/fan_control', 'Y')
-        self.put('/sys/class/hwmon/hwmon2/fan1_target', '3500')
         self.put('/sys/class/hwmon/hwmon2/fan1_max', '3500')
+        writes = quiet.desired('apple')
+        self.assertEqual([(path.name, value) for path, value, _ in writes],
+                         [('scaling_governor', 'schedutil')])
 
-        buf = io.StringIO()
-        with patch.object(sys, 'argv', ['quiet-cpu.py', 'apple', '--inspect']), contextlib.redirect_stdout(buf):
+    def test_apple_main_inspect_detects_drift_and_convergence(self):
+        self.apple_domain()
+        with patch.object(sys, 'argv', ['quiet-cpu.py', 'apple', '--inspect']), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
             quiet.main()
-        self.assertEqual(buf.getvalue().strip(), 'drift')
-
-        self.put(base4 + 'boost', '1')
-        buf = io.StringIO()
-        with patch.object(sys, 'argv', ['quiet-cpu.py', 'apple', '--inspect']), contextlib.redirect_stdout(buf):
+        self.assertEqual(out.getvalue().strip(), 'drift')
+        with patch.object(sys, 'argv', ['quiet-cpu.py', 'apple']), \
+                contextlib.redirect_stdout(io.StringIO()):
             quiet.main()
-        self.assertEqual(buf.getvalue().strip(), 'converged')
+        with patch.object(sys, 'argv', ['quiet-cpu.py', 'apple', '--inspect']), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            quiet.main()
+        self.assertEqual(out.getvalue().strip(), 'converged')
+        self.assertEqual((self.root / 'sys/devices/system/cpu/cpufreq/policy0/boost').read_text(), '0')
 
 
 if __name__ == '__main__':

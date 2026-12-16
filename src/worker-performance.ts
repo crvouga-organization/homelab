@@ -23,7 +23,7 @@ const SYSCTL_STANDARD_ENTRIES = Object.entries(
 
 const REMEDY = {
   action:
-    'Run homelab converge to apply worker performance, cooling and longevity tuning (kernel sysctl, TCP BBR, open-file limits, daily SSD TRIM and hardware CPU/fan policy), then rerun homelab check --workers. Inspect higher-priority /etc/sysctl.d/ overrides if a sysctl stays below policy.',
+    'Run homelab converge to apply worker performance, cooling and longevity tuning (kernel sysctl, TCP BBR, open-file limits, daily SSD TRIM and hardware CPU policy), then rerun homelab check --workers. Inspect higher-priority /etc/sysctl.d/ overrides if a sysctl stays below policy.',
   command: 'homelab converge --node <worker>',
 };
 
@@ -176,29 +176,24 @@ async function amdHardwareTuning(
     ...(ppd.ok && ppd.stdout.trim() === 'active' ? ['amd-ppd-active'] : []),
     ...(policyOk ? [] : ['amd-cpu-policy']),
   ];
-  return { missing, label: 'AMD performance CPU policy' };
+  return { missing, label: 'AMD long-life CPU policy' };
 }
 
 async function appleHardwareTuning(
   run: Runner
 ): Promise<{ missing: string[]; label?: string }> {
-  const [unitOk, modprobeConf, policyOk] = await Promise.all([
+  const [unitOk, fanOverride, policyOk] = await Promise.all([
     unitActiveAndEnabled(run, 'homelab-quiet-apple.service'),
-    run(['cat', '/etc/modprobe.d/60-homelab-macsmc-fan.conf']),
+    run(['test', '-e', '/etc/modprobe.d/60-homelab-macsmc-fan.conf']),
     inspectCpuAdapter(run, 'apple'),
   ]);
-  const modprobeOk =
-    modprobeConf.ok &&
-    modprobeConf.stdout.includes('options macsmc_hwmon fan_control=1');
   const missing = [
     ...(unitOk ? [] : ['apple-cpu-unit']),
-    ...(modprobeOk ? [] : ['apple-fan-modprobe']),
-    ...(policyOk ? [] : ['apple-cpu-fan-policy']),
+    // Fan speeds belong to the SMC firmware: an override must not stay behind.
+    ...(fanOverride.ok ? ['apple-fan-override'] : []),
+    ...(policyOk ? [] : ['apple-cpu-policy']),
   ];
-  return {
-    missing,
-    label: 'Apple performance CPU, boost and maximum fan cooling',
-  };
+  return { missing, label: 'Apple scheduler CPU policy with firmware fans' };
 }
 
 async function hardwareTuning(
@@ -219,7 +214,7 @@ async function hardwareTuning(
 
 /** Measure live worker performance, cooling and SSD longevity settings:
  * kernel sysctls, TCP BBR congestion control, systemd open-file limits,
- * daily SSD TRIM, and tested hardware CPU/fan cooling policy. */
+ * daily SSD TRIM, and tested hardware CPU policy (fans stay with firmware). */
 export async function workerPerformanceCheck(
   run: Runner,
   machine: MachineClass = 'physical'
