@@ -519,6 +519,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot, connectivity self-healing watchdog and remote-access OOM protection are configured.',
   'worker:wifi-powersave':
     'NetworkManager disables Wi-Fi power saving and runtime power_save is off on active Wi-Fi interfaces.',
+  'worker:performance':
+    'Kernel performance limits, TCP BBR, system and user open-file limits, daily SSD TRIM and tested hardware CPU/fan cooling policy are active.',
   'worker:egress':
     'Outbound internet HTTPS and DNS resolution work over the worker’s active default route, and no dead lower-metric default route blackholes traffic.',
   'worker:proxy-singleton':

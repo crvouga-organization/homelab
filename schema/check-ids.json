@@ -2133,6 +2133,14 @@
       }
     },
     {
+      "id": "worker:performance",
+      "meaning": "Kernel performance limits, TCP BBR, system and user open-file limits, daily SSD TRIM and tested hardware CPU/fan cooling policy are active.",
+      "severity": "required",
+      "repair": {
+        "recipe": "power"
+      }
+    },
+    {
       "id": "worker:power-loss-recovery",
       "meaning": "The worker powers on after AC loss.",
       "severity": "required",

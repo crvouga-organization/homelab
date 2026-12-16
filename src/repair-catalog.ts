@@ -178,11 +178,11 @@ export const REPAIR_RECIPES: RepairRecipe[] = [
   },
   playbook({
     id: 'power',
-    title: 'Re-apply the worker power policy',
+    title: 'Re-apply the worker power and performance policy',
     path: 'ansible/ubuntu/baseline.yml',
     tag: 'power',
     action:
-      'Sets the recognized restore-after-AC-loss firmware setting on a physical worker (worker:power-loss-recovery). The firmware applies it at the next boot; the repair never reboots the worker.',
+      'Applies worker power, Wi-Fi power-save, performance, cooling and longevity policy (worker:power-loss-recovery, worker:wifi-powersave, worker:performance). Firmware settings apply at the next boot; the repair never reboots the worker.',
   }),
   playbook({
     id: 'recovery',

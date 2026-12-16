@@ -1,6 +1,7 @@
 import { powerRecoveryCheck } from './power-recovery';
 import { unattendedRecoveryCheck } from './unattended-recovery';
 import { wifiPowerSaveCheck } from './wifi-powersave';
+import { workerPerformanceCheck } from './worker-performance';
 import { workerEgressCheck } from './worker-egress';
 import { auditUbuntu } from './platform/ubuntu-audit';
 import { verifyUbuntuBoot } from './platform/ubuntu-verify';
@@ -239,6 +240,7 @@ async function recoveryChecks(
   checks.push(await wifiPowerSaveCheck(run));
   checks.push(await workerEgressCheck(run));
   checks.push(await unattendedRecoveryCheck(run));
+  checks.push(await workerPerformanceCheck(run, host.machine));
   return checks;
 }
 

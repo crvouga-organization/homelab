@@ -67,6 +67,7 @@
       # Managed by personal converge.
       [zram0]
       zram-size = min(ram / {{ resourceSafety.zram.memoryDivisor }}, {{ resourceSafety.zram.maximumMiB }})
+      compression-algorithm = {{ resourceSafety.zram.compressionAlgorithm }}
       swap-priority = {{ resourceSafety.zram.priority }}
   register: zram_config
 - name: Start compressed swap and retain any disk swap for overflow
