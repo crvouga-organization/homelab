@@ -11,15 +11,29 @@ mkdir -p "$root"
 exec 9>"$root/remote-operation.lock"
 flock -n 9 || exit 0
 
+usable() {
+  [ -f "$1/src/worker-pull.ts" ] && [ -d "$1/node_modules" ]
+}
+
 checkout=''
-if [ -d "$root/current" ] && [ -f "$root/current/src/worker-pull.ts" ] && [ -d "$root/current/node_modules" ]; then
-  checkout="$root/current"
-elif [ -d "$root/revisions" ]; then
-  # shellcheck disable=SC2012
-  for candidate in $(ls -1t "$root/revisions"); do
-    if [ -f "$root/revisions/$candidate/src/worker-pull.ts" ] && [ -d "$root/revisions/$candidate/node_modules" ]; then
-      checkout="$root/revisions/$candidate"
-      break
+# current is a symlink to one real revision directory. A link that leaves
+# revisions/ is ignored so the launcher cannot be pointed at other code.
+if [ -L "$root/current" ] && [ -d "$root/current" ]; then
+  resolved=$(readlink -f -- "$root/current" 2>/dev/null || true)
+  case "$resolved" in
+    "$root/revisions"/*)
+      if [ -d "$resolved" ] && [ ! -L "$resolved" ] && usable "$resolved"; then
+        checkout=$root/current
+      fi
+      ;;
+  esac
+fi
+if [ -z "$checkout" ] && [ -d "$root/revisions" ] && [ ! -L "$root/revisions" ]; then
+  # Newest real directory. Names are not split, and a symlink is not a checkout.
+  for candidate in "$root/revisions"/*; do
+    [ -d "$candidate" ] && [ ! -L "$candidate" ] && usable "$candidate" || continue
+    if [ -z "$checkout" ] || [ "$candidate" -nt "$checkout" ]; then
+      checkout=$candidate
     fi
   done
 fi

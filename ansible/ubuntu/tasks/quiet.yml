@@ -76,7 +76,7 @@
         content: |
           # Managed by homelab: single CPU policy owner; firmware retains thermal control.
           [Unit]
-          Description=MS-A2 efficient CPU scheduling with boost available
+          Description=MS-A2 performance CPU scheduling with boost available
           ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference
           [Service]
           Type=oneshot
@@ -130,9 +130,9 @@
         group: root
         mode: '0644'
         content: |
-          # Managed by homelab: Apple cpufreq only; SMC retains fan and thermal control.
+          # Managed by homelab: Apple cpufreq at performance; fans at their exposed maximum.
           [Unit]
-          Description=Use scheduler-driven Apple CPU frequency scaling
+          Description=Run Apple CPUs at performance and fans at maximum
           After=power-profiles-daemon.service
           ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/scaling_driver
           [Service]

@@ -34,7 +34,7 @@ class QuietPolicySafety(unittest.TestCase):
         base = f'/sys/devices/system/cpu/cpufreq/policy{index}/'
         for name, value in {
             'scaling_driver': 'amd-pstate-epp',
-            'energy_performance_available_preferences': 'power balance_power balance_performance',
+            'energy_performance_available_preferences': 'performance balance_performance balance_power power',
             'scaling_available_governors': 'powersave performance',
             'scaling_governor': 'powersave',
             'energy_performance_preference': 'balance_performance',
@@ -77,6 +77,118 @@ class QuietPolicySafety(unittest.TestCase):
         self.assertEqual(sentinel.read_text(), '5060976')
         self.assertEqual((self.root / 'sys/class/hwmon/hwmon0/pwm1').read_text(), '255')
         self.assertTrue(all(value == current for _, value, current in quiet.desired('amd')))
+
+    def apple_domain(self):
+        self.put('/sys/class/dmi/id/product_name', 'Mac14,13')
+        base = '/sys/devices/system/cpu/cpufreq/policy0/'
+        self.put(base + 'scaling_driver', 'apple-cpufreq')
+        self.put(base + 'scaling_available_governors', 'ondemand schedutil performance')
+        self.put(base + 'scaling_governor', 'schedutil')
+
+    def test_apple_performance_sets_maximum_fans(self):
+        self.apple_domain()
+        self.put('/sys/module/macsmc_hwmon/parameters/fan_control', 'N')
+        self.put('/sys/class/hwmon/hwmon2/fan1_target', '994')
+        self.put('/sys/class/hwmon/hwmon2/fan1_max', '5500')
+        self.put('/sys/class/hwmon/hwmon2/fan2_target', '997')
+        self.put('/sys/class/hwmon/hwmon2/fan2_max', '5400')
+        writes = quiet.desired('apple')
+        self.assertEqual(
+            [(path.name, value) for path, value, _ in writes],
+            [
+                ('scaling_governor', 'performance'),
+                ('fan_control', '1'),
+                ('fan1_target', '5500'),
+                ('fan2_target', '5400'),
+            ],
+        )
+
+    def test_apple_fan_switch_already_on_is_not_rewritten(self):
+        self.apple_domain()
+        self.put('/sys/module/macsmc_hwmon/parameters/fan_control', 'Y')
+        self.put('/sys/class/hwmon/hwmon2/fan1_target', '5500')
+        self.put('/sys/class/hwmon/hwmon2/fan1_max', '5500')
+        writes = quiet.desired('apple')
+        switch = [item for item in writes if item[0].name == 'fan_control']
+        self.assertEqual(switch, [(
+            self.root / 'sys/module/macsmc_hwmon/parameters/fan_control',
+            'Y',
+            'Y',
+        )])
+
+    def test_missing_apple_fan_switch_refuses_without_writes(self):
+        self.apple_domain()
+        self.put('/sys/class/hwmon/hwmon2/fan1_target', '994')
+        self.put('/sys/class/hwmon/hwmon2/fan1_max', '5500')
+        before = self.tree()
+        with self.assertRaisesRegex(ValueError, 'switch is missing'):
+            quiet.desired('apple')
+        self.assertEqual(self.tree(), before)
+
+    def fan_topology(self, driver_name='macsmc-hwmon', mode=0o444):
+        self.put('/sys/module/macsmc_hwmon/parameters/fan_control', 'N')
+        hwmon = self.root / 'sys/class/hwmon/hwmon1'
+        hwmon.mkdir(parents=True, exist_ok=True)
+        target = self.put('/sys/class/hwmon/hwmon1/fan1_target', '1000')
+        self.put('/sys/class/hwmon/hwmon1/fan1_max', '3500')
+        target.chmod(mode)
+        device = self.root / 'sys/devices/platform/macsmc-hwmon.0'
+        device.mkdir(parents=True)
+        (hwmon / 'device').symlink_to(device)
+        driver = self.root / 'sys/bus/platform/drivers' / driver_name
+        driver.mkdir(parents=True)
+        (device / 'driver').symlink_to(driver)
+        (driver / device.name).symlink_to(device)
+        (driver / 'unbind').write_text('')
+        (driver / 'bind').write_text('')
+        return driver
+
+    def test_prepare_enables_the_switch_without_rebinding_writable_targets(self):
+        driver = self.fan_topology(mode=0o644)
+        quiet.prepare_apple_fans()
+        switch = self.root / 'sys/module/macsmc_hwmon/parameters/fan_control'
+        self.assertEqual(switch.read_text(), '1')
+        self.assertEqual((driver / 'unbind').read_text(), '')
+        self.assertEqual((driver / 'bind').read_text(), '')
+
+    def test_prepare_rebinds_read_only_targets(self):
+        driver = self.fan_topology()
+
+        def rebound(_targets):
+            for path in (self.root / 'sys/class/hwmon').rglob('fan*_target'):
+                path.chmod(0o644)
+
+        with patch.object(quiet, 'rebind_hwmon', side_effect=rebound) as rebind:
+            quiet.prepare_apple_fans()
+        rebind.assert_called_once()
+        switch = self.root / 'sys/module/macsmc_hwmon/parameters/fan_control'
+        self.assertEqual(switch.read_text(), '1')
+        self.assertEqual((driver / 'unbind').read_text(), '')
+
+    def test_rebind_refuses_an_unexpected_driver_without_unbind(self):
+        driver = self.fan_topology(driver_name='macsmc')
+        with self.assertRaisesRegex(ValueError, 'unexpected'):
+            quiet.prepare_apple_fans()
+        self.assertEqual((driver / 'unbind').read_text(), '')
+        switch = self.root / 'sys/module/macsmc_hwmon/parameters/fan_control'
+        self.assertEqual(switch.read_text(), '1')
+
+    def test_read_only_targets_stay_unchanged_when_rebind_does_not_open_them(self):
+        driver = self.fan_topology()
+        with self.assertRaisesRegex(ValueError, 'not writable'):
+            quiet.prepare_apple_fans()
+        self.assertEqual((driver / 'unbind').read_text(), 'macsmc-hwmon.0\n')
+        self.assertEqual((driver / 'bind').read_text(), 'macsmc-hwmon.0\n')
+        target = self.root / 'sys/class/hwmon/hwmon1/fan1_target'
+        self.assertEqual(target.read_text(), '1000')
+
+    def test_incomplete_apple_fan_refuses_without_writes(self):
+        self.apple_domain()
+        self.put('/sys/class/hwmon/hwmon2/fan1_target', '994')
+        before = self.tree()
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            quiet.desired('apple')
+        self.assertEqual(self.tree(), before)
 
 
 if __name__ == '__main__':

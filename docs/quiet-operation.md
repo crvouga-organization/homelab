@@ -4,10 +4,10 @@ The Ubuntu baseline imports `tasks/quiet.yml`. `ansible/ubuntu/quiet.yml`
 applies only this policy to existing workers. Unknown hardware keeps its policy.
 The adapter validates all required CPU interfaces before any writes.
 
-| Tested hardware                       | Policy                                                                             | Owner                       |
-| ------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------- |
-| MS-A2, Ryzen 9 9955HX, amd-pstate-epp | powersave governor, balance_power EPP, hardware minimum frequency, boost available | homelab-quiet-amd.service   |
-| Mac14,13, M2 Max, apple-cpufreq       | schedutil on every frequency domain; original limits                               | homelab-quiet-apple.service |
+| Tested hardware                       | Policy                                                                      | Owner                       |
+| ------------------------------------- | --------------------------------------------------------------------------- | --------------------------- |
+| MS-A2, Ryzen 9 9955HX, amd-pstate-epp | performance governor, performance EPP, hardware minimum frequency, boost on | homelab-quiet-amd.service   |
+| Mac14,13, M2 Max, apple-cpufreq       | performance governor; fans at the exposed maximum RPM                       | homelab-quiet-apple.service |
 
 These are boot-time oneshot services without polling. Hardware and the kernel
 respond to work and return to idle automatically. Repeat provisioning repairs
@@ -17,9 +17,13 @@ Existing TuneD, TLP, auto-cpufreq or system76-power ownership is refused. Apple
 power-profiles-daemon has a placeholder driver on the tested hardware and does
 not manage its frequency domains.
 
-Thermal limits, boost maxima, CPU idle states, PCIe policy, networking, GPU and
-fan control are unchanged. No packages, firmware tools, PPT overrides,
-undervolts, fixed fan speeds or thermal-protection changes are introduced.
+Thermal limits, boost maxima, CPU idle states, PCIe policy, networking and GPU
+control are unchanged. On the M2 Max Studio, the service turns on the
+macsmc-hwmon `fan_control` switch. Speed files created while that switch was
+off stay read-only, so the service rebinds only that hwmon device and then
+sets each fan target to the maximum RPM the SMC exposes. The MS-A2s have no
+OS fan interface; their fan mode stays in firmware. No packages, firmware
+tools, PPT overrides or undervolts are introduced.
 
 ## Measurements and limits
 
@@ -73,8 +77,10 @@ The audited MS-A2s expose no supported writable firmware fan or platform-power
 interface. In a maintenance window, press Delete at startup, then Setup, and
 record the previous settings:
 
-1. Advanced → Hardware Monitor → FAN Mode: **Quiet**. Keep CPU, system and
-   SSD fan settings on **auto**, with no fixed PWM.
+1. Advanced → Hardware Monitor → FAN Mode is firmware-only. Ubuntu cannot
+   raise these fans. The previously recorded preset is **Quiet**, with CPU,
+   system and SSD fans on **auto**. A louder preset is not verified from
+   Linux; read the labels at the console before changing one.
 2. Advanced → AMD CBS → CPU Common Options: keep Global C-state Control and
    Core Performance Boost on **Auto**. Idle residency already confirms deep
    states work.
@@ -88,7 +94,8 @@ These labels are documented for BIOS 1.02 in the
 [MS-A2 menu reference](https://thedxt.ca/2025/07/minisforum-ms-a2-bios-options/).
 The audited machines run 1.03: confirm labels locally. Fan hysteresis is not
 exposed through the observed OS ABI or that reference; do not invent register
-settings. Apple's SMC retains automatic fan control. Keep rack intake/exhaust
+settings. The Studio service holds the fans at the SMC maximum instead of
+automatic control. Keep rack intake/exhaust
 clear, prevent recirculation, inspect dust and check the hotter MS-A2's fan and
 heatsink before reducing cooling. Sound improvements require measurement at
 the listening position.
