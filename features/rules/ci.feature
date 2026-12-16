@@ -111,40 +111,40 @@ Feature: Every pull request is checked the way machines run
     And the "Load soak" workflow runs on "workflow_dispatch"
     And the "Load soak" workflow does not run on "pull_request"
 
-  Scenario: A release stamps the commit it is published from into the package
-    converge run from the package converges every machine to the commit the
-    package names, so a release that does not name one cannot move a fleet.
+  Scenario: A release stamps the commit it is published from into the tarball
+    A worker that installs a release converges to the commit the release
+    names, so a release that does not name one cannot move a fleet.
     When the "Pack the release" step of the "Release" workflow is read
-    Then it runs "npm pkg set gitHead=\"$(git rev-parse HEAD)\"" before "npm pack"
-    And it runs "npm pkg set gitCommittedAt=\"$(git log -1 --format=%cs HEAD)\"" before "npm pack"
+    Then it runs "sh bootstrap/release-pack.sh \"$VERSION\"" before "release-notes.ts"
 
   Scenario: Nothing is published until the packed release ran
-    A broken bin path or a file missing from the package fails the run before
-    npm sees anything. The real machines are the night's: they never hold a
-    release, because a release is checked and published within five minutes.
+    A file missing from the release, or a tarball that does not match its
+    digest, fails the run before a release exists. The real machines are
+    the night's: they never hold a release, because a release is checked
+    and published within five minutes.
     Then the "Release" workflow's "release" job needs "pack" and "smoke"
-    And its "smoke" job runs "bun bootstrap/package-smoke.ts"
+    And its "smoke" job runs "bun bootstrap/release-smoke.ts"
     And its "smoke" job runs once for each of:
       | node |
       | 22   |
       | 24   |
     And the "Release" workflow has no "vm" job
     And the "Release" workflow has no "tailnet" job
-    When the "Publish to npm" step of the "Release" workflow is read
-    Then it runs "npm publish \"$TARBALL\"" before "--provenance"
 
-  Scenario: A version that is on npm from another commit is never tagged on this one
-    A release that published and then failed leaves its version on npm with
-    no tag. The next merge computes the same version: tagging it there would
-    name a commit the package does not hold.
-    When the "Publish to npm" step of the "Release" workflow is read
-    Then it runs "npm view \"$NAME@$VERSION\" gitHead" before "npm publish"
-    And it runs "[ \"$published\" = \"$COMMIT\" ]" before "exit 1"
+  Scenario: A release is attested before it is published
+    Workers install only a tarball whose build-provenance attestation names
+    this repository's Release workflow.
+    Then the "Release" workflow's "release" job uses "actions/attest-build-provenance@" before it runs "gh release create"
 
-  Scenario: A registry outage is not evidence that a version can be published
-    When the "Publish to npm" step of the "Release" workflow is read
-    Then it runs ".error.code == \"E404\"" before "npm publish"
-    And it runs "No match found for version" before "npm publish"
+  Scenario: A release is published frozen
+    Assets go to a draft first: publishing the draft makes them immutable. A
+    re-run of a published release checks it holds the same tarball.
+    When the "Tag and release" step of the "Release" workflow is read
+    Then it runs "gh release create \"$TAG\" --draft" before "gh release edit \"$TAG\" --draft=false"
+    And it runs "SHA256SUMS" before "--draft=false"
+
+  Scenario: No release is published to npm
+    Then no step of the "Release" workflow runs "npm publish"
 
   Scenario: A release is described by the commits it contains
     When the "Tag and release" step of the "Release" workflow is read
