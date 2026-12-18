@@ -6,6 +6,11 @@
 # an idle worker), never a removal. Third-party archives (Docker, Tailscale)
 # are not listed: those stay at the pins in policy.json. The fleet's own file
 # sorts after the package's 50unattended-upgrades and replaces its origins.
+#
+# Every worker refreshes and upgrades on the same clock, every
+# updates.intervalHours, so the fleet never sits a day apart: Ubuntu's own
+# timers refresh at a random point in a 12-hour window and upgrade once a day.
+# The jobs run each time the timer fires ("always"); the timers set the pace.
 - name: Declare which updates Ubuntu installs unattended
   ansible.builtin.copy:
     dest: /etc/apt/apt.conf.d/52personal-fleet-unattended-upgrades
@@ -14,8 +19,8 @@
     mode: '0644'
     content: |
       // Managed by personal Fleet: unattended upgrades
-      APT::Periodic::Update-Package-Lists "1";
-      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::Update-Package-Lists "always";
+      APT::Periodic::Unattended-Upgrade "always";
       #clear Unattended-Upgrade::Allowed-Origins;
       #clear Unattended-Upgrade::Origins-Pattern;
       Unattended-Upgrade::Allowed-Origins {
@@ -32,6 +37,37 @@
       Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
       Unattended-Upgrade::Remove-Unused-Dependencies "false";
       Unattended-Upgrade::Remove-New-Unused-Dependencies "false";
+- name: Create the drop-in directories of the update timers
+  ansible.builtin.file:
+    path: '/etc/systemd/system/{{ item }}.d'
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - apt-daily.timer
+    - apt-daily-upgrade.timer
+- name: Refresh and install updates every few hours on every worker
+  ansible.builtin.copy:
+    dest: '/etc/systemd/system/{{ item.timer }}.d/60-personal-fleet.conf'
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by personal converge: ansible/ubuntu/tasks/unattended-upgrades.yml
+      [Timer]
+      OnCalendar=
+      OnCalendar=*-*-* 00/{{ updates.intervalHours }}:{{ item.minute }}
+      RandomizedDelaySec={{ updates.randomDelayMinutes }}min
+      Persistent=true
+  loop:
+    - { timer: apt-daily.timer, minute: '00' }
+    - { timer: apt-daily-upgrade.timer, minute: '30' }
+  register: update_timers
+- name: Reload the system manager for the update timers
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: update_timers is changed
 - name: Run the timers that refresh and install updates
   ansible.builtin.systemd_service:
     name: '{{ item }}'

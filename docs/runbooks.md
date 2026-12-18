@@ -14,7 +14,7 @@ It reads a code by where it stands, never by the word it ends with. The CLI
 proxy documents the codes of its own commands in
 [its README](../cliproxy/README.md); the ones converge reports are here.
 
-There are 501 codes; 112 need a person.
+There are 503 codes; 113 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -188,6 +188,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `AGENT_SESSION_LIMIT_EXCEEDED`: the number of scopes exceeds the declared session limit. Inspect the counted scopes and finish excess sessions.
 - `AGENT_SESSION_LIMIT_INACTIVE`: agent session limit inactive: `fleet.json` declares `agentSessionLimit` for the worker and the worker does not hold it, so it refuses no session. The summary says which: the user unit `personal-fleet-agent-session-limit.service` is not running, runs with another number, or the kernel holds another limit (`cgroup.max.descendants`) on the slice T3 starts agents in. Run `homelab converge`; on the worker, `systemctl --user status personal-fleet-agent-session-limit.service` shows why the unit stopped.
 - `WORKER_DESKTOP_PRESENT`: the worker is not headless: the summary names the graphical boot target, the running display manager or the desktop packages it keeps. Run `homelab converge`, which boots it to `multi-user.target`, stops the display manager and removes the declared desktop packages.
+- `WORKER_PACKAGES_UNNEEDED`: a warning. The worker keeps packages nothing installed needs any more (the summary counts them and names the first few), so it differs from the other workers. Converge removes them within the hour (a worker re-applies its policy every `pullAgent.driftCheckMinutes`); run `homelab converge` to do it now.
+- `WORKER_ORPHAN_REMOVAL_REFUSED`: removing the packages nothing needs would also remove a package the policy protects or pins, or install one; the message names them and nothing was removed. Converge marks protected and pinned leftovers as manually installed first, so this means apt resolved something unexpected: inspect `apt-get --simulate autoremove --purge` on the worker and decide. **Needs a person.**
 - `WORKER_DESKTOP_REMOVAL_REFUSED`: removing the declared desktop packages would also remove a package the policy protects (the kernel, boot loader, firmware, SSH, Tailscale, networking, cloud-init, the keyring) or one homelab pins; the message names them and nothing was changed. Decide whether the machine keeps or loses those, remove what depends on them by hand, then rerun converge. **Needs a person.**
 - `WORKER_FEATURE_REMOVAL_INCOMPLETE`: worker feature removal incomplete: a Docker package or the docker group membership is still there with containers off.
 - `WORKER_SIZE_BELOW_MINIMUM`: worker size below minimum: less memory, disk or CPUs than the minimum worker. **Needs a person.**
