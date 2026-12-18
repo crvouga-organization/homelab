@@ -9,16 +9,16 @@ Feature: A check becomes a diagnostic an operator can act on
 
     Scenario: A sign-in that is required needs the operator, and is never retried blindly
       Given the check:
-        | id      | provider:claude:inference         |
+        | id      | tailscale:configuration           |
         | status  | fail                              |
-        | summary | PROVIDER_AUTH_REQUIRED            |
+        | summary | TAILSCALE_LOGIN_REQUIRED          |
         | remedy  | Renew existing authorized access. |
       When the diagnostic of that check on "devbox" is made
       Then the diagnostic says:
-        | node           | devbox                 |
-        | phase          | provider               |
-        | code           | PROVIDER_AUTH_REQUIRED |
-        | scope          | node                   |
+        | node           | devbox                   |
+        | phase          | tailscale                |
+        | code           | TAILSCALE_LOGIN_REQUIRED |
+        | scope          | node                     |
         | retryable      | false                  |
         | actionRequired | true                   |
         | durationMs     | null                   |

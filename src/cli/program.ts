@@ -1,7 +1,6 @@
 import { Command, CommanderError } from 'commander';
 import { FleetUsageError } from '../errors';
 import { indexedCommands } from './command-index';
-import { registerSourceOperations } from './source-operations';
 import { registerFleet } from './register-fleet';
 import { agentGuide } from './agent-guide';
 import type { Settings } from './settings';
@@ -72,7 +71,7 @@ function createProgram(
     [
       '',
       `Release: ${releaseLabel(release)}`,
-      'Groups: converge, check, state and the other machine commands · proxy the CLI proxy service.',
+      'Groups: converge, check, state and the other machine commands.',
       'converge applies on invocation (--dry-run previews); --apply --yes is still accepted.',
       'Preview until --apply --yes: repair, enroll. --json does not make a command read-only.',
       'Agents: homelab commands --json. Menu: homelab --interactive.',
@@ -126,12 +125,11 @@ export async function execute(
     outcome = result;
   };
   registerFleet(program, defaults, complete);
-  registerSourceOperations(program, defaults, complete);
   program
     .command('commands')
     .description('Search the command catalog and agent contract')
     .option('--search <text>', 'Filter names, descriptions and keywords')
-    .option('--group <name>', 'Filter group: Fleet, Services, Reference')
+    .option('--group <name>', 'Filter group: Fleet, Reference')
     .action((_options, command: Command) => {
       outcome = catalog(command.optsWithGlobals<CliOptions>(), release);
     });

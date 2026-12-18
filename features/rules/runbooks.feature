@@ -4,9 +4,8 @@ Feature: Every failure code has a runbook, and the documents quote real commands
   summary of a check, the message of a refusal, a member of a list of
   codes) or the name that opens one ("CODE: what was found"), what a
   bootstrap phase dies with, the name that opens what a script on a machine
-  says, the name an Ansible message starts with or a task names, the phase
-  the CLI proxy reports to a converge, and the name the error of a
-  workflow starts with. A code is never told from
+  says, the name an Ansible message starts with or a task names, and the
+  name the error of a workflow starts with. A code is never told from
   another name by the word it ends with: a list of such words leaves every
   code that ends otherwise without an entry. A name the TypeScript reads
   from the environment is a variable; the few other names that stand where
@@ -61,7 +60,6 @@ Feature: Every failure code has a runbook, and the documents quote real commands
       | MANAGER_CLOCK_NOT_SYNCHRONISED  | at the start of an Ansible assertion  |
       | SSH_CONFIG_REJECTED             | at the start of an Ansible failure    |
       | FLEET_HEARTBEAT_STALE           | at the start of a workflow's error    |
-      | PROXY_ENDPOINT_AUTH             | as a phase of the CLI proxy           |
 
   Scenario Outline: The name of an environment variable is not a code: <name>
     The source reads each from the environment, so it is a variable wherever

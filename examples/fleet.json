@@ -13,21 +13,14 @@
     "provider": "vault",
     "address": "https://vault.example.com",
     "mount": "secret",
+    "document": "fleet/prd",
     "locations": {
-      "proxy-client-key": {
-        "path": "fleet/prd",
-        "field": "CLIPROXY_FLEET_CLIENT_API_KEY"
-      },
       "monitoring-account-password": {
         "path": "fleet/prd",
         "field": "BESZEL_FLEET_AUTH"
       },
       "monitoring-tunnel-token": {
         "path": "beszel/tunnel",
-        "field": "TUNNEL_TOKEN"
-      },
-      "proxy-tunnel-token": {
-        "path": "cliproxy-fleet/tunnel",
         "field": "TUNNEL_TOKEN"
       },
       "monitoring-backup-access-key": {
@@ -74,9 +67,6 @@
     }
   ],
   "services": {
-    "proxy": {
-      "endpoint": "https://cli-proxy.example.com"
-    },
     "monitoring": {
       "hubPort": 8443,
       "publicUrl": "https://beszel.example.com",

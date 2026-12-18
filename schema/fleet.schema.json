@@ -22,7 +22,7 @@
     "manager": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The singleton manager: the human's machine that runs converge and hosts every singleton service (CLI proxy, Beszel hub).",
+      "description": "The singleton manager: the human's machine that runs converge and hosts every singleton service (the Beszel hub).",
       "required": ["id", "os", "network", "neverSleepOnPower"],
       "properties": {
         "id": {
@@ -368,21 +368,9 @@
     "services": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["proxy", "monitoring"],
+      "required": ["monitoring"],
       "description": "Singleton services. Every one runs on the manager; workers are clients only.",
       "properties": {
-        "proxy": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["endpoint"],
-          "properties": {
-            "endpoint": {
-              "type": "string",
-              "pattern": "^https://[A-Za-z0-9.-]+$",
-              "description": "Public HTTPS origin of the CLI proxy every node uses."
-            }
-          }
-        },
         "monitoring": {
           "type": "object",
           "additionalProperties": false,
@@ -792,7 +780,7 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["provider", "address", "mount", "locations"],
+          "required": ["provider", "address", "mount", "document", "locations"],
           "properties": {
             "provider": {
               "const": "vault"
@@ -804,31 +792,19 @@
             "mount": {
               "type": "string"
             },
+            "document": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$",
+              "description": "The Vault document every machine reads (project/config): workers are granted it, and the GitHub token is its field GITHUB_TOKEN unless locations names another place."
+            },
             "locations": {
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "proxy-client-key",
                 "monitoring-account-password",
-                "monitoring-tunnel-token",
-                "proxy-tunnel-token"
+                "monitoring-tunnel-token"
               ],
               "properties": {
-                "proxy-client-key": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["path", "field"],
-                  "properties": {
-                    "path": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9._/-]+$"
-                    },
-                    "field": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9_]+$"
-                    }
-                  }
-                },
                 "monitoring-account-password": {
                   "type": "object",
                   "additionalProperties": false,
@@ -845,21 +821,6 @@
                   }
                 },
                 "monitoring-tunnel-token": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["path", "field"],
-                  "properties": {
-                    "path": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9._/-]+$"
-                    },
-                    "field": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9_]+$"
-                    }
-                  }
-                },
-                "proxy-tunnel-token": {
                   "type": "object",
                   "additionalProperties": false,
                   "required": ["path", "field"],
@@ -986,7 +947,7 @@
                   "description": "Only with tailnet: an API credential of the tailnet's control plane that creates single-use auth keys for new workers. It stays on the manager."
                 }
               },
-              "description": "Required for every secret except github-token, which defaults to the field GITHUB_TOKEN beside proxy-client-key."
+              "description": "Required for every secret except github-token, which defaults to the field GITHUB_TOKEN of document."
             }
           }
         }

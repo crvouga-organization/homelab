@@ -862,22 +862,6 @@
       "requirement": true
     },
     {
-      "id": "proxy:*",
-      "meaning": "A phase of the CLI proxy's reconciliation completed.",
-      "severity": "required",
-      "repair": {
-        "manual": "The CLI proxy is installed with homelab proxy install and its accounts are signed in by a person."
-      }
-    },
-    {
-      "id": "proxy:configuration",
-      "meaning": "The CLI proxy's configuration was reconciled.",
-      "severity": "required",
-      "repair": {
-        "manual": "The CLI proxy is installed with homelab proxy install and its accounts are signed in by a person."
-      }
-    },
-    {
       "id": "repair:inputs",
       "meaning": "The checkout inputs are unchanged since the diagnostics a repair plan used.",
       "severity": "required",
@@ -1281,7 +1265,7 @@
     },
     {
       "id": "super:ssh",
-      "meaning": "The manager's own SSH reaches the worker without a prompt and finds Git, flock and a coding agent there, started through the CLI proxy, as a super.engineering remote workspace needs.",
+      "meaning": "The manager's own SSH reaches the worker without a prompt and finds Git, flock and a coding agent there, as a super.engineering remote workspace needs.",
       "severity": "advisory",
       "repair": {
         "manual": "super.engineering is installed, started and updated by a person on the manager, and reaches a worker with the manager’s own SSH configuration; converge creates each worker’s workspace once the app answers."
@@ -2151,14 +2135,6 @@
     {
       "id": "worker:pressure-events",
       "meaning": "The pressure guard reports recent CPU, I/O and memory stops of agents.",
-      "severity": "required",
-      "repair": {
-        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
-      }
-    },
-    {
-      "id": "worker:proxy-singleton",
-      "meaning": "The worker is a proxy client, not a second gateway.",
       "severity": "required",
       "repair": {
         "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."

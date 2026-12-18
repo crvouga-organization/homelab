@@ -84,8 +84,6 @@ Feature: Checks run in tiers, inside hard time limits, and a failure stays queue
     And the plan runs "ansible"
     And the plan runs "state"
     And the plan runs "workflows"
-    And the plan runs "proxy"
-    And the plan runs "cliproxy"
     And the plan runs every feature
     And the plan skips "fresh"
     And the plan skips "agent"

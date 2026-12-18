@@ -60,8 +60,6 @@ Feature: Checkout project actions run homelab
         | tailnet                               | tailnet                         |
         | workers --onboard                     | workers --onboard               |
         | state --export                        | state --export                  |
-        | proxy model-health                    | proxy model-health              |
-        | infra-cliproxy model-suite --target mock | proxy model-suite --target mock |
 
   Rule: Setup alone, and a name that is not a command, change nothing else
 

@@ -1,11 +1,5 @@
 import { expect } from 'bun:test';
-import {
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
@@ -45,17 +39,6 @@ Given(
       logDir: '/tmp/a & b',
       env: { PATH: '/usr/bin:/bin', NOTE: '<x> & "y"' },
     });
-  }
-);
-
-When(
-  'every launchd job under {string} is linted by macOS',
-  async (world, directory: string) => {
-    const paths = readdirSync(join(root, directory))
-      .filter((name) => name.endsWith('.plist'))
-      .map((name) => join(root, directory, name));
-    expect(paths.length).toBeGreaterThan(0);
-    await lint(world, paths);
   }
 );
 

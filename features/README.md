@@ -2,8 +2,7 @@
 
 What homelab does is specified here, in Gherkin. A `.feature` file says what
 is true in the words of someone who runs a fleet; the step definitions beside
-it hold the mechanics. The TypeScript has no other tests; the CLI proxy's
-Python package keeps its own under `cliproxy/tests`.
+it hold the mechanics. The TypeScript has no other tests.
 
 ```sh
 bun test                                 # every feature

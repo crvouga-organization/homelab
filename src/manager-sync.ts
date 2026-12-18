@@ -212,7 +212,7 @@ export async function synchronizeManager(
   const managerRun = input.manager ? convergeManagerNode(input) : null;
   // Inspecting a worker only reads it, so that goes on while the manager
   // converges. Nothing is applied to a worker before the manager is done:
-  // updating it may restart the proxy every worker is then verified against.
+  // updating it may restart the hub every worker is then verified against.
   const inspected = Promise.all(
     input.definition.workers.map((machine) => {
       input.progress?.(
@@ -585,7 +585,7 @@ function mayDeploy(result: ManagerNode, nodes: FleetNode[]): boolean {
 export function blocksPromotion(check: Check): boolean {
   if (!blocking(check)) return false;
   if (check.id === 'worker:pull-sync') return true;
-  return !/^(worker:|beszel:|provider:|agent:|proxy:|t3:end-to-end$|t3:paired-access$|t3:policy-loaded$|t3:running-version$|ubuntu:boot-policy$)/.test(
+  return !/^(worker:|beszel:|agent:|t3:end-to-end$|t3:paired-access$|t3:policy-loaded$|t3:running-version$|ubuntu:boot-policy$)/.test(
     check.id
   );
 }

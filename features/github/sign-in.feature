@@ -54,7 +54,6 @@ Feature: Every node signs in to GitHub from the stored credential
       And these commands answer:
         | command                                                       | answer                                                        |
         | vault token lookup -address=https://vault.example.com -format=json | prints {"data":{"renewable":true,"period":86400,"ttl":80000}} |
-        | vault kv get … -field=CLIPROXY_FLEET_CLIENT_API_KEY fleet/prd | prints PRIVATE_PROXY_KEY_000                                  |
         | curl …                                                        | prints {"data":[{"id":"model"}]}                              |
 
     Scenario: A stored token of another login is a GitHub fault, and the renewal check still passes

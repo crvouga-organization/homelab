@@ -10,11 +10,9 @@ the playbook that owns it) and when to escalate. A code whose fix needs a
 person (a login, an approval, a choice) is marked **needs a person**.
 `features/rules/runbooks.feature` fails when a code in the source has no
 entry here, or a `homelab` command quoted in the documents does not exist.
-It reads a code by where it stands, never by the word it ends with. The CLI
-proxy documents the codes of its own commands in
-[its README](../cliproxy/README.md); the ones converge reports are here.
+It reads a code by where it stands, never by the word it ends with.
 
-There are 503 codes; 113 need a person.
+There are 489 codes; 105 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -516,8 +514,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 ## Coding agent limits
 
-- **Meaning:** An agent scope, its memory limit or the CLI proxy did not converge as expected.
-- **Confirm:** The `worker:agent-*` checks of `homelab check`, and `homelab proxy` on the manager.
+- **Meaning:** An agent scope or its memory limit did not converge as expected.
+- **Confirm:** The `worker:agent-*` checks of `homelab check`.
 - **Fix:** Run `homelab converge`.
 - **Escalate:** A defect of the release needs an issue in the homelab repository.
 
@@ -525,7 +523,6 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `AGENT_LIMIT_OVERRIDDEN`: a higher-priority setting overrides an agent slice limit, a running agent scope (`t3code-*.scope`) has another `MemoryHigh` (the line for the worker's size), `MemoryMax` or `MemorySwapMax` than the policy (the summary names the scope, the property and the measured value; remove a local drop-in under `t3code-.scope.d` and reload, [local overrides](ubuntu-sync.md)), a per-server slice is still on an older memory, swap or task cap, the application slice has a stale swap cap, `app-t3code.slice` allows fewer tasks than the agent budget, or the per-user slice's task cap is below the policy. The check also fails when the runtime limit watcher is inactive. Run converge and inspect the effective properties and `systemctl status personal-fleet-agent-limits.path`.
 - `AGENT_MEMORY_LIMIT_MISSING`: agent memory limit missing.
 - `AGENT_TOOL_REFUSED`: the launcher could not set up a bounded shell. From a terminal, check the agent slice has a finite `MemoryMax` and run `homelab converge` to restore the hook and policy.
-- `PROXY_RECONCILE_UNVERIFIED`: proxy reconcile unverified.
 
 ## Vault and credentials
 
@@ -534,7 +531,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - **Fix:** Log the machine in once (`homelab converge` asks on the manager); renewal is automatic afterwards, up to the maximum lifetime of the token. A Vault that does not answer a machine (`VAULT_UNREACHABLE`) is not repaired by a login or by a new worker token: restore the way to it, or unseal it.
 - **Escalate:** A refused policy needs the Vault administrator. So does a login that ends too often: its maximum lifetime is set where the token is issued (the auth method, or the user or role in it).
 
-- `SECRET_READ_BLOCKED`: secret read blocked: the check needed a secret its machine could not read, because the machine is not logged in to Vault or Vault does not answer it. It is not a fault of that check: fix the check its summary names, then run `homelab converge`. On the manager that is `manager:vault-renewal`, which says `VAULT_LOGIN_REQUIRED` or `VAULT_UNREACHABLE`; on a worker it is `worker:vault-renewal`, which says `UNATTENDED_VAULT_IDENTITY_REQUIRED` or `VAULT_UNREACHABLE`. Every check that needs a secret answers this way: on the manager the hub's account, tunnel, viewer and backups, a notification target, the tailnet control plane's credential, the GitHub token and the proxy client key; on a worker the GitHub token (`worker:github-sync`, `github:sync`, `github:token-current`) and the proxy client key (`worker:proxy-authentication`, `provider:*:authentication`). **Needs a person.**
+- `SECRET_READ_BLOCKED`: secret read blocked: the check needed a secret its machine could not read, because the machine is not logged in to Vault or Vault does not answer it. It is not a fault of that check: fix the check its summary names, then run `homelab converge`. On the manager that is `manager:vault-renewal`, which says `VAULT_LOGIN_REQUIRED` or `VAULT_UNREACHABLE`; on a worker it is `worker:vault-renewal`, which says `UNATTENDED_VAULT_IDENTITY_REQUIRED` or `VAULT_UNREACHABLE`. Every check that needs a secret answers this way: on the manager the hub's account, tunnel, viewer and backups, a notification target, the tailnet control plane's credential, and the GitHub token; on a worker the GitHub token (`worker:github-sync`, `github:sync`, `github:token-current`). **Needs a person.**
 - `UNATTENDED_VAULT_IDENTITY_REQUIRED`: unattended vault identity required: Vault answers the worker, and the worker holds no session, or one that is not a renewable periodic token with enough lifetime left for the renewal timer. `homelab converge` delivers the worker's issued token; `homelab replace --id ID --apply --yes` issues a new one. A Vault that does not answer the worker is `VAULT_UNREACHABLE` instead.
 - `VAULT_LOGIN_EXPIRY_PENDING`: vault login expiry pending: the manager's login ends within a day and renewal cannot extend it, because Vault renews a token only up to its maximum lifetime or the token is not renewable. Log the manager in again before then; see [Authentication](authentication.md#rotation-and-failure). **Needs a person.**
 - `VAULT_LOGIN_REQUIRED`: vault login required. **Needs a person.**
@@ -562,6 +559,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `SSH_HOST_KEY_NOT_CHANGED`: ssh host key not changed.
 - `DEFINITION_PLAYBOOK_SYNTAX`: the pinned Ansible cannot parse a playbook the installed homelab package carries; `homelab check-config --ansible` names it. Nothing in `fleet.json` fixes it: report it as an issue.
 - `DEFINITION_UNKNOWN`: `fleet.json`, or a worker record `workerRecords` returns, has a field the definition does not have; the check names it and the fields allowed there. Remove or rename it.
+- `DEFINITION_RETIRED`: `fleet.json` keeps a setting an earlier release read and this one does not: `services.proxy` (the CLI proxy is no longer part of homelab) or the location of `proxy-client-key` or `proxy-tunnel-token` under `secrets.locations`. The check names it and why; delete it, and with Vault set `secrets.document` to the path `proxy-client-key` had. **Needs a person.**
 - `DEFINITION_DUPLICATE`: two machines of `fleet.json`, or two worker records, have the same id; the check names the second. Give every machine an id no other has.
 
 ## Parked, idle, replaced and retired workers
@@ -677,38 +675,16 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `WATCH_HEARTBEAT_NO_BUCKET`: a warning of `watch:heartbeat`: `fleet.json` names no bucket under `state`, so the heartbeat and what the watcher remembers are not kept, and the heartbeat workflow has nothing to read. Name the bucket. **Needs a person.**
 - `WATCH_HEARTBEAT_UNWRITTEN`: the heartbeat could not be written to the bucket. Check the bucket credentials the run was given; `homelab state` shows the connection.
 
-## The CLI proxy in a converge
-
-- **Meaning:** converge asks the CLI proxy to reconcile itself on every machine (`cliproxy/scripts/fleet_sync.py`) and reports each phase of the answer as a `proxy:*` check whose summary is the code of the phase. The proxy runs on the manager only; a worker is its client. A `PROXY_UNIT_` code followed by the name of a unit is one of the proxy's scheduled jobs that is stopped or disabled: converge loads it.
-- **Confirm:** The `proxy:*` checks of `homelab converge --dry-run`; on the manager, `homelab proxy`.
-- **Fix:** Run `homelab converge` on the manager: it installs a pending revision, loads stopped units, enables the connector and applies the declared settings. What it never does by itself is in the entries below and in [the proxy's README](../cliproxy/README.md).
-- **Escalate:** Moving the proxy, recovering its state and removing an installation from a worker are steps a person takes, as [the migration document](../cliproxy/docs/migration.md) describes.
-
-- `PROXY_CLIENT_ROLE`: not a failure. The machine is a worker and hosts no proxy: the proxy runs on the manager.
-- `PROXY_ENDPOINT_AUTH`: the phase that checks the proxy's endpoint with the client credential, once every other phase is unchanged. It passes when the endpoint answered; when it fails, the endpoint or its authentication is unavailable. Run `homelab converge` again, then read `homelab proxy` on the manager. Provider inference is checked separately (`provider:*`).
-- `PROXY_DUPLICATE_OWNER`: a proxy unit is active or enabled on a worker. It is reported and never stopped by converge. Fence and decommission it as the migration document describes. **Needs a person.**
-- `PROXY_DECOMMISSION_PENDING`: a stopped proxy installation, with its private state, remains on a worker. Once the proxy on the manager is verified, remove it as the migration document describes. **Needs a person.**
-- `PROXY_PLATFORM_MISMATCH`: the machine declared as the manager does not host the proxy with launchd on macOS. Run `homelab converge` for the manager on the manager. **Needs a person.**
-- `PROXY_IDENTITY_MISMATCH`: the machine is not the declared manager (its local host name is not `manager.id`). Changing the manager is a reviewed move with the previous one fenced. **Needs a person.**
-- `PROXY_RECOVERY_REQUIRED`: the manager holds no runtime state of the proxy. Recover it from the encrypted backup after fencing the previous owner, as the migration document describes; never initialise a second provider identity. **Needs a person.**
-- `PROXY_SOURCE_DRIFT`: the installation or its units differ from what was installed: a file is missing or was changed. Read the proxy's audit on the manager, keep the runtime state and reinstall a reviewed revision. **Needs a person.**
-- `PROXY_UPDATE_PENDING`: installing the revision converge runs failed, and the proxy still runs the earlier one; its runtime state is kept. Run the proxy's installer on the manager as the remedy says to see why.
-- `PROXY_ENDPOINT_DISABLED`: the proxy's public connector is not enabled. `homelab converge` on the manager enables it with the credential it already has.
-- `PROXY_CONFIG_PENDING`: the live proxy lacks settings the fleet declares (model aliases, a model prefix for each signed-in account) and applying them failed. The previous configuration is kept beside the live one. Run `homelab converge` again; when it repeats, apply the declared settings on the manager as the remedy says to see why.
-
 ## Workflows a fleet's repository calls
 
-- **Meaning:** A reusable workflow of homelab (`fleet-heartbeat.yml`, `cliproxy-health.yml`), called from the repository that holds `fleet.json`, failed with the code its error starts with. See [Operations](operations.md).
+- **Meaning:** A reusable workflow of homelab (`fleet-heartbeat.yml`), called from the repository that holds `fleet.json`, failed with the code its error starts with. See [Operations](operations.md).
 - **Confirm:** Read the annotations of the failed run on GitHub; on the manager, `homelab notify` and the `manager:watch` check of `homelab converge --dry-run`.
-- **Fix:** A heartbeat code is fixed on the manager; a CLI proxy health code is fixed in the calling workflow or the repository it runs in.
+- **Fix:** A heartbeat code is fixed on the manager.
 - **Escalate:** A manager that is off or asleep needs a person at it.
 
 - `FLEET_HEARTBEAT_MISSING`: the workflow could not download the heartbeat: the bucket holds none under the prefix, or the inputs or the key the workflow was given do not reach the bucket. Run `homelab notify` on the manager, and compare the workflow's `bucket`, `endpoint` and `prefix` with `state` in `fleet.json`.
 - `FLEET_HEARTBEAT_UNREADABLE`: what the bucket holds is not a heartbeat notify wrote. Run `homelab notify` on the manager, which writes a new one.
 - `FLEET_HEARTBEAT_STALE`: the manager last watched the fleet longer ago than `max-age-minutes`: it is off, asleep, offline or no longer watching. Wake it and read `manager:watch` (`MANAGER_WATCH_NOT_LOADED`, `MANAGER_WATCH_FAILING`).
-- `CLIPROXY_HEALTH_PROFILE_UNKNOWN`: the `profile` the caller passed is not liveness, readiness, light, nightly or manual. Correct the calling workflow. **Needs a person.**
-- `CLIPROXY_HEALTH_CONFIG_MISSING`: the repository does not hold the fleet configuration at the path the `config` input names. Correct the input or commit the file. **Needs a person.**
-- `CLIPROXY_HEALTH_RELEASE_UNPINNED`: `package.json` of the repository does not pin the homelab package to an exact version, so the workflow cannot install the release whose checks it runs. Pin it. **Needs a person.**
 
 ## Local command lock
 

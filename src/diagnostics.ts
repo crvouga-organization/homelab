@@ -24,10 +24,6 @@ const EXPECTED: Record<string, string> = {
   ubuntu:
     'Observed Ubuntu configuration matches the reviewed baseline without a distribution upgrade.',
   t3: 'Pinned native T3 service and the specifically named runtime acceptance check pass.',
-  provider:
-    'The declared gateway model passes authenticated inference, completed streaming and a bounded tool round trip.',
-  proxy:
-    'One declared gateway owner preserves runtime identities and serves authorized clients.',
   beszel:
     'Pinned monitoring artifacts, canonical registration and fresh authenticated metrics are independently verified.',
   rollout: 'Required prerequisites and canary gates pass before promotion.',
@@ -68,7 +64,7 @@ export function diagnostic(node: string, check: Check): Diagnostic {
       /OFFLINE|UNREACHABLE|METRICS_STALE|TIMEOUT|FIRST_BOOT_PENDING/.test(code),
     actionRequired: failed,
     remedy: {
-      owner: owner(phase),
+      owner: 'homelab',
       action:
         check.remedy?.action ??
         'Inspect this named check in the Fleet runbook; preserve runtime identity and repair persistent configuration in source.',
@@ -83,7 +79,7 @@ function scope(id: string): Diagnostic['scope'] {
   )
     return 'manager';
   if (
-    /^(provider:|proxy:|configuration:|ubuntu:baseline|t3:(service|policy)|tailscale:configuration)/.test(
+    /^(configuration:|ubuntu:baseline|t3:(service|policy)|tailscale:configuration)/.test(
       id
     )
   )
@@ -91,8 +87,4 @@ function scope(id: string): Diagnostic['scope'] {
   if (/^beszel:(version|registration|connection|freshness|api)/.test(id))
     return 'manager';
   return 'unverified';
-}
-function owner(phase: string): string {
-  if (phase === 'proxy') return 'proxy';
-  return 'homelab';
 }

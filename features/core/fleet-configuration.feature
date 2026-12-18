@@ -13,7 +13,6 @@ Feature: The fleet configuration
       Then the manager is "manager-mac", runs "macOS" and never sleeps on power
       And there is at least one worker
       And every worker runs "linux"
-      And the proxy is served at "https://cli-proxy.example.com"
       And the monitoring hub is reached at "https://manager-mac-1.tail0a1b2c.ts.net:8443"
 
     Scenario Outline: "<machine>" is <role>
@@ -46,9 +45,14 @@ Feature: The fleet configuration
       Then it is refused with "<code>" at "<path>"
 
       Examples: A singleton service runs on the manager and names no host
-        | rule                                         | field                | value                                        | code               | path                      |
-        | the proxy cannot be pinned to a host         | services.proxy.owner | "worker-one"                                 | DEFINITION_UNKNOWN | $.services.proxy.owner    |
-        | the proxy is an HTTPS origin, without a path | services.proxy       | {"endpoint":"http://not-https.invalid/path"} | DEFINITION_INVALID | $.services.proxy.endpoint |
+        | rule                                 | field                     | value        | code               | path                           |
+        | the hub cannot be pinned to a host   | services.monitoring.owner | "worker-one" | DEFINITION_UNKNOWN | $.services.monitoring.owner    |
+
+      Examples: A setting an earlier release read is named, with what to do, instead of being unknown
+        | rule                                         | field                                  | value                                                        | code               | path                                           |
+        | the CLI proxy is no longer part of homelab    | services.proxy                         | {"endpoint":"https://cli-proxy.example.com"}                  | DEFINITION_RETIRED | $.services.proxy                               |
+        | the proxy client key is no longer read        | secrets.locations.proxy-client-key     | {"path":"fleet/prd","field":"KEY"}                           | DEFINITION_RETIRED | $.secrets.locations.proxy-client-key           |
+        | the proxy's tunnel token is no longer read   | secrets.locations.proxy-tunnel-token   | {"path":"fleet/tunnel","field":"TUNNEL_TOKEN"}               | DEFINITION_RETIRED | $.secrets.locations.proxy-tunnel-token         |
 
       Examples: Endpoints, accounts and the source repository are the fleet's own, and a malformed one is not accepted
         | rule                                         | field                             | value                                      | code               | path                                |
@@ -148,7 +152,7 @@ Feature: The fleet configuration
         | a worker runs macOS              | refuse  | workers.0.os                | "macOS"                                                        |
         | a worker has an unknown setting  | refuse  | workers.0.colour            | "red"                                                          |
         | a worker id is upper case        | refuse  | workers.0.id                | "Worker"                                                       |
-        | the proxy is plain HTTP          | refuse  | services.proxy.endpoint     | "http://proxy.example"                                         |
+        | the CLI proxy is named           | refuse  | services.proxy              | {"endpoint":"https://proxy.example"}                           |
         | the hub port is another          | refuse  | services.monitoring.hubPort | 8080                                                           |
         | the release is not a version     | refuse  | ubuntu.release              | "latest"                                                       |
         | a capability is unknown          | refuse  | worker.requiredCapabilities | ["github","vault","t3","toolchain","workstation","worker","x"] |
@@ -192,6 +196,12 @@ Feature: The fleet configuration
       When the fleet configuration is judged by the schema and by the parser
       Then both accept it
 
+    Scenario: A Vault fleet names the document every machine reads
+      It used to be the document of the proxy client key; the refusal says so.
+      Given the fleet configuration leaves out "secrets.document"
+      When the fleet configuration is read
+      Then it is refused with "DEFINITION_MISSING" at "$.secrets.document"
+
   Rule: Every fleet declares its own endpoints, accounts and source repository
 
     Scenario: Another fleet's endpoints, accounts and repository are taken as written
@@ -199,7 +209,6 @@ Feature: The fleet configuration
       And the fleet configuration sets "services" to:
         """
         {
-          "proxy": { "endpoint": "https://proxy.example.org" },
           "monitoring": {
             "hubPort": 8443,
             "publicUrl": "https://status.example.org",
@@ -209,5 +218,4 @@ Feature: The fleet configuration
         }
         """
       When the fleet configuration is read
-      Then the proxy is served at "https://proxy.example.org"
-      And machines take homelab from "https://git.example.org/team/machines.git"
+      Then machines take homelab from "https://git.example.org/team/machines.git"

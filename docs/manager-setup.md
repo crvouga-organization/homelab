@@ -2,7 +2,7 @@
 
 Everything on the manager is declared and converged by `sync`: the
 toolchain, the power policy (applied by `ansible/macos/manager.yml` on every
-run), the CLI proxy, the monitoring hub and their jobs. What remains are the
+run), the monitoring hub and its jobs. What remains are the
 steps that need a person: an identity, an approval or an administrator
 password. Each is done once, and `sync` measures it afterwards with the
 check named beside it.

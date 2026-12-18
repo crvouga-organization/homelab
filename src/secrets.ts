@@ -8,14 +8,12 @@ import { z } from 'zod';
  * is the fleet's own choice, declared under `secrets` in its configuration.
  */
 export const SECRET_NAMES = [
-  'proxy-client-key',
   'monitoring-account-password',
   'monitoring-tunnel-token',
-  'proxy-tunnel-token',
 ] as const;
 /** Secrets a fleet may leave undeclared. A Vault fleet that names no location
- * for the GitHub token keeps it where homelab always read it (see
- * `vaultLocation`); the others are needed only by a feature the fleet
+ * for the GitHub token keeps it in its shared document (see `vaultLocation`);
+ * the others are needed only by a feature the fleet
  * declares, and are otherwise unavailable.
  */
 export const OPTIONAL_SECRET_NAMES = [
@@ -48,6 +46,10 @@ export type SecretsConfig =
       provider: 'vault';
       address: string;
       mount: string;
+      /** The document every machine reads (`<project>/<config>`): workers
+       * are granted it, and the GitHub token is its field `GITHUB_TOKEN`
+       * unless `locations` names another place. */
+      document: string;
       locations: VaultLocations;
     };
 export type VaultLocations = Record<
@@ -78,7 +80,7 @@ export interface SecretsProvider {
 const present = (value: string | null | undefined): string | null =>
   value?.trim() ? value.trim() : null;
 
-/** `proxy-client-key` is read from `HOMELAB_SECRET_PROXY_CLIENT_KEY`. */
+/** `github-token` is read from `HOMELAB_SECRET_GITHUB_TOKEN`. */
 export const envName = (name: SecretName, node?: string): string =>
   `HOMELAB_SECRET_${secretVariant(name, node).toUpperCase().replaceAll('-', '_')}`;
 
@@ -89,9 +91,9 @@ export const envName = (name: SecretName, node?: string): string =>
 export const secretVariant = (name: SecretName, node?: string): string =>
   node ? `${name}-${node}` : name;
 
-/** Where a Vault fleet keeps a secret. The GitHub token was always read from
- * the field `GITHUB_TOKEN` beside the proxy client key; a fleet that names no
- * location of its own keeps it there.
+/** Where a Vault fleet keeps a secret. A fleet that names no location of its
+ * own for the GitHub token keeps it in the field `GITHUB_TOKEN` of its shared
+ * document.
  */
 export function vaultLocation(
   config: Extract<SecretsConfig, { provider: 'vault' }>,
@@ -102,7 +104,7 @@ export function vaultLocation(
     config.locations[name as keyof typeof config.locations] ??
     (name === 'github-token'
       ? {
-          path: config.locations['proxy-client-key'].path,
+          path: config.document,
           field: 'GITHUB_TOKEN',
         }
       : null);
@@ -271,6 +273,7 @@ const SecretsConfigSchema = z.discriminatedUnion('provider', [
     provider: z.literal('vault'),
     address: secretText.regex(/^https:\/\/[A-Za-z0-9.-]{1,253}$/),
     mount: secretText,
+    document: secretText.regex(/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/),
     locations: VaultLocationsSchema,
   }),
 ]);

@@ -667,7 +667,11 @@ export async function managerLegacyAgents(
   uid: number
 ): Promise<Check> {
   const remaining: string[] = [];
-  for (const { legacy: label } of macos.legacyAgents) {
+  const labels = [
+    ...macos.legacyAgents.map(({ legacy }) => legacy),
+    ...macos.retiredAgents,
+  ];
+  for (const label of labels) {
     const installed = await run([
       'test',
       '-e',
@@ -687,12 +691,12 @@ export async function managerLegacyAgents(
         summary: `MANAGER_LEGACY_AGENTS_REMAIN ${remaining.join(', ')}`,
         remedy: {
           action:
-            'Run converge to retire replaced LaunchAgents. For monitoring only, preview with homelab converge --only legacy-monitoring --dry-run, then omit --dry-run; the replacement must remain running.',
+            'Run converge to retire replaced and retired LaunchAgents. For monitoring only, preview with homelab converge --only legacy-monitoring --dry-run, then omit --dry-run; the replacement must remain running.',
         },
       }
     : {
         id: 'manager:legacy-agents',
         status: 'pass',
-        summary: 'No replaced legacy LaunchAgents remain.',
+        summary: 'No replaced or retired LaunchAgents remain.',
       };
 }

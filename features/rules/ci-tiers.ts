@@ -308,8 +308,6 @@ function flag(selected: Plan, name: string): boolean {
     manager_playbook: selected.manager_playbook,
     fresh: selected.fresh,
     agent: selected.agent,
-    proxy: selected.proxy,
-    cliproxy: selected.cliproxy,
     features_all: selected.features_all,
   };
   const value = flags[name];

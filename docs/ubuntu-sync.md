@@ -30,10 +30,8 @@ receipt before then:
 - the private T3 route reached from a separate tailnet client, and a paired
   conversation with a tool action (`t3:manager-endpoint`, `t3:paired-access`,
   `t3:end-to-end`);
-- each provider route signed in on its real account, under the T3 service's
-  environment (`provider:*`, `agent:service-environment`);
 - unattended Vault renewal under the fleet's real policy
-  (`worker:vault-renewal`, `worker:proxy-authentication`);
+  (`worker:vault-renewal`);
 - private Beszel metrics from every worker and a scheduled off-host hub backup
   (`beszel:*`, `beszel:backup`);
 - reboot and crash recovery of the T3 server on a real worker
@@ -130,8 +128,7 @@ included, to the exact version in `ansible/ubuntu/policy.json`. The interactive 
   look at the lock (which takes it for an instant) never refuses one.
   Never repurpose a development checkout or reset dirty worktrees.
 - Fleet owns `ubuntu/`, `macos/` and `monitoring/`; mise manifests, locks and
-  `scripts/dev` own developer tools. CLIProxy deployment/auth/recovery stays with
-  `cliproxy`. Cloud resources, DNS, Vault policy and tailnet access
+  `scripts/dev` own developer tools. Cloud resources, DNS, Vault policy and tailnet access
   policy stay with OpenTofu and are not modified by this command.
 
 The repository is public. Existing portable host metadata was retained during
@@ -179,8 +176,7 @@ Neither an HTTP 200 nor a successful installer establishes the last fact.
 Every machine-level setting is declared in Ansible using only `ansible.builtin`
 modules, applied by `node-converge` after source bootstrap, and then measured
 independently. Bespoke TypeScript remains only where a native CLI or API has no
-declarative owner: T3 service lifecycle, Beszel enrollment tokens, provider
-verification and the CLIProxy singleton.
+declarative owner: T3 service lifecycle and Beszel enrollment tokens.
 
 | Policy                      | Workers (Ubuntu 26.04 or 24.04, stateless)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Manager (macOS, singleton)                                                                                                          |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -195,7 +191,7 @@ verification and the CLIProxy singleton.
 | Credential renewal          | user timer `personal-worker-auth` renews the node's own Vault token every 10min; `personal-worker-github` signs it in to GitHub from the stored token ([GitHub](github.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | the human's own Vault and GitHub sessions                                                                                           |
 | Noninteractive sudo         | validated `/etc/sudoers.d/personal-fleet-USER`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | only `pmset -c`, granted once by `manager-privilege.yml` (`-K`)                                                                     |
 | T3 worker app               | the pinned server as the lingering user unit `t3code-headless.service` is the only T3 process, started at boot with no session waited for and `Restart=always`; `personal-worker-recovery` runs a copy of `t3-health.sh` installed in `/usr/local/lib/personal-fleet` every minute: it reports a conflicting upstream `t3code.service`, starts a stopped managed service after `reset-failed`, restarts a managed service whose local API missed three checks, and restarts one on another release than the installed one or with a deferred policy restart once it runs no agent turn; administrator policy                                                         | not a worker                                                                                                                        |
-| Singleton services          | never; clients of the manager's services only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | every singleton runs here: CLI proxy (`cliproxy`), Beszel hub (`workstation/monitoring`)                                            |
+| Singleton services          | never; clients of the manager's services only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | every singleton runs here: Beszel hub (`ansible/monitoring`)                                                                        |
 
 Under sustained host memory pressure the guard starts the same worktree reaper
 as the five-minute timer. The reaper reads the local T3 thread and run
@@ -258,7 +254,7 @@ a quiet session, T3 and SSH survive (`ansible/ubuntu/tests/vm.py`).
 Credential sync is deliberately indirect: no secret is copied between machines.
 Each worker has a Vault token of its own, kept in a document of its own,
 `<mount>/<project>/workers/<id>` (fields `token` and `accessor`; `<project>`
-is the first segment of the `proxy-client-key` path). The manager issues it
+is the first segment of `secrets.document`). The manager issues it
 with `homelab replace --id ID --apply --yes`: a periodic orphan
 token under the policy `fleet-worker-<id>`, which reads the fleet's shared
 document and the worker's own document and nothing else, so one worker's
@@ -273,7 +269,7 @@ the warning `VAULT_WORKER_TOKEN_SHARED`: every worker can read that document,
 so issue the worker its own token and remove the field. A password login with
 the fleet's shared Vault user on the worker's own terminal happens only with
 `converge --vault-password-login`. Without a token the node reports
-`VAULT_LOGIN_REQUIRED` and its T3 proxy providers stay unavailable. A node
+`VAULT_LOGIN_REQUIRED` and cannot read its secrets. A node
 Vault does not answer reports `VAULT_UNREACHABLE` instead and is given no
 token and no prompt: neither would log it in.
 `homelab retire --id ID --apply --yes` revokes a worker's token by
@@ -434,21 +430,10 @@ server has not loaded restarts the T3 server in the same sync;
 `T3_POLICY_RESTART_FAILED` means it still did not load afterwards.
 Unrelated administrator policy is a conflict requiring a reviewed merge.
 
-## Central provider access
-
-The `https://cli-proxy.example.com` gateway is a singleton service, so it
-runs on the manager (`definition.json.services.proxy`). Workers consume that
-gateway; no worker gets a separate OAuth-owning proxy. Keep the existing
-key/endpoint contract, encrypted recovery and runtime authentication. Moving it
-requires fencing the old host before restoring state
-([migration](../cliproxy/docs/migration.md)). Fleet never copies identities.
-
-### Agents on every node
+## Agents on every node
 
 Coding agents are not homelab's: T3 Code installs, updates and signs in each
-one on the machine it runs on, and homelab pins no agent CLI. The CLI proxy on
-the manager gathers the usage of the provider accounts added to it; no node
-authenticates through it.
+one on the machine it runs on, and homelab pins no agent CLI.
 
 **Ansible applies, TypeScript measures.** On a worker the T3 lifecycle is
 declared in playbooks: `t3-policy.yml` stages the managed policy and restarts
@@ -461,9 +446,8 @@ one T3 launches from, or the most recent other when they are the same.
 
 Full sync immediately restarts a worker's T3 server to load updated policy or
 a new release, even during an agent turn. The recovery timer still
-applies its idle and deadline policy between syncs. A pending proxy
-update is installed even when it recreates the gateway. The manager finishes before the workers
-start, so they are verified against the updated proxy. `--dry-run` previews.
+applies its idle and deadline policy between syncs. The manager finishes
+before the workers start. `--dry-run` previews.
 
 ### Checkout project actions
 

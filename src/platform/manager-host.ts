@@ -186,8 +186,8 @@ export const MACOS_MANAGER: ManagerHost = {
               : `Could not verify Docker Desktop autostart: the LaunchAgent ${macos.dockerDesktop.loginAgent} is not loaded and Docker Desktop’s settings could not be read. Converge loads that agent. Otherwise open Docker Desktop as the manager’s user and confirm Start at Login in Settings. If macOS denies access to the settings file, rerun converge from a signed-in session for that user with access to both Docker Desktop’s settings and GitHub authentication.`,
           ])
         : item('docker-autostart', docker, [
-            'Docker Desktop starts at login, and with it the proxy and the hub.',
-            `Docker Desktop does not start at login: the CLI proxy and the monitoring hub stay down after a restart. Run converge to load the LaunchAgent ${macos.dockerDesktop.loginAgent}, or Enable Start at Login in Docker Desktop Settings.`,
+            'Docker Desktop starts at login, and with it the hub.',
+            `Docker Desktop does not start at login: the monitoring hub stays down after a restart. Run converge to load the LaunchAgent ${macos.dockerDesktop.loginAgent}, or Enable Start at Login in Docker Desktop Settings.`,
           ]),
       filevault
         ? item('login', false, [
@@ -251,8 +251,8 @@ export const LINUX_MANAGER: ManagerHost = {
         'The manager’s user services wait for a login (loginctl linger is off).',
       ]),
       item('docker-autostart', docker.stdout.trim() === 'enabled', [
-        'Docker Engine starts at boot, and with it the proxy and the hub.',
-        'Docker Engine does not start at boot: the CLI proxy and the monitoring hub stay down after a restart.',
+        'Docker Engine starts at boot, and with it the hub.',
+        'Docker Engine does not start at boot: the monitoring hub stays down after a restart.',
       ]),
     ];
   },

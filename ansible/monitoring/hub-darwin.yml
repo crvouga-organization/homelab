@@ -176,8 +176,8 @@
             or ((hub_settings.json.backups | default({})).s3 | default({})).accessKey | default('') != beszel_backup_access_key
             or ((hub_settings.json.backups | default({})).s3 | default({})).forcePathStyle | default(false) != beszel_backup_force_path_style | default(false) | bool
     # Docker restarts a container that exits, never one that hangs while it
-    # holds its port. The watchdog restarts a labelled container (the hub, the
-    # CLI proxy) that stays unhealthy, a bounded number of times an hour; the
+    # holds its port. The watchdog restarts a labelled container (the hub)
+    # that stays unhealthy, a bounded number of times an hour; the
     # bounds are containerWatchdog in ansible/macos/policy.json, and
     # manager:container-watchdog reports a container past them.
     - name: Create the container watchdog's directories

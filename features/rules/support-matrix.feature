@@ -37,6 +37,6 @@ Feature: One support matrix says which platforms homelab runs on
   Scenario: WSL is the WSL2 row
     When this text is searched for the platform names "WSL2":
       """
-      Codex proxy node sync requires macOS/Linux/WSL.
+      Codex node sync requires macOS/Linux/WSL.
       """
     Then each name found is a platform of the support matrix

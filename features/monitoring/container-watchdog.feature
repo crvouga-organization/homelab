@@ -3,7 +3,7 @@ Feature: A container frozen while it holds its port is restarted by the watchdog
   Docker restarts a container that exits, never one that hangs. The watchdog
   the manager runs restarts a labelled container its healthcheck reports
   unhealthy, at most a few times an hour. Here a real container is frozen with
-  SIGSTOP, so it keeps its port and answers nothing, like a hung CLI proxy.
+  SIGSTOP, so it keeps its port and answers nothing, like a hung service.
   Runs only when HOMELAB_TEST_AGENT_BOX is set, because it needs Docker.
 
   Background:

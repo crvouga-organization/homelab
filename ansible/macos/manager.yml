@@ -849,3 +849,62 @@
       loop: '{{ legacyAgents }}'
       loop_control:
         loop_var: legacy_agent
+
+# The CLI proxy is no longer part of homelab. Its LaunchAgents (from both
+# label generations) are unloaded and their definitions removed, and its
+# containers are removed. Its data under ~/Library/Application Support/
+# cliproxy-fleet stays: the proxy's new owner restores from it once.
+- name: Retire the CLI proxy, keeping its data
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: false
+  vars_files:
+    - policy.json
+  vars:
+    retired_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
+  tasks:
+    - name: Read the retired agents' launchd user
+      ansible.builtin.command:
+        argv: [/usr/bin/id, -u]
+      changed_when: false
+      check_mode: false
+      register: retired_uid
+    - name: Look for each retired agent
+      ansible.builtin.command:
+        argv: [/bin/launchctl, print, 'gui/{{ retired_uid.stdout }}/{{ item }}']
+      loop: '{{ retiredAgents }}'
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: retired_loaded
+    - name: Unload each retired agent that is loaded
+      ansible.builtin.command:
+        argv:
+          [
+            /bin/launchctl,
+            bootout,
+            'gui/{{ retired_uid.stdout }}/{{ item.item }}',
+          ]
+      loop: "{{ retired_loaded.results | selectattr('rc', 'equalto', 0) | list }}"
+      loop_control:
+        label: '{{ item.item }}'
+      changed_when: true
+    - name: Remove each retired agent's definition
+      ansible.builtin.file:
+        path: '{{ retired_home }}/Library/LaunchAgents/{{ item }}.plist'
+        state: absent
+      loop: '{{ retiredAgents }}'
+    - name: Look for Docker
+      ansible.builtin.command:
+        argv: [docker, info, --format, '{{ "{{.ServerVersion}}" }}']
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: retired_docker
+    - name: Remove the retired CLI proxy containers, keeping their data
+      ansible.builtin.command:
+        argv: [docker, compose, -p, cliproxy-fleet, down]
+      when: retired_docker.rc == 0
+      register: retired_proxy_down
+      changed_when: "'Removed' in retired_proxy_down.stderr"

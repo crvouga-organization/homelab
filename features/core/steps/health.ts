@@ -124,15 +124,15 @@ const DECIDE = `
 import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location('watchdog', sys.argv[1])
 watchdog = importlib.util.module_from_spec(spec); spec.loader.exec_module(watchdog)
-memory = {'proxy': {'unhealthy': 0, 'restarts': [1000.0 - 60 * i for i in range(int(sys.argv[3]))], 'capped': None}}
+memory = {'hub': {'unhealthy': 0, 'restarts': [1000.0 - 60 * i for i in range(int(sys.argv[3]))], 'capped': None}}
 restart = []
 for status in sys.argv[2].split(', '):
-    memory, started = watchdog.decide(memory, {'proxy': status}, 1000.0, 3, 3)
+    memory, started = watchdog.decide(memory, {'hub': status}, 1000.0, 3, 3)
     restart += started
 print(json.dumps({'memory': memory, 'restart': restart}))`;
 
 core.When(
-  /^the watchdog has seen the container "proxy" as (.+), having restarted it (\d+) times in the last hour$/,
+  /^the watchdog has seen the container "hub" as (.+), having restarted it (\d+) times in the last hour$/,
   (world, seen: string, restarts: string) => {
     const out = Bun.spawnSync([
       'python3',
@@ -154,16 +154,16 @@ core.Then(
   (world, name: string, reason: string) => {
     const decided = watchdog.get(world)!;
     expect(decided.restart).toEqual([[name, reason]]);
-    expect(decided.memory['proxy']!.capped).toBeNull();
+    expect(decided.memory['hub']!.capped).toBeNull();
   }
 );
 
 core.Then(
-  /^the watchdog restarts nothing( and caps "proxy")?$/,
+  /^the watchdog restarts nothing( and caps "hub")?$/,
   (world, caps) => {
     const decided = watchdog.get(world)!;
     expect(decided.restart).toEqual([]);
-    expect(decided.memory['proxy']!.capped !== null).toBe(Boolean(caps));
+    expect(decided.memory['hub']!.capped !== null).toBe(Boolean(caps));
   }
 );
 

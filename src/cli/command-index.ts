@@ -1,4 +1,3 @@
-import { SOURCE_OPERATIONS } from './source-operations';
 import { commandCatalog } from './registry';
 import type { CommandSpec } from './contracts';
 
@@ -12,13 +11,6 @@ export function indexedCommands(search = '', group?: string) {
 }
 
 function execution(entry: CommandSpec) {
-  if (Object.hasOwn(SOURCE_OPERATIONS, entry.id))
-    return {
-      default: 'depends-on-subcommand',
-      authorization: 'owner-specific; inspect leaf help before invocation',
-      requirements: ['homelab checkout and its toolchain'],
-      note: 'Streams the owner protocol. JSON and mutation flags depend on the leaf operation.',
-    };
   if (entry.id === 'converge')
     return {
       default: 'interactive-confirmation-or-action-required',

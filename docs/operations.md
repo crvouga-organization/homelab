@@ -11,7 +11,7 @@ It is a local CLI, not a library, a daemon or a cloud manager. It reuses the
 existing mise/workstation owners rather than introducing another installer.
 
 The fleet is one singleton **manager** (the human's macOS machine, which runs
-`sync` and every singleton service such as the CLI proxy and Beszel hub)
+`sync` and every singleton service such as the Beszel hub)
 and stateless Linux **workers**. See [topology](topology.md).
 
 See [Ubuntu converge implementation and operator status](ubuntu-sync.md) for
@@ -315,17 +315,6 @@ GitHub notifies you, when the heartbeat is older than `max-age-minutes`
 30, a manager that is turned off fails the workflow within about 90 minutes
 (the age limit plus one interval of the workflow's schedule; GitHub may delay
 a scheduled run). Keep `max-age-minutes` well above `watchMinutes`.
-
-The CLI proxy is checked off the manager the same way:
-`.github/workflows/cliproxy-health.yml` is a reusable workflow, called with one
-`uses:` line. It needs no stored secret: it reads the Vault address and the
-proxy endpoint from your `fleet.json`, logs in to Vault with GitHub's OIDC
-token (the read-only role `vault-role` names, `github-actions` by default) and
-runs the checks of the homelab release your `package.json` pins. Copy
-[`cliproxy/docs/health-workflow.example.yml`](../cliproxy/docs/health-workflow.example.yml)
-into `.github/workflows/` and name the release tag in its `uses:` line; it
-runs the free readiness check every 15 minutes, a light inference check hourly
-and the full suite nightly, and keeps one tracking issue in your repository.
 
 ### The logs of the manager's scheduled jobs
 

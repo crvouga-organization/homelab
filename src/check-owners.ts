@@ -241,11 +241,6 @@ export const CHECK_OWNERS: CheckOwner[] = [
   { pattern: 'definition:*', manual: DECLARATION },
   { pattern: 'enrollment:*', manual: DECLARATION },
   { pattern: 'notify:*', manual: DECLARATION },
-  {
-    pattern: 'proxy:*',
-    manual:
-      'The CLI proxy is installed with homelab proxy install and its accounts are signed in by a person.',
-  },
   { pattern: 'configuration:*', manual: EVIDENCE },
   { pattern: 'source:*', manual: EVIDENCE },
   { pattern: 'bootstrap:*', manual: EVIDENCE },

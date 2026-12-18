@@ -123,7 +123,6 @@ Feature: What a command prints with --json is published, and checked against wha
         | sync:mise.lock                   |
       And the only names left as "*" are the ones taken at run time:
         | fleet:enrollment:*        |
-        | proxy:*                   |
         | tool:*                    |
 
     Scenario: An advisory check is never written as a failure that counts

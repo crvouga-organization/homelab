@@ -9,8 +9,8 @@ cd "$root"
 
 if [[ $# -lt 1 ]]; then
   echo 'Usage: bootstrap/project-action.sh ACTION [args...]' >&2
-  echo 'ACTION is a homelab command: converge, check, tailnet, state, repair, workers, proxy, warm.' >&2
-  echo 'sync is converge. status is check --workers. infra-cliproxy is proxy.' >&2
+  echo 'ACTION is a homelab command: converge, check, tailnet, state, repair, workers, warm.' >&2
+  echo 'sync is converge. status is check --workers.' >&2
   exit 2
 fi
 
@@ -35,10 +35,9 @@ case "$action" in
   state) command=(state) ;;
   repair) command=(repair) ;;
   workers) command=(workers) ;;
-  proxy|infra-cliproxy) command=(proxy) ;;
   warm) ;;
   *)
-    echo "Unknown project action '$action'. The homelab commands are converge, check, tailnet, state, repair, workers, proxy and warm." >&2
+    echo "Unknown project action '$action'. The homelab commands are converge, check, tailnet, state, repair, workers and warm." >&2
     exit 2
     ;;
 esac

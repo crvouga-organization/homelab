@@ -411,7 +411,7 @@ is not a reason to skip drift inspection.
 
 Project scripts use `bash bootstrap/project-action.sh ACTION` from the checkout.
 `ACTION` is the homelab command: `converge`, `converge-local`, `check`,
-`tailnet`, `state`, `repair`, `workers`, `proxy`. Label each T3 script
+`tailnet`, `state`, `repair`, `workers`. Label each T3 script
 `Homelab: Command words` (`Homelab: Sync` runs `converge`).
 
 `converge` and `converge-local` select the current checkout HEAD as their
@@ -422,8 +422,7 @@ such as `--dry-run` are forwarded. `sync` is the same action as `converge`.
 `check` runs `homelab check`. `status` runs `homelab check --workers`, the
 canonical worker audit that reports excluded service hosts, unless the caller
 already passed `--local`, `--workers`, `--tailnet`, `--node` or `--all`.
-`repair` previews and does not apply. `proxy` is `homelab proxy`
-(`infra-cliproxy` is the same action). Each invocation runs the shared
+`repair` previews and does not apply. Each invocation runs the shared
 bootstrap first, reusing installed locked tools. `warm` performs only that
 setup. Setup may install tools on first use.
 

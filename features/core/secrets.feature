@@ -12,13 +12,13 @@ Feature: Secrets are read by purpose
         """
         { "provider": "env" }
         """
-      And the environment variable "HOMELAB_SECRET_PROXY_CLIENT_KEY" holds " value␊"
+      And the environment variable "HOMELAB_SECRET_MONITORING_ACCOUNT_PASSWORD" holds " value␊"
 
     Scenario: Each secret has an environment variable of its own
-      Then the secret "proxy-client-key" is kept in the environment variable "HOMELAB_SECRET_PROXY_CLIENT_KEY"
+      Then the secret "monitoring-account-password" is kept in the environment variable "HOMELAB_SECRET_MONITORING_ACCOUNT_PASSWORD"
 
     Scenario: A secret in the environment is read without the white space around it
-      When the secret "proxy-client-key" is read
+      When the secret "monitoring-account-password" is read
       Then the secret read is "value"
 
     Scenario: A secret whose variable is not set is not available
@@ -29,14 +29,14 @@ Feature: Secrets are read by purpose
 
     Background:
       Given a fleet that keeps its secrets as files in a directory of its own
-      And the file "proxy-client-key" in that directory holds "from-file␊"
+      And the file "monitoring-account-password" in that directory holds "from-file␊"
 
     Scenario: A secret is the content of the file named after it
-      When the secret "proxy-client-key" is read
+      When the secret "monitoring-account-password" is read
       Then the secret read is "from-file"
 
     Scenario: A secret with no file is not available
-      When the secret "monitoring-account-password" is read
+      When the secret "monitoring-tunnel-token" is read
       Then the secret is not available
 
   Rule: A fleet may keep its secrets in a sops document
@@ -47,10 +47,10 @@ Feature: Secrets are read by purpose
         { "provider": "sops", "file": "/x/secrets.yaml" }
         """
       And every command prints "secret␊"
-      When the secret "proxy-client-key" is read
+      When the secret "monitoring-account-password" is read
       Then the secret read is "secret"
       And the only command run was:
-        | sops | --decrypt | --extract | ["proxy-client-key"] | /x/secrets.yaml |
+        | sops | --decrypt | --extract | ["monitoring-account-password"] | /x/secrets.yaml |
 
   Rule: A fleet may keep its secrets in Vault
 
@@ -61,18 +61,17 @@ Feature: Secrets are read by purpose
           "provider": "vault",
           "address": "https://vault.example.org",
           "mount": "secret",
+          "document": "team/prd",
           "locations": {
-            "proxy-client-key": { "path": "team/prd", "field": "KEY" },
             "monitoring-account-password": { "path": "team/prd", "field": "KEY" },
-            "monitoring-tunnel-token": { "path": "missing", "field": "TOKEN" },
-            "proxy-tunnel-token": { "path": "team/prd", "field": "KEY" }
+            "monitoring-tunnel-token": { "path": "missing", "field": "TOKEN" }
           }
         }
         """
       And every command prints "secret␊"
 
     Scenario: Vault is asked for the one field the fleet configuration names
-      When the secret "proxy-client-key" is read
+      When the secret "monitoring-account-password" is read
       Then the secret read is "secret"
       And the only command run was:
         | vault | kv | get | -address=https://vault.example.org | -mount=secret | -field=KEY | team/prd |
@@ -98,11 +97,10 @@ Feature: Secrets are read by purpose
           "provider": "vault",
           "address": "https://vault.example.org",
           "mount": "secret",
+          "document": "team/prd",
           "locations": {
-            "proxy-client-key": { "path": "team/prd", "field": "KEY" },
             "monitoring-account-password": { "path": "team/prd", "field": "KEY" },
-            "monitoring-tunnel-token": { "path": "missing", "field": "TOKEN" },
-            "proxy-tunnel-token": { "path": "team/prd", "field": "KEY" }
+            "monitoring-tunnel-token": { "path": "missing", "field": "TOKEN" }
           }
         }
         """
