@@ -23,7 +23,7 @@ node = "26.15.0"
 atlas = { version = "1.4.0", os = ["linux", "macos"], lazy = true }
 azure-cli = { version = "2.94.1", lazy = true }
 # Replicates the fleet state database to the storage bucket (src/state).
-litestream = { version = "0.5.20", os = ["linux", "macos"], lazy = true }
+litestream = { version = "0.5.21", os = ["linux", "macos"], lazy = true }
 pnpm = "12.29.0"
 "npm:@yarnpkg/cli-dist" = "4.19.0"
 deno = "2.9.8"
