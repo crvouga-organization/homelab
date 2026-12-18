@@ -25,10 +25,10 @@ Feature: A worker's T3 recovery watchdog outlives the revision it came from
     own, systemd waits its default 90 seconds before it kills it, and every
     restart of a hung T3 costs that long.
 
-    Scenario: Both T3 units are killed soon after they are asked to stop
-      Then the units of the desktop app and of the headless server set "TimeoutStopSec" to the policy's "t3Service.stopTimeoutSeconds"
-      And the units of the desktop app and of the headless server set "TimeoutAbortSec" to the policy's "t3Service.stopTimeoutSeconds"
-      And the units of the desktop app and of the headless server kill what does not stop
+    Scenario: The T3 server is killed soon after it is asked to stop
+      Then the unit of the T3 server sets "TimeoutStopSec" to the policy's "t3Service.stopTimeoutSeconds"
+      And the unit of the T3 server sets "TimeoutAbortSec" to the policy's "t3Service.stopTimeoutSeconds"
+      And the unit of the T3 server kills what does not stop
 
     Scenario: The watchdog's own timeout outlasts a restart
       Then the policy allows a stop of 20 seconds and gives the recovery unit 180 seconds

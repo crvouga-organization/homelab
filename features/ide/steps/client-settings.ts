@@ -46,7 +46,6 @@ When(
       await installClientSettings(
         document,
         join(world.t3Home, 'worker'),
-        true,
         play
       );
     } catch (error) {

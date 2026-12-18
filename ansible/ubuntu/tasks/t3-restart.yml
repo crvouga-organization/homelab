@@ -5,7 +5,7 @@
 # at the first idle check, or t3RestartMaxDeferralHours (policy.json) after
 # that time although turns run (t3-health.sh): a worker that is never idle
 # still converges. t3_restart_busy restarts it at once.
-# `t3_unit` names the unit of a headless worker (t3-headless.yml).
+# `t3_unit` names the unit of the worker's T3 server (t3-headless.yml).
 - name: Ask T3 whether an agent turn is running
   become: true
   become_user: '{{ development_user }}'
@@ -32,7 +32,7 @@
           - logger
           - -t
           - homelab-t3
-          - 'restarting {{ t3_unit | default("t3code-desktop.service") }} (reason: {{ t3_restart_reason | default("the declared unit or release changed") }})'
+          - 'restarting {{ t3_unit | default("t3code-headless.service") }} (reason: {{ t3_restart_reason | default("the declared unit or release changed") }})'
       changed_when: false
       check_mode: false
     - name: Restart T3
@@ -42,7 +42,7 @@
         XDG_RUNTIME_DIR: '/run/user/{{ development_uid }}'
       ansible.builtin.systemd_service:
         scope: user
-        name: "{{ t3_unit | default('t3code-desktop.service') }}"
+        name: "{{ t3_unit | default('t3code-headless.service') }}"
         state: restarted
     # The restart loaded everything staged: one deferred earlier is applied.
     - name: Clear a restart that was pending

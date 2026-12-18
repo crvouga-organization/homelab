@@ -1,7 +1,5 @@
 import { workerClientSettings } from './t3/client-settings';
-import { FIREWALL_TABLE, parseFirewall } from './worker-exposure';
 import { existsSync } from 'node:fs';
-import { applyScreenSharing } from './screen-sharing';
 import ubuntuPolicy from '../ansible/ubuntu/policy.json';
 import { workerReadiness } from './worker-readiness';
 import { runAnsible } from './platform/ansible';
@@ -21,7 +19,7 @@ import { enabled, settingsChecks } from './ide/orchestrate';
 import { idesOf } from './ide/definition';
 import { fleet } from './fleet-config';
 import { disposableStorage } from './definition';
-import { managedT3, managedT3Desktop } from '../bootstrap/native-t3';
+import { managedT3 } from '../bootstrap/native-t3';
 import {
   convergeT3Service,
   runningVersionCheck,
@@ -34,6 +32,7 @@ import {
   workerFeatures,
   type WorkerFeatures,
 } from './worker-features';
+import { headlessCheck } from './platform/headless';
 import { toolchainChecks } from './toolchain-checks';
 import { userInfo } from 'node:os';
 import { resolve } from 'node:path';
@@ -85,11 +84,9 @@ export async function convergeLinux(
     ]))
   );
   const features = workerFeatures(fleet, node);
-  const machine = fleet.workers.find((entry) => entry.id === node);
-  if (
-    !machine?.screenSharing &&
-    existsSync('/etc/systemd/system/homelab-rdp-credential.service')
-  ) {
+  // Screen sharing needed the desktop session, which no worker has now: a
+  // worker that shared its screen retires it before the firewall changes.
+  if (existsSync('/etc/systemd/system/homelab-rdp-credential.service')) {
     const user = userInfo();
     const retired = await runAnsible(
       run,
@@ -120,15 +117,6 @@ export async function convergeLinux(
   const before = await presentParts(run, userInfo().username, features);
   const { baseline, verified } = await baselineStep(root, run, node);
   checks.push(...baseline, ...verified);
-  if (
-    machine?.screenSharing &&
-    baseline.every((check) => check.status === 'pass')
-  )
-    checks.push(
-      ...(await attempt('worker:screen-sharing-policy', async () => [
-        await applyScreenSharing(root, machine, run),
-      ]))
-    );
   checks.push(
     featuresCheck(
       features,
@@ -177,6 +165,11 @@ async function baselineStep(
     ...(await attempt('ubuntu:resource-safety', () =>
       verifyResourceSafety(userInfo().homedir, run)
     )),
+    // A desktop that came back (a package that pulled it in) reapplies the
+    // baseline, which removes it again.
+    ...(await attempt('worker:headless', async () => [
+      await headlessCheck(run),
+    ])),
   ];
   let cached = false;
   let baseline = await attempt('ubuntu:baseline', async () => {
@@ -221,7 +214,6 @@ async function applyBaseline(
         worker_exposure: workerExposure(fleet, node).policy,
         // What the declared features leave out (tasks/features.yml).
         worker_containers: features.containers,
-        worker_session: features.session,
         // 0: no limit declared, so its unit is removed
         // (tasks/agent-session-limit.yml).
         worker_agent_session_limit: agentSessionLimit(fleet, node) ?? 0,
@@ -234,12 +226,7 @@ async function applyBaseline(
       name: 'ubuntu-baseline',
       sources: [ubuntu, resolve(root, 'ansible/github')],
       force,
-      verify: () =>
-        baselineServicesActive(
-          run,
-          features,
-          fleet.workers.find((entry) => entry.id === node)?.screenSharing?.port
-        ),
+      verify: () => baselineServicesActive(run, features),
     }
   );
 }
@@ -247,27 +234,8 @@ async function applyBaseline(
 /** Cheap probe for what the baseline owns: system services and user timers. */
 async function baselineServicesActive(
   run: Runner,
-  features: WorkerFeatures,
-  sharingPort?: number
+  features: WorkerFeatures
 ): Promise<boolean> {
-  if (sharingPort) {
-    const rules = await run([
-      'sudo',
-      '-n',
-      'nft',
-      '-j',
-      'list',
-      'table',
-      ...FIREWALL_TABLE,
-    ]);
-    if (
-      !rules.ok ||
-      !parseFirewall(rules.stdout).tailnetOnly.some(
-        (p) => p.port === sharingPort && p.protocol === 'tcp'
-      )
-    )
-      return false;
-  }
   const system = await run([
     'systemctl',
     'is-active',
@@ -344,22 +312,16 @@ async function convergeT3(
   }: { restartBusy: boolean; clientSettings?: string }
 ): Promise<Check[]> {
   const artifact = managedT3();
-  const { session } = workerFeatures(fleet, node);
-  const startedAt = await t3StartedAt(run, session);
+  const startedAt = await t3StartedAt(run);
   const checks = await convergeT3Service(artifact, run, {
     prepare: async () => {
       const staged = await stageT3Policy(root, artifact.path, run, {
         node,
         restartBusy,
-        session,
       });
       return staged.status === 'pass' ? [] : [staged];
     },
-    install: () =>
-      session === 'headless'
-        ? installT3Headless(root, artifact.path, run, restartBusy)
-        : installT3Desktop(root, run, restartBusy),
-    session,
+    install: () => installT3Headless(root, artifact.path, run, restartBusy),
   });
   const serviceReady = checks.some(
     (check) => check.id === 't3:service' && check.status === 'pass'
@@ -367,12 +329,12 @@ async function convergeT3(
   if (!serviceReady) return checks;
   if (clientSettings)
     checks.push(
-      await workerClientSettings(clientSettings, session !== 'headless', run)
+      await workerClientSettings(clientSettings, run)
     );
   if (checks.every((check) => check.status === 'pass'))
     checks.push(
       await loadedT3Policy(artifact.path, run, {
-        restarted: startedAt !== (await t3StartedAt(run, session)),
+        restarted: startedAt !== (await t3StartedAt(run)),
       })
     );
   // Settings are watched by T3: providers, names and the profile apply
@@ -385,18 +347,13 @@ async function convergeT3(
       run,
     }))
   );
-  const version = await runningVersionCheck(
-    run,
-    userInfo().uid,
-    Date.now(),
-    session
-  );
+  const version = await runningVersionCheck(run, userInfo().uid, Date.now());
   checks.push(version);
   if (version.status !== 'fail')
     checks.push(
       ...(await convergeT3Route(run, () => publishT3Route(root, run)))
     );
-  checks.push(...(await enableWorkerRecovery(root, run, session)));
+  checks.push(...(await enableWorkerRecovery(root, run)));
   return checks;
 }
 
@@ -409,69 +366,8 @@ async function publishT3Route(root: string, run: Runner): Promise<boolean> {
   return result.ok;
 }
 
-async function installT3Desktop(
-  root: string,
-  run: Runner,
-  restartBusy: boolean
-): Promise<boolean> {
-  const user = userInfo();
-  const desktop = managedT3Desktop();
-  const ubuntu = resolve(root, 'ansible/ubuntu');
-  const result = await runAnsibleWithReceipt(
-    run,
-    resolve(ubuntu, 't3-desktop.yml'),
-    {
-      cwd: root,
-      timeoutMs: 600_000,
-      input: JSON.stringify({
-        development_source: stablePath(root),
-        development_user: user.username,
-        development_uid: user.uid,
-        development_home: user.homedir,
-        t3_desktop_url: desktop.url,
-        t3_desktop_name: desktop.name,
-        t3_desktop_sha256: desktop.sha256,
-        t3_restart_busy: restartBusy,
-      }),
-    },
-    {
-      name: 'ubuntu-t3-desktop',
-      sources: [ubuntu],
-      // A stopped or disabled app reruns the play, which starts it.
-      verify: async () =>
-        (
-          await run([
-            'systemctl',
-            '--user',
-            'is-enabled',
-            '--quiet',
-            't3code-desktop.service',
-          ])
-        ).ok &&
-        (
-          await run([
-            'systemctl',
-            '--user',
-            'is-active',
-            '--quiet',
-            't3code-desktop.service',
-          ])
-        ).ok &&
-        (
-          await run([
-            'python3',
-            '-I',
-            '-B',
-            '/usr/local/lib/personal-fleet/t3-listener.py',
-          ])
-        ).stdout.trim() === 'managed',
-    }
-  );
-  return result.ok;
-}
-
-/** A headless worker's T3: the pinned server the toolchain installed, as a
- * lingering user service (t3-headless.yml). */
+/** A worker's T3: the pinned server the toolchain installed, as a lingering
+ * user service (t3-headless.yml). */
 async function installT3Headless(
   root: string,
   server: string,
@@ -480,7 +376,7 @@ async function installT3Headless(
 ): Promise<boolean> {
   const user = userInfo();
   const ubuntu = resolve(root, 'ansible/ubuntu');
-  const unit = t3Unit('headless');
+  const unit = t3Unit();
   const result = await runAnsibleWithReceipt(
     run,
     resolve(ubuntu, 't3-headless.yml'),
@@ -537,8 +433,7 @@ async function t3AfterBaseline(
 
 async function enableWorkerRecovery(
   root: string,
-  run: Runner,
-  session: WorkerFeatures['session']
+  run: Runner
 ): Promise<Check[]> {
   const user = userInfo();
   const ubuntu = resolve(root, 'ansible/ubuntu');
@@ -553,7 +448,7 @@ async function enableWorkerRecovery(
         development_user: user.username,
         development_uid: user.uid,
         development_home: user.homedir,
-        ...(session === 'headless' ? { t3_unit: t3Unit(session) } : {}),
+        t3_unit: t3Unit(),
       }),
     },
     {
@@ -576,7 +471,7 @@ async function enableWorkerRecovery(
       id: 'worker:service-recovery',
       status: result.ok ? 'pass' : 'fail',
       summary: result.ok
-        ? `T3 recovery enabled: a stopped ${session === 'headless' ? 'server' : 'desktop app'} is started and an unresponsive one restarted after three failed one-minute health checks.`
+        ? `T3 recovery enabled: a stopped server is started and an unresponsive one restarted after three failed one-minute health checks.`
         : 'WORKER_RECOVERY_SETUP_FAILED',
     },
   ];

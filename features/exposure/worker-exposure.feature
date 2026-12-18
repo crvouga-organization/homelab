@@ -33,7 +33,7 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
         | tcp      | ::              | 22    | ssh.service            |
         | udp      | 0.0.0.0         | 41641 | tailscaled.service     |
         | udp      | 0.0.0.0         | 68    | systemd-networkd.service |
-        | tcp      | 127.0.0.1       | 3773  | t3code-desktop.service |
+        | tcp      | 127.0.0.1       | 3773  | t3code-headless.service |
         | udp      | 127.0.0.53%lo   | 53    | systemd-resolved.service |
         | tcp      | 100.101.102.103 | 443   | tailscaled.service     |
         | tcp      | 172.17.0.1      | 8000  | docker.service         |
@@ -47,10 +47,10 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
       Given these sockets listen:
         | protocol | address | port | unit                   |
         | tcp      | 0.0.0.0 | 22   | ssh.service            |
-        | tcp      | 0.0.0.0 | 3773 | t3code-desktop.service |
+        | tcp      | 0.0.0.0 | 3773 | t3code-headless.service |
       When the exposure of the worker is checked
       Then the check fails
-      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED tcp 0.0.0.0:3773 (t3code-desktop.service)"
+      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED tcp 0.0.0.0:3773 (t3code-headless.service)"
       And the remedy of the check contains "Bind the named service to 127.0.0.1"
 
     Scenario: The T3 port fails even when its owner cannot be read
@@ -85,26 +85,10 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
       Then the check fails
       And the summary of the check mentions "tcp 192.0.2.10:4100 (t3code-headless.service)"
 
-    Scenario: The desktop app's own scope is a fleet service too
-      The desktop app's main process and its server move out of
-      t3code-desktop.service into an application scope of their own.
-      Given the exposure policy is:
-        """
-        {"otherListeners": "warn"}
-        """
-      And these sockets listen:
-        | protocol | address | port | unit                                 |
-        | tcp      | 0.0.0.0 | 3773 | app-com.t3tools.T3Code-4242.scope    |
-        | udp      | 0.0.0.0 | 3478 | app-com.t3tools.T3Code-4242.scope    |
-      When the exposure of the worker is checked
-      Then the check fails
-      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED tcp 0.0.0.0:3773 (app-com.t3tools.T3Code-4242.scope), udp 0.0.0.0:3478 (app-com.t3tools.T3Code-4242.scope)"
-      And the remedy of the check contains "returns to loopback when it next starts"
-
     Scenario: The report names a unit and a port, never what the process was started with
       Given these sockets listen:
         | protocol | address | port | unit                   |
-        | tcp      | 0.0.0.0 | 3773 | t3code-desktop.service |
+        | tcp      | 0.0.0.0 | 3773 | t3code-headless.service |
       When the exposure of the worker is checked
       Then the checks do not contain "pid="
       And the checks do not contain "users:"
@@ -119,7 +103,7 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
       Given these sockets listen:
         | protocol | address | port  | unit                              |
         | tcp      | 0.0.0.0 | 22    | ssh.service                       |
-        | udp      | 0.0.0.0 | 47658 | app-com.t3tools.T3Code-4242.scope |
+        | udp      | 0.0.0.0 | 47658 | t3code-headless.service |
         | udp      | ::      | 35043 | app-com.t3tools.T3Code-4242.scope |
       When the exposure of the worker is checked
       Then the check passes
@@ -128,15 +112,15 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
       Given the worker hands out ports 50000 to 60000 for outgoing connections
       And these sockets listen:
         | protocol | address | port  | unit                              |
-        | udp      | 0.0.0.0 | 47658 | app-com.t3tools.T3Code-4242.scope |
+        | udp      | 0.0.0.0 | 47658 | t3code-headless.service |
       When the exposure of the worker is checked
       Then the check fails
-      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED udp 0.0.0.0:47658 (app-com.t3tools.T3Code-4242.scope)"
+      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED udp 0.0.0.0:47658 (t3code-headless.service)"
 
     Scenario: A TCP listener on a port in that range is a listener
       Given these sockets listen:
         | protocol | address | port  | unit                   |
-        | tcp      | 0.0.0.0 | 47658 | t3code-desktop.service |
+        | tcp      | 0.0.0.0 | 47658 | t3code-headless.service |
       When the exposure of the worker is checked
       Then the check fails
 
@@ -192,11 +176,11 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
         """
       And these sockets listen:
         | protocol | address | port | unit                         |
-        | tcp      | 0.0.0.0 | 3389 | gnome-remote-desktop.service |
+        | tcp      | 0.0.0.0 | 3389 | xrdp.service |
         | tcp      | 0.0.0.0 | 5173 | t3code-claude-7fd17cb0.scope |
       When the exposure of the worker is checked
       Then the check warns
-      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED tcp 0.0.0.0:3389 (gnome-remote-desktop.service); WORKER_AGENT_LISTENER_UNRESTRICTED tcp 0.0.0.0:5173 (t3code-claude-7fd17cb0.scope)"
+      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED tcp 0.0.0.0:3389 (xrdp.service); WORKER_AGENT_LISTENER_UNRESTRICTED tcp 0.0.0.0:5173 (t3code-claude-7fd17cb0.scope)"
 
     Scenario: A port the policy opens may listen on every address
       Given the exposure policy is:
@@ -223,7 +207,7 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
       And these sockets listen:
         | protocol | address | port | unit                         |
         | tcp      | 0.0.0.0 | 22   | ssh.service                  |
-        | tcp      | ::      | 3389 | gnome-remote-desktop.service |
+        | tcp      | ::      | 3389 | xrdp.service |
 
     Scenario: The listener passes while the loaded rules hold its port to the tailnet
       Given the loaded rules, marked "tailnet-only", are:
@@ -231,13 +215,13 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
         | tcp      | 3389 | drop    |
       When the exposure of the worker is checked
       Then the check passes
-      And the summary of the check mentions "Its tailnet-only rules hold to loopback and the tailnet: tcp [::]:3389 (gnome-remote-desktop.service)."
+      And the summary of the check mentions "Its tailnet-only rules hold to loopback and the tailnet: tcp [::]:3389 (xrdp.service)."
 
     Scenario: The listener fails while the loaded rules do not hold its port
       The port was declared but converge has not written its rule yet.
       When the exposure of the worker is checked
       Then the check fails
-      And the summary of the check is "WORKER_TAILNET_ONLY_RULE_MISSING tcp [::]:3389 (gnome-remote-desktop.service)"
+      And the summary of the check is "WORKER_TAILNET_ONLY_RULE_MISSING tcp [::]:3389 (xrdp.service)"
       And the remedy of the check contains "run homelab converge"
 
     Scenario: The listener fails where other listeners only warn
@@ -247,7 +231,7 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
         """
       When the exposure of the worker is checked
       Then the check fails
-      And the summary of the check is "WORKER_TAILNET_ONLY_RULE_MISSING tcp [::]:3389 (gnome-remote-desktop.service)"
+      And the summary of the check is "WORKER_TAILNET_ONLY_RULE_MISSING tcp [::]:3389 (xrdp.service)"
 
     Scenario Outline: A rule that <differs> does not hold the port
       Given the loaded rules, marked "<comment>", are:
@@ -255,7 +239,7 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
         | <protocol> | <port> | <verdict> |
       When the exposure of the worker is checked
       Then the check fails
-      And the summary of the check is "WORKER_TAILNET_ONLY_RULE_MISSING tcp [::]:3389 (gnome-remote-desktop.service)"
+      And the summary of the check is "WORKER_TAILNET_ONLY_RULE_MISSING tcp [::]:3389 (xrdp.service)"
 
       Examples:
         | differs                    | comment      | protocol | port | verdict |
@@ -268,7 +252,7 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
       Given the fleet firewall is not loaded
       When the exposure of the worker is checked
       Then the check fails
-      And the summary of the check is "WORKER_FIREWALL_INACTIVE; WORKER_TAILNET_ONLY_RULE_MISSING tcp [::]:3389 (gnome-remote-desktop.service)"
+      And the summary of the check is "WORKER_FIREWALL_INACTIVE; WORKER_TAILNET_ONLY_RULE_MISSING tcp [::]:3389 (xrdp.service)"
 
     Scenario: A held port admits no other listener
       Given the loaded rules, marked "tailnet-only", are:
@@ -276,11 +260,11 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
         | tcp      | 3389 | drop    |
       And these sockets listen:
         | protocol | address | port | unit                         |
-        | tcp      | ::      | 3389 | gnome-remote-desktop.service |
-        | tcp      | 0.0.0.0 | 3390 | gnome-remote-desktop.service |
+        | tcp      | ::      | 3389 | xrdp.service |
+        | tcp      | 0.0.0.0 | 3390 | xrdp.service |
       When the exposure of the worker is checked
       Then the check fails
-      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED tcp 0.0.0.0:3390 (gnome-remote-desktop.service)"
+      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED tcp 0.0.0.0:3390 (xrdp.service)"
 
     Scenario: The general remedy names the declaration for a service that cannot bind one address
       Given the exposure policy is:
@@ -289,7 +273,7 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
         """
       When the exposure of the worker is checked
       Then the check fails
-      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED tcp [::]:3389 (gnome-remote-desktop.service)"
+      And the summary of the check is "WORKER_LISTENER_UNRESTRICTED tcp [::]:3389 (xrdp.service)"
       And the remedy of the check contains "is declared in exposure.tailnetOnlyPorts instead, which opens nothing"
 
     Scenario: What an agent started on a tailnet-only port is held like any other listener

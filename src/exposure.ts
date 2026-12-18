@@ -111,18 +111,6 @@ export function workerExposure(
     definition.worker?.exposure,
     machine?.exposure
   );
-  const sharing = machine?.screenSharing;
-  if (
-    sharing &&
-    !policy.tailnetOnlyPorts.some(
-      (p) => p.protocol === 'tcp' && p.port === sharing.port
-    )
-  ) {
-    policy.tailnetOnlyPorts = [
-      ...policy.tailnetOnlyPorts,
-      { protocol: 'tcp', port: sharing.port },
-    ];
-  }
   return {
     policy,
     sshPort: machine?.network?.sshPort ?? 22,

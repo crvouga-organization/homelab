@@ -1,8 +1,6 @@
-import { desktopChecks } from './screen-sharing';
 import { agentOomCheck } from './platform/agent-oom-check';
 import {
   pressureEvents,
-  rendererCheck,
   t3Protection,
 } from './platform/resource-verify';
 import { workerCapacity } from './worker-capacity';
@@ -31,9 +29,6 @@ export async function workerReadiness(
 ): Promise<Check[]> {
   const features = workerFeatures(fleet, nodeId);
   const exposure = workerExposure(fleet, nodeId);
-  const sharing = fleet.workers.find(
-    (entry) => entry.id === nodeId
-  )?.screenSharing;
   const results = await Promise.all([
     UBUNTU_WORKER.hostChecks(
       userInfo().username,
@@ -44,11 +39,9 @@ export async function workerReadiness(
     workerAccessChecks(run, nodeId),
     singletonCheck(run, nodeId),
     exposureCheck(exposure, run),
-    sharing ? desktopChecks(sharing.port, run) : [],
     gitChecks(fleet.git, run),
     pressureEvents(run),
     agentOomCheck(run, userInfo().homedir),
-    features.session === 'desktop' ? rendererCheck(run) : [],
     t3Protection(exposure.t3Port, run),
     workerCapacity(root, nodeId, run),
     // Measured where T3 runs, so an upgrade that reset the profile shows.

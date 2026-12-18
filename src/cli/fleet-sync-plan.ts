@@ -1,4 +1,3 @@
-import { record } from '../config';
 import policy from '../../ansible/ubuntu/policy.json';
 import { join } from 'node:path';
 import type { Standing } from '../state/sync';
@@ -41,7 +40,6 @@ export interface SyncPlan {
   /** What a sync removes from a worker because the fleet configuration
    * turned one of its features off since it was last applied. */
   desktopPreferences?: boolean;
-  screenSharing?: { node: string; port: number }[];
   removals: { node: string; removes: string[] }[];
 }
 
@@ -175,25 +173,8 @@ export async function syncPlan(
       changes: differs,
     })),
     desktopPreferences: Boolean(input.desktopPreferences),
-    screenSharing: sharingPlan(input.nodes, input.definitions?.selected),
     removals: removals(input.nodes, input.definitions),
   };
-}
-
-function sharingPlan(nodes: string[], definition: unknown) {
-  if (!record(definition) || !Array.isArray(definition['workers'])) return [];
-  return definition['workers'].flatMap((entry: unknown) => {
-    if (
-      !record(entry) ||
-      typeof entry['id'] !== 'string' ||
-      !nodes.includes(entry['id'])
-    )
-      return [];
-    const sharing = entry['screenSharing'];
-    return record(sharing) && typeof sharing['port'] === 'number'
-      ? [{ node: entry['id'], port: sharing['port'] }]
-      : [];
-  });
 }
 
 /** Per worker, what turning its features off removes. Nothing is known to
@@ -257,7 +238,7 @@ export function planText(plan: SyncPlan): string {
     lines.push(`  Restarts ${restart.service}: ${restart.reason}`);
   if (plan.desktopPreferences)
     lines.push(
-      '  Sync the manager’s current T3 desktop preferences. A changed worker desktop restarts immediately, ending running turns.'
+      '  Sync the manager’s current T3 desktop preferences to the workers.'
     );
   lines.push(...workerPlanText(plan));
   return lines.join('\n');
@@ -265,10 +246,6 @@ export function planText(plan: SyncPlan): string {
 
 function workerPlanText(plan: SyncPlan): string[] {
   const lines: string[] = [];
-  for (const sharing of plan.screenSharing ?? [])
-    lines.push(
-      `  Verify or configure GNOME desktop sharing on ${sharing.node}, tailnet-only TCP ${sharing.port}, with its persistent TLS identity and per-worker credential.`
-    );
   for (const removal of plan.removals ?? [])
     lines.push(`  Removes from ${removal.node}: ${removal.removes.join(', ')}`);
   return lines;

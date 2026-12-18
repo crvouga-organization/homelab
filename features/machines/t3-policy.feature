@@ -72,30 +72,26 @@ Feature: The policy a worker's T3 has loaded is measured, never assumed
       Then the check fails with "T3_POLICY_RESTART_FAILED"
       And no command with the word "start" was run
 
-  Rule: The unit asked to restart is the one the worker's session runs
-    A headless worker has no desktop app. A play that asked only about the
-    desktop unit would find T3 "not running" there, restart nothing and leave
-    the staged policy unloaded until T3 happened to restart.
+  Rule: The unit asked to restart is the worker's T3 server
+    A play that asked about another unit would find T3 "not running" there,
+    restart nothing and leave the staged policy unloaded until T3 happened to
+    restart.
 
-    Scenario: A headless worker's policy is loaded by restarting its server
-      When the policy play is given the variables of a worker with the headless session
+    Scenario: A worker's policy is loaded by restarting its server
+      When the policy play is given the variables of a worker
       Then the policy play restarts the unit "t3code-headless.service"
 
-    Scenario: A desktop worker's policy is loaded by restarting its app
-      When the policy play is given the variables of a worker with the desktop session
-      Then the policy play restarts the unit "t3code-desktop.service"
-
     Scenario: The play asks about the unit it is given
-      Then "ansible/ubuntu/t3-policy.yml" asks the unit named by "t3_unit", and the desktop app's unless it is named
+      Then "ansible/ubuntu/t3-policy.yml" asks the unit named by "t3_unit", and the server's unless it is named
 
   Rule: A deploy restarts T3 once, into the release it declares
-    On a headless worker the play that declares the unit restarts it into the
+    The play that declares the unit restarts it into the
     new release and loads the staged policy with it. A policy restart made
     first would start the old release, and the new one right after it: T3 and
     its relay tunnel would go away twice in one deploy.
 
     Scenario: The policy play leaves the restart to the play that declares a unit of another release
-      Then "ansible/ubuntu/t3-policy.yml" restarts a headless worker's T3 only when its unit already runs the executable
+      Then "ansible/ubuntu/t3-policy.yml" restarts T3 only when its unit already runs the executable
       And "ansible/ubuntu/tasks/t3-restart.yml" logs why T3 restarts
 
   Rule: A restart deferred while agent turns run is pending, and says how long it has waited
