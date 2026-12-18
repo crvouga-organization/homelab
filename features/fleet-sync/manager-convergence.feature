@@ -115,11 +115,11 @@ Feature: The manager converges itself before any worker
         | check mode |
         | applied    |
 
-    Scenario: A missing actions runner listener is installed again even with a fresh receipt
+    Scenario: A loaded actions runner listener is removed again even with a fresh receipt
       Given the fleet declares actions runners
       And the manager playbook passes its check and passes when applied
       And an applying sync converged the manager's policy
-      And launchd does not hold the actions runner listener
+      And launchd holds the actions runner listener
       When an applying sync converges the manager's policy 1 hours later
       Then manager.yml was run, in this order:
         | check mode |

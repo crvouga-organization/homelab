@@ -38,37 +38,27 @@ export async function managerHealth(
   ];
 }
 
-/** The scale-set listener is a manager singleton. Workers only run the
- * ephemeral job processes it starts.
+/** Static runners live on the workers. The manager must not still be running
+ * the old scale-set listener.
  */
 export async function managerRunners(run: Runner, uid: number): Promise<Check> {
   const label = macos.actionsRunners.label;
   const result = await run(['/bin/launchctl', 'print', `gui/${uid}/${label}`], {
     timeoutMs: 10_000,
   });
-  if (!result.ok)
+  if (result.ok)
     return {
       id: 'github:runners',
       status: 'fail',
-      summary: 'GITHUB_RUNNERS_NOT_LOADED',
+      summary: 'GITHUB_RUNNERS_LISTENER_LOADED',
       remedy: {
-        action: `Run homelab converge on the manager: it installs the runner on every worker and loads ${label}. The listener reads github-runners-app-key, which stays on the manager.`,
-      },
-    };
-  const exit = /last exit code = (\d+)/.exec(result.stdout)?.[1];
-  if (exit !== undefined && exit !== '0')
-    return {
-      id: 'github:runners',
-      status: 'warn',
-      summary: `GITHUB_RUNNERS_FAILING exit ${exit}`,
-      remedy: {
-        action: `Its last run failed. Read ~/${macos.jobLogs.directory}/${label}.err.log.`,
+        action: `Run homelab converge on the manager. It unloads ${label}. Each worker runs the count github.runners declares.`,
       },
     };
   return {
     id: 'github:runners',
     status: 'pass',
-    summary: `The actions runner listener is loaded (${label}).`,
+    summary: 'Static runners are declared. The manager does not run them.',
   };
 }
 

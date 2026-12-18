@@ -150,8 +150,8 @@ Given('the fleet declares actions runners', (world) => {
   playbook(world).runners = true;
 });
 
-Given('launchd does not hold the actions runner listener', (world) => {
-  playbook(world).scaling = false;
+Given('launchd holds the actions runner listener', (world) => {
+  playbook(world).scaling = true;
 });
 
 Given('fleet.json says storage is disposable', (world) => {
@@ -172,7 +172,7 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
       const loaded = target.endsWith('/dev.homelab.worktree-reaper')
         ? kept.reaping !== false
         : target.endsWith('/dev.homelab.actions-runners')
-          ? kept.scaling !== false
+          ? kept.scaling === true
           : kept.watching;
       return loaded ? succeeded('state = waiting') : failed();
     }
@@ -190,7 +190,7 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
       if (stage === 'fails') return failed();
       if (!command.includes('--check')) {
         kept.watching = true;
-        if (kept.runners) kept.scaling = true;
+        kept.scaling = false;
       }
       return succeeded();
     }
@@ -211,10 +211,11 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
                 organizations: [],
                 runners: {
                   organization: 'example-org',
+                  globalNamespace: 'example',
                   name: 'homelab',
                   labels: ['homelab'],
                   group: 'Default',
-                  min: 0,
+                  count: 1,
                   app: { clientId: 'Iv1.example', installationId: 1 },
                 },
               },

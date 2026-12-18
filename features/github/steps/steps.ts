@@ -517,14 +517,22 @@ Then('the configuration is refused, saying {string}', (world, text: string) => {
 });
 
 Then(
-  'the scale set is {string} in {string} with at least {int} and the labels {string}',
-  (world, name: string, organization: string, min: number, labels: string) => {
+  'the runners are {string} in {string} under {string}, {int} each, with the labels {string}',
+  (
+    world,
+    name: string,
+    organization: string,
+    globalNamespace: string,
+    count: number,
+    labels: string
+  ) => {
     expect(world.policy?.runners).toEqual({
       organization,
+      globalNamespace,
       name,
       labels: labels.split(','),
       group: 'Default',
-      min,
+      count,
       app: { clientId: 'Iv1.example', installationId: 1 },
     });
   }

@@ -25,20 +25,23 @@ export interface GithubPolicy {
    * and open pull requests on, then clean up.
    */
   sandbox?: string;
-  /** Ephemeral self-hosted runners. Absent, the fleet runs none. */
+  /** A fixed number of self-hosted runners on each worker. Absent, the fleet
+   * runs none.
+   */
   runners?: GithubRunners;
 }
 
-/** One organisation's runner scale set. GitHub decides how many runners the
- * set needs. `name` is the `runs-on` label. `min` is how many stay online
- * ahead of that number; 0 means a quiet set runs none.
+/** One organisation's static runners. `globalNamespace` and `name` are the
+ * first two parts of each runner's name. `name` is also the `runs-on`
+ * label. `count` is how many each worker keeps running.
  */
 export interface GithubRunners {
   organization: string;
+  globalNamespace: string;
   name: string;
   labels: string[];
   group: string;
-  min: number;
+  count: number;
   app: { clientId: string; installationId: number };
 }
 
@@ -54,7 +57,13 @@ const LOGIN = /^[a-zA-Z0-9-]{1,39}$/;
 const REPOSITORY = /^[a-zA-Z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const SCOPE = /^[a-z:_]{1,40}$/;
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** A name part. `--` is the separator between parts, so a part cannot contain it. */
+const PART = /^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$/;
 const GROUP = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
+const part = z
+  .string()
+  .regex(PART)
+  .refine((value) => !value.includes('--'));
 const unique = (items: string[]) => new Set(items).size === items.length;
 
 const uniqueList = (pattern: RegExp) =>
@@ -79,7 +88,8 @@ const GithubPolicySchema = z.strictObject({
   runners: z
     .strictObject({
       organization: z.string().regex(LOGIN),
-      name: z.string().regex(LABEL),
+      globalNamespace: part,
+      name: part,
       labels: z
         .array(z.string().regex(LABEL))
         .min(1)
@@ -87,7 +97,7 @@ const GithubPolicySchema = z.strictObject({
         .refine(unique)
         .optional(),
       group: z.string().regex(GROUP).default('Default'),
-      min: z.number().int().min(0).max(64).default(0),
+      count: z.number().int().min(1).max(64).default(1),
       app: z.strictObject({
         clientId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/),
         installationId: z.number().int().positive().max(2_147_483_647),
@@ -100,7 +110,7 @@ export function parseGithubPolicy(value: unknown): GithubPolicy {
   const parsed = GithubPolicySchema.safeParse(value);
   if (!parsed.success)
     throw new FleetUsageError(
-      'Invalid github block in fleet.json. "manager" is "fleet" or {"login": ...}, "credential" is "shared" or "per-node", "scopes", "repositories" (owner/name) and "organizations" are lists, "sandbox" is owner/name. "runners", when set, names an organisation, a scale set, and the GitHub App that mints its runners.'
+      'Invalid github block in fleet.json. "manager" is "fleet" or {"login": ...}, "credential" is "shared" or "per-node", "scopes", "repositories" (owner/name) and "organizations" are lists, "sandbox" is owner/name. "runners", when set, names an organisation, a global namespace, a namespace, and the GitHub App that registers its runners.'
     );
   const { sandbox, runners, ...rest } = parsed.data;
   return {

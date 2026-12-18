@@ -20,6 +20,7 @@ import {
   updatesPending,
   type RebootReason,
 } from '../worker-reboot';
+import { ensureWorkerRunners } from '../github/runners';
 import {
   tailscaleUpgradePending,
   upgradeTailscale,
@@ -123,6 +124,15 @@ export async function deployWorker(
   ) {
     result.checks.push(await nativeSsh(await playbookNode(), deployment));
     result.checks.push(...(await connectivity(target, deployment)));
+  }
+  const baselineFailed = result.checks.some(
+    (check) => check.id === 'ubuntu:baseline' && check.status === 'fail'
+  );
+  if (!baselineFailed) {
+    const runners = await ensureWorkerRunners(target.id, {
+      definition: deployment.definition,
+    });
+    if (runners) result.checks.push(runners);
   }
   result.checks.unshift(...before, ...maintenance);
   return result;

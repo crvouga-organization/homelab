@@ -928,7 +928,7 @@
                       "pattern": "^[A-Za-z0-9_]+$"
                     }
                   },
-                  "description": "Optional: the GitHub App private key the actions runner listener reads. It stays on the manager, so this path is one workers are not granted. The file provider keeps it at github-runners-app-key."
+                  "description": "Optional: the GitHub App private key the manager uses to register runners. It stays on the manager, so this path is one workers are not granted. The file provider keeps it at github-runners-app-key."
                 },
                 "tailnet-auth-key": {
                   "type": "object",
@@ -1095,19 +1095,24 @@
           "description": "owner/name of a repository check-github branches, pushes to and opens pull requests on, then cleans up."
         },
         "runners": {
-          "description": "Ephemeral GitHub Actions runners on the workers. GitHub's scale set decides how many run. The name is the runs-on label. Absent, the fleet runs none.",
+          "description": "A fixed number of GitHub Actions runners on each worker. The runner name is globalNamespace--name--machine--index. Absent, the fleet runs none.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["organization", "name", "app"],
+          "required": ["organization", "globalNamespace", "name", "app"],
           "properties": {
             "organization": {
               "type": "string",
               "pattern": "^[a-zA-Z0-9-]{1,39}$"
             },
-            "name": {
-              "description": "Scale set name. A workflow uses it as runs-on.",
+            "globalNamespace": {
+              "description": "First part of each runner name. It cannot contain --.",
               "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$"
+            },
+            "name": {
+              "description": "Namespace. A workflow uses it as runs-on, and it is the second part of each runner name. It cannot contain --.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$"
             },
             "group": {
               "description": "Runner group. The default is Default.",
@@ -1115,7 +1120,7 @@
               "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$"
             },
             "labels": {
-              "description": "Labels besides the scale set name. The default is the name alone.",
+              "description": "Labels besides the namespace. The default is the name alone. The machine id is always added too.",
               "type": "array",
               "minItems": 1,
               "maxItems": 16,
@@ -1125,10 +1130,10 @@
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
               }
             },
-            "min": {
-              "description": "Runners kept online ahead of the number GitHub assigns. 0 runs none while the set is idle.",
+            "count": {
+              "description": "How many runners each worker keeps running. The default is 1.",
               "type": "integer",
-              "minimum": 0,
+              "minimum": 1,
               "maximum": 64
             },
             "app": {

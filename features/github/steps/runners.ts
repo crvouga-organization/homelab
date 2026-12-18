@@ -1,18 +1,13 @@
 import { expect } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import ubuntu from '../../../ansible/ubuntu/policy.json';
 import { fleet } from '../../../src/fleet-config';
 import { DEFAULT_GITHUB } from '../../../src/github/policy';
 import {
-  applyRunner,
-  hostRunner,
-  listenRunners,
-  type PlacementView,
+  ensureRunners,
+  planRunners,
   type RunnerReport,
-} from '../../../src/github/runner-scale';
-import type { Runner } from '../../../src/types';
+} from '../../../src/github/runners';
+import type { CommandResult, Runner } from '../../../src/types';
 import { succeeded } from '../../support/commands';
 import { standInSecrets } from '../../support/secrets';
 import { github, type GithubWorld } from './world';
@@ -20,11 +15,10 @@ import { github, type GithubWorld } from './world';
 const { Given, When, Then } = github;
 
 interface Runners {
-  placement: PlacementView;
+  count: number;
   report: RunnerReport;
   stdin: string;
   command: string;
-  spawned: boolean;
   secretRead: boolean;
 }
 
@@ -34,11 +28,10 @@ function state(world: GithubWorld): Runners {
   let found = runners.get(world);
   if (!found) {
     found = {
-      placement: { node: null, candidates: [] },
+      count: 1,
       report: { ok: false },
       stdin: '',
       command: '',
-      spawned: false,
       secretRead: false,
     };
     runners.set(world, found);
@@ -46,116 +39,132 @@ function state(world: GithubWorld): Runners {
   return found;
 }
 
-async function statePath(world: GithubWorld): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'runners-'));
-  world.defer(() => rm(directory, { recursive: true, force: true }));
-  return join(directory, 'actions-runners.json');
-}
-
-function definition() {
+function definition(count: number) {
   return {
     ...fleet,
     github: {
       ...DEFAULT_GITHUB,
       runners: {
         organization: 'example-org',
+        globalNamespace: 'example',
         name: 'homelab',
         labels: ['homelab'],
         group: 'Default',
-        min: 0,
+        count,
         app: { clientId: 'Iv1.example', installationId: 1 },
       },
     },
   };
 }
 
-Given('the fleet declares a runner scale set', (world) => {
-  state(world);
-});
-
 Given(
-  'placement chooses {string} with spare slots {int} and {int}',
-  (world, worker: string, first: number, second: number) => {
-    state(world).placement = {
-      node: worker,
-      candidates: [{ slots: first }, { slots: second }],
-    };
-  }
-);
-
-Given(
-  'placement chooses {string} with spare slots {int}',
-  (world, worker: string, slots: number) => {
-    state(world).placement = { node: worker, candidates: [{ slots }] };
-  }
-);
-
-When('the runner host is asked', async (world) => {
-  const kept = state(world);
-  kept.report = await hostRunner({
-    definition: definition(),
-    placement: async () => kept.placement,
-    statePath: await statePath(world),
-  });
-});
-
-When(
-  'a runner named {string} is started on {string} with jit config {string}',
-  async (world, name: string, worker: string, jitconfig: string) => {
+  'the fleet declares {int} static runner(s) under {string} named {string}',
+  (world, count: number, globalNamespace: string, name: string) => {
     const kept = state(world);
-    const run: Runner = async (command, options) => {
-      kept.command = command.join(' ');
-      kept.stdin = options?.input ?? '';
-      return succeeded(
-        JSON.stringify({ ok: true, started: [name], stopped: [] })
-      );
-    };
-    kept.report = await applyRunner(
-      { worker, name, jitconfig },
-      {
-        definition: definition(),
-        run,
-        statePath: await statePath(world),
-      }
-    );
+    kept.count = count;
+    if (globalNamespace !== 'example' || name !== 'homelab')
+      throw new Error('this scenario only declares example/homelab');
   }
 );
 
-When('the runner listener is planned', async (world) => {
+When('the static runners are planned', (world) => {
   const kept = state(world);
   const secret = standInSecrets(() => {
     kept.secretRead = true;
-    return 'KEY';
+    return 'APPKEYVALUE';
   });
-  kept.report = await listenRunners({
-    dryRun: true,
-    definition: definition(),
-    placement: async () => kept.placement,
-    statePath: await statePath(world),
+  kept.report = planRunners({
+    definition: definition(kept.count),
     secret,
-    spawn: async () => {
-      kept.spawned = true;
-      return 0;
+  });
+});
+
+function remember(kept: Runners, command: string[], input: string): void {
+  kept.command += command.join(' ');
+  kept.stdin += input;
+}
+
+/** A worker with no token says it still needs configuring. One that is
+ * already running, or that receives the registration token, is up.
+ */
+function helperAnswer(input: string, already: boolean): CommandResult {
+  const body = JSON.parse(input) as { token?: string };
+  const ready = already || Boolean(body.token);
+  return succeeded(
+    JSON.stringify(
+      ready
+        ? { ok: true, started: [], stopped: [] }
+        : { ok: false, configure: true, started: [], stopped: [] }
+    )
+  );
+}
+
+When(
+  'the static runners are ensured and registration returns {string}',
+  async (world, token: string) => {
+    const kept = state(world);
+    const secret = standInSecrets(() => {
+      kept.secretRead = true;
+      return 'APPKEYVALUE';
+    });
+    const run: Runner = async (command, options) => {
+      const input = options?.input ?? '';
+      remember(kept, command, input);
+      return helperAnswer(input, false);
+    };
+    kept.report = await ensureRunners({
+      definition: definition(kept.count),
+      secret,
+      run,
+      mint: async () => ({ token }),
+    });
+  }
+);
+
+When('the static runners are already running', async (world) => {
+  const kept = state(world);
+  const secret = standInSecrets(() => {
+    kept.secretRead = true;
+    return 'APPKEYVALUE';
+  });
+  const run: Runner = async (command, options) => {
+    const input = options?.input ?? '';
+    remember(kept, command, input);
+    return helperAnswer(input, true);
+  };
+  kept.report = await ensureRunners({
+    definition: definition(kept.count),
+    secret,
+    run,
+    mint: async () => {
+      throw new Error('an already registered runner mints no token');
     },
   });
 });
 
 Then(
-  'the runner host is {string} with capacity {int}',
-  (world, worker: string, capacity: number) => {
-    expect(state(world).report.worker).toBe(worker);
-    expect(state(world).report.capacity).toBe(capacity);
+  'the plan names {string} on {string}',
+  (world, name: string, worker: string) => {
+    const names = state(world).report.runners?.find(
+      (item) => item.worker === worker
+    )?.names;
+    expect(names).toContain(name);
+    expect(state(world).report.dryRun).toBe(true);
+    expect(state(world).report.ok).toBe(true);
   }
 );
-
-Then('the next runner name is {string}', (world, name: string) => {
-  expect(state(world).report.name).toBe(name);
-});
 
 Then("the helper's stdin contains {string}", (world, secret: string) => {
   expect(state(world).stdin).toContain(secret);
   expect(state(world).command).toContain(ubuntu.actionsRunner.helper);
 });
+
+Then(
+  "the helper's stdin does not contain {string}",
+  (world, secret: string) => {
+    expect(state(world).stdin).not.toContain(secret);
+  }
+);
 
 Then('the report does not contain {string}', (world, secret: string) => {
   expect(JSON.stringify(state(world).report)).not.toContain(secret);
@@ -168,19 +177,15 @@ Then(
   }
 );
 
-Then(
-  'the plan names scale set {string} for {string}',
-  (world, name: string, organization: string) => {
-    expect(state(world).report.scaleSet).toBe(name);
-    expect(state(world).report.organization).toBe(organization);
-    expect(state(world).report.dryRun).toBe(true);
-  }
-);
-
-Then('the listener was not started', (world) => {
-  expect(state(world).spawned).toBe(false);
-});
-
 Then('the App key was not read', (world) => {
   expect(state(world).secretRead).toBe(false);
+});
+
+Then('the App key was read', (world) => {
+  expect(state(world).secretRead).toBe(true);
+});
+
+Then('the helper ran', (world) => {
+  expect(state(world).command).toContain(ubuntu.actionsRunner.helper);
+  expect(state(world).report.ok).toBe(true);
 });
