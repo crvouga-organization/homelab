@@ -46,9 +46,11 @@ class ToolScope(unittest.TestCase):
                 argv = ['-lc', command]
                 self.assertEqual(TOOL.run_tool(policy, self.root, argv), 23)
                 args = start.call_args.args[0]
+                self.assertIn('--expand-environment=no', args)
                 self.assertIn('--property=MemoryMax=' + str(8192 * TOOL.MIB), args)
                 self.assertIn('--slice=app-t3code-agents.slice', args)
                 self.assertEqual(args[-2:], argv)
+                self.assertIs(start.call_args.kwargs['close_fds'], False)
                 self.assertNotIn('BASH_ENV', start.call_args.kwargs['env'])
             self.assertEqual(start.call_count, 4)
             events.assert_not_called()
@@ -97,6 +99,35 @@ def shell(command, *args):
 
 first = shell('cat /proc/self/cgroup; printf "%s\n" "$1"; exit 23', 'fixture', 'space $literal')
 assert first.returncode == 23 and b'/homelab-tool-' in first.stdout and b'space $literal' in first.stdout, first
+braced = shell("if [[ -z ${ZSH_VERSION-} ]]; then printf '%s|%s\\n' '${HOME}' \"${UNSET_VAR:-fallback}\"; fi")
+assert braced.returncode == 0 and braced.stdout == b'${HOME}|fallback\n' and braced.stderr == b'', braced
+r3, w3 = os.pipe()
+r5, w5 = os.pipe()
+r4, w4 = os.pipe()
+os.write(w3, b'snap-ok\n')
+os.close(w3)
+os.write(w5, b'cmd-ok')
+os.close(w5)
+os.set_inheritable(r3, True)
+os.set_inheritable(r5, True)
+os.set_inheritable(w4, True)
+fd_script = (
+    f'IFS= builtin read -r -d "" c <&{r5}; exec {r5}<&-; '
+    f's=$(cat <&{r3}); printf "done" >&{w4}; exec {w4}>&-; '
+    'printf "%s:%s\n" "$s" "$c"'
+)
+proc = subprocess.Popen(['/bin/bash', '-O', 'extglob', '-c', fd_script, '--'],
+                        cwd=hook.parent, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        pass_fds=(r3, r5, w4))
+os.close(r3)
+os.close(r5)
+os.close(w4)
+with os.fdopen(r4, 'rb') as status_reader:
+    status_bytes = status_reader.read()
+fd_out, fd_err = proc.communicate(timeout=15)
+assert proc.returncode == 0 and fd_out == b'snap-ok:cmd-ok\n' and fd_err == b'' and status_bytes == b'done', (
+    proc.returncode, fd_out, fd_err, status_bytes
+)
 subprocess.run(['git', 'init', '-q', str(hook.parent)], check=True)
 with subprocess.Popen(['/bin/bash', '-lc', 'cat /proc/self/cgroup; exec sleep 20'], env=env, stdout=subprocess.PIPE) as job:
     scope = job.stdout.readline()
@@ -113,6 +144,7 @@ quiet = shell('printf survived')
 assert quiet.returncode == 0 and quiet.stdout == b'survived', quiet
 '''
             result = subprocess.run(['/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect',
+                                     '--expand-environment=no',
                                      '--unit=' + unit, '--slice=app-t3code-agents.slice', '--',
                                      '/usr/bin/python3', '-c', script, str(hook)], text=True, capture_output=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
