@@ -107,6 +107,11 @@
     "runtimeWatchdogSec": "60s",
     "rebootWatchdogSec": "5min",
     "grubTimeoutSeconds": 3,
+    "gitDurability": {
+      "config": "/etc/gitconfig",
+      "fsync": "committed,index",
+      "fsyncMethod": "batch"
+    },
     "sshMaxSessions": 32,
     "sshMaxStartups": "32:30:100",
     "connectivityWatchdog": {
