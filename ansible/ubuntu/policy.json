@@ -212,7 +212,7 @@
       "gnome-keyring",
       "fwupd"
     ],
-    "protectedPackages": "^(linux-.*|asahi-.*|m1n1|u-boot.*|grub-.*|shim.*|.*nvidia.*|.*firmware.*|openssh-.*|tailscale|network-manager|netplan.*|systemd.*|sudo|docker.*|containerd.*|cloud-.*|ubuntu-(minimal|standard|server|asahi)|dbus.*|polkitd|pipewire.*|wireplumber|gnome-keyring|libsecret-.*|initramfs-tools.*|dracut.*|wpasupplicant|nftables|unattended-upgrades|python3|apt|dpkg)$"
+    "protectedPackages": "^(linux-.*|asahi-.*|m1n1|u-boot.*|grub-.*|shim.*|.*nvidia.*|.*firmware.*|openssh-.*|tailscale|network-manager|netplan.*|systemd.*|sudo|docker.*|containerd.*|cloud-.*|ubuntu-(minimal|standard|server|asahi)|dbus.*|polkitd|pipewire.*|wireplumber|gnome-keyring|libsecret-.*|initramfs-tools.*|dracut.*|lvm2|dmsetup|libdevmapper.*|liblvm2.*|wpasupplicant|nftables|unattended-upgrades|python3|apt|dpkg)$"
   },
   "features": {
     "containers": {
