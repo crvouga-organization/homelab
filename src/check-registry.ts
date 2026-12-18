@@ -308,8 +308,6 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'platform:unsupported': 'The machine runs a supported operating system.',
   'platform:worker-size':
     'The worker has at least the stated minimum memory, root filesystem and CPUs (sizing.minimumWorker in the Ubuntu policy), measured before anything is installed.',
-  'proxy:*': "A phase of the CLI proxy's reconciliation completed.",
-  'proxy:configuration': "The CLI proxy's configuration was reconciled.",
   'repair:*': 'An automated repair completed.',
   'repair:inputs':
     'The checkout inputs are unchanged since the diagnostics a repair plan used.',
@@ -380,7 +378,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'paradev:service': 'The Paradev host server is running on this machine.',
   'super:app': 'super.engineering on the manager answers its CLI.',
   'super:ssh':
-    "The manager's own SSH reaches the worker without a prompt and finds Git, flock and a coding agent there, started through the CLI proxy, as a super.engineering remote workspace needs.",
+    "The manager's own SSH reaches the worker without a prompt and finds Git, flock and a coding agent there, as a super.engineering remote workspace needs.",
   'super:workspace':
     'super.engineering on the manager holds a remote workspace whose SSH target is this worker.',
   'sync:*':
@@ -517,8 +515,6 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'Kernel performance limits, TCP BBR, system and user open-file limits, daily SSD TRIM and tested hardware CPU policy (fans and power limits stay with firmware) are active.',
   'worker:egress':
     'Outbound internet HTTPS and DNS resolution work over the worker’s active default route, and no dead lower-metric default route blackholes traffic.',
-  'worker:proxy-singleton':
-    'The worker is a proxy client, not a second gateway.',
   'worker:public-reachability':
     "From the manager, the worker's SSH, T3 and monitoring ports accept no connection on its public address; optional, and not applicable when Tailscale knows no public address for it.",
   'worker:readiness': 'The worker readiness checks could run.',

@@ -70,14 +70,12 @@ Outbound, the worker opens HTTPS (TCP 443) to:
 - `github.com`, `api.github.com` and GitHub's release download hosts, and the
   other download hosts `mise.lock` names
   (`grep -o 'https://[^/"]*' mise.lock | sort -u` lists them);
-- the CLI proxy at `services.proxy.endpoint`, and the secret store
-  `fleet.json` names (Vault's address with `vault`).
+- the secret store `fleet.json` names (Vault's address with `vault`).
 
 | Requirement                                                                                                                                                | How to check it                                | Check                        | Failure code                                               |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ---------------------------- | ---------------------------------------------------------- |
 | Reaches the Ubuntu archive and the snapshot.                                                                                                               | `ssh WORKER 'sudo apt-get update'`             | `bootstrap:prerequisites`    | `APT_REPOSITORY_UNAVAILABLE`, `APT_DNS_UNAVAILABLE`        |
 | Reaches GitHub.                                                                                                                                            | `ssh WORKER 'curl -sI https://api.github.com'` | `worker:github-sync`         | `GITHUB_UNREACHABLE`                                       |
-| Reaches the CLI proxy.                                                                                                                                     | `homelab check --workers`                      | `proxy:reachable-from`       | -                                                          |
 | Accepts no inbound connection beyond loopback and the tailnet, but what `exposure` in `fleet.json` declares. The fleet firewall closes the rest by itself. | `sudo nft list table inet personal_fleet`      | `worker:exposure`            | `WORKER_LISTENER_UNRESTRICTED`, `WORKER_FIREWALL_INACTIVE` |
 | Its public address, when it has one, answers on no fleet port.                                                                                             | `homelab check --workers`                      | `worker:public-reachability` | `WORKER_PUBLIC_PORT_UNRESTRICTED`                          |
 

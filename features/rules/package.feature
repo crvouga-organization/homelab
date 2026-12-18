@@ -12,7 +12,6 @@ Feature: The published package is the whole CLI and nothing else
       | ansible/ubuntu/baseline.yml    |
       | ansible/pyproject.toml         |
       | ansible/uv.lock                |
-      | cliproxy/scripts/cli.py        |
       | examples/fleet.json            |
       | schema/fleet.schema.json       |
       | schema/check-ids.json          |

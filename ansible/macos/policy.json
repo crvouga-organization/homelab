@@ -84,31 +84,21 @@
     "label": "dev.homelab.job-logs",
     "intervalSeconds": 60
   },
+  "retiredAgents": [
+    "dev.homelab.cliproxy-fleet",
+    "dev.homelab.cliproxy-monitor",
+    "dev.homelab.cliproxy-vault-renew",
+    "dev.homelab.cliproxy-backup",
+    "dev.homelab.cliproxy-backup-check",
+    "dev.homelab.cliproxy-gc",
+    "dev.devfleet.cliproxy-fleet",
+    "dev.devfleet.cliproxy-monitor",
+    "dev.devfleet.cliproxy-vault-renew",
+    "dev.devfleet.cliproxy-backup",
+    "dev.devfleet.cliproxy-backup-check",
+    "dev.devfleet.cliproxy-gc"
+  ],
   "legacyAgents": [
-    {
-      "legacy": "dev.devfleet.cliproxy-fleet",
-      "replacement": "dev.homelab.cliproxy-fleet"
-    },
-    {
-      "legacy": "dev.devfleet.cliproxy-vault-renew",
-      "replacement": "dev.homelab.cliproxy-vault-renew"
-    },
-    {
-      "legacy": "dev.devfleet.cliproxy-backup",
-      "replacement": "dev.homelab.cliproxy-backup"
-    },
-    {
-      "legacy": "dev.devfleet.cliproxy-monitor",
-      "replacement": "dev.homelab.cliproxy-monitor"
-    },
-    {
-      "legacy": "dev.devfleet.cliproxy-gc",
-      "replacement": "dev.homelab.cliproxy-gc"
-    },
-    {
-      "legacy": "dev.devfleet.cliproxy-backup-check",
-      "replacement": "dev.homelab.cliproxy-backup-check"
-    },
     {
       "legacy": "dev.devfleet.disk-gc",
       "replacement": "dev.homelab.disk-gc"

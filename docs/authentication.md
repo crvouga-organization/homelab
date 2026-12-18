@@ -14,7 +14,7 @@ rewrites them).
 | The bucket's two keys               | The environment of the `homelab` command; `~/.config/homelab/bucket.json` (0600) on the manager after `state --init`           | The manager only                                 |
 | A node's Vault token                | That node's own Vault session (`~/.vault-token`)                                                                               | That node only; never copied                     |
 | A node's GitHub login               | `gh`'s own store on that node                                                                                                  | `gh`, and git through its credential helper      |
-| Provider accounts (Claude, Codex …) | Each machine, signed in by T3 Code; the CLI proxy on the manager holds accounts only to gather usage                           | T3 Code, on that machine                         |
+| Provider accounts (Claude, Codex …) | Each machine, signed in by T3 Code                                                                                             | T3 Code, on that machine                         |
 | Tailscale and T3 pairing            | Each machine, signed in by a person; a replaced worker's T3 is paired by the manager with a one-time code it never writes down | That machine                                     |
 
 ## How they reach each node
@@ -34,10 +34,7 @@ rewrites them).
 
 ## Rotation and failure
 
-Rotate a secret where the provider keeps it; the next read uses it. Only the
-proxy client key is remembered, and only as a fallback; a rotated key reaches
-every node at its next launch, and `retire-key` should wait until every node
-has launched an agent since the rotation. A Vault token that is not renewed expires: `worker:vault-renewal`
+Rotate a secret where the provider keeps it; the next read uses it. A Vault token that is not renewed expires: `worker:vault-renewal`
 fails and the fix is one login of that machine.
 
 Renewal does not keep every login alive. Vault extends a token only up to
@@ -61,7 +58,7 @@ leaves a lapsed login (`VAULT_LOGIN_REQUIRED`, fixed by one login), and one
 that does not answer, or is sealed, is `VAULT_UNREACHABLE`, which no login
 repairs. Either way every check on the manager that needed a secret (the
 hub's account, tunnel, viewer and backups, a notification target, the
-tailnet control plane's credential, the GitHub token, the proxy client key)
+tailnet control plane's credential, the GitHub token)
 reports `SECRET_READ_BLOCKED by manager:vault-renewal` instead of a code of
 its own, and `provision` refuses with the same words. A secret that is
 absent while the manager can read its provider keeps the code of the check
@@ -75,8 +72,7 @@ does not answer the worker, or is sealed, is `VAULT_UNREACHABLE`, which no
 token repairs. The sync that would have delivered a token says the same as
 `auth:vault` and delivers none. Every check on the worker that needed a
 secret (`worker:github-sync`, `github:sync` and `github:token-current` for
-the GitHub token, `worker:proxy-authentication` and
-`provider:*:authentication` for the proxy client key) reports
+the GitHub token) reports
 `SECRET_READ_BLOCKED by worker:vault-renewal`. Vault answers a lapsed
 session with the 403 of a policy that refuses, so
 `VAULT_POLICY_PERMISSION_REQUIRED` is reported only for a session that
@@ -86,8 +82,7 @@ A reader gets this by handing the provider it read from to `unreadSecret`
 (`src/secrets-blocked.ts`), with the owner of a worker's login when it runs
 on one; `features/rules/secret-readers.feature` lists every reader. A GitHub token that stops
 working fails `auth:github` and `worker:git-push-auth`; store the new one in
-Vault and the worker restores itself within ten minutes. During a proxy
-outage agents on workers wait: no worker is configured for native clients.
+Vault and the worker restores itself within ten minutes.
 Every failure code is in [the runbooks](runbooks.md).
 
 ## The fleet's secrets
@@ -96,10 +91,8 @@ Every failure code is in [the runbooks](runbooks.md).
 
 | Secret                         | Required                     | `env` provider variable                       | `file` provider file                                     |
 | ------------------------------ | ---------------------------- | --------------------------------------------- | -------------------------------------------------------- |
-| `proxy-client-key`             | yes                          | `HOMELAB_SECRET_PROXY_CLIENT_KEY`             | `~/.config/homelab/secrets/proxy-client-key`             |
 | `monitoring-account-password`  | yes                          | `HOMELAB_SECRET_MONITORING_ACCOUNT_PASSWORD`  | `~/.config/homelab/secrets/monitoring-account-password`  |
 | `monitoring-tunnel-token`      | yes                          | `HOMELAB_SECRET_MONITORING_TUNNEL_TOKEN`      | `~/.config/homelab/secrets/monitoring-tunnel-token`      |
-| `proxy-tunnel-token`           | yes                          | `HOMELAB_SECRET_PROXY_TUNNEL_TOKEN`           | `~/.config/homelab/secrets/proxy-tunnel-token`           |
 | `github-token`                 | when its feature is declared | `HOMELAB_SECRET_GITHUB_TOKEN`                 | `~/.config/homelab/secrets/github-token`                 |
 | `monitoring-backup-access-key` | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_ACCESS_KEY` | `~/.config/homelab/secrets/monitoring-backup-access-key` |
 | `monitoring-backup-secret-key` | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_SECRET_KEY` | `~/.config/homelab/secrets/monitoring-backup-secret-key` |

@@ -32,7 +32,7 @@ type Fields = Record<string, unknown>;
 const written = (world: CoreWorld): Fields =>
   need(world, world.written, 'a fleet configuration');
 
-/** Sets `services.proxy.owner`; `undefined` is a block that is not there. */
+/** Sets `services.monitoring.hubPort`; `undefined` is a block that is not there. */
 function set(target: Fields, path: string, value: unknown): void {
   const keys = path.split('.');
   let at = target;
@@ -196,10 +196,6 @@ Then('every worker runs {string}', (world, os: string) => {
   expect(definition(world).workers.every((entry) => entry.os === os)).toBe(
     true
   );
-});
-
-Then('the proxy is served at {string}', (world, endpoint: string) => {
-  expect(definition(world).services.proxy.endpoint).toBe(endpoint);
 });
 
 Then('the monitoring hub is reached at {string}', (world, url: string) => {

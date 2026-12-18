@@ -54,20 +54,20 @@ Feature: converge prints a short report that is the same every time
         | ssh:fresh-session        | pass   | ssh:fresh-session             |              |
         | t3:service               | pass   | t3:service                    |              |
         | t3:paired-access         | fail   | MANAGER_T3_LINK_UNVERIFIED    | Pair it.     |
-        | provider:codex:inference | warn   | PROVIDER_UPSTREAM_UNAVAILABLE | Retry later. |
+        | beszel:agent             | warn   | BESZEL_AGENT_LATE             | Retry later. |
       And the worker "w2", online and applied at "abc" after 1000 ms, reports:
         | check                    | status | summary                       | remedy       |
         | ssh:fresh-session        | pass   | ssh:fresh-session             |              |
-        | provider:codex:inference | warn   | PROVIDER_UPSTREAM_UNAVAILABLE | Retry later. |
+        | beszel:agent             | warn   | BESZEL_AGENT_LATE             | Retry later. |
       When the report is printed in plain text, for a run of 65000 ms saved at "/r/last-sync.json"
       Then the first line printed is "converge  ACTION REQUIRED  revision abcdef012345  in 1m05s"
       And the grid printed has these lines:
-        | NODE | ROLE   | NET | SSH  | OS | T3   | LINK | PROXY | AGENTS | MON | RESULT    |
-        | w1   | worker | ·   | PASS | ·  | PASS | FAIL | WARN  | ·      | ·   | 1 failing |
-        | w2   | worker | ·   | PASS | ·  | ·    | ·    | WARN  | ·      | ·   | ready     |
+        | NODE | ROLE   | NET | SSH  | OS | T3   | LINK | AGENTS | MON  | RESULT    |
+        | w1   | worker | ·   | PASS | ·  | PASS | FAIL | ·      | WARN | 1 failing |
+        | w2   | worker | ·   | PASS | ·  | ·    | ·    | ·      | WARN | ready     |
       And the printed report contains "1 failing   2 warnings   0 skipped   3 passing"
       And the printed report contains "FAIL t3:paired-access  MANAGER_T3_LINK_UNVERIFIED"
-      And the printed report names "PROVIDER_UPSTREAM_UNAVAILABLE" 1 time
+      And the printed report names "BESZEL_AGENT_LATE" 1 time
       And the printed report contains "    on w1, w2"
       And the printed report contains "    → Pair it."
       And the printed report contains "/r/last-sync.json"
@@ -112,13 +112,13 @@ Feature: converge prints a short report that is the same every time
         | check                            | status | summary | step ms | own ms |
         | ubuntu:baseline                  | pass   | ok      | 12000   |        |
         | ubuntu:policy                    | pass   | ok      | 12000   |        |
-        | provider:codex:inference         | pass   | ok      | 4000    | 3000   |
+        | t3:policy-staged                 | pass   | ok      | 4000    | 3000   |
         | agent:claude:version             | pass   | ok      | 151000  |        |
         | agent:claude:session             | pass   | ok      | 151000  | 20     |
         | agent:opencode:account-1:session | fail   | X_CODE  | 151000  | 150000 |
         | t3:service                       | pass   | ok      | 500     |        |
       When the report is printed in plain text
-      Then the printed report contains "slowest    w1 (3m07s): agent:opencode:account-1:session 2m30s, ubuntu:baseline 12s (+1 of its step), provider:codex:inference 3s"
+      Then the printed report contains "slowest    w1 (3m07s): agent:opencode:account-1:session 2m30s, ubuntu:baseline 12s (+1 of its step), t3:policy-staged 3s"
 
     Scenario: A machine that took under a minute lists none
       Given the worker "w1", online and applied at "abc" after 59000 ms, reports:
@@ -140,7 +140,7 @@ Feature: converge prints a short report that is the same every time
       Given the worker "w1", online and applied at "abc" after 1000 ms, reports:
         | check                    | status | summary                       | remedy       |
         | ssh:a                    | pass   | ssh:a                         |              |
-        | provider:codex:inference | warn   | PROVIDER_UPSTREAM_UNAVAILABLE | Retry later. |
+        | beszel:agent             | warn   | BESZEL_AGENT_LATE             | Retry later. |
 
     Scenario: Color output adds symbols
       When the report is printed in color

@@ -15,7 +15,6 @@ these exist elsewhere:
 | The fleet state                     | The bucket `fleet.json` names under `state`                              |
 | The bucket's two credentials        | Your password manager (never the manager alone)                          |
 | Secrets                             | Your `secrets` provider; `file` and `env` secrets must be kept elsewhere |
-| The CLI proxy's encrypted snapshots | Its restic repository (`vault` secrets provider only)                    |
 | Your Tailscale and Docker accounts  | Yours: signing in is the only step only you can do                       |
 
 ## Restore
@@ -46,13 +45,11 @@ On the new machine, have Git, Node, Docker and mise available.
    npx @crvouga/homelab recover              # the fleet state, from the bucket
    npx @crvouga/homelab converge --take-over     # the manager, then every worker
    npx @crvouga/homelab state --init         # credentials for runs the manager starts itself
-   npx homelab proxy install           # the proxy, from its snapshots
    ```
 
    Wait for `restore:applied` to pass before running `converge`. Recovery
    validates the downloaded database and preserves any local changes waiting
    for the bucket. If recovery stops, `homelab state` reports the remedy.
-   The proxy's own steps are in [its migration runbook](../cliproxy/docs/migration.md).
    `--take-over` is needed while the old manager's lease runs (seven days
    after its last change). Use it only once the old machine is gone: an old
    manager that wakes up afterwards is refused with `FLEET_MANAGER_LEASE_HELD`.
@@ -76,7 +73,7 @@ at login (Docker’s own setting and homelab’s LaunchAgent
 `dev.homelab.docker-desktop`) are applied by `ansible/macos/manager.yml`. The per-user services
 need a user session. **With FileVault on, a Mac waits at the login window
 after every restart until a person signs in**, so nothing comes back
-unattended. That is the trade-off: FileVault protects the proxy's logins and
+unattended. That is the trade-off: FileVault protects the manager's logins and
 the bucket credentials on a stolen Mac; automatic login without FileVault
 lets the fleet recover from a power cut alone. `status` reports
 FileVault as a warning with that consequence; the choice is yours.

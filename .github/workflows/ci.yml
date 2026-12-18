@@ -35,7 +35,6 @@ jobs:
       state: ${{ steps.plan.outputs.state }}
       workflows: ${{ steps.plan.outputs.workflows }}
       ansible: ${{ steps.plan.outputs.ansible }}
-      cliproxy: ${{ steps.plan.outputs.cliproxy }}
       shards: ${{ steps.plan.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,14 +118,14 @@ jobs:
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'ansible/uv.lock') }}
           restore-keys: |
             tools-${{ runner.os }}-${{ runner.arch }}-
-      # The Python, restic and Vault every machine runs, from the same lock:
+      # The Python and Vault every machine runs, from the same lock:
       # never the runner's own or the distribution's. Vault runs the worker
       # credential scenarios against a development server; uv runs the
       # Ansible plays with the locked Ansible (@ansible). pnpm
       # installs from the shared package store (features/bootstrap, @pnpm).
       - uses: ./.github/actions/mise
         with:
-          install_args: python restic vault uv pnpm
+          install_args: python vault uv pnpm
       - run: bun install --frozen-lockfile
       # The runner's own PowerShell runs bootstrap/bootstrap.ps1 (@pwsh in
       # features/bootstrap): Windows PowerShell is the machine's there too,
@@ -142,11 +141,10 @@ jobs:
         run: |
           set -euo pipefail
           read -r -a selected <<< "$FEATURES"
-          mise exec python restic vault uv pnpm -- bun test --parallel "${selected[@]}"
+          mise exec python vault uv pnpm -- bun test --parallel "${selected[@]}"
   python:
     name: Python tests
-    # The VM setup and snapshot examples without a machine, and the proxy
-    # package when the diff reaches it.
+    # The VM setup and snapshot examples without a machine.
     needs: [affected]
     if: needs.affected.outputs.check == 'true'
     runs-on: ubuntu-latest
@@ -163,23 +161,15 @@ jobs:
           path: |
             ~/.bun/install/cache
             ~/.cache/pip
-          key: python-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'cliproxy/requirements.lock') }}
+          key: python-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             python-${{ runner.os }}-${{ runner.arch }}-
       - uses: ./.github/actions/mise
         with:
-          install_args: python restic
+          install_args: python
       - run: bun install --frozen-lockfile
       - name: Test the VM setup and snapshot examples without a machine
         run: mise exec python -- bun run test:vm-setup
-      - name: Install the proxy package
-        if: needs.affected.outputs.cliproxy == 'true'
-        run: mise exec python -- python3 -m pip install --quiet --require-hashes -r cliproxy/requirements.lock
-      - name: Lint and test the proxy package
-        if: needs.affected.outputs.cliproxy == 'true'
-        run: |
-          mise exec python restic -- bun run lint:cliproxy
-          mise exec python restic -- bun run test:cliproxy
   state:
     name: Fleet state
     # The pinned Litestream itself, replicating the fleet state to a directory

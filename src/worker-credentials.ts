@@ -28,8 +28,8 @@ export function workerTokenLocation(
 export const workerPolicyName = (node: string): string =>
   `fleet-worker-${node}`;
 
-/** The least a worker needs: the fleet's shared document (the proxy key and
- * what the providers read) and its own token document. Nothing grants a
+/** The least a worker needs: the fleet's shared document (the GitHub token
+ * unless the fleet keeps it elsewhere) and its own token document. Nothing grants a
  * worker the documents of the others, so one worker's token cannot read
  * another's. Token renewal and lookup come from Vault's default policy.
  */
@@ -53,9 +53,7 @@ export function workerVaultPolicy(
 
 function sharedDocument(): string {
   const secrets = fleet.secrets;
-  return secrets.provider === 'vault'
-    ? secrets.locations['proxy-client-key'].path
-    : '';
+  return secrets.provider === 'vault' ? secrets.document : '';
 }
 
 const TIMEOUT = { timeoutMs: 20_000 };

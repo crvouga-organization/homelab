@@ -1,7 +1,6 @@
 import { blocking, type Check, type Runner } from '../types';
 import { disposableStorage, type FleetDefinition } from '../definition';
 import type { ManagerNode } from '../manager-sync';
-import { convergeProxy } from '../proxy-converge';
 import { attempt } from '../node-converge-shared';
 import { toolchainChecks } from '../toolchain-checks';
 import { pinnedT3Version, versionCheck } from '../t3/version';
@@ -35,7 +34,7 @@ import { join } from 'node:path';
 
 /** The manager converges itself locally (never over SSH) before any worker:
  * it must be the declared manager, stay awake on AC power, and host every
- * singleton service (CLI proxy, Beszel hub). Workers only consume them.
+ * singleton service (the Beszel hub). Workers only consume them.
  */
 export async function convergeManager(
   definition: FleetDefinition,
@@ -73,15 +72,6 @@ export async function convergeManager(
       say('Converging Git and GitHub');
       checks.push(...(await managerGit(definition, input.workspace, run)));
     }
-    say('Converging the CLI proxy');
-    checks.push(
-      ...(await timed(() =>
-        convergeProxy(id, input.revision, run, {
-          apply: input.apply,
-          cwd: input.workspace,
-        })
-      ))
-    );
     if (input.apply) {
       say('Converging the monitoring hub');
       const hub = await timed(() =>
@@ -282,14 +272,14 @@ export async function managerPower(
           ? 'MANAGER_SLEEPS_ON_POWER'
           : `MANAGER_POWER_POLICY_DRIFT ${drifted.join(' ')}`,
         remedy: {
-          action: `Workers lose the CLI proxy and Beszel hub while the manager sleeps. Grant the manager its power settings once, as an administrator; every converge then applies the policy with no prompt: cd ${workspace} && ${ansibleCommand().join(' ')} -e user=$(id -un) -K ansible/macos/manager-privilege.yml`,
+          action: `Workers lose the Beszel hub while the manager sleeps. Grant the manager its power settings once, as an administrator; every converge then applies the policy with no prompt: cd ${workspace} && ${ansibleCommand().join(' ')} -e user=$(id -un) -K ansible/macos/manager-privilege.yml`,
         },
       };
 }
 
 /** After a power cut the manager comes back by itself: the machine starts
  * again, a user session exists for its per-user services, and the container
- * engine that hosts the proxy and the hub starts with it. A FileVault Mac
+ * engine that hosts the hub starts with it. A FileVault Mac
  * waits for a person; that is reported as a warning with its consequence.
  */
 export async function managerBootRecovery(

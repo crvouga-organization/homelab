@@ -1,5 +1,5 @@
 Feature: Every machine keeps its own Vault session
-  The proxy key, the GitHub token and the provider credentials all come from a
+  The GitHub token and every other secret a machine reads come from a
   machine's own Vault session. The manager reads each worker's issued token
   from a Vault document of the worker's own and delivers it once over SSH. A
   password login with the fleet's shared Vault user, on the worker's own

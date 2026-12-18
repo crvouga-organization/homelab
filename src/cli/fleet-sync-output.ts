@@ -36,13 +36,6 @@ const COLUMNS: { title: string; matches: (id: string) => boolean }[] = [
         id
       ),
   },
-  {
-    title: 'PROXY',
-    matches: (id) =>
-      id.startsWith('provider:') ||
-      id.startsWith('proxy:') ||
-      id === 'worker:proxy-singleton',
-  },
   { title: 'AGENTS', matches: (id) => id.startsWith('agent:') },
   {
     title: 'MON',

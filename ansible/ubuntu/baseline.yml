@@ -72,6 +72,8 @@
   tasks:
     - name: Retire the fleet-owned coding-agent launcher
       ansible.builtin.import_tasks: tasks/retire-agent-launchers.yml
+    - name: Retire the CLI proxy, keeping its state
+      ansible.builtin.import_tasks: tasks/retire-cli-proxy.yml
     - name: Install the pinned packages
       ansible.builtin.import_tasks: tasks/packages.yml
     - name: Configure Docker

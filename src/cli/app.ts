@@ -1,5 +1,4 @@
-import { sourceOperation, forwardSourceOperation } from './source-operations';
-import { resolveSettings, type Settings } from './settings';
+import { resolveSettings } from './settings';
 import { COMMANDS } from './registry';
 import { execute } from './program';
 import { parseArgs } from 'node:util';
@@ -61,8 +60,6 @@ export async function main(args = process.argv.slice(2)): Promise<number> {
       : {}),
     ...(typeof values.config === 'string' ? { config: values.config } : {}),
   });
-  const forwarded = forwardOwner(args, settings);
-  if (forwarded) return forwarded;
   const terminal = interactiveTerminal();
   if (args.includes('--interactive') && !terminal) {
     process.stdout.write(
@@ -94,29 +91,4 @@ export async function main(args = process.argv.slice(2)): Promise<number> {
 
 function interactiveTerminal(): boolean {
   return process.stdin.isTTY === true && process.stderr.isTTY === true;
-}
-
-function forwardOwner(
-  args: string[],
-  settings: Settings
-): Promise<number> | undefined {
-  const ownerArgs = stripOwnerWorkspace(args);
-  if (sourceOperation(ownerArgs))
-    return forwardSourceOperation(ownerArgs, settings);
-  return undefined;
-}
-
-export function stripOwnerWorkspace(args: string[]): string[] {
-  const forwarded: string[] = [];
-  let child = false;
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index]!;
-    if (arg === '--') child = true;
-    if (!child && arg === '--workspace') {
-      index++;
-      continue;
-    }
-    forwarded.push(arg);
-  }
-  return forwarded;
 }

@@ -54,8 +54,6 @@ export interface Plan {
   manager_playbook: boolean;
   fresh: boolean;
   agent: boolean;
-  proxy: boolean;
-  cliproxy: boolean;
   features_all: boolean;
   /** `features/<dir>`, the directories `bun test` runs. */
   features: string[];
@@ -239,8 +237,6 @@ function fullPr(): Plan {
     manager_playbook: false,
     fresh: false,
     agent: false,
-    proxy: true,
-    cliproxy: true,
     features_all: true,
     features: everyFeature(),
     shards: shardsOf(everyFeature()),
@@ -269,8 +265,6 @@ function nightlyPlan(): Plan {
     manager_playbook: true,
     fresh: true,
     agent: true,
-    proxy: false,
-    cliproxy: false,
     features_all: false,
     features: [],
     shards: [],
@@ -282,8 +276,6 @@ interface Selection {
   state: boolean;
   workflows: boolean;
   ansible: boolean;
-  proxy: boolean;
-  cliproxy: boolean;
   features: Set<string>;
   featuresAll: boolean;
   unknown: boolean;
@@ -294,8 +286,6 @@ function blank(): Selection {
     state: false,
     workflows: false,
     ansible: false,
-    proxy: false,
-    cliproxy: false,
     features: new Set(),
     featuresAll: false,
     unknown: false,
@@ -322,14 +312,6 @@ function affectsManagerPlaybook(path: string): boolean {
   );
 }
 
-function cliproxyCode(path: string): boolean {
-  return (
-    path.startsWith('cliproxy/') &&
-    !path.startsWith('cliproxy/docs/') &&
-    !path.endsWith('.md')
-  );
-}
-
 function isDocumentation(path: string): boolean {
   return (
     path === 'LICENSE' ||
@@ -345,8 +327,7 @@ function isClassified(path: string): boolean {
     affectsManagerPlaybook(path) ||
     path.startsWith('src/state/') ||
     path.startsWith('.github/') ||
-    ansiblePath(path) ||
-    proxyPath(path)
+    ansiblePath(path)
   );
 }
 
@@ -379,8 +360,6 @@ function planFrom(selection: Selection): Plan {
     manager_playbook: false,
     fresh: false,
     agent: false,
-    proxy: selection.proxy,
-    cliproxy: selection.cliproxy,
     features_all: selection.featuresAll,
     features,
     shards: shardsOf(features),
@@ -403,17 +382,11 @@ function applyPaths(path: string, selection: Selection): void {
   if (path.startsWith('src/state/')) selection.state = true;
   if (path.startsWith('.github/')) selection.workflows = true;
   if (ansiblePath(path)) selection.ansible = true;
-  if (proxyPath(path)) selection.proxy = true;
-  if (cliproxyCode(path)) selection.cliproxy = true;
   if (ALL_FEATURES.has(path)) selection.featuresAll = true;
 }
 
 function ansiblePath(path: string): boolean {
   return path.startsWith('ansible/') || path === '.ansible-lint.yml';
-}
-
-function proxyPath(path: string): boolean {
-  return path.startsWith('features/accounts/') || cliproxyCode(path);
 }
 
 function isKnown(path: string, owners: readonly string[]): boolean {
@@ -624,8 +597,6 @@ function emit(plan: Plan): void {
     `manager_playbook=${plan.manager_playbook}`,
     `fresh=${plan.fresh}`,
     `agent=${plan.agent}`,
-    `proxy=${plan.proxy}`,
-    `cliproxy=${plan.cliproxy}`,
     `features_all=${plan.features_all}`,
     `features=${plan.features.join(' ')}`,
     `shards=${JSON.stringify(shardsFor(plan))}`,

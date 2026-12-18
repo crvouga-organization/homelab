@@ -107,7 +107,7 @@ Given(
       'put',
       '-mount=secret',
       'fleet/prd',
-      'CLIPROXY_FLEET_CLIENT_API_KEY=shared-proxy-key',
+      'SHARED_VALUE=shared-value',
     ]);
     expect(shared.ok).toBe(true);
   }
@@ -187,10 +187,10 @@ Then(
       'kv',
       'get',
       '-mount=secret',
-      '-field=CLIPROXY_FLEET_CLIENT_API_KEY',
+      '-field=SHARED_VALUE',
       'fleet/prd',
     ]);
-    expect(read.stdout.trim()).toBe('shared-proxy-key');
+    expect(read.stdout.trim()).toBe('shared-value');
   }
 );
 

@@ -91,7 +91,7 @@ Feature: converge converges every worker on one approved revision
 
   Scenario: Workers are inspected while the manager converges, and deployed to only once it is done
     Inspecting a worker only reads it. Deploying waits: updating the manager
-    may restart the proxy every worker is then verified against.
+    may restart the hub every worker is then verified against.
     Given the manager takes a moment to converge
     And deploying a worker reports these checks:
       | id       | status | summary |

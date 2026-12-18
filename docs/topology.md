@@ -28,9 +28,8 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
   previous), so
   fixes in the revision reach the manager without touching the human's
   checkout. The revision must be on the manager or on `origin`.
-- It hosts every singleton service. Today that is the CLI proxy
-  (`services.proxy`, [`cliproxy`](../cliproxy/README.md))
-  and the Beszel hub (`services.monitoring`,
+- It hosts every singleton service. Today that is the Beszel hub
+  (`services.monitoring`,
   [`ansible/monitoring`](../ansible/monitoring/README.md)).
   The manager also runs its own Beszel agent, so it is always a system on that
   hub.
@@ -43,9 +42,9 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
   the failed check prints the command, and
   [docs/manager-setup.md](manager-setup.md) lists every step only a person
   takes). While the
-  manager is asleep, closed or offline, workers have no CLI proxy and no
+  manager is asleep, closed or offline, workers have no
   dashboard; nothing fails over, because a singleton never runs twice.
-- Its state (proxy OAuth/runtime state, the hub database) is backed up off the
+- Its state (the hub database) is backed up off the
   machine as each service documents, so a replacement manager restores it
   ([replacing the manager](manager-recovery.md)).
 
@@ -56,9 +55,8 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
   token), and then fully rebuilt by `sync` from Git and Vault. What a
   machine must offer before that is listed in
   [worker requirements](worker-requirements.md).
-- Workers never host a singleton service. The proxy reports any local install
-  on a worker as a duplicate owner, and the hub refuses to install anywhere but
-  the manager.
+- Workers never host a singleton service: the hub refuses to install anywhere
+  but the manager.
 - Anything on a worker is disposable: T3 sessions and worktrees, caches,
   checkouts. Durable work lives in Git remotes; credentials come from Vault.
   Work in progress in agent worktrees is pushed to a recovery ref every 15

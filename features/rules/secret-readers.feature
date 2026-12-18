@@ -10,9 +10,8 @@ Feature: Every reader of a secret answers a blocked read the same way
   provider, so a new reader is not added without saying how it answers.
 
   Scenario: Every source that handles the fleet's secrets says how it answers for one it could not read
-    A source handles secrets when it names a secrets provider or the proxy
-    client key. One that only hands the provider to a reader, or that
-    reports no check, says so here. A check of a worker is no exception: it
+    A source handles secrets when it names a secrets provider. One that only
+    hands the provider to a reader, or that reports no check, says so here. A check of a worker is no exception: it
     answers the same way and names the owner of the worker's login.
     When the sources that handle the fleet's secrets are listed
     Then they are exactly these, and each answers as it says:

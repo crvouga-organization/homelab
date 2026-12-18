@@ -1,4 +1,3 @@
-import { SOURCE_OPERATIONS } from './source-operations';
 import type { CommandSpec } from './contracts';
 import { searchCommands } from './search';
 
@@ -209,16 +208,6 @@ export const COMMANDS: CommandSpec[] = [
       true,
     ],
   ]),
-  ...group(
-    'Services',
-    Object.entries(SOURCE_OPERATIONS).map(([id, operation]) => [
-      id,
-      operation.title,
-      `${operation.description} Inspect homelab ${id} help.`,
-      operation.keywords,
-      operation.mutation,
-    ])
-  ),
   ...group('Reference', [
     [
       'commands',

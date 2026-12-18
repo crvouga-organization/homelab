@@ -148,7 +148,6 @@ Feature: What a machine becomes is declared, once
         | .github/workflows/vm.yml         |
         | .github/workflows/soak.yml       |
         | .github/workflows/tailnet.yml    |
-        | .github/workflows/cliproxy-health.yml |
         | .github/workflows/nightly.yml    |
         | .github/actions/mise/action.yml  |
 

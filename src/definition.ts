@@ -151,8 +151,6 @@ export interface FleetDefinition {
    */
   canary?: string;
   services: {
-    /** Public HTTPS origin of the CLI proxy every node uses. */
-    proxy: { endpoint: string };
     monitoring: {
       hubPort: 8443;
       /** Public dashboard origin. */
@@ -240,7 +238,7 @@ const MANAGER_USER = /^[a-z_][a-z0-9_.-]{0,31}$/;
 /** What is wrong with a fleet definition: the first rule it breaks, where. */
 export interface DefinitionProblem {
   /** Stable: DEFINITION_INVALID, DEFINITION_MISSING, DEFINITION_UNKNOWN,
-   * DEFINITION_DUPLICATE or DEFINITION_UNREADABLE. */
+   * DEFINITION_RETIRED, DEFINITION_DUPLICATE or DEFINITION_UNREADABLE. */
   code: string;
   /** A JSONPath into fleet.json, such as `$.workers[1].network.sshPort`. */
   path: string;
@@ -716,8 +714,46 @@ function validatePlacement(
     fail('$.manager.placement.worker', 'a declared worker', preferred);
 }
 
+/** Settings an earlier release read and this one does not: each is named
+ * with what to do, instead of as an unknown key. */
+const RETIRED: [string[], string][] = [
+  [['services', 'proxy'], 'the CLI proxy is no longer part of homelab'],
+  ...['proxy-client-key', 'proxy-tunnel-token'].map(
+    (name): [string[], string] => [
+      ['secrets', 'locations', name],
+      'homelab no longer reads this secret',
+    ]
+  ),
+];
+
+function retired(value: Record<string, unknown>): void {
+  for (const [path, reason] of RETIRED) {
+    let at: unknown = value;
+    for (const key of path) at = record(at) ? at[key] : undefined;
+    if (at !== undefined)
+      fail(
+        `$.${path.join('.')}`,
+        `nothing (${reason}): delete it`,
+        at,
+        'DEFINITION_RETIRED'
+      );
+  }
+  const secrets = value['secrets'];
+  if (
+    record(secrets) &&
+    secrets['provider'] === 'vault' &&
+    secrets['document'] === undefined
+  )
+    fail(
+      '$.secrets.document',
+      'the Vault document every machine reads, such as fleet/prd (the path proxy-client-key had)',
+      undefined
+    );
+}
+
 export function parseDefinition(value: unknown): FleetDefinition {
   const fields = object(value, '$');
+  retired(fields);
   keys(
     fields,
     [
@@ -912,20 +948,8 @@ function canary(value: unknown, workers: MachineDefinition[]): string {
 /** Singleton services name no host: they always run on the manager. */
 function services(value: unknown): FleetDefinition['services'] {
   const fields = object(value, '$.services');
-  keys(fields, ['proxy', 'monitoring'], '$.services');
-  const proxy = object(fields['proxy'], '$.services.proxy');
-  keys(proxy, ['endpoint'], '$.services.proxy');
-  return {
-    proxy: {
-      endpoint: text(
-        proxy['endpoint'],
-        ORIGIN,
-        '$.services.proxy.endpoint',
-        'an https origin without a path'
-      ),
-    },
-    monitoring: monitoringService(fields['monitoring']),
-  };
+  keys(fields, ['monitoring'], '$.services');
+  return { monitoring: monitoringService(fields['monitoring']) };
 }
 /** A block parsed elsewhere: its own message says what it expects. */
 function block<T>(path: string, parse: () => T): T {

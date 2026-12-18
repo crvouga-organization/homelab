@@ -60,8 +60,8 @@ export async function authorizeManager(
 
 /**
  * Each node keeps its own periodic Vault token (renewed by the worker job). The
- * proxy key, GitHub token and provider credentials all come from that session,
- * so a node without one has no working proxy providers. The node's
+ * GitHub token and every other secret the node reads come from that session,
+ * so a node without one cannot read them. The node's
  * issued token is delivered once over SSH stdin, never as an argument;
  * interactive runs fall back to a password login on the node's own terminal.
  * A node Vault does not answer is given neither: no token and no password
@@ -212,7 +212,7 @@ function pass(node: FleetNode): Check {
   return {
     id: 'auth:vault',
     status: 'pass',
-    summary: `${node.id} has its own Vault session; proxy providers can read their key.`,
+    summary: `${node.id} has its own Vault session; its secrets can be read.`,
   };
 }
 
@@ -235,7 +235,7 @@ function required(node: FleetNode): Check {
     status: 'fail',
     summary: 'VAULT_LOGIN_REQUIRED',
     remedy: {
-      action: `Issue ${node.id} a token of its own with homelab replace --id ${node.id} --apply --yes. Opt-in fallback: homelab converge --vault-password-login in a terminal, or on ${node.id}: vault login -address=${addr} -method=userpass username=${definition.worker!.vaultUser}. Proxy providers in T3 stay unavailable until then.`,
+      action: `Issue ${node.id} a token of its own with homelab replace --id ${node.id} --apply --yes. Opt-in fallback: homelab converge --vault-password-login in a terminal, or on ${node.id}: vault login -address=${addr} -method=userpass username=${definition.worker!.vaultUser}. Secrets on that node stay unreadable until then.`,
     },
   };
 }
@@ -251,7 +251,7 @@ function unreachable(node: FleetNode): Check {
     status: 'fail',
     summary: 'VAULT_UNREACHABLE',
     remedy: {
-      action: `Vault at ${addr} does not answer ${node.id}, or is sealed; a new token or a login does not help, so none was delivered. On ${node.id}, vault status -address=${addr} says which: no answer is the network between them (the tailnet, DNS, the address under secrets in the fleet configuration) or a Vault that is not running; "Sealed true" is a Vault to unseal. Then run homelab converge. Proxy providers in T3 stay unavailable until then.`,
+      action: `Vault at ${addr} does not answer ${node.id}, or is sealed; a new token or a login does not help, so none was delivered. On ${node.id}, vault status -address=${addr} says which: no answer is the network between them (the tailnet, DNS, the address under secrets in the fleet configuration) or a Vault that is not running; "Sealed true" is a Vault to unseal. Then run homelab converge. Secrets on that node stay unreadable until then.`,
     },
   };
 }
@@ -337,12 +337,12 @@ async function unanswered(
     return renewal(
       'fail',
       'VAULT_UNREACHABLE',
-      `Vault at ${addr} does not answer the manager, or is sealed; logging in again does not help. On the manager, vault status -address=${addr} says which: no answer is the network between them (the tailnet, DNS, the address under secrets in the fleet configuration) or a Vault that is not running; "Sealed true" is a Vault to unseal. Then run homelab converge. Until then the manager's agents use the proxy client key they last read, and a login that was held is still held if Vault returns before it lapses.`
+      `Vault at ${addr} does not answer the manager, or is sealed; logging in again does not help. On the manager, vault status -address=${addr} says which: no answer is the network between them (the tailnet, DNS, the address under secrets in the fleet configuration) or a Vault that is not running; "Sealed true" is a Vault to unseal. Then run homelab converge. Until then a login that was held is still held if Vault returns before it lapses.`
     );
   return renewal(
     'fail',
     'VAULT_LOGIN_REQUIRED',
-    `Log the manager in once, in your own terminal: ${login}. Then run homelab converge. Until then the manager's agents use the proxy client key they last read, and new worker tokens cannot be issued.`
+    `Log the manager in once, in your own terminal: ${login}. Then run homelab converge. Until then new worker tokens cannot be issued.`
   );
 }
 

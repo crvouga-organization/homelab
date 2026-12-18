@@ -35,10 +35,6 @@ export const RESTORES = [
     how: 'Rebuilt from Git by homelab converge.',
   },
   {
-    what: 'CLI proxy state (provider logins, keys, Tailscale identity)',
-    how: 'Restored from its encrypted snapshots by homelab proxy install (vault secrets provider only).',
-  },
-  {
     what: 'Monitoring hub',
     how: 'Recreated by homelab converge with its accounts and systems; metric history is lost.',
   },
@@ -131,7 +127,7 @@ async function prerequisites(
     check('restore:container-engine', docker.ok, [
       'The container engine answers.',
       'The container engine does not answer.',
-      'Install and start Docker Desktop; the proxy and the hub run in it.',
+      'Install and start Docker Desktop; the hub runs in it.',
       'warn',
     ])
   );
@@ -187,7 +183,7 @@ export async function fleetRestore(
         id: 'restore:applied',
         status: 'pass',
         summary:
-          'This machine holds the fleet state from the bucket. Run homelab converge (it may need --take-over while the old manager’s lease runs), then homelab proxy install.',
+          'This machine holds the fleet state from the bucket. Run homelab converge (it may need --take-over while the old manager’s lease runs).',
       });
       done.push('Restored the fleet state from the bucket.');
     }

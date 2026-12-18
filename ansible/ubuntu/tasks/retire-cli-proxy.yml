@@ -1,0 +1,64 @@
+---
+# The CLI proxy is no longer part of homelab. A worker that once hosted it
+# (the legacy Linux host, from /opt/cliproxy-fleet) keeps its units and its
+# containers until this removes them. Its state directory is kept: the
+# proxy's new owner restores provider logins from it once.
+- name: Look for the retired CLI proxy units
+  ansible.builtin.stat:
+    path: '/etc/systemd/system/{{ item }}'
+    follow: false
+  loop:
+    - cliproxy-fleet.service
+    - cliproxy-monitor.service
+    - cliproxy-monitor.timer
+    - cliproxy-vault-renew.service
+    - cliproxy-vault-renew.timer
+    - cliproxy-backup.service
+    - cliproxy-backup.timer
+    - cliproxy-backup-check.service
+    - cliproxy-backup-check.timer
+    - cliproxy-gc.service
+    - cliproxy-gc.timer
+  register: retired_proxy_units
+
+- name: Stop and disable each retired CLI proxy unit that is there
+  ansible.builtin.systemd_service:
+    name: '{{ item.item }}'
+    state: stopped
+    enabled: false
+  loop: "{{ retired_proxy_units.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: '{{ item.item }}'
+  # A unit whose linked definition is already gone cannot be stopped by
+  # name; removing the link below retires it all the same.
+  failed_when: false
+
+- name: Remove the retired CLI proxy unit definitions
+  ansible.builtin.file:
+    path: '/etc/systemd/system/{{ item.item }}'
+    state: absent
+  loop: "{{ retired_proxy_units.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: '{{ item.item }}'
+  register: retired_proxy_removed
+
+- name: Forget the removed CLI proxy units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: retired_proxy_removed.changed
+
+- name: Look for Docker
+  ansible.builtin.stat:
+    path: /usr/bin/docker
+  register: retired_proxy_docker
+
+# Docker would restart them at boot: they are removed, and the bind-mounted
+# state under /opt/cliproxy-fleet stays.
+- name: Remove the retired CLI proxy containers, keeping their state on disk
+  ansible.builtin.command:
+    argv: [/usr/bin/docker, compose, -p, cliproxy-fleet, down]
+  when: retired_proxy_docker.stat.exists
+  register: retired_proxy_down
+  changed_when: "'Removed' in retired_proxy_down.stderr"
+  # A stopped Docker engine runs no container to remove.
+  failed_when: false

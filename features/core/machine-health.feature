@@ -428,16 +428,16 @@ Feature: The health of a machine itself
     unhealthy for 3 checks in a row, at most 3 times an hour.
 
     Scenario Outline: A container whose health was <seen> is <outcome>
-      When the watchdog has seen the container "proxy" as <seen>, having restarted it <restarts> times in the last hour
+      When the watchdog has seen the container "hub" as <seen>, having restarted it <restarts> times in the last hour
       Then the watchdog <outcome>
 
       Examples:
         | seen                                  | restarts | outcome                          |
         | unhealthy, unhealthy                  | 0        | restarts nothing                 |
-        | unhealthy, unhealthy, unhealthy       | 0        | restarts "proxy", "unhealthy for 3 checks" |
+        | unhealthy, unhealthy, unhealthy       | 0        | restarts "hub", "unhealthy for 3 checks" |
         | unhealthy, healthy, unhealthy         | 0        | restarts nothing                 |
         | starting, starting, starting          | 0        | restarts nothing                 |
-        | unhealthy, unhealthy, unhealthy       | 3        | restarts nothing and caps "proxy" |
+        | unhealthy, unhealthy, unhealthy       | 3        | restarts nothing and caps "hub" |
 
     Scenario Outline: The manager reports a container the watchdog <did>
       Given the container watchdog remembers '<memory>', where NOW is the time now
@@ -447,9 +447,9 @@ Feature: The health of a machine itself
 
       Examples:
         | did                     | memory                                                    | verdict | summary                       |
-        | never had to restart    | {"proxy":{"unhealthy":0,"restarts":[],"capped":null}}     | passes  | No container                  |
-        | restarted just now      | {"proxy":{"unhealthy":0,"restarts":[NOW],"capped":null}}  | warns   | CONTAINER_RESTARTED_UNHEALTHY proxy |
-        | stopped restarting      | {"proxy":{"unhealthy":5,"restarts":[NOW],"capped":NOW}}   | fails   | CONTAINER_RESTART_STORM proxy |
+        | never had to restart    | {"hub":{"unhealthy":0,"restarts":[],"capped":null}}     | passes  | No container                  |
+        | restarted just now      | {"hub":{"unhealthy":0,"restarts":[NOW],"capped":null}}  | warns   | CONTAINER_RESTARTED_UNHEALTHY hub |
+        | stopped restarting      | {"hub":{"unhealthy":5,"restarts":[NOW],"capped":NOW}}   | fails   | CONTAINER_RESTART_STORM hub |
 
   Scenario: Manager diagnostics state unsupported resource guard coverage
     When the health of the manager is checked
@@ -474,7 +474,7 @@ Feature: The health of a machine itself
 
     Examples:
       | legacy |
-      | dev.devfleet.cliproxy-backup |
+      | dev.homelab.cliproxy-backup |
       | dev.devfleet.disk-gc |
       | dev.devfleet.fleet-watch |
       | dev.devfleet.vault-renew |

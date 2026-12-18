@@ -6,7 +6,6 @@ import { failed, succeeded } from '../../support/commands';
 import { powerRecoveryCheck } from '../../../src/power-recovery';
 import { wifiPowerSaveCheck } from '../../../src/wifi-powersave';
 import { workerEgressCheck } from '../../../src/worker-egress';
-import { convergeProxy } from '../../../src/proxy-converge';
 import { serviceAuth } from '../../../src/service-auth';
 import { toolchainChecks } from '../../../src/toolchain-checks';
 import { workerAccessChecks } from '../../../src/worker-access-checks';
@@ -227,13 +226,6 @@ Given(
 When('the public homelab launcher is checked', async (world) => {
   reported(world, [await launcherCheck(world.commands.run)]);
 });
-
-When(
-  'the proxy is converged on {string} at the revision {string}',
-  async (world, node: string, revision: string) => {
-    reported(world, await convergeProxy(node, revision, world.commands.run));
-  }
-);
 
 When(
   'systemd shows the service {string} as:',

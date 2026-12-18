@@ -51,9 +51,8 @@ Feature: The command catalog
         | park            |
         | resume          |
         | retire          |
-        | proxy           |
 
-    Scenario: Every command is a machine command, the proxy, or the catalog
+    Scenario: Every command is a machine command or the catalog
       When the command catalog is read
       Then every command is named like one of:
         | check          |
@@ -74,7 +73,6 @@ Feature: The command catalog
         | park           |
         | resume         |
         | retire         |
-        | proxy          |
         | commands       |
 
     Scenario: A misspelt search still finds the command

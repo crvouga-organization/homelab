@@ -26,7 +26,7 @@ version in `package.json` is the commit every machine runs.
 
 | Concept     | Meaning                                                                                                        |
 | ----------- | -------------------------------------------------------------------------------------------------------------- |
-| manager     | The one macOS machine you run `homelab converge` on. Hosts the CLI proxy and the monitoring hub.               |
+| manager     | The one macOS machine you run `homelab converge` on. Hosts the monitoring hub.                                 |
 | worker      | An Ubuntu 26.04 or 24.04 machine the manager converges over SSH. Stateless: rebuilt from Git and your secrets. |
 | fleet state | One SQLite database (roster, approved revision, configuration last applied) replicated to your bucket.         |
 | bucket      | Any S3-compatible bucket you own, or a directory. The source of truth for the fleet state.                     |
@@ -66,14 +66,14 @@ that fails, **Ask** the human to do it and wait.
 
 On the manager (the Mac this project is checked out on):
 
-| Requirement                                              | Verify                                                          |
-| -------------------------------------------------------- | --------------------------------------------------------------- |
-| macOS 14 or newer                                        | `sw_vers -productVersion`                                       |
-| Git                                                      | `git --version`                                                 |
-| Node 22 or newer (for `npx`)                             | `node --version`                                                |
-| Docker Desktop running (the proxy and the hub run in it) | `docker info --format '{{.ServerVersion}}'`                     |
-| Tailscale signed in                                      | `tailscale status --json` (look for `"BackendState":"Running"`) |
-| An SSH alias per worker that works without a prompt      | `ssh -o BatchMode=yes WORKER_ALIAS true` for each worker        |
+| Requirement                                         | Verify                                                          |
+| --------------------------------------------------- | --------------------------------------------------------------- |
+| macOS 14 or newer                                   | `sw_vers -productVersion`                                       |
+| Git                                                 | `git --version`                                                 |
+| Node 22 or newer (for `npx`)                        | `node --version`                                                |
+| Docker Desktop running (the hub runs in it)         | `docker info --format '{{.ServerVersion}}'`                     |
+| Tailscale signed in                                 | `tailscale status --json` (look for `"BackendState":"Running"`) |
+| An SSH alias per worker that works without a prompt | `ssh -o BatchMode=yes WORKER_ALIAS true` for each worker        |
 
 On every worker, check each row of
 [what a machine must offer to be a worker](worker-requirements.md): the
@@ -116,9 +116,9 @@ Also **Ask** for these, which only the human has:
 2. **Where secrets are kept**, one of `vault`, `sops`, `file` or `env` (see
    [secrets](#secrets)). With `vault`, the address, the KV v2 mount and the
    path and field of each secret.
-3. **The public origins** of the CLI proxy and of the monitoring dashboard,
-   and the two monitoring account emails (`services` below). They are
-   placeholders until the human has the domains.
+3. **The public origin** of the monitoring dashboard, and the two monitoring
+   account emails (`services` below). It is a placeholder until the human has
+   the domain.
 4. **The GitHub login** every worker signs in as, and the Vault user name.
 
 ## 2. Create the project
@@ -177,7 +177,6 @@ Then replace every placeholder. Each field, from
 | `workers[].network.sshPort`           | `22` unless the worker's sshd listens elsewhere.                                                                           |
 | `workers[].network.user`              | The worker account (`ssh WORKER_ALIAS id -un`).                                                                            |
 | `workers[].network.t3Port`            | `3773`                                                                                                                     |
-| `services.proxy.endpoint`             | The public HTTPS origin of the CLI proxy, e.g. `https://cli-proxy.example.com`.                                            |
 | `services.monitoring.hubPort`         | `8443`                                                                                                                     |
 | `services.monitoring.publicUrl`       | The public HTTPS origin of the monitoring dashboard.                                                                       |
 | `services.monitoring.managerAccount`  | The email of the monitoring account the manager enrolls machines with.                                                     |
@@ -202,24 +201,23 @@ command then reports that it found none.
 
 ### Secrets
 
-homelab asks for four secrets by purpose: `proxy-client-key`,
-`monitoring-account-password`, `monitoring-tunnel-token` and
-`proxy-tunnel-token`. `secrets.provider` says where they are:
+homelab asks for two secrets by purpose: `monitoring-account-password` and
+`monitoring-tunnel-token`. `secrets.provider` says where they are:
 
-| Provider | `fleet.json`                                                                                                                                         | Where the values are                                                   |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `vault`  | `{ "provider": "vault", "address": "https://vault.example.com", "mount": "secret", "locations": { NAME: { "path", "field" } } }` with all four names | A Vault KV v2 mount. Each worker gets its own renewable token.         |
-| `sops`   | `{ "provider": "sops", "file": "secrets.enc.yaml" }`                                                                                                 | One encrypted document with one top-level key per name.                |
-| `file`   | `{ "provider": "file" }` (optional `"directory"`)                                                                                                    | One private file per name, default `~/.config/homelab/secrets/NAME`.   |
-| `env`    | `{ "provider": "env" }`                                                                                                                              | `HOMELAB_SECRET_PROXY_CLIENT_KEY` and so on (upper case, `_` for `-`). |
+| Provider | `fleet.json`                                                                                                                                                              | Where the values are                                                          |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `vault`  | `{ "provider": "vault", "address": "https://vault.example.com", "mount": "secret", "document": "fleet/prd", "locations": { NAME: { "path", "field" } } }` with both names | A Vault KV v2 mount. Each worker gets its own renewable token.                |
+| `sops`   | `{ "provider": "sops", "file": "secrets.enc.yaml" }`                                                                                                                      | One encrypted document with one top-level key per name.                       |
+| `file`   | `{ "provider": "file" }` (optional `"directory"`)                                                                                                                         | One private file per name, default `~/.config/homelab/secrets/NAME`.          |
+| `env`    | `{ "provider": "env" }`                                                                                                                                                   | `HOMELAB_SECRET_MONITORING_TUNNEL_TOKEN` and so on (upper case, `_` for `-`). |
 
-A fifth, `github-token`, is the GitHub token of `worker.githubLogin`: every node
-is signed in with it ([GitHub](github.md)). With `vault` it needs no location
-of its own: it defaults to the field `GITHUB_TOKEN` beside `proxy-client-key`.
+A third, `github-token`, is the GitHub token of `worker.githubLogin`: every
+node is signed in with it ([GitHub](github.md)). With `vault` it needs no
+location of its own: it defaults to the field `GITHUB_TOKEN` of
+`secrets.document`, the Vault document every machine reads.
 
-Only `vault` gives each worker its own login and renewal and gives the CLI
-proxy its encrypted backup; with the other three those two features are not
-available yet. You never write a secret value into the project; the human puts
+Only `vault` gives each worker its own login and renewal; with the other three
+that feature is not available yet. You never write a secret value into the project; the human puts
 them in the provider. **Ask** for that step.
 
 ### Bucket credentials
@@ -337,15 +335,7 @@ or more gets a `slowest` line under the table with its three slowest steps.
 the median of the runs before it. A worker reports its steps when it is done,
 not while it runs.
 
-Then the human signs in, once, to what only they can sign in to:
-
-```sh
-npx homelab proxy install           # the CLI proxy on the manager, if the sync reported it missing
-npx homelab proxy add-account claude
-npx homelab proxy add-account codex
-```
-
-and pairs the T3 desktop app on the manager with each worker as its check
+Then the human pairs the T3 desktop app on the manager with each worker as its check
 remedy says (`t3:paired-access`).
 
 ## 7. Verify
@@ -372,38 +362,37 @@ Later syncs need no prompt and may be run by an agent when the human asks:
 
 Read `summary` and `remedy.action` of the failing check. The common ones:
 
-| Code or check                             | Meaning and remedy                                                                                                             |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `FLEET_MANAGER_ENROLLMENT_REQUIRED`       | No worker is enrolled yet. The human runs the first `sync` in a terminal.                                                      |
-| `FLEET_NOT_MANAGER`                       | You are not on the machine `manager` names. Run there, or from a worker that can SSH to it.                                    |
-| `FLEET_REVISION_REQUIRED`                 | No revision to converge to. Run the installed package (`npx homelab`), not a copy of its source.                               |
-| `FLEET_REVISION_UNMERGED`                 | The revision is not on the default branch of the source repository. Nothing changed; a release always is.                      |
-| `FLEET_MISE_DOWNGRADE`                    | The revision's bootstrap would replace a newer mise with the older one it pins. Nothing changed; the human decides.            |
-| `FLEET_MISE_UNMEASURED`                   | Such a revision, and a worker's mise could not be measured. Nothing changed; follow the remedy, or the human decides.          |
-| `FLEET_SOURCE_UNAVAILABLE`                | The revision could not be fetched from `source.repository`. Check the network and that the URL is right.                       |
-| `FLEET_SOURCE_MISMATCH`                   | The manager's copy of the source is of another repository and could not be replaced. Check access to `source.repository`.      |
-| `FLEET_STATE_DIVERGED`                    | This machine and the bucket hold different fleet states. `state --json` explains; never pick one without the human.            |
-| `FLEET_CONFIGURATION_COPY_CHANGED`        | `~/.config/homelab/fleet.json` was edited by hand. The remedy says how to keep the edit or discard it; the human chooses.      |
-| `FLEET_MANAGER_LOCKED`                    | Another run holds the manager's lock. Wait for it; do not delete the lock while a run is alive.                                |
-| `FLEET_PLAN_STALE`                        | The plan changed after it was approved. Preview again.                                                                         |
-| `ssh:host-key`                            | Host key unknown or changed. The human verifies the fingerprint out of band; never disable checking.                           |
-| `ssh:auth`, `ssh:dns`, `ssh:network`      | The alias does not work non-interactively. Fix `~/.ssh/config`, the key or Tailscale, then `ssh -o BatchMode=yes ALIAS true`.  |
-| `TAILSCALE_NODE_OFFLINE`                  | The worker is off or off the tailnet. It is listed and skipped; others continue.                                               |
-| `TAILSCALE_DEVICE_REPLACED`               | The tailnet device behind a worker changed. Nothing is written to it until the human confirms the replacement.                 |
-| `SUDO_AUTHORIZATION_REQUIRED`             | The worker account cannot use sudo without a password. Run the first sync interactively.                                       |
-| `UBUNTU_BASELINE_MISMATCH`                | The worker is not an Ubuntu release the [support matrix](support-matrix.md) lists.                                             |
-| `WORKER_ENVIRONMENT_UNSUPPORTED`          | The worker is WSL2 or a container. Use a physical or virtual machine of its own.                                               |
-| `PACKAGE_NEWER_THAN_PIN` (warning)        | Ubuntu's security updates moved a pinned package past its pin. It is kept; the pin is a minimum.                               |
-| `ROOT_DEVELOPMENT_USER_REJECTED`          | The worker's SSH user is root. Use a normal account with sudo.                                                                 |
-| `BOOTSTRAP_DISK_CAPACITY_REQUIRED`        | Less than 2 GiB free (or too few inodes) where the fleet keeps its files on the worker.                                        |
-| `FLEET_REMOTE_LOCKED`                     | Another operation is running on that worker. Wait and run again.                                                               |
-| `FLEET_PROMOTION_BLOCKED`                 | The canary (the report names it under `canary`) failed, so the new revision went no further. Fix the canary first.             |
-| `VAULT_LOGIN_REQUIRED`                    | The manager is not logged in to Vault. The human logs in; the next sync issues worker tokens.                                  |
-| `VAULT_LOGIN_EXPIRY_PENDING` (warning)    | The manager's Vault login ends within a day and renewal cannot extend it. The human logs in again before then.                 |
-| `VAULT_UNREACHABLE`                       | Vault does not answer the manager or a worker, or is sealed. No login or new token helps: restore the way to it, or unseal it. |
-| `SECRET_READ_BLOCKED`                     | The check needed a secret its machine could not read (logged out, or Vault unreachable). Fix the check it names, not this one. |
-| `PROVIDER_UNATTENDED_CREDENTIAL_REQUIRED` | A coding agent has no credential a background service can use. The human signs in on the proxy.                                |
-| `BESZEL_ACCOUNT_REQUIRED`                 | The monitoring hub has no account yet. Follow the remedy; other workers are not blocked.                                       |
+| Code or check                          | Meaning and remedy                                                                                                             |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `FLEET_MANAGER_ENROLLMENT_REQUIRED`    | No worker is enrolled yet. The human runs the first `sync` in a terminal.                                                      |
+| `FLEET_NOT_MANAGER`                    | You are not on the machine `manager` names. Run there, or from a worker that can SSH to it.                                    |
+| `FLEET_REVISION_REQUIRED`              | No revision to converge to. Run the installed package (`npx homelab`), not a copy of its source.                               |
+| `FLEET_REVISION_UNMERGED`              | The revision is not on the default branch of the source repository. Nothing changed; a release always is.                      |
+| `FLEET_MISE_DOWNGRADE`                 | The revision's bootstrap would replace a newer mise with the older one it pins. Nothing changed; the human decides.            |
+| `FLEET_MISE_UNMEASURED`                | Such a revision, and a worker's mise could not be measured. Nothing changed; follow the remedy, or the human decides.          |
+| `FLEET_SOURCE_UNAVAILABLE`             | The revision could not be fetched from `source.repository`. Check the network and that the URL is right.                       |
+| `FLEET_SOURCE_MISMATCH`                | The manager's copy of the source is of another repository and could not be replaced. Check access to `source.repository`.      |
+| `FLEET_STATE_DIVERGED`                 | This machine and the bucket hold different fleet states. `state --json` explains; never pick one without the human.            |
+| `FLEET_CONFIGURATION_COPY_CHANGED`     | `~/.config/homelab/fleet.json` was edited by hand. The remedy says how to keep the edit or discard it; the human chooses.      |
+| `FLEET_MANAGER_LOCKED`                 | Another run holds the manager's lock. Wait for it; do not delete the lock while a run is alive.                                |
+| `FLEET_PLAN_STALE`                     | The plan changed after it was approved. Preview again.                                                                         |
+| `ssh:host-key`                         | Host key unknown or changed. The human verifies the fingerprint out of band; never disable checking.                           |
+| `ssh:auth`, `ssh:dns`, `ssh:network`   | The alias does not work non-interactively. Fix `~/.ssh/config`, the key or Tailscale, then `ssh -o BatchMode=yes ALIAS true`.  |
+| `TAILSCALE_NODE_OFFLINE`               | The worker is off or off the tailnet. It is listed and skipped; others continue.                                               |
+| `TAILSCALE_DEVICE_REPLACED`            | The tailnet device behind a worker changed. Nothing is written to it until the human confirms the replacement.                 |
+| `SUDO_AUTHORIZATION_REQUIRED`          | The worker account cannot use sudo without a password. Run the first sync interactively.                                       |
+| `UBUNTU_BASELINE_MISMATCH`             | The worker is not an Ubuntu release the [support matrix](support-matrix.md) lists.                                             |
+| `WORKER_ENVIRONMENT_UNSUPPORTED`       | The worker is WSL2 or a container. Use a physical or virtual machine of its own.                                               |
+| `PACKAGE_NEWER_THAN_PIN` (warning)     | Ubuntu's security updates moved a pinned package past its pin. It is kept; the pin is a minimum.                               |
+| `ROOT_DEVELOPMENT_USER_REJECTED`       | The worker's SSH user is root. Use a normal account with sudo.                                                                 |
+| `BOOTSTRAP_DISK_CAPACITY_REQUIRED`     | Less than 2 GiB free (or too few inodes) where the fleet keeps its files on the worker.                                        |
+| `FLEET_REMOTE_LOCKED`                  | Another operation is running on that worker. Wait and run again.                                                               |
+| `FLEET_PROMOTION_BLOCKED`              | The canary (the report names it under `canary`) failed, so the new revision went no further. Fix the canary first.             |
+| `VAULT_LOGIN_REQUIRED`                 | The manager is not logged in to Vault. The human logs in; the next sync issues worker tokens.                                  |
+| `VAULT_LOGIN_EXPIRY_PENDING` (warning) | The manager's Vault login ends within a day and renewal cannot extend it. The human logs in again before then.                 |
+| `VAULT_UNREACHABLE`                    | Vault does not answer the manager or a worker, or is sealed. No login or new token helps: restore the way to it, or unseal it. |
+| `SECRET_READ_BLOCKED`                  | The check needed a secret its machine could not read (logged out, or Vault unreachable). Fix the check it names, not this one. |
+| `BESZEL_ACCOUNT_REQUIRED`              | The monitoring hub has no account yet. Follow the remedy; other workers are not blocked.                                       |
 
 A failure the remedy does not explain, or one you believe is a defect, is an
 issue at <https://github.com/crvouga-organization/homelab/issues>: include
@@ -439,9 +428,6 @@ clone. To move such a project to the package:
 3. Replace every call of the wrapper with `npx homelab …`, then delete the
    wrapper script and `fleet.revision`.
 4. Run `npx @crvouga/homelab converge --dry-run --json`, then `npx @crvouga/homelab converge`.
-5. The CLI proxy on the manager may still run from the old clone: run
-   `npx homelab proxy install` once before deleting that clone
-   ([state](state.md) explains why).
 
 ## Further reading
 
@@ -449,4 +435,4 @@ clone. To move such a project to the package:
 - [Fleet state](state.md): the bucket, replication and recovery.
 - [What is declared](declared.md): what is pinned on a machine and what is not.
 - [Topology](topology.md): the manager and worker roles.
-- [CLI proxy](../cliproxy/README.md) and [monitoring](../ansible/monitoring/README.md).
+- [Monitoring](../ansible/monitoring/README.md).

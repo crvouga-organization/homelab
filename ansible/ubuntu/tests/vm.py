@@ -166,7 +166,7 @@ with tempfile.TemporaryFile() as f:
     subprocess.run(ssh + ['cat > pressure-fixture.py'], input=script.encode(),
                    capture_output=True, check=True)
     settled_slice_policy(ssh)
-    archive = subprocess.run(['tar', '-C', '/workspace', '-cf', '-', 'cliproxy/tests', 'cliproxy/scripts', 'cliproxy/models.json'],
+    archive = subprocess.run(['tar', '-C', '/workspace', '-cf', '-', 'ansible/ubuntu/tests/pin_examples.py', 'ansible/ubuntu/tests/test_pin_examples.py'],
                              capture_output=True, check=True)
     subprocess.run(ssh + ['tar -xf -'], input=archive.stdout, check=True)
     ready = memory_fixture_ready(ssh, run, SERVER, answers(SERVER))
@@ -184,7 +184,7 @@ with tempfile.TemporaryFile() as f:
         # --pipe forwards the session's output, the evidence when it fails.
         evidence = ROOT / 'pressure-trial.log'
         with evidence.open('wb') as log:
-            trial = subprocess.Popen(ssh + [launch + """--pipe --wait --collect /bin/sh -ec 'python3 pressure-fixture.py paced & pid=$!; python3 -m compileall -q -f cliproxy & build=$!; python3 -m unittest discover -s cliproxy/tests -p test_model_protocol.py; wait "$build"; wait "$pid"'"""],
+            trial = subprocess.Popen(ssh + [launch + """--pipe --wait --collect /bin/sh -ec 'python3 pressure-fixture.py paced & pid=$!; python3 -m compileall -q -f ansible & build=$!; python3 -m unittest discover -s ansible/ubuntu/tests -p test_pin_examples.py; wait "$build"; wait "$pid"'"""],
                                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
             while trial.poll() is None:
                 pressure_sample(ssh)

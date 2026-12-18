@@ -62,7 +62,6 @@ export function agentGuide(release: Release) {
     groups: {
       'fleet-*':
         'Developer computers: check, tailnet, converge, state, history, repair, workers, enroll',
-      proxy: 'The CLI proxy service on the manager; arguments are forwarded',
     },
     configuration: {
       workspace:
@@ -78,7 +77,7 @@ export function agentGuide(release: Release) {
     },
     output: {
       stdout:
-        'Public diagnostics emit one versioned JSON document with --json. proxy retains its owner output contract; native agent launch commands stream native output.',
+        'Public diagnostics emit one versioned JSON document with --json; native agent launch commands stream native output.',
       exitCodes: {
         '0': 'Success or preview',
         '1': 'Failed check or operation; strict also rejects warnings/skips',

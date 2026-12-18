@@ -1017,8 +1017,7 @@ Then(
 
 // ── Identity ─────────────────────────────────────────────────────────────
 
-const SKIPPED =
-  /^(cliproxy\/vendor\/|\.mise\/|bun\.lock$|mise\.lock$)|\.(png|svg)$/;
+const SKIPPED = /^(\.mise\/|bun\.lock$|mise\.lock$)|\.(png|svg)$/;
 
 async function tracked(): Promise<[string, string][]> {
   const paths = (await Bun.$`git -C ${root} ls-files`.text()).split('\n');
@@ -1401,12 +1400,6 @@ const POSITIONS: [pattern: string, where: RegExp[]][] = [
       ],
     ]
   ),
-  // The proxy's part of a converge: each phase it reports becomes a check
-  // whose summary is the code of the phase (src/proxy-converge.ts).
-  [
-    'cliproxy/scripts/fleet_sync.py',
-    [new RegExp(`\\bphase\\(['"](${NAME})['"]`, 'g')],
-  ],
   // A script Ansible installs: the name that opens a line it prints.
   ['ansible/**/*.py', [new RegExp(`\\bprint\\(f?['"](${NAME})\\b`, 'g')]],
   // Ansible: the code a message starts with, and the code a task names.
@@ -1842,8 +1835,7 @@ const REPLACING =
   /replac(e|ing) the manager|replacement manager|manager is lost/i;
 
 async function fleetDocuments(): Promise<string[]> {
-  // The fleet's own documents; a service's runbook (cliproxy/) is linked
-  // from the manager's.
+  // The fleet's own documents.
   return ['README.md', ...(await files('docs/*.md'))].filter(
     (path) => path !== RUNBOOK
   );
@@ -2053,11 +2045,9 @@ const SECRETS_LAYER = [
   'src/fleet-config.ts',
 ];
 
-/** A source handles secrets when it names a provider or the proxy client
- * key every agent presents.
- */
+/** A source handles secrets when it names a provider. */
 const HANDLES_SECRETS =
-  /\b(?:SecretsProvider|secretsProvider|secretVia|proxyKey)\b|import \{[^}]*\bsecret\b[^}]*\} from '[./]+fleet-config'/;
+  /\b(?:SecretsProvider|secretsProvider|secretVia)\b|import \{[^}]*\bsecret\b[^}]*\} from '[./]+fleet-config'/;
 
 async function sources(): Promise<{ path: string; text: string }[]> {
   const paths = [

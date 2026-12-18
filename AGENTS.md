@@ -24,8 +24,7 @@
   homelab's; a project pins its tools in its own `mise.toml`.
 - **No fleet's identity in this repository.** No account, email, hostname,
   domain, tailnet name or consumer repository in tracked files; they belong in
-  the consumer's `fleet.json`, read only through `src/fleet-config.ts`
-  (`cliproxy/scripts/fleet_config.py` for the proxy scripts).
+  the consumer's `fleet.json`, read only through `src/fleet-config.ts`.
   `features/rules/identity.feature` enforces this.
 - **Declare, then measure.** Anything that changes a machine is an Ansible task
   (`ansible/`, builtin modules only) or a mise pin. TypeScript refuses
@@ -54,15 +53,17 @@
 - Diagnostics are read-only. Use stable check IDs and structured remedies;
   never serialize raw subprocess output, environment, SSH config or auth
   responses.
-- Keep the CLI flat: short names such as `converge`, `check` and `proxy`.
+- Keep the CLI flat: short names such as `converge`, `check` and `state`.
   Add flags, not aliases or nested groups. Old names (`fleet-*`, `sync`,
-  `t3-apply`, `t3-reconcile`, `converge-local`, `accounts`, `cliproxy`) are not
+  `t3-apply`, `t3-reconcile`, `converge-local`, `accounts`) are not
   commands.
 - **Coding agents are not homelab's.** T3 Code installs, updates and signs in
   every agent CLI on the machine it runs on. homelab pins none, renders no
   agent profile, starts none through a launcher and writes no provider
-  instance into T3's settings. The CLI proxy only gathers the usage of the
-  accounts added to it; nothing authenticates through it.
+  instance into T3's settings. No agent traffic goes through homelab: the
+  CLI proxy it once hosted is gone, and its leftovers on machines are only
+  retired (`ansible/macos/manager.yml`,
+  `ansible/ubuntu/tasks/retire-cli-proxy.yml`).
 - **Behaviour is specified in Gherkin.** Every test of the TypeScript is a
   scenario under `features/` (read `features/README.md` first): the feature
   says what is true in the product's words and carries its inputs and expected

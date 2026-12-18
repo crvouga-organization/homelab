@@ -31,15 +31,15 @@ storage bucket you own. Nothing else has to be kept:
 | Secrets                                                                                 | The provider `fleet.json` names (`vault`, `sops`, `file` or `env`) |
 | The source, checkouts, tools and reports homelab puts on a machine                      | A cache: delete it and `converge` rebuilds it                      |
 
-The CLI proxy and the monitoring hub on the manager still keep data of their
-own; [known limits](#known-limits) says what is lost with the manager.
+The monitoring hub on the manager still keeps data of its own;
+[known limits](#known-limits) says what is lost with the manager.
 
 ## What it assumes
 
 homelab is opinionated. These are part of it, not options:
 
 - The **manager** is a macOS machine. You run `converge` on it, and it hosts
-  the shared services (the CLI proxy and the monitoring hub) in Docker Desktop.
+  the shared service (the monitoring hub) in Docker Desktop.
 - **Workers** are Ubuntu 26.04 or 24.04 machines reached over SSH. They are stateless:
   everything on them is rebuilt from Git and your secrets.
   [What a worker must offer](docs/worker-requirements.md) is one page: image,
@@ -50,8 +50,6 @@ homelab is opinionated. These are part of it, not options:
 - Machines reach each other over **Tailscale**.
 - Coding agents are not homelab's. **T3 Code** installs, updates and signs in
   each one on the machine it runs on; homelab pins and updates only T3 itself.
-  **CLIProxyAPI** on the manager only gathers the usage of the provider
-  accounts you add to it: no machine signs in through it.
 - Machine policy is **Ansible** (`ansible/`), tool versions are **mise** pins
   (`mise.toml`, `mise.lock`), monitoring is **Beszel**.
 
@@ -391,11 +389,6 @@ A machine signs in to each provider itself, in T3 Code, and T3 keeps those
 agents up to date. homelab installs no agent CLI, renders no agent profile and
 starts no agent through a launcher of its own.
 
-The CLI proxy on the manager holds provider accounts only to gather their
-usage: `homelab proxy accounts` lists them with their state, and
-`homelab proxy add-account`, `relogin` and `remove-account` change one.
-Nothing on a worker or on the manager authenticates through it.
-
 ## Add or remove a machine
 
 1. Set up SSH from the manager to the new Ubuntu box (a non-root user with
@@ -554,8 +547,8 @@ never reaches a report. On Linux, lingering keeps the host after logout;
 the remedy names `loginctl enable-linger` and converge does not run it.
 Retirement runs `paradev hosts remove`. The `paradev:*` checks only warn.
 
-Secrets are asked for by purpose (`monitoring-account-password`, `monitoring-tunnel-token`,
-`proxy-tunnel-token`); see [`src/secrets.ts`](src/secrets.ts).
+Secrets are asked for by purpose (`monitoring-account-password`,
+`monitoring-tunnel-token`, …); see [`src/secrets.ts`](src/secrets.ts).
 
 `converge` records the configuration it applies in the fleet state, so a
 run started outside your project uses the one last applied.
@@ -590,22 +583,16 @@ fleet.json contents.
 
 ## Known limits
 
-- Each worker's own login and renewal, and the proxy's backup and recovery,
-  are implemented for the **`vault`** secrets provider only. With `env`, `file`
-  or `sops` the fleet's three shared secrets are read, but those two features
-  are not available yet.
-- The bucket holds the fleet's own state. The CLI proxy keeps its separate
-  encrypted backup (`vault` only), and the monitoring hub's database is not
-  replicated: `converge` recreates its accounts and systems, but metric
+- Each worker's own login and renewal are implemented for the **`vault`**
+  secrets provider only. With `env`, `file` or `sops` the fleet's shared
+  secrets are read, but that feature is not available yet.
+- The bucket holds the fleet's own state. The monitoring hub's database is
+  not replicated: `converge` recreates its accounts and systems, but metric
   history is lost with the manager. See
   [what is not in the bucket yet](docs/state.md#what-is-not-in-the-bucket-yet).
 - Caches and units on machines still use the historical `personal` prefix
   (`~/.local/share/personal/fleet`, `/etc/personal-fleet`, unit names). It
   works, and renaming it needs a migration.
-- The CLI proxy's installed code is a Git worktree of the manager's copy of
-  the source repository (`~/.local/share/personal/fleet/manager/source`).
-  `converge` fetches that copy again when it is deleted, but the proxy then
-  needs `homelab proxy install` once more.
 - The manager is a Mac host. There is no container image of the manager.
 - On the manager, `homelab converge --schedule follow --apply --yes` opts into the latest published release. Each tick stages the package separately, validates its published commit and runs converge from the fleet project. Workers pull the verified manager deployment when online. Each tick uses `--no-restart-busy` to preserve active T3 turns. To update a previously installed follower, rerun the follow command from the updated package. An installation failure leaves the published pointer and scheduler intact. Inspect the schedule log for the failure code. To return to the project's pinned release, run `homelab converge --schedule enable --apply --yes` there.
 - `converge --schedule enable --apply --yes` is installed by that command
@@ -630,7 +617,6 @@ fleet.json contents.
 | `src/`       | Inventory, orchestration, verification, the report; `src/cli` CLI       |
 | `src/state/` | The fleet state database and its replication to the bucket              |
 | `ansible/`   | Machine policy: `ubuntu/`, `macos/`, `monitoring/`                      |
-| `cliproxy/`  | The CLIProxyAPI service: install, audit, backup, recovery               |
 | `bootstrap/` | Toolchain bootstrap and the manager and worker entry scripts            |
 | `schema/`    | JSON schemas for `fleet.json`, the roster and command output; check IDs |
 | `examples/`  | A complete example configuration                                        |

@@ -15,7 +15,7 @@ export type VaultConfig = {
 export const usesVault = (): boolean => fleet.secrets.provider === 'vault';
 
 /** This fleet's Vault and the shared document (`<mount>/<project>/<config>`)
- * that holds the proxy client key, from its `secrets` configuration.
+ * every machine reads, from its `secrets` configuration.
  */
 export function resolveVaultConfig(): VaultConfig {
   const secrets = fleet.secrets;
@@ -23,8 +23,7 @@ export function resolveVaultConfig(): VaultConfig {
     throw new FleetUsageError(
       'This fleet does not use the vault secrets provider.'
     );
-  const [project = '', ...rest] =
-    secrets.locations['proxy-client-key'].path.split('/');
+  const [project = '', ...rest] = secrets.document.split('/');
   return {
     addr: process.env['VAULT_ADDR']?.trim() || secrets.address,
     mount: secrets.mount,

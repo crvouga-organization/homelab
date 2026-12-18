@@ -30,7 +30,7 @@ def validate_fixture_paths(workspace, artifacts, verification, mode, bootstrap=N
 
 def memory_fixture_ready(ssh, run, server, api_command):
     checks = [
-        ('fixture files', 'test -s baseline/baseline.yml && test -s baseline/policy.json && test -s pressure-fixture.py && test -s cliproxy/tests/test_model_protocol.py && test -x verify'),
+        ('fixture files', 'test -s baseline/baseline.yml && test -s baseline/policy.json && test -s pressure-fixture.py && test -s ansible/ubuntu/tests/test_pin_examples.py && test -x verify'),
         ('disposable marker', "test \"$(sudo cat /etc/homelab-disposable-vm)\" = homelab-disposable-vm"),
         ('package timers', 'test "$(systemctl is-enabled apt-daily.timer)" = disabled && test "$(systemctl is-enabled apt-daily-upgrade.timer)" = disabled'),
         ('compressed swap', """test "$(swapon --show=NAME,PRIO --noheadings | sort -k2,2nr | head -1 | awk '{print $1}')" = /dev/zram0"""),

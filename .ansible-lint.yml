@@ -5,7 +5,6 @@ offline: true
 exclude_paths:
   - ansible/monitoring/compose.yml
   - .github/
-  - cliproxy/
   - examples/
   - features/
   - schema/

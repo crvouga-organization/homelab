@@ -10,10 +10,8 @@ Feature: A new worker joins the fleet by itself from a seed
     Given the manager's public key is "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIManagerPublicKeyForTheSeed dev@manager"
     And the secrets provider holds a Tailscale auth key generated for this scenario
     And the secrets provider holds these secrets:
-      | proxy-client-key            | long-lived-proxy-key           |
       | monitoring-account-password | long-lived-monitoring-password |
       | monitoring-tunnel-token     | long-lived-monitoring-tunnel   |
-      | proxy-tunnel-token          | long-lived-proxy-tunnel        |
     And ssh-keygen makes the host key "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGeneratedHostKeyOfTheWorker worker-one"
 
   Scenario: The seed carries everything first boot needs
@@ -38,10 +36,8 @@ Feature: A new worker joins the fleet by itself from a seed
   Scenario: The seed holds no long-lived secret, and nothing printed holds the auth key
     When the operator seeds "worker-one"
     Then the seed contains none of these:
-      | long-lived-proxy-key           |
       | long-lived-monitoring-password |
       | long-lived-monitoring-tunnel   |
-      | long-lived-proxy-tunnel        |
     And nothing printed or answered contains the auth key
 
   Scenario: Bare metal gets an Ubuntu autoinstall file carrying the same user data

@@ -16,7 +16,4 @@ Feature: The authentication document is generated where it can be
 
   Scenario: The documents no longer contradict the code
     Then "docs/ubuntu-sync.md" does not contain "renders provider configuration from Vault"
-    And "cliproxy/README.md" does not contain "No model aliases are configured"
-    And "cliproxy/README.md" does not contain "Use plain native clients during a proxy outage"
-    And "cliproxy/scripts/checkpoint.py" does not contain "captured while the process is stopped"
     And "docs/ubuntu-sync.md" does not contain "T3 0.1.7"

@@ -113,11 +113,7 @@ and prefix as `~/.config/homelab/bucket.json`, then run
 working.
 
 The clone of homelab the fleet used to run from is then no longer read by
-`converge`, with one exception: the CLI proxy's installed code is a Git
-worktree of the repository it was installed from. Install the proxy again
-from the project (`npx homelab proxy install`, which takes the revision
-`converge` applied from the manager's own copy of the source) before you
-delete the clone.
+`converge`; you may delete it.
 
 Without a `fleet.json`, `state --init --bucket NAME --endpoint https://HOST`
 still connects a bucket and restores the configuration stored in it.
@@ -251,12 +247,11 @@ report warns, and the next command uploads what is pending.
 The fleet state covers what `converge` itself needs. The manager also holds
 state that is replicated differently or not at all:
 
-| State                                                | Where                                                    | If the manager is lost                                                                               |
-| ---------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Secrets                                              | Your `secrets` provider (`vault`, `sops`, `file`, `env`) | Unaffected for `vault`; `file` and `env` secrets must be supplied again                              |
-| CLI proxy: provider logins, keys, Tailscale identity | `~/Library/Application Support/cliproxy-fleet/state`     | Restored from its own encrypted restic snapshots ([cliproxy](../cliproxy/README.md)); needs `vault`  |
-| Monitoring hub (Beszel) database                     | `~/Library/Application Support/personal-beszel`          | `converge` recreates accounts and systems; metric history, alerts and settings made by hand are lost |
-| T3 Code provider accounts                            | Each machine running T3 Code                             | Sign in to each provider in T3 Code on the replacement manager                                       |
+| State                            | Where                                                    | If the manager is lost                                                                               |
+| -------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Secrets                          | Your `secrets` provider (`vault`, `sops`, `file`, `env`) | Unaffected for `vault`; `file` and `env` secrets must be supplied again                              |
+| Monitoring hub (Beszel) database | `~/Library/Application Support/personal-beszel`          | `converge` recreates accounts and systems; metric history, alerts and settings made by hand are lost |
+| T3 Code provider accounts        | Each machine running T3 Code                             | Sign in to each provider in T3 Code on the replacement manager                                       |
 
 The manager reaches a worker that has no SSH alias against
 `~/.local/share/homelab/ssh/known_hosts` (beside the state directory): a
@@ -267,9 +262,7 @@ command writes it again; nothing is ever learned into it.
 Everything else under `~/.local/share/personal/fleet` and
 `~/.local/state/personal/fleet` (the copy of the source repository, run
 checkouts, reports, receipts, logs) is a cache that the next `converge`
-rebuilds. The CLI proxy's installed code is a Git worktree of that copy of the
-source repository: after deleting it, run `homelab proxy install` again
-once `converge` has fetched it back.
+rebuilds.
 
 ## Reference
 
