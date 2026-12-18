@@ -184,21 +184,26 @@ function removeSchedule(
     },
   };
 }
+/** The command that installs a published release where the schedule runs it:
+ * the GitHub Release, checked against its digest and attestation (see
+ * src/release-install.ts), under `<prefix>/node_modules/<name>`. The package
+ * that asks runs the installer, with the Bun it runs on.
+ */
 export function installReleaseCommand(
   prefix: string,
   name: string,
-  version: string
+  version: string,
+  root = PACKAGE_ROOT
 ): string[] {
   return [
-    'npm',
-    'install',
+    process.execPath,
+    join(root, 'src/release-install.ts'),
+    '--name',
+    name,
     '--prefix',
     prefix,
-    '--prefer-online',
-    '--ignore-scripts',
-    '--no-audit',
-    '--no-fund',
-    `${name}@${version}`,
+    '--version',
+    version,
   ];
 }
 
@@ -216,7 +221,7 @@ async function enableSchedule(
   const prefix = join(root, 'runtime');
   const installed = await run(
     installReleaseCommand(prefix, published.name, published.version),
-    { timeoutMs: 120_000 }
+    { timeoutMs: 300_000 }
   );
   if (!installed.ok)
     return required(

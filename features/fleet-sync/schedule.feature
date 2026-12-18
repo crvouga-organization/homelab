@@ -38,11 +38,11 @@ Feature: The manager's schedule changes only when that is authorized
 
     Scenario: Enabling installs the exact release and schedules its own entry point
       Given the CLI is the published release "1.4.0" of the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      And npm installs any package it is asked to
+      And the release installer installs any release it is asked to
       And the platform installs a scheduled job it is asked to
       When the schedule action "enable" is requested with authorization
       Then the command exits with 0
-      And npm installed exactly "@crvouga/homelab@1.4.0"
+      And the release installer installed exactly "@crvouga/homelab" at "1.4.0"
       And the scheduled job "personal-fleet-sync" runs, every 30 minutes:
         | /usr/bin/env                                                |
         | node                                                        |
@@ -61,11 +61,11 @@ Feature: The manager's schedule changes only when that is authorized
 
     Scenario: Following releases installs a recoverable scheduler that stages the latest release on each tick
       Given the CLI is the published release "1.4.0" of the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      And npm installs any package it is asked to
+      And the release installer installs any release it is asked to
       And the platform installs a scheduled job it is asked to
       When the schedule action "follow" is requested with authorization
       Then the command exits with 0
-      And npm installed exactly "@crvouga/homelab@1.4.0"
+      And the release installer installed exactly "@crvouga/homelab" at "1.4.0"
       And the scheduled job "personal-fleet-sync" runs, every 30 minutes:
         | /usr/bin/env |
         | bun |
@@ -87,7 +87,7 @@ Feature: The manager's schedule changes only when that is authorized
     Scenario: Enabling outside a project that holds fleet.json installs nothing
       The job starts in that project, so a run from elsewhere has no fleet to converge.
       Given the CLI is the published release "1.4.0" of the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      And npm installs any package it is asked to
+      And the release installer installs any release it is asked to
       And the platform installs a scheduled job it is asked to
       And the command is run outside any project
       When the schedule action "enable" is requested with authorization
@@ -177,7 +177,7 @@ Feature: The manager's schedule changes only when that is authorized
 
     Scenario: The schedule runs as often as the fleet configuration says
       Given the CLI is the published release "1.4.0" of the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      And npm installs any package it is asked to
+      And the release installer installs any release it is asked to
       And the platform installs a scheduled job it is asked to
       And the fleet configuration sets the manager's schedule to:
         """

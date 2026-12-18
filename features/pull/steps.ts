@@ -188,7 +188,8 @@ When(
       'homelab',
       async (args, stage) => {
         if (stage === 'install') {
-          expect(args.at(-1)).toBe('homelab@latest');
+          expect(args[args.indexOf('--name') + 1]).toBe('homelab');
+          expect(args.at(-1)).toBe('latest');
           const root = join(
             args[args.indexOf('--prefix') + 1]!,
             'node_modules/homelab'
