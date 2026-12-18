@@ -194,3 +194,24 @@ Feature: converge prints a short report that is the same every time
         | publication | accepted | verdict |
         | pass        | true     | PUBLISHED — WORKER VERIFICATION PENDING |
         | fail        | false    | ACTION REQUIRED |
+
+    Scenario: An advisory warning on the manager does not hold back a publication
+      The harness checks say where a coding agent's executable resolves; T3
+      Code owns that, so it is no version the manager lacks.
+      Given the manager verified its revision and these versions:
+        | tool:mise |
+        | tool:bun |
+        | tool:node |
+        | beszel:version |
+        | beszel:connection |
+        | beszel:freshness |
+        | beszel:agent-version |
+        | t3:version |
+        | t3:running-version |
+        | t3:desktop-installed |
+      And the manager also warns "tool:harness-owner-missing"
+      And the workers are awaiting pull verification
+      And the deployment publication check is "pass"
+      When parity and acceptance are evaluated for publication
+      Then worker parity remains incomplete and publication acceptance is true
+      And the manager has no pending version

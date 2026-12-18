@@ -3,6 +3,15 @@ import { idesOf } from './ide/definition';
 import type { ManagerNode, ManagerReport } from './manager-sync';
 import policy from '../ansible/ubuntu/policy.json';
 
+/** Advisory tool checks (ADVISORY_CHECKS in check-registry.ts): they report
+ * where a coding agent's executable resolves, which T3 Code owns, not a
+ * version homelab pins. A warning from one never holds a machine's parity.
+ */
+const NOT_VERSIONS = new Set([
+  'tool:harness-owner-missing',
+  'tool:harness-path-shadowed',
+]);
+
 export function measureParity(
   definition: FleetDefinition,
   report: ManagerReport
@@ -52,7 +61,9 @@ export function pendingVersions(
         )),
     ...entry.checks
       .filter(
-        (check) => check.id.startsWith('tool:') || check.id === 'auth:toolchain'
+        (check) =>
+          (check.id.startsWith('tool:') && !NOT_VERSIONS.has(check.id)) ||
+          check.id === 'auth:toolchain'
       )
       .map((check) => check.id),
   ]);
