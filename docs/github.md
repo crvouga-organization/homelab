@@ -121,6 +121,7 @@ A `sync` fails with `github:sync` when the node cannot be signed in.
 | `github:git-credential` | git asks gh for its GitHub credential.                                                                                                                                  |
 | `worker:github-sync`    | Why a worker is not signed in: `GITHUB_TOKEN_MISSING`, `GITHUB_TOKEN_REJECTED`, `GITHUB_LOGIN_MISMATCH`, `GITHUB_UNREACHABLE`.                                          |
 | `github:workflow`       | From `check-github`: the first step of clone, branch, commit, push, pull request, checks and comment that failed.                                                       |
+| `github:runners`        | The actions runner listener is loaded on the manager when the fleet declares runners.                                                                                   |
 
 ## Verifying the whole workflow
 
@@ -129,6 +130,39 @@ agent does on the sandbox repository: clone, a uniquely named branch, an empty
 commit with the configured identity, push, a draft pull request, a read of its
 checks, a comment. It then closes the pull request and deletes the branch,
 whatever failed, and reports anything it could not remove.
+
+## Self-hosted runners
+
+When `github.runners` is set, the manager runs GitHub's scale-set listener
+as `homelab runners` (launchd `dev.homelab.actions-runners`). GitHub decides
+how many ephemeral runners the set needs. Each one starts on a worker the
+fleet's existing placement chooses, and exits after one job.
+
+The scale-set name is the `runs-on` label. A workflow opts in with that
+name, plus any extra labels the block lists. `ubuntu-latest` stays on
+GitHub-hosted runners.
+
+```json
+"github": {
+  "runners": {
+    "organization": "example-org",
+    "name": "homelab",
+    "min": 0,
+    "app": { "clientId": "Iv1.example", "installationId": 1 }
+  }
+}
+```
+
+The App private key is the secret `github-runners-app-key` (field
+`GITHUB_RUNNERS_APP_KEY`). It stays on the manager. A Vault fleet names a
+location workers are not granted; it is not in the shared document. The App
+needs `organization_self_hosted_runners` on the organisation.
+
+`homelab runners --dry-run` plans the listener and mints nothing. Converge
+the workers before the listener starts a runner: the worker play installs
+the pinned actions runner and the helper. The job user `homelab-runner` has
+no developer home, no sudo and no docker group, so a job that needs apt,
+docker or the developer home fails on purpose.
 
 ## Not yet
 

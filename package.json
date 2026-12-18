@@ -22,7 +22,9 @@
     "bootstrap",
     "schema",
     "examples",
+    "go",
     ".mise",
+    "!**/*_test.go",
     "mise.toml",
     "mise.lock",
     "!**/*.test.ts",
@@ -36,7 +38,7 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --check .",
     "test": "bun test --parallel",
-    "check": "bun run format && bun run tc && bun run lint && bun run test && bun run test:vm-setup",
+    "check": "bun run format && bun run tc && bun run lint && bun run test && bun run test:vm-setup && mise exec go -- go test -C go/actions-runners .",
     "test:vm-setup": "node ansible/ubuntu/tests/github-guard.mjs && python3 -B -m unittest discover -s ansible/ubuntu/tests -p 'test_*.py' && python3 -B -m unittest discover -s ansible/macos/tests -p 'test_*.py'"
   },
   "dependencies": {

@@ -580,6 +580,14 @@
       }
     },
     {
+      "id": "github:runners",
+      "meaning": "The actions runner listener is loaded on the manager when the fleet declares runners.",
+      "severity": "required",
+      "repair": {
+        "manual": "Run homelab converge on the manager: it installs the runner on every worker and loads dev.homelab.actions-runners. The listener reads github-runners-app-key (field GITHUB_RUNNERS_APP_KEY), the GitHub App private key, which stays on the manager. The App needs organization_self_hosted_runners on the organisation."
+      }
+    },
+    {
       "id": "github:sync",
       "meaning": "converge signed this node in to GitHub from the stored credential.",
       "severity": "required",

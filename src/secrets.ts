@@ -18,6 +18,10 @@ export const SECRET_NAMES = [
  */
 export const OPTIONAL_SECRET_NAMES = [
   'github-token',
+  // The GitHub App private key the manager's actions runner listener uses.
+  // It stays on the manager: workers never receive it, so a Vault fleet
+  // names a location workers are not granted instead of the shared document.
+  'github-runners-app-key',
   // The off-machine storage of the monitoring hub's backups
   // (services.monitoring.backups).
   'monitoring-backup-access-key',
@@ -98,7 +102,8 @@ export const secretVariant = (name: SecretName, node?: string): string =>
 /** Where a Vault fleet keeps a secret. A fleet that names no location of its
  * own for the GitHub token or the account password hash keeps them in the
  * fields `GITHUB_TOKEN` and `ACCOUNT_PASSWORD_HASH` of its shared document,
- * which every worker reads.
+ * which every worker reads. `github-runners-app-key` has no such default:
+ * the listener's App key stays on the manager.
  */
 const IN_SHARED_DOCUMENT: Partial<Record<SecretName, string>> = {
   'github-token': 'GITHUB_TOKEN',

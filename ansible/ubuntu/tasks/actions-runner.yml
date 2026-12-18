@@ -1,0 +1,88 @@
+---
+- name: Require a runner architecture the pin builds
+  ansible.builtin.assert:
+    that: ansible_architecture in ['x86_64', 'aarch64']
+    fail_msg: RUNNER_ARCH
+
+- name: Map the runner archive architecture
+  ansible.builtin.set_fact:
+    runner_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'x64' }}"
+
+- name: Create the runner account
+  ansible.builtin.user:
+    name: '{{ actionsRunner.account }}'
+    home: '{{ actionsRunner.root }}'
+    shell: /usr/sbin/nologin
+    system: true
+    create_home: true
+
+- name: Download the pinned actions runner
+  ansible.builtin.get_url:
+    url: https://github.com/actions/runner/releases/download/v{{ actionsRunner.version }}/actions-runner-linux-{{ runner_arch }}-{{ actionsRunner.version }}.tar.gz
+    dest: '{{ actionsRunner.root }}/actions-runner.tar.gz'
+    checksum: 'sha256:{{ actionsRunner.sha256[runner_arch] }}'
+    owner: root
+    group: root
+    mode: '0644'
+  register: runner_archive
+
+- name: Replace the extracted runner when the archive changed
+  ansible.builtin.file:
+    path: '{{ actionsRunner.root }}/install'
+    state: absent
+  when: runner_archive.changed
+
+- name: Create the runner install directory
+  ansible.builtin.file:
+    path: '{{ actionsRunner.root }}/install'
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Extract the pinned actions runner
+  ansible.builtin.unarchive:
+    src: '{{ actionsRunner.root }}/actions-runner.tar.gz'
+    dest: '{{ actionsRunner.root }}/install'
+    remote_src: true
+    creates: '{{ actionsRunner.root }}/install/run.sh'
+    owner: root
+    group: root
+
+- name: Install the runner helper directory
+  ansible.builtin.file:
+    path: /usr/local/lib/personal-fleet
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install the runner helper
+  ansible.builtin.copy:
+    src: actions-runner.py
+    dest: '{{ actionsRunner.helper }}'
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install the runner unit
+  ansible.builtin.copy:
+    src: homelab-actions-runner@.service
+    dest: /etc/systemd/system/{{ actionsRunner.unit }}
+    owner: root
+    group: root
+    mode: '0644'
+  register: runner_unit
+
+- name: Mark the runner tree as homelab's
+  ansible.builtin.copy:
+    dest: '{{ actionsRunner.root }}/.homelab-owned'
+    content: "Managed by homelab: actions runner\n"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Reload systemd when the unit changed
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: runner_unit.changed

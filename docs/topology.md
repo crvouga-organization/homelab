@@ -35,6 +35,9 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
   hub.
   A new singleton service is declared under `services` and placed on the
   manager; it never names a host.
+  When `github.runners` is declared, the actions runner listener is one of
+  those singletons. It long-polls GitHub's scale-set API. Workers only run
+  the ephemeral job processes it starts.
 - Workers depend on it, so it never sleeps on AC power
   (`pmset` in `ansible/macos/policy.json`, checked as `manager:power` and
   applied by `ansible/macos/manager.yml` on every `sync` once an

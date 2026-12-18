@@ -314,6 +314,42 @@ export async function managerBootRecovery(
 /** The receipt of the manager's own playbook, beside the workers' ones. */
 export const MANAGER_RECEIPT = 'macos-manager';
 
+/** The manager playbook's postconditions, in the order a receipt rechecks them.
+ * A declared runner scale set also requires its listener job.
+ */
+function managerPlaybookInput(
+  definition: Pick<FleetDefinition, 'manager' | 'storage' | 'github'>
+): Record<string, unknown> {
+  return {
+    fleet_watch_minutes: scheduleIntervals(definition.manager).watchMinutes,
+    fleet_placement: definition.manager.placement,
+    // The disk GC's policy (storage.disposable in fleet.json).
+    fleet_storage_disposable: disposableStorage(definition),
+    fleet_storage_target_used_percent: definition.storage?.targetUsedPercent,
+    ...(definition.github?.runners ? { actions_runners: true } : {}),
+  };
+}
+
+async function managerPolicyHolds(
+  run: Runner,
+  host: ManagerHost,
+  uid: number,
+  definition: Pick<FleetDefinition, 'github'>
+): Promise<boolean> {
+  if ((await host.powerDrift(run)).drifted.length !== 0) return false;
+  if ((await launcherCheck(run)).status !== 'pass') return false;
+  if (!(await watchLoaded(run, uid))) return false;
+  if (!(await jobLoaded(run, uid, macos.diskGc.label))) return false;
+  if (!(await jobLoaded(run, uid, macos.worktreeReaper.label))) return false;
+  if (!(await jobLoaded(run, uid, macos.buildPressure.label))) return false;
+  if (
+    definition.github?.runners !== undefined &&
+    !(await jobLoaded(run, uid, macos.actionsRunners.label))
+  )
+    return false;
+  return true;
+}
+
 /** On every applying sync the manager applies `ansible/macos/manager.yml`
  * like a worker applies its baseline: in check mode first, then for real,
  * with a receipt that skips an unchanged playbook while its postconditions
@@ -323,7 +359,7 @@ export const MANAGER_RECEIPT = 'macos-manager';
  */
 export async function convergeManagerPolicy(
   run: Runner,
-  definition: Pick<FleetDefinition, 'manager' | 'storage'>,
+  definition: Pick<FleetDefinition, 'manager' | 'storage' | 'github'>,
   host: ManagerHost = MACOS_MANAGER,
   {
     root = PACKAGE_ROOT,
@@ -351,14 +387,7 @@ export async function convergeManagerPolicy(
     {
       cwd: join(root, 'ansible/macos'),
       timeoutMs: 300_000,
-      input: JSON.stringify({
-        fleet_watch_minutes: scheduleIntervals(definition.manager).watchMinutes,
-        fleet_placement: definition.manager.placement,
-        // The disk GC's policy (storage.disposable in fleet.json).
-        fleet_storage_disposable: disposableStorage(definition),
-        fleet_storage_target_used_percent:
-          definition.storage?.targetUsedPercent,
-      }),
+      input: JSON.stringify(managerPlaybookInput(definition)),
     },
     {
       name: MANAGER_RECEIPT,
@@ -370,13 +399,7 @@ export async function convergeManagerPolicy(
         join(root, 'ansible/ubuntu/policy.json'),
       ],
       checkFirst: true,
-      verify: async () =>
-        (await host.powerDrift(run)).drifted.length === 0 &&
-        (await launcherCheck(run)).status === 'pass' &&
-        (await watchLoaded(run, uid)) &&
-        (await jobLoaded(run, uid, macos.diskGc.label)) &&
-        (await jobLoaded(run, uid, macos.worktreeReaper.label)) &&
-        (await jobLoaded(run, uid, macos.buildPressure.label)),
+      verify: () => managerPolicyHolds(run, host, uid, definition),
       ...(receipts ? { directory: receipts } : {}),
       ...(scratch ? { scratch } : {}),
       ...(now === undefined ? {} : { now }),

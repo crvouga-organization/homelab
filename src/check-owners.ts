@@ -236,6 +236,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
       'converge writes the GitHub credential helper with ansible/github/git.yml when the git block is declared; run it from the manager.',
   },
   { pattern: 'github:rate-limit', manual: EVIDENCE },
+  {
+    pattern: 'github:runners',
+    manual:
+      'Run homelab converge on the manager: it installs the runner on every worker and loads dev.homelab.actions-runners. The listener reads github-runners-app-key (field GITHUB_RUNNERS_APP_KEY), the GitHub App private key, which stays on the manager. The App needs organization_self_hosted_runners on the organisation.',
+  },
   { pattern: 'github:workflow', manual: EVIDENCE },
   { pattern: 'fleet:*', manual: DECLARATION },
   { pattern: 'definition:*', manual: DECLARATION },
