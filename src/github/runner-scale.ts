@@ -147,7 +147,7 @@ async function placed(
 ): Promise<PlacementView> {
   const roster = await readRoster(STATE_ROSTER);
   if (!roster) return { node: null, candidates: [] };
-  const nodes = activeNodes(enrolledRoster(definition, roster));
+  const nodes = activeNodes(enrolledRoster(definition, roster).nodes);
   const result = await workerPlacement(
     nodes,
     run,

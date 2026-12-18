@@ -12,9 +12,9 @@ import {
   type PlacementView,
   type RunnerReport,
 } from '../../../src/github/runner-scale';
-import type { SecretsProvider } from '../../../src/secrets';
 import type { Runner } from '../../../src/types';
 import { succeeded } from '../../support/commands';
+import { standInSecrets } from '../../support/secrets';
 import { github, type GithubWorld } from './world';
 
 const { Given, When, Then } = github;
@@ -123,10 +123,10 @@ When(
 
 When('the runner listener is planned', async (world) => {
   const kept = state(world);
-  const secret = (async () => {
+  const secret = standInSecrets(() => {
     kept.secretRead = true;
     return 'KEY';
-  }) as SecretsProvider;
+  });
   kept.report = await listenRunners({
     dryRun: true,
     definition: definition(),

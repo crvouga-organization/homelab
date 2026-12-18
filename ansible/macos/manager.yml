@@ -984,7 +984,8 @@
       register: runners_agent
     - name: Inspect whether the actions runner listener is loaded
       ansible.builtin.command:
-        argv: [/bin/launchctl, print, '{{ runners_domain }}/{{ runners_label }}']
+        argv:
+          [/bin/launchctl, print, '{{ runners_domain }}/{{ runners_label }}']
       changed_when: false
       check_mode: false
       failed_when: false

@@ -8,7 +8,7 @@
 - name: Remove a runner homelab installed
   when:
     - runner_marker.content is defined
-    - (runner_marker.content | b64decode) is search('Managed by homelab: actions runner')
+    - "(runner_marker.content | b64decode) is search('Managed by homelab: actions runner')"
   block:
     - name: Find runner instances
       ansible.builtin.find:

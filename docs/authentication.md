@@ -94,7 +94,7 @@ Every failure code is in [the runbooks](runbooks.md).
 | `monitoring-account-password`  | yes                          | `HOMELAB_SECRET_MONITORING_ACCOUNT_PASSWORD`  | `~/.config/homelab/secrets/monitoring-account-password`  |
 | `monitoring-tunnel-token`      | yes                          | `HOMELAB_SECRET_MONITORING_TUNNEL_TOKEN`      | `~/.config/homelab/secrets/monitoring-tunnel-token`      |
 | `github-token`                 | when its feature is declared | `HOMELAB_SECRET_GITHUB_TOKEN`                 | `~/.config/homelab/secrets/github-token`                 |
-| `github-runners-app-key`      | when its feature is declared | `HOMELAB_SECRET_GITHUB_RUNNERS_APP_KEY`      | `~/.config/homelab/secrets/github-runners-app-key`      |
+| `github-runners-app-key`       | when its feature is declared | `HOMELAB_SECRET_GITHUB_RUNNERS_APP_KEY`       | `~/.config/homelab/secrets/github-runners-app-key`       |
 | `monitoring-backup-access-key` | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_ACCESS_KEY` | `~/.config/homelab/secrets/monitoring-backup-access-key` |
 | `monitoring-backup-secret-key` | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_SECRET_KEY` | `~/.config/homelab/secrets/monitoring-backup-secret-key` |
 | `notify-webhook-url`           | when its feature is declared | `HOMELAB_SECRET_NOTIFY_WEBHOOK_URL`           | `~/.config/homelab/secrets/notify-webhook-url`           |
