@@ -43,12 +43,7 @@ When(
         join(world.t3Home, 'manager'),
         play
       );
-      await installClientSettings(
-        document,
-        join(world.t3Home, 'worker'),
-        true,
-        play
-      );
+      await installClientSettings(document, join(world.t3Home, 'worker'), play);
     } catch (error) {
       world.refusal = error;
     }

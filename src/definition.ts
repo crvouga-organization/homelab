@@ -5,12 +5,7 @@ import {
   type WorkerPolicy,
 } from './worker-policy';
 import type { ToolProfile } from '../bootstrap/worker-tools';
-import {
-  featuresFault,
-  workerFeatures,
-  type Preset,
-  type Session,
-} from '../bootstrap/worker-features';
+import { featuresFault, type Preset } from '../bootstrap/worker-features';
 import { readFileSync } from 'node:fs';
 import { FleetUsageError } from './errors';
 import { record } from './config';
@@ -52,8 +47,6 @@ export interface MachineDefinition {
   toolProfiles?: ToolProfile[];
   /** This worker's exposure, over the fleet-wide one (src/exposure.ts). */
   exposure?: ExposureDeclaration;
-  /** This worker's features, over the fleet-wide `worker.features`. */
-  screenSharing?: { port: number };
   /** Existing managed T3 Connect origin, for a read-only manager probe. */
   t3ConnectOrigin?: string;
   features?: FeaturesDefinition;
@@ -114,12 +107,12 @@ export function sshTarget(worker: MachineDefinition): string {
   return worker.ssh ?? worker.network!.tailscaleName;
 }
 /** Declared worker features (bootstrap/worker-features.ts): a preset, then
- * single features over it. Absent, a worker has containers and a desktop
- * session, as every worker had before features existed. */
+ * single features over it. Absent, a worker has containers. `session` may
+ * still say `headless`, the only way a worker runs. */
 export interface FeaturesDefinition {
   preset?: Preset;
   containers?: boolean;
-  session?: Session;
+  session?: 'headless';
 }
 /** The singleton manager: the human's machine. It runs converge and hosts
  * every singleton service; it is never converged over SSH. */
@@ -478,11 +471,6 @@ function port(value: unknown, path: string): number {
     return fail(path, 'a port from 1 to 65535', value);
   return value as number;
 }
-function screenSharing(value: unknown, path: string): { port: number } {
-  const fields = object(value, path);
-  keys(fields, ['port'], path);
-  return { port: port(fields['port'], path + '.port') };
-}
 function worker(value: unknown, path: string): MachineDefinition {
   const fields = object(value, path);
   keys(
@@ -493,7 +481,6 @@ function worker(value: unknown, path: string): MachineDefinition {
       'os',
       'network',
       'toolProfiles',
-      'screenSharing',
       't3ConnectOrigin',
       'exposure',
       'features',
@@ -538,14 +525,6 @@ function worker(value: unknown, path: string): MachineDefinition {
               'a list of known tool profiles, each once',
               fields['toolProfiles']
             ),
-        }),
-    ...(fields['screenSharing'] === undefined
-      ? {}
-      : {
-          screenSharing: screenSharing(
-            fields['screenSharing'],
-            path + '.screenSharing'
-          ),
         }),
     ...(fields['exposure'] === undefined
       ? {}
@@ -829,24 +808,6 @@ export function parseDefinition(value: unknown): FleetDefinition {
   // A worker's list replaces the fleet-wide one of the same name only: its
   // other list still comes from worker.exposure.
   workers.forEach((entry, index) => {
-    if (entry.screenSharing) {
-      const policy = effectiveExposure(
-        definition.worker?.exposure,
-        entry.exposure
-      );
-      const port = entry.screenSharing.port;
-      if (
-        !entry.network ||
-        workerFeatures(definition, entry.id).session !== 'desktop' ||
-        [22, entry.network.sshPort, entry.network.t3Port].includes(port) ||
-        policy.publicPorts.some((p) => p.protocol === 'tcp' && p.port === port)
-      )
-        fail(
-          `$.workers[${index}].screenSharing`,
-          'a desktop worker with a declared network and a dedicated tailnet-only TCP port',
-          entry.screenSharing
-        );
-    }
     if (
       entry.exposure &&
       portInBothLists(

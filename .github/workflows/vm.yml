@@ -4,14 +4,15 @@ name: Ubuntu VM
 # reproduces a failure on any Linux amd64 machine with Docker and KVM. It is
 # part of the night (nightly.yml names the others): it runs every night and by
 # hand, never before a release, and a failure queues an issue. The optional
-# desktop job installs GNOME and exercises graphical reboots separately.
+# desktop job installs GNOME first and proves converge leaves the worker
+# headless, with the desktop removed.
 on:
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       desktop:
-        description: Also verify the desktop worker and renderer limits
+        description: Also verify that a worker from a desktop image converges headless
         type: boolean
         default: false
 permissions:

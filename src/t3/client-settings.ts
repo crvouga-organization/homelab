@@ -5,7 +5,7 @@ import {
 } from './customizations';
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { homedir, userInfo } from 'node:os';
+import { homedir } from 'node:os';
 import {
   variablesDirectory,
   packagePlaybook,
@@ -38,7 +38,6 @@ export function clientDocument(raw: string): string {
 export async function installClientSettings(
   body: string,
   path: string,
-  desktopService: boolean,
   play: PackagePlaybook
 ): Promise<void> {
   await safePath(path);
@@ -54,8 +53,6 @@ export async function installClientSettings(
         client_path: path,
         client_source: source,
         client_checksum: hash(body),
-        desktop_service: desktopService,
-        runtime_directory: `/run/user/${userInfo().uid}`,
       },
       120_000
     );
@@ -78,7 +75,6 @@ export const clientFailure = (): Check => ({
 
 export async function workerClientSettings(
   body: string,
-  desktop: boolean,
   run: Runner
 ): Promise<Check> {
   try {
@@ -95,7 +91,7 @@ export async function workerClientSettings(
       );
       body = settings;
     }
-    await installClientSettings(body, path, desktop, play);
+    await installClientSettings(body, path, play);
     return {
       id: 't3:client-settings',
       status: 'pass',

@@ -31,10 +31,7 @@ function parts(name: keyof typeof policy.features): FeatureParts {
 /** What a worker with these features does not get: the parts of each
  * feature that is off. The same lists `tasks/features.yml` leaves out. */
 export function partsOff(features: WorkerFeatures): FeatureParts {
-  const off = [
-    ...(features.containers ? [] : [parts('containers')]),
-    ...(features.session === 'headless' ? [parts('desktop')] : []),
-  ];
+  const off = [...(features.containers ? [] : [parts('containers')])];
   return {
     packages: off.flatMap((entry) => entry.packages),
     services: off.flatMap((entry) => entry.services),
@@ -51,7 +48,7 @@ export function offReason(features: WorkerFeatures, part: string): string {
     Object.values(containers).some((list: string[]) => list.includes(part))
   )
     return 'containers are off for this worker (features.containers)';
-  return 'this worker runs a headless session (features.session), which has no desktop';
+  return 'this worker does not have the feature that installs it';
 }
 
 /** A check that does not apply to this worker, with the reason. */
@@ -84,8 +81,7 @@ export function declaredFor<
 
 /** What switching a worker from one set of features to another removes,
  * in the words `converge --dry-run` prints. Turning a feature on removes
- * nothing; turning the session to headless retires the desktop unit and keeps
- * ~/.t3. */
+ * nothing. */
 export function featureRemovals(
   before: WorkerFeatures,
   after: WorkerFeatures,
@@ -104,12 +100,6 @@ export function featureRemovals(
       'the Docker step of the disk GC'
     );
   }
-  if (before.session !== after.session)
-    removed.push(
-      after.session === 'headless'
-        ? 'user unit t3code-desktop.service (the T3 desktop app stops; ~/.t3 is kept)'
-        : 'user unit t3code-headless.service (the T3 server stops; ~/.t3 is kept)'
-    );
   return removed;
 }
 
@@ -121,8 +111,7 @@ export interface PresentParts {
 
 /** Reads which parts of a `containers` feature that is off are still
  * installed: the packages dpkg holds as installed, and the developer's
- * groups. A headless worker installs no desktop package but removes none
- * either: a desktop the machine came with may depend on them. */
+ * groups. The desktop a machine came with is `worker:headless`'s. */
 export async function presentParts(
   run: Runner,
   user: string,
@@ -166,7 +155,7 @@ export function featuresCheck(
   present: PresentParts,
   before?: PresentParts
 ): Check {
-  const declared = `containers ${features.containers ? 'on' : 'off'}, ${features.session} session`;
+  const declared = `containers ${features.containers ? 'on' : 'off'}`;
   const remaining = [
     ...present.packages.map((name) => `package ${name}`),
     ...present.groups.map((name) => `membership of the ${name} group`),

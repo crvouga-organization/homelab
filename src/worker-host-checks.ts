@@ -7,6 +7,7 @@ import { auditUbuntu } from './platform/ubuntu-audit';
 import { verifyUbuntuBoot } from './platform/ubuntu-verify';
 import { wipGuardCheck } from './platform/wip-guard-check';
 import { verifyResourceSafety } from './platform/resource-verify';
+import { headlessCheck } from './platform/headless';
 import policy from '../ansible/ubuntu/policy.json';
 import { userInfo } from 'node:os';
 import {
@@ -171,8 +172,9 @@ export async function workerHostChecks(
   checks.push(await rebootPendingCheck(audit.rebootPending, run));
   checks.push(await updatesPendingCheck(run));
   checks.push(featuresCheck(features, await presentParts(run, user, features)));
+  checks.push(await headlessCheck(run));
   checks.push(
-    ...(await recoveryChecks(run, features, {
+    ...(await recoveryChecks(run, {
       machine,
       virtualization,
       ...(powerRecoveryNote ? { note: powerRecoveryNote } : {}),
@@ -185,7 +187,6 @@ export async function workerHostChecks(
 
 async function recoveryChecks(
   run: Runner,
-  features: WorkerFeatures,
   host: { machine: MachineClass; virtualization: string; note?: string }
 ): Promise<Check[]> {
   const checks: Check[] = [];
@@ -193,7 +194,7 @@ async function recoveryChecks(
     'systemctl',
     '--user',
     'show',
-    t3Unit(features.session),
+    t3Unit(),
     '--property=ActiveState,UnitFileState,Restart',
   ]);
   checks.push(
@@ -203,17 +204,13 @@ async function recoveryChecks(
         /^ActiveState=active$/m.test(t3.stdout) &&
         /^UnitFileState=enabled$/m.test(t3.stdout) &&
         /^Restart=(always|on-failure)$/m.test(t3.stdout),
-      features.session === 'headless'
-        ? 'The T3 server runs as an enabled lingering user service with automatic crash recovery.'
-        : 'The T3 desktop app runs as an enabled session service with automatic crash recovery.'
+      'The T3 server runs as an enabled lingering user service with automatic crash recovery.'
     )
   );
   checks.push(await t3HealthCheck(run));
   checks.push(await wipGuardCheck(run));
   checks.push(await t3StabilityCheck(run, userInfo().homedir));
-  checks.push(
-    await runningVersionCheck(run, userInfo().uid, Date.now(), features.session)
-  );
+  checks.push(await runningVersionCheck(run, userInfo().uid, Date.now()));
   checks.push(await deadlineRestartsCheck(run));
   const renewal = await run([
     'systemctl',

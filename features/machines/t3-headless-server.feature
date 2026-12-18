@@ -1,14 +1,10 @@
-Feature: A headless worker runs the pinned T3 server, with no display
-  A server image has no display manager, no desktop session, no GPU and
-  nobody to log in. A worker whose session is "headless" (fleet.json
-  features.session) runs the pinned T3 server instead of the desktop app: the
-  native archive the same release ships beside the desktop package, which the
-  toolchain installs on every worker. `t3 serve` runs the server the desktop
-  app embeds, with no browser. It is a lingering user service, so it starts
-  at boot with nobody logged in, and it listens where the desktop app does:
-  the private route, the policy, the provider instances, the recovery timer
-  and the checks are the same for both session types. ~/.t3 is kept when a
-  worker changes type. As for the desktop app, a playbook changes the machine
+Feature: Every worker runs the pinned T3 server, with no display
+  A worker has no display manager, no desktop session, no GPU and nobody to
+  log in. It runs the pinned T3 server: the native archive the release ships,
+  which the toolchain installs on every worker. `t3 serve` runs with no
+  browser. It is a lingering user service, so it starts at boot with nobody
+  logged in, and it listens on 127.0.0.1:3773. A worker that ran the desktop
+  app keeps ~/.t3 when the server replaces it. A playbook changes the machine
   and this only measures the result.
 
   Background:
@@ -50,7 +46,7 @@ Feature: A headless worker runs the pinned T3 server, with no display
     Then the summary of the check is "T3_SERVER_INSTALL_FAILED"
     And no command with the word "start" was run
 
-  Scenario: A launcher of another release stops the installation, as on a desktop worker
+  Scenario: A launcher of another release stops the installation
     Given these commands answer:
       | command                                                                    | answer           |
       | t3 --version                                                               | prints t3 v0.1.9 |
@@ -60,7 +56,7 @@ Feature: A headless worker runs the pinned T3 server, with no display
     Then the summary of the check is "T3_EXECUTABLE_OWNER_CONFLICT"
     And the policy was not staged
 
-  Scenario: The release the fleet installed last is upgraded to the pin, as on a desktop worker
+  Scenario: The release the fleet installed last is upgraded to the pin
     Given these commands answer:
       | command                                                                    | answer                                                                                     |
       | t3 --version                                                               | prints t3 v0.1.6                                                                           |
@@ -102,30 +98,15 @@ Feature: A headless worker runs the pinned T3 server, with no display
     And "ansible/ubuntu/t3-headless.yml" declares the unit "t3code-headless.service" with no line containing "graphical-session"
     And "ansible/ubuntu/t3-headless.yml" declares the unit "t3code-headless.service" with no line containing "ozone"
 
-  Scenario: The desktop app's unit keeps its session and stores passwords in a file
-    An unattended worker leaves the login keyring locked. Chromium's
-    password store is basic, a file under T3CODE_HOME, and DbusSecretPortal
-    is disabled, so the desktop app never calls libsecret or the XDG Secret
-    portal, a locked keyring cannot stop T3 from serving, and GNOME Keyring
-    never stalls GNOME Remote Desktop's session credential lookup in an
-    unlock prompt. The RDP credential stays in the volatile session keyring.
-    Then "ansible/ubuntu/t3-desktop.yml" declares the unit "t3code-desktop.service" with these lines:
-      | PartOf=graphical-session.target                                                                                      |
-      | ExecStart="{{ t3_desktop_dir }}/t3code" --ozone-platform=x11 --password-store=basic --disable-features=DbusSecretPortal |
-      | Environment=ELECTRON_PASSWORD_STORE=basic                                                                            |
-      | WantedBy=graphical-session.target                                                                                    |
-
-  Rule: What bounds and recovers the desktop app bounds and recovers the server
+  Rule: The server is bounded and recovered
     The agents T3 starts are transient scopes of the user manager
     (`systemd-run --user --scope`, in app-t3code-agents.slice), never part of
     the unit that started them, so their limits, the pressure guard's cgroup
-    paths and a restart of T3 do not depend on which unit runs it. Only the
-    native headless server loads the GitHub read guard.
+    paths and a restart of T3 do not depend on the server's unit. The server
+    loads the GitHub read guard.
 
-    Scenario Outline: The server's unit declares the stop, recovery and reserve settings of the desktop app
+    Scenario Outline: The server's unit declares its stop, recovery and reserve settings
       Then "ansible/ubuntu/t3-headless.yml" declares the unit "t3code-headless.service" with these lines:
-        | <line> |
-      And "ansible/ubuntu/t3-desktop.yml" declares the unit "t3code-desktop.service" with these lines:
         | <line> |
 
       Examples:
@@ -152,12 +133,4 @@ Feature: A headless worker runs the pinned T3 server, with no display
       And "ansible/ubuntu/t3-headless.yml" declares the unit "t3code-headless.service" with no line containing "--require="
 
     Scenario: The server's unit delegates nothing, because it has no renderers to bound
-      The desktop app's unit delegates the memory controller and keeps its own
-      processes in a subgroup (`Delegate=memory`, `DelegateSubgroup=app`) so
-      that the Electron renderers can be moved into a subgroup with a memory
-      ceiling (t3-renderers.py, worker:t3-renderers). The server starts no
-      renderer, and that check is asked of desktop workers only.
-      Then "ansible/ubuntu/t3-desktop.yml" declares the unit "t3code-desktop.service" with these lines:
-        | Delegate=memory         |
-        | DelegateSubgroup=app    |
-      And "ansible/ubuntu/t3-headless.yml" declares the unit "t3code-headless.service" with no line containing "Delegate"
+      Then "ansible/ubuntu/t3-headless.yml" declares the unit "t3code-headless.service" with no line containing "Delegate"

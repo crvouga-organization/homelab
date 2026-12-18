@@ -29,6 +29,6 @@ export async function managerClientSettings(
     writeDocument(file, 't3-client-settings', body);
     return { body, restore: current === null && saved !== null };
   });
-  if (value.restore) await installClientSettings(value.body, path, false, play);
+  if (value.restore) await installClientSettings(value.body, path, play);
   return value.body;
 }

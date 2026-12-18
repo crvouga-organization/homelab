@@ -1,5 +1,7 @@
 Feature: The watchdog keeps a worker's T3 up, responsive and on its installed release
-  Every minute on a worker: a T3 that is stopped or failed is started. One
+  Every minute on a worker, for the T3 server (t3code-headless.service, a
+  lingering user service nobody logs in to): a T3 that is stopped or failed
+  is started. One
   that runs but whose local API has not answered for three checks in a row
   is restarted, since a hung server serves no turns. One that runs another
   release than the installed one, or has not loaded a staged policy, is
@@ -8,14 +10,14 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
 
   Scenario: A stopped service has its start limit reset and is started
     A unit that hit its start limit would otherwise refuse every start.
-    Given the T3 desktop service is stopped
+    Given the T3 server is stopped
     And T3 does not answer its health check
     When the watchdog runs
     Then it exits with 0
-    And it runs "systemctl --user reset-failed t3code-desktop.service" before "systemctl --user start t3code-desktop.service"
+    And it runs "systemctl --user reset-failed t3code-headless.service" before "systemctl --user start t3code-headless.service"
 
   Scenario: A healthy service is left alone
-    Given the T3 desktop service is running
+    Given the T3 server is running
     And T3 answers its health check
     When the watchdog runs
     Then it starts and restarts nothing
@@ -23,7 +25,7 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
   Rule: An unresponsive service is restarted only after three failed checks
 
     Background:
-      Given the T3 desktop service is running
+      Given the T3 server is running
       But T3 does not answer its health check
 
     Scenario: A second failed check in a row restarts nothing
@@ -34,7 +36,7 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
     Scenario: The third failed check in a row restarts the service
       Given the watchdog has run 2 times
       When the watchdog runs
-      Then it runs "systemctl --user reset-failed t3code-desktop.service" before "systemctl --user restart t3code-desktop.service"
+      Then it runs "systemctl --user reset-failed t3code-headless.service" before "systemctl --user restart t3code-headless.service"
 
   Rule: A hung T3 leaves a record of why, and a restart does not loop
     A restart destroys the hung process and its blocked system call, so the
@@ -44,7 +46,7 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
     watchdog log, which worker:t3-stability reads.
 
     Background:
-      Given the T3 desktop service is running
+      Given the T3 server is running
       But T3 does not answer its health check
 
     Scenario: The first failed check writes a snapshot and says where
@@ -71,38 +73,30 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
       Given the watchdog restarted T3 for being unresponsive 600 seconds ago
       And the watchdog has run 2 times
       When the watchdog runs
-      Then it runs "systemctl --user restart t3code-desktop.service"
+      Then it runs "systemctl --user restart t3code-headless.service"
 
   Rule: The watchdog only operates services that the fleet manages
 
     Scenario: The former upstream server keeps its sessions
       Given the former upstream T3 server is running
-      And the T3 desktop service is stopped
+      And the T3 server is stopped
       When the watchdog runs
       Then it exits with 1
       And it says "T3_LEGACY_SERVER_RUNNING"
       And it does not run "systemctl --user disable --now t3code.service"
       And it starts and restarts nothing
 
-    Scenario: A missing session stays visible without restarting the display manager
-      Given there is no graphical session
-      And the T3 desktop service is stopped
-      When the watchdog runs 15 times
-      Then it exits with 1
-      And it says "T3_NO_GRAPHICAL_SESSION"
-      And it starts and restarts nothing
-
   Rule: A restart that ends agent turns waits until T3 runs none
 
     Background:
-      Given the T3 desktop service is running
+      Given the T3 server is running
 
     Scenario: A T3 still running the previous release is restarted once it is idle
       Given T3 answers its health check as release "0.1.8"
       And the installed release is "0.1.9"
       And T3 runs no agent turn
       When the watchdog runs
-      Then it runs "systemctl --user restart t3code-desktop.service"
+      Then it runs "systemctl --user restart t3code-headless.service"
 
     Scenario: A T3 still running the previous release keeps its running turns
       Given T3 answers its health check as release "0.1.8"
@@ -120,7 +114,7 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
       When the watchdog runs
       Then it exits with 1
       And it says "T3_RUNNING_VERSION_MISMATCH"
-      And it ran "systemctl --user restart t3code-desktop.service" 1 times
+      And it ran "systemctl --user restart t3code-headless.service" 1 times
 
     Scenario: A T3 on the installed release is left alone
       Given T3 answers its health check as release "0.1.9"
@@ -134,7 +128,7 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
       And a restart for the staged policy is pending
       And T3 runs no agent turn
       When the watchdog runs
-      Then it runs "systemctl --user restart t3code-desktop.service"
+      Then it runs "systemctl --user restart t3code-headless.service"
       And the pending restart is cleared
 
     Scenario: A policy restart stays pending while an agent turn runs
@@ -153,7 +147,7 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
       And a restart for the staged policy is pending
       And the watchdog has run 2 times
       When the watchdog runs
-      Then it runs "systemctl --user restart t3code-desktop.service"
+      Then it runs "systemctl --user restart t3code-headless.service"
       And the pending restart is cleared
 
   Rule: A worker that is never idle still converges: a pending restart is applied at its deadline
@@ -165,7 +159,7 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
     they end, and the watchdog says so.
 
     Background:
-      Given the T3 desktop service is running
+      Given the T3 server is running
       And T3 answers its health check as release "0.1.9"
       And the installed release is "0.1.9"
       And the recovery service defers a restart for 24 hours at most
@@ -183,7 +177,7 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
       Given a restart for the staged policy has been pending for 24 hours
       When the watchdog runs
       Then it says "T3_RESTART_DEADLINE: the staged policy has waited 24h 0m, the 24 hours a restart is deferred at most; restarting T3 although agent turns are running. They end."
-      And it runs "systemctl --user reset-failed t3code-desktop.service" before "systemctl --user restart t3code-desktop.service"
+      And it runs "systemctl --user reset-failed t3code-headless.service" before "systemctl --user restart t3code-headless.service"
       And the pending restart is cleared
 
     Scenario: A release that has waited as long as the deadline is restarted into, once
@@ -191,7 +185,7 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
       And a restart for the staged policy has been pending for 30 hours
       When the watchdog runs 2 times
       Then it says "T3_RUNNING_VERSION_MISMATCH"
-      And it ran "systemctl --user restart t3code-desktop.service" 1 times
+      And it ran "systemctl --user restart t3code-headless.service" 1 times
 
     Scenario: The watchdog records the time when it is the first to defer a restart
       A release can wait with no record of a play: the deadline then counts
@@ -202,22 +196,12 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
       And it has restarted nothing
       And the pending restart is kept
 
-    Scenario: The deadline is applied on a headless worker's server too
-      Given the T3 server of the headless session is running
-      And there is no graphical session
-      And the installed release is "0.1.8"
-      And T3 answers its health check as release "0.1.7"
-      And a restart for the staged policy has been pending for 24 hours
-      When the watchdog runs
-      Then it says "T3_RESTART_DEADLINE"
-      And it runs "systemctl --user restart t3code-headless.service"
-
   Rule: A recovery service that declares no deadline never ends a turn
     The deadline is the policy's and reaches the watchdog through its unit:
     the script holds no number of its own.
 
     Scenario: A restart pending for days stays pending while a turn runs
-      Given the T3 desktop service is running
+      Given the T3 server is running
       And T3 answers its health check as release "0.1.9"
       And the installed release is "0.1.9"
       And a restart for the staged policy has been pending for 72 hours
@@ -227,87 +211,21 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
       And it has restarted nothing
       And the pending restart is kept
 
-  Rule: A headless worker's server is recovered the same way, with no session to wait for
-    A headless worker (fleet.json features.session "headless") runs the
-    pinned T3 server as a lingering user service, t3code-headless.service.
-    Nobody logs in to it, so a missing graphical session is not a fault: the
-    server is started, restarted and moved to its installed release like the
-    desktop app. The installed release is the versioned directory its unit
-    runs the server from.
+  Rule: The server needs nobody logged in
 
     Scenario: A killed server is started at the next check, with nobody logged in
-      Given the T3 server of the headless session is stopped
-      And there is no graphical session
+      Given the T3 server is stopped
       And T3 does not answer its health check
       When the watchdog runs
       Then it exits with 0
       And it runs "systemctl --user reset-failed t3code-headless.service" before "systemctl --user start t3code-headless.service"
       And it does not run "sudo -n systemctl restart display-manager.service"
-      And it does not run "systemctl --user start t3code-desktop.service"
+      And it does not run "systemctl --user is-active --quiet graphical-session.target"
 
-    Scenario: An unresponsive server is restarted after three failed checks
-      Given the T3 server of the headless session is running
-      And there is no graphical session
-      And T3 does not answer its health check
-      And the watchdog has run 2 times
-      When the watchdog runs
-      Then it runs "systemctl --user reset-failed t3code-headless.service" before "systemctl --user restart t3code-headless.service"
+  Rule: One recovery at a time
 
-    Scenario: A server still running the previous release is restarted once it is idle
-      Given the T3 server of the headless session is running
-      And there is no graphical session
-      And the installed release is "0.1.8"
-      And T3 answers its health check as release "0.1.7"
-      And T3 runs no agent turn
-      When the watchdog runs
-      Then it runs "systemctl --user restart t3code-headless.service"
-
-  Rule: Only converge adopts an existing desktop listener
-
-    Scenario: An idle standalone desktop is left alone by the watchdog
-      Given the T3 desktop service is stopped
-      And the desktop listener belongs to "app-com.t3tools.T3Code-fixture.scope"
-      And T3 runs no agent turn
-      When the watchdog runs 2 times
-      Then it exits with 1
-      And it says "T3_DESKTOP_UNMANAGED"
-      And it does not run "systemctl --user stop app-com.t3tools.T3Code-fixture.scope"
-      And it does not run "systemctl --user stop --no-block app-com.t3tools.T3Code-fixture.scope"
-      And it starts and restarts nothing
-
-    Scenario: A busy desktop in an application scope keeps its turn and its pending restart
-      Given the T3 desktop service is stopped
-      And the desktop listener belongs to "app-com.t3tools.T3Code-fixture.scope"
-      And T3 runs an agent turn
-      When sync resumes desktop recovery
-      Then it says "T3_RESTART_PENDING"
-      And the pending restart is kept
-      And it does not run "systemctl --user stop app-com.t3tools.T3Code-fixture.scope"
-      And it starts and restarts nothing
-
-    Scenario: An idle desktop releases the listener before the managed desktop starts
-      Given the T3 desktop service is stopped
-      And the desktop listener belongs to "app-com.t3tools.T3Code-fixture.scope"
-      And T3 runs no agent turn
-      When sync resumes desktop recovery
-      Then it runs "systemctl --user stop app-com.t3tools.T3Code-fixture.scope" before "systemctl --user start t3code-desktop.service"
-      And the pending restart is cleared
-
-    Scenario: Recovery preserves a listener whose owner cannot be established
-      Given the desktop listener belongs to "unknown"
-      When the watchdog runs
-      Then it says "T3_LISTENER_OWNER_UNKNOWN"
-      And it starts and restarts nothing
-
-    Scenario: A retry finishes the outstanding stop after the socket is free
-      Given the T3 desktop service is stopped
-      And an interrupted handoff is stopping the former desktop scope after it released the port
-      When sync resumes desktop recovery
-      Then it runs "systemctl --user stop app-com.t3tools.T3Code-fixture.scope" before "systemctl --user start t3code-desktop.service"
-      And the pending restart is cleared
-
-    Scenario: An overlapping recovery leaves the active handoff to finish
-      Given another desktop handoff holds the recovery lock
+    Scenario: An overlapping recovery leaves the running one to finish
+      Given another recovery holds the recovery lock
       When the watchdog runs
       Then it says "T3_RECOVERY_IN_PROGRESS"
       And it starts and restarts nothing

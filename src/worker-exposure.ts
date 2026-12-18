@@ -9,17 +9,9 @@ import { fleetJson } from './fleet-config';
  * listening on it is never the fleet's intention. */
 export const MONITORING_AGENT_PORT = 45876;
 /** The fleet's own services: a listener of theirs beyond loopback and the
- * tailnet always fails, whatever the policy says of other listeners. T3 is
- * the desktop app on a desktop worker and the server on a headless one. */
-const FLEET_UNITS = [
-  't3code-desktop.service',
-  't3code-headless.service',
-  'beszel-agent.service',
-];
-/** The scope the desktop app's main process and its server move into. */
-const T3_APP_SCOPE = /^app-com\.t3tools\.T3Code-\d+\.scope$/;
-const fleetUnit = (unit: string) =>
-  FLEET_UNITS.includes(unit) || T3_APP_SCOPE.test(unit);
+ * tailnet always fails, whatever the policy says of other listeners. */
+const FLEET_UNITS = ['t3code-headless.service', 'beszel-agent.service'];
+const fleetUnit = (unit: string) => FLEET_UNITS.includes(unit);
 /** The scope T3 starts each agent in (`t3code-<agent>-<id>.scope`): what
  * listens there was started by an agent, not by the fleet. */
 const AGENT_SCOPE = /^t3code-[\w-]+\.scope$/;
@@ -263,7 +255,7 @@ const REMEDY: Record<string, string> = {
   WORKER_PUBLIC_SSH_UNDECLARED:
     'SSH is still open beyond the tailnet because converge could not prove the manager reaches the worker over the tailnet. Point the SSH alias of this worker at its tailnet name, then run homelab converge; declare exposure.publicSsh only for break-glass access.',
   get WORKER_LISTENER_UNRESTRICTED() {
-    return `Bind the named service to 127.0.0.1 or the tailnet address, or declare its port in exposure.publicPorts of ${fleetJson()}. A service that cannot bind one address, such as a remote desktop, is declared in exposure.tailnetOnlyPorts instead, which opens nothing. A fleet service on a public address is a fault of its unit: run homelab converge. The T3 desktop app returns to loopback when it next starts; converge restarts it immediately if needed.`;
+    return `Bind the named service to 127.0.0.1 or the tailnet address, or declare its port in exposure.publicPorts of ${fleetJson()}. A service that cannot bind one address, such as a remote desktop, is declared in exposure.tailnetOnlyPorts instead, which opens nothing. A fleet service on a public address is a fault of its unit: run homelab converge.`;
   },
   get WORKER_AGENT_LISTENER_UNRESTRICTED() {
     return `A process an agent started (a development server, say) listens on every address. It is no fleet service and converge does not change it; the fleet firewall, once loaded, admits it only over the tailnet. Have the agent bind it to 127.0.0.1 (most development servers take --host 127.0.0.1 or HOST=127.0.0.1) or stop it, or declare its port in exposure.publicPorts of ${fleetJson()}. It ends with the agent session that started it.`;

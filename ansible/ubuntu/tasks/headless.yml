@@ -1,0 +1,86 @@
+---
+# Every worker is headless (docs/worker-contract.md): it boots to
+# multi-user.target with no display manager, and the desktop a stock Ubuntu
+# Desktop image brings is removed, so a worker converged from a Desktop image
+# ends like one converged from a Server image. The T3 server is a lingering
+# user service (t3-headless.yml) and needs none of it.
+#
+# Only the packages policy.json `headless.removePackages` names are removed,
+# and nothing is autoremoved. apt simulates the removal first: one that would
+# also take a package `headless.protectedPackages` matches, or one homelab
+# pins, or would install anything (apt may install an alternative to satisfy
+# a package that stays), is refused before anything changes. What the removal leaves
+# auto-installed and the machine still needs (`headless.keepPackages`) is
+# marked manually installed first, so no later autoremove takes it.
+# worker:headless measures the result.
+- name: Require the routes that reach the worker before removing the desktop
+  ansible.builtin.command:
+    argv: [systemctl, is-active, --quiet, ssh.service, tailscaled.service]
+  changed_when: false
+  check_mode: false
+- name: Select the declared desktop packages this worker has
+  ansible.builtin.set_fact:
+    headless_present: "{{ headless.removePackages | select('in', ansible_facts.packages) | list }}"
+    headless_keep: "{{ headless.keepPackages | select('in', ansible_facts.packages) | list }}"
+- name: Keep what removing the desktop would leave auto-installed
+  ansible.builtin.command:
+    argv: "{{ ['apt-mark', 'manual'] + headless_keep }}"
+  environment:
+    LC_ALL: C
+  register: headless_marked
+  changed_when: headless_marked.stdout_lines | reject('search', 'already set') | list | length > 0
+  when: headless_keep | length > 0
+- name: Simulate removing the desktop
+  ansible.builtin.command:
+    argv: "{{ ['apt-get', '--simulate', 'remove', '--purge'] + headless_present }}"
+  environment:
+    LC_ALL: C
+  register: headless_simulated
+  changed_when: false
+  check_mode: false
+  when: headless_present | length > 0
+- name: Name every package the removal would take or install
+  ansible.builtin.set_fact:
+    headless_taken: "{{ headless_simulated.stdout_lines | default([]) | select('match', '^(Remv|Purg) ') | map('split', ' ') | map(attribute=1) | list }}"
+    headless_installed: "{{ headless_simulated.stdout_lines | default([]) | select('match', '^Inst ') | map('split', ' ') | map(attribute=1) | list }}"
+- name: Refuse a removal that would take more than the desktop
+  ansible.builtin.assert:
+    that:
+      - headless_refused | length == 0
+      - headless_installed | length == 0
+    fail_msg: "WORKER_DESKTOP_REMOVAL_REFUSED; removing the desktop would also remove {{ headless_refused | join(', ') or 'nothing protected' }} and install {{ headless_installed | join(', ') or 'nothing' }}. Nothing was changed: a person decides what keeps or removes those."
+  vars:
+    headless_refused: "{{ ((headless_taken | select('match', headless.protectedPackages) | list) + (headless_taken | intersect(packages.keys() | list + browser.packages.keys() | list))) | unique }}"
+- name: Boot to the multi-user target
+  ansible.builtin.file:
+    src: /usr/lib/systemd/system/multi-user.target
+    dest: /etc/systemd/system/default.target
+    state: link
+    force: true
+  register: headless_target
+- name: Reload the system manager for the new default target
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: headless_target.changed
+# The display manager ends the graphical sessions it started; the T3 server,
+# agents and timers run under the lingering user manager and stay.
+- name: Check whether a display manager runs
+  ansible.builtin.command:
+    argv: [systemctl, is-active, --quiet, display-manager.service]
+  register: headless_display_manager
+  changed_when: false
+  check_mode: false
+  failed_when: false
+- name: Stop the display manager
+  ansible.builtin.systemd_service:
+    name: display-manager.service
+    state: stopped
+  when: headless_display_manager.rc == 0
+- name: Remove the desktop
+  ansible.builtin.apt:
+    name: '{{ headless_present }}'
+    state: absent
+    purge: true
+    autoremove: false
+    lock_timeout: '{{ aptLockTimeoutSeconds }}'
+  when: headless_present | length > 0

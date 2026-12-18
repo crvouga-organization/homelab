@@ -1925,6 +1925,14 @@
       "requirement": true
     },
     {
+      "id": "worker:headless",
+      "meaning": "The worker boots to multi-user.target with no display manager and none of the desktop packages the policy removes.",
+      "severity": "required",
+      "repair": {
+        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
+      }
+    },
+    {
       "id": "worker:idle",
       "meaning": "An active worker runs an agent turn, or has run one within fleet.json's parking.idleAfterHours; warns once it has been idle longer.",
       "severity": "advisory",
@@ -1982,14 +1990,6 @@
     },
     {
       "id": "worker:package:curl",
-      "meaning": "The pinned Ubuntu package is installed at or past its pin.",
-      "severity": "required",
-      "repair": {
-        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
-      }
-    },
-    {
-      "id": "worker:package:dconf-cli",
       "meaning": "The pinned Ubuntu package is installed at or past its pin.",
       "severity": "required",
       "repair": {
@@ -2182,54 +2182,6 @@
       }
     },
     {
-      "id": "worker:rdp-certificate",
-      "meaning": "The worker reports its configured TLS identity.",
-      "severity": "required",
-      "repair": {
-        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
-      }
-    },
-    {
-      "id": "worker:rdp-credential",
-      "meaning": "The desktop session can read its RDP credential.",
-      "severity": "required",
-      "repair": {
-        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
-      }
-    },
-    {
-      "id": "worker:rdp-endpoint",
-      "meaning": "The manager verifies RDP negotiation and the worker certificate.",
-      "severity": "required",
-      "repair": {
-        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
-      }
-    },
-    {
-      "id": "worker:rdp-port",
-      "meaning": "The stable RDP port is configured and listening.",
-      "severity": "required",
-      "repair": {
-        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
-      }
-    },
-    {
-      "id": "worker:rdp-service",
-      "meaning": "The GNOME desktop sharing service is running.",
-      "severity": "required",
-      "repair": {
-        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
-      }
-    },
-    {
-      "id": "worker:rdp-session",
-      "meaning": "The graphical session provides remote desktop control.",
-      "severity": "required",
-      "repair": {
-        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
-      }
-    },
-    {
       "id": "worker:readiness",
       "meaning": "The worker readiness checks could run.",
       "severity": "required",
@@ -2256,7 +2208,7 @@
     },
     {
       "id": "worker:screen-sharing-policy",
-      "meaning": "The worker applied its declared desktop sharing policy.",
+      "meaning": "A worker that shared its desktop retired the sharing service, its credential and its publisher.",
       "severity": "required",
       "repair": {
         "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
@@ -2337,14 +2289,6 @@
     {
       "id": "worker:t3-recovery",
       "meaning": "The worker's T3 service is active, enabled for boot and restarts after a failure.",
-      "severity": "required",
-      "repair": {
-        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
-      }
-    },
-    {
-      "id": "worker:t3-renderers",
-      "meaning": "Desktop renderer memory is within its declared budget.",
       "severity": "required",
       "repair": {
         "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."

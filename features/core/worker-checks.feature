@@ -303,8 +303,9 @@ Feature: What is measured on a worker
 
   Rule: The running T3 is the release that is installed, and a restart that waits says for how long
     The running server is asked for its version, so no "t3" on the search
-    path is needed. A release installed beside a running app is pending until
-    the app restarts into it, which waits for its agent turns to end. A
+    path is needed. The installed release is the versioned directory the
+    server's unit runs. A release installed beside a running server is pending
+    until it restarts into it, which waits for its agent turns to end. A
     worker that always runs a turn would wait for ever, so the recovery timer
     applies the restart 24 hours after it was first deferred (the policy's
     t3RestartMaxDeferralHours), and the turns still running then end. Until
@@ -313,9 +314,9 @@ Feature: What is measured on a worker
 
     Background:
       Given these commands print:
-        | command | prints                                          |
-        | curl    | {"serverVersion":"0.1.9-nightly.20261111.4501"} |
-        | cat     | T3-Code-0.1.9-nightly.20261111.4501-amd64.deb   |
+        | command                                | prints                                                                                   |
+        | curl                                   | {"serverVersion":"0.1.9-nightly.20261111.4501"}                                         |
+        | systemctl --user show --property=ExecStart | { path=/home/dev/.t3/native/t3-0.1.9-nightly.20261111.4501-linux-x64/t3 ; argv[]=/home/dev/.t3/native/t3-0.1.9-nightly.20261111.4501-linux-x64/t3 serve } |
       And the command "cat /run/user/1000/personal-t3-restart-pending" fails
 
     Scenario: A T3 that runs the installed release passes
@@ -324,7 +325,7 @@ Feature: What is measured on a worker
       And no "t3" command was run
 
     Scenario: A release installed without a restart is pending, and the check names the wait and the deadline
-      Given the command "cat" prints "T3-Code-0.1.10-nightly.20261112.4600-amd64.deb"
+      Given the command "systemctl --user show --property=ExecStart" prints "{ path=/home/dev/.t3/native/t3-0.1.10-nightly.20261112.4600-linux-x64/t3 ; argv[]=/home/dev/.t3/native/t3-0.1.10-nightly.20261112.4600-linux-x64/t3 serve }"
       And a restart of T3 has been deferred for 2 hours
       When the release of the running T3 is checked
       Then the check "t3:running-version" warns
@@ -333,8 +334,8 @@ Feature: What is measured on a worker
       And the remedy of the check "t3:running-version" mentions "at the latest in 22h 0m, 24 hours after it was first deferred: the turns still running then end."
 
     Scenario: A restart deferred for another reason is pending although the release is the installed one
-      A staged policy, or an app that must return to loopback, waits for the
-      same restart: the worker has not converged until it happens.
+      A staged policy waits for the same restart: the worker has not
+      converged until it happens.
       Given a restart of T3 has been deferred for 5 hours
       When the release of the running T3 is checked
       Then the check "t3:running-version" warns
@@ -344,7 +345,7 @@ Feature: What is measured on a worker
     Scenario: A restart still pending after its deadline fails
       The recovery timer applies it at the deadline; one that waits longer
       was not applied.
-      Given the command "cat" prints "T3-Code-0.1.10-nightly.20261112.4600-amd64.deb"
+      Given the command "systemctl --user show --property=ExecStart" prints "{ path=/home/dev/.t3/native/t3-0.1.10-nightly.20261112.4600-linux-x64/t3 ; argv[]=/home/dev/.t3/native/t3-0.1.10-nightly.20261112.4600-linux-x64/t3 serve }"
       And a restart of T3 has been deferred for 25 hours
       When the release of the running T3 is checked
       Then the check "t3:running-version" fails

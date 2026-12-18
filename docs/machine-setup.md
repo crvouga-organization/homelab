@@ -350,24 +350,11 @@ setup; fetching a public guide alone does not authorize installs or logins.
 The shared setup owner verifies the Linux T3 release archive against the
 architecture-specific SHA-256 pins in `mise.toml` (`t3_version` and
 `t3_linux_*_sha256`). Artifacts live under `~/.local/share/personal/tools/`.
-Workstation uses that absolute executable for policy commands. The worker's
-only running T3 is the T3 Code desktop app, installed from the same release's
-`.deb` (pinned by `t3_desktop_*_sha256`, computed from the release assets since
-upstream `SHA256SUMS` omits packages) and started by the `t3code-desktop.service`
-user unit in the GDM auto-login session. It shares `~/.t3` with the former
-headless service, so environment identity and pairing are kept. A conflicting
-launcher version requires reviewed maintenance; the recovery timer stops a
-still-running headless service. Routine converge never ends a running turn
-to load a new pin or policy: the app restarts into them at the first idle
-check (`t3:running-version`, `t3:policy-loaded`). Private routing and paired
-execution require separate evidence.
+Workstation uses that absolute executable for policy commands.
 
-#### Headless workers
-
-A worker whose session is `headless` (`features.session` in `fleet.json`, or
-the `editing` preset) has no display manager, no graphical session and no
-GPU. It runs the pinned T3 **server**, not the desktop app under a virtual
-display: the pinned release ships the server as its own archive
+Every worker is headless: it has no display manager, no graphical session and
+no GPU, and its only running T3 is the pinned T3 **server**. The pinned
+release ships the server as its own archive
 (`t3-<version>-linux-<arch>.tar.gz`, the `t3_version` and
 `t3_linux_*_sha256` pins, from the release's `SHA256SUMS`), which the
 toolchain already installs on every worker for policy commands. Its
@@ -375,38 +362,38 @@ toolchain already installs on every worker for policy commands. Its
 subcommand and its flags were read from the pinned release itself
 (`t3 serve --help` of `0.1.8-nightly.20261106.4262`, whose `--mode web`
 server answered `/.well-known/t3/environment` with that `serverVersion`).
-A virtual display would install and pin a display server and a desktop
-toolkit for one process, which costs the memory a small worker needs.
 
 `ansible/ubuntu/t3-headless.yml` declares `t3code-headless.service`, a user
 unit started by `default.target`: the designated user lingers, so it starts at
-boot with nobody logged in. It listens on `127.0.0.1:3773` like the desktop
-app, with `T3CODE_HOME=%h/.t3`, so the private route, the policy, the provider
-instances, `personal-worker-recovery` (which reads the release from the
-unit's versioned server path) and the checks are the same for both session
-types. Switching a worker between types stops and removes the other type's
-unit and keeps `~/.t3`; GDM auto-login, if the machine had it, is left as it
-was. A headless worker installs none of the desktop-only packages
-(`features.desktop` in `ansible/ubuntu/policy.json`) and reports their checks
-as not applicable. The server prints a one-time pairing token to its own
+boot with nobody logged in. It listens on `127.0.0.1:3773` with
+`T3CODE_HOME=%h/.t3`, and `personal-worker-recovery` reads the release from
+the unit's versioned server path. A worker that ran the T3 desktop app has it
+retired by the same play: `t3code-desktop.service`, `/opt/T3 Code (Nightly)`,
+its AppArmor profile and launcher entry are removed and a leftover `t3code`
+package is purged; `~/.t3` is kept, so environment identity and pairing are
+kept. Routine converge never ends a running turn to load a new pin or policy:
+the server restarts into them at the first idle check (`t3:running-version`,
+`t3:policy-loaded`). The server prints a one-time pairing token to its own
 journal at start, as `t3 serve` does anywhere; homelab never reads it.
 Pairing is done from the manager: by a person the first time, and by
 `replace` or the next `sync` for a machine that replaces a
-worker.
+worker. Private routing and paired execution require separate evidence.
 
-Which workers should run headless, what the desktop app is still needed for
-and what was verified to behave the same under `t3code-headless.service` are
-decided in [the worker contract](worker-contract.md#which-workers-run-headless).
-To switch a worker, set `features.session` to `"headless"` in the consumer's
-`fleet.json` and converge.
+The baseline also removes the desktop an Ubuntu Desktop image brings and
+boots the worker to `multi-user.target`, so a worker from a Desktop image and
+one from a Server image end the same. Why every worker is headless, what is
+removed and kept, and what was verified to behave the same under
+`t3code-headless.service` are in
+[the worker contract](worker-contract.md#every-worker-is-headless).
 
-The disposable Ubuntu VM test (`ansible/ubuntu/tests/vm.py`) converges each
-session type, reboots with nobody logged in and kills the T3 process to
-prove the recovery timer brings it back. On the headless worker it also
-starts an agent scope with the server's own environment and finds it in the
-agents slice under the managed limits, restarts the server with that scope
-running, launches the web profile's headless browser, mints a pairing code
-with the pinned CLI and reads the idle probe's state.
+The disposable Ubuntu VM test (`ansible/ubuntu/tests/vm.py`) converges a
+worker, reboots with nobody logged in and kills the T3 process to prove the
+recovery timer brings it back. It also starts an agent scope with the
+server's own environment and finds it in the agents slice under the managed
+limits, restarts the server with that scope running, launches the web
+profile's headless browser, mints a pairing code with the pinned CLI and
+reads the idle probe's state. With `FLEET_TEST_DESKTOP=1` it installs a
+desktop first and proves converge leaves the worker headless.
 
 Normal Ubuntu fleet setup is controller-led:
 `homelab converge`. See the

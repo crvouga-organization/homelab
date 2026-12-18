@@ -1,6 +1,6 @@
 ---
-# The worker's only T3 process on a headless worker (fleet.json
-# features.session "headless"): the pinned native T3 server, which the release
+# The worker's only T3 process (every worker is headless): the pinned native
+# T3 server, which the release
 # ships as its own archive beside the desktop package (mise.toml t3_version
 # and t3_linux_*_sha256; bootstrap/native-t3.ts installs it in every worker's
 # toolchain). `t3 serve` runs the same server the desktop app embeds, with no
@@ -8,8 +8,9 @@
 # lingers (tasks/user.yml), so its user manager starts it at boot with nobody
 # logged in. It listens on 127.0.0.1:3773 like the desktop app, so the private
 # route, the policy, the provider instances, the recovery timer and the checks
-# are the same for both session types. ~/.t3 is kept when a worker changes
-# type. Starting or migrating is left to converge.
+# are the ones the desktop app had. A worker that ran the desktop app keeps
+# ~/.t3; the app, its unit and its files go. Starting or migrating is left to
+# converge.
 - name: Run the pinned T3 server as a lingering user service
   hosts: localhost
   connection: local
@@ -70,8 +71,8 @@
       changed_when: false
       check_mode: false
       failed_when: false
-    # One T3 process per worker: a worker that was a desktop worker keeps its
-    # data in ~/.t3; only the app's session service goes.
+    # One T3 process per worker: a worker that ran the desktop app keeps its
+    # data in ~/.t3; the app's session service and the app go.
     - name: Stop the desktop app of a worker that was a desktop worker
       become: true
       become_user: '{{ development_user }}'
@@ -87,6 +88,35 @@
       ansible.builtin.file:
         path: '{{ development_home }}/.config/systemd/user/t3code-desktop.service'
         state: absent
+    - name: Inspect the desktop app's AppArmor profile
+      ansible.builtin.stat:
+        path: /etc/apparmor.d/t3code
+      register: t3_desktop_apparmor
+    - name: Unload the desktop app's AppArmor profile
+      ansible.builtin.command:
+        argv: [apparmor_parser, --remove, /etc/apparmor.d/t3code]
+      when: t3_desktop_apparmor.stat.exists
+      changed_when: true
+      failed_when: false
+    - name: Remove the desktop app, its launcher entry and its profile
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: absent
+      loop:
+        - /opt/T3 Code (Nightly)
+        - /opt/T3 Code (Nightly).previous
+        - /opt/.t3code-staging
+        - /usr/share/applications/t3code.desktop
+        - /usr/share/icons/hicolor/512x512/apps/t3code.png
+        - /etc/apparmor.d/t3code
+        - /etc/systemd/user/app-com.t3tools.T3Code-.scope.d
+    - name: Remove the desktop package an earlier install left
+      ansible.builtin.apt:
+        name: t3code
+        state: absent
+        purge: true
+        autoremove: false
+        lock_timeout: '{{ aptLockTimeoutSeconds }}'
     - name: Create the user unit directory
       ansible.builtin.file:
         path: '{{ development_home }}/.config/systemd/user'

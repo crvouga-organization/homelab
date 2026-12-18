@@ -2,33 +2,30 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-/** How a worker runs T3: `desktop`, the pinned desktop app in an auto-login
- * graphical session, or `headless`, the pinned native server as a lingering
- * user service with no display manager (docs/worker-contract.md).
+/** Every worker is headless: T3 runs as the pinned native server, a lingering
+ * user service, and the machine boots to multi-user.target with no display
+ * manager or desktop (docs/worker-contract.md). `session` is still accepted
+ * in fleet.json, with its one value, so a configuration that names it keeps
+ * working; `desktop` is refused.
  */
-export const SESSIONS = ['desktop', 'headless'] as const;
-export type Session = (typeof SESSIONS)[number];
+export const SESSIONS = ['headless'] as const;
 
 /** What a worker is built with beyond the base that every worker has. */
 export interface WorkerFeatures {
   /** Docker: its packages, service, group membership, CLI and clean-up. */
   containers: boolean;
-  session: Session;
 }
 
-/** A fleet that names no feature gets exactly what every worker had before
- * features existed. */
+/** A fleet that names no feature gets containers. */
 export const DEFAULT_FEATURES: WorkerFeatures = {
   containers: true,
-  session: 'desktop',
 };
 
 /** Named sets of features. `editing` is a worker for remote code editing by
- * agents: no containers, no desktop, and only the base tools (it adds no
- * tool profile).
+ * agents: no containers and only the base tools (it adds no tool profile).
  */
 export const PRESETS = {
-  editing: { containers: false, session: 'headless' },
+  editing: { containers: false },
 } as const satisfies Record<string, WorkerFeatures>;
 export type Preset = keyof typeof PRESETS;
 
@@ -44,7 +41,7 @@ export function featuresFault(
   const expected: Record<string, string> = {
     preset: `one of ${Object.keys(PRESETS).join(', ')}`,
     containers: 'true or false',
-    session: `one of ${SESSIONS.join(', ')}`,
+    session: `${SESSIONS.join(', ')}: every worker is headless`,
   };
   const unknown = Object.keys(value).find((key) => !(key in expected));
   if (unknown !== undefined)
@@ -52,7 +49,7 @@ export function featuresFault(
   const valid: Record<string, (item: unknown) => boolean> = {
     preset: (item) => typeof item === 'string' && Object.hasOwn(PRESETS, item),
     containers: (item) => typeof item === 'boolean',
-    session: (item) => SESSIONS.includes(item as Session),
+    session: (item) => (SESSIONS as readonly unknown[]).includes(item),
   };
   const field = Object.keys(value).find((key) => !valid[key]!(value[key]));
   return field === undefined ? null : { field, expected: expected[field]! };
@@ -71,9 +68,6 @@ function over(base: WorkerFeatures, block: unknown): WorkerFeatures {
     ...preset,
     ...(typeof block['containers'] === 'boolean'
       ? { containers: block['containers'] }
-      : {}),
-    ...(SESSIONS.includes(block['session'] as Session)
-      ? { session: block['session'] as Session }
       : {}),
   };
 }

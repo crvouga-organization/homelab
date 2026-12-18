@@ -99,21 +99,19 @@ async function t3(text: string, upstream: Upstream): Promise<Change> {
   const to = T3_NIGHTLY.exec(tag)![1]!;
   if (to === from) return { pin: 't3', from, to, text };
   const base = `https://github.com/pingdotgg/t3code/releases/download/${tag}`;
-  // Upstream's SHA256SUMS omits the desktop packages: every artifact is
-  // hashed from the release itself, the way bootstrap/native-t3.ts and
-  // ansible/ubuntu/t3-desktop.yml check it.
+  // Upstream's SHA256SUMS omits the manager's desktop bundle: every artifact
+  // is hashed from the release itself, the way bootstrap/native-t3.ts checks
+  // it.
   const artifacts: [string, string][] = [
     ['t3_linux_x64_sha256', `t3-${to}-linux-x64.tar.gz`],
     ['t3_linux_arm64_sha256', `t3-${to}-linux-arm64.tar.gz`],
     // The manager's own T3: without it the manager refuses the new release.
     ['t3_darwin_arm64_sha256', `t3-${to}-darwin-arm64.tar.gz`],
     ['t3_desktop_darwin_arm64_sha256', `T3-Code-${to}-arm64.zip`],
-    ['t3_desktop_amd64_sha256', `T3-Code-${to}-amd64.deb`],
-    ['t3_desktop_arm64_sha256', `T3-Code-${to}-arm64.deb`],
   ];
   let next = replace(text, 't3_version', to);
   // These downloads are independent. Bound the bandwidth used on a runner
-  // and wait for all six checks before the caller writes the pin.
+  // and wait for all four checks before the caller writes the pin.
   for (let i = 0; i < artifacts.length; i += 2) {
     const batch = await Promise.all(
       artifacts.slice(i, i + 2).map(async ([name, asset]) => ({

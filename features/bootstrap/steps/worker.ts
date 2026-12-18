@@ -251,12 +251,10 @@ Then(
 
 const watchdog = part((world) => ({
   directory: world.directory('t3-health-'),
-  headless: false,
-  /** The worker's session type is headless (t3code-headless.service). */
+  /** The former upstream server (t3code.service) runs. */
+  legacy: false,
+  /** The T3 server (t3code-headless.service) runs. */
   server: false,
-  session: true,
-  desktop: false,
-  owner: 'free',
   locked: false,
   healthy: false,
   running: '',
@@ -274,8 +272,8 @@ const marker = (world: BootstrapWorld): string =>
   join(watchdog(world).directory, 'personal-t3-restart-pending');
 
 /** Runs the watchdog with a `systemctl`, `curl`, `sudo` and `python3` that
- * only record how they were called and answer as the scenario says, and an
- * installed app whose release is the one the scenario names.
+ * only record how they were called and answer as the scenario says, and a
+ * server unit that runs the release the scenario names.
  */
 function watch(world: BootstrapWorld, apply = false): number {
   const state = watchdog(world);
@@ -293,14 +291,10 @@ function watch(world: BootstrapWorld, apply = false): number {
     'systemctl',
     [
       'case "$*" in',
-      `  *"show app-com.t3tools.T3Code-fixture.scope -p ActiveState --value") if test -e "${directory}/stopped-scope"; then echo inactive; else echo deactivating; fi;;`,
-      `  *"stop app-com.t3tools.T3Code-fixture.scope") touch "${directory}/stopped-scope";;`,
-      `  *"t3code.service") exit ${exit(state.headless)};;`,
-      `  *"is-enabled --quiet t3code-headless.service") exit ${exit(state.server)};;`,
+      `  *"t3code.service") exit ${exit(state.legacy)};;`,
       `  *"show --property=ExecStart --value t3code-headless.service") echo "{ path=/home/dev/.local/share/personal/tools/t3-${state.installed}-linux-x64/t3 ; argv[]=/home/dev/.local/share/personal/tools/t3-${state.installed}-linux-x64/t3 serve --mode web ; }";;`,
-      `  *"is-active --quiet graphical-session.target") exit ${exit(state.session)};;`,
       `  *"start t3code-"*) touch "${directory}/service-started";;`,
-      `  *is-active*) test -e "${directory}/service-started" || exit ${exit(state.desktop)};;`,
+      `  *is-active*) test -e "${directory}/service-started" || exit ${exit(state.server)};;`,
       'esac',
     ].join('\n')
   );
@@ -312,21 +306,7 @@ function watch(world: BootstrapWorld, apply = false): number {
   );
   stand('sudo', '');
   stand('flock', `exit ${state.locked ? 1 : 0}`);
-  stand(
-    'python3',
-    `case "$*" in
-    *t3-listener.py) if test -e "${directory}/stopped-scope"; then echo free; else echo '${state.owner}'; fi ;;
-    *) exit ${state.idle ? 0 : 1};;
-  esac`
-  );
-
-  const app = join(directory, 'app');
-  mkdirSync(app, { recursive: true });
-  if (state.installed)
-    writeFileSync(
-      join(app, '.personal-fleet-version'),
-      `T3-Code-${state.installed}-amd64.deb`
-    );
+  stand('python3', `exit ${state.idle ? 0 : 1}`);
   const ran = Bun.spawnSync(
     [
       '/bin/sh',
@@ -338,7 +318,6 @@ function watch(world: BootstrapWorld, apply = false): number {
         PATH: `${directory}:/usr/bin:/bin`,
         XDG_RUNTIME_DIR: directory,
         HOME: directory,
-        T3_DESKTOP_DIR: app,
         ...(state.deferral === undefined
           ? {}
           : { T3_RESTART_MAX_DEFERRAL_HOURS: String(state.deferral) }),
@@ -352,32 +331,13 @@ function watch(world: BootstrapWorld, apply = false): number {
 Given(
   /^the former upstream T3 server is (running|stopped)$/,
   (world, state: string) => {
-    watchdog(world).headless = state === 'running';
+    watchdog(world).legacy = state === 'running';
   }
 );
 
-Given('the worker runs a headless session', (world) => {
-  watchdog(world).server = true;
+Given(/^the T3 server is (running|stopped)$/, (world, state: string) => {
+  watchdog(world).server = state === 'running';
 });
-
-Given(
-  /^the T3 server of the headless session is (running|stopped)$/,
-  (world, state: string) => {
-    watchdog(world).server = true;
-    watchdog(world).desktop = state === 'running';
-  }
-);
-
-Given('there is no graphical session', (world) => {
-  watchdog(world).session = false;
-});
-
-Given(
-  /^the T3 desktop service is (running|stopped)$/,
-  (world, state: string) => {
-    watchdog(world).desktop = state === 'running';
-  }
-);
 
 Given(
   /^T3 (answers|does not answer) its health check$/,
@@ -469,26 +429,8 @@ Then('the watchdog log records no {string} event', (world, event: string) => {
   ).not.toContain(`"event":"${event}"`);
 });
 
-Given('the desktop listener belongs to {string}', (world, owner: string) => {
-  watchdog(world).owner = owner;
-});
-
-Given('another desktop handoff holds the recovery lock', (world) => {
+Given('another recovery holds the recovery lock', (world) => {
   watchdog(world).locked = true;
-});
-
-Given(
-  'an interrupted handoff is stopping the former desktop scope after it released the port',
-  (world) => {
-    writeFileSync(
-      join(watchdog(world).directory, 'personal-t3-desktop-handoff'),
-      'app-com.t3tools.T3Code-fixture.scope\n'
-    );
-  }
-);
-
-When('sync resumes desktop recovery', (world) => {
-  world.exit = watch(world, true);
 });
 
 When('the watchdog runs', (world) => {
@@ -807,190 +749,7 @@ Then(
   }
 );
 
-// ── The exposure of the desktop app ──────────────────────────────────────
-
-const exposure = part((world) => ({
-  home: world.directory('t3-home-'),
-  output: '',
-}));
-const desktopSettings = (world: BootstrapWorld) =>
-  join(exposure(world).home, 'userdata', 'desktop-settings.json');
-const serviceEnvironment = (world: BootstrapWorld) =>
-  join(exposure(world).home, 'service.env');
-
-Given('the desktop settings are:', (world, text: string) => {
-  mkdirSync(join(exposure(world).home, 'userdata'), { recursive: true });
-  writeFileSync(desktopSettings(world), text);
-});
-
-Given('the desktop settings hold {string}', (world, text: string) => {
-  mkdirSync(join(exposure(world).home, 'userdata'), { recursive: true });
-  writeFileSync(desktopSettings(world), text);
-});
-
-Given('the T3 service environment is:', (world, text: string) => {
-  writeFileSync(serviceEnvironment(world), `${text}\n`);
-});
-
-When('the exposure is set before the app starts', (world) => {
-  const ran = spawnSync(
-    'python3',
-    [
-      '-I',
-      '-B',
-      join(checkout, 'ansible/ubuntu/t3-local-only.py'),
-      '--home',
-      exposure(world).home,
-    ],
-    { encoding: 'utf8' }
-  );
-  world.exit = ran.status;
-  exposure(world).output = ran.stdout;
-  expect(ran.status).toBe(0);
-});
-
-Then('the desktop settings become:', (world, text: string) => {
-  expect(JSON.parse(readFileSync(desktopSettings(world), 'utf8'))).toEqual(
-    JSON.parse(text)
-  );
-});
-
-Then('the desktop settings still hold {string}', (world, text: string) => {
-  expect(readFileSync(desktopSettings(world), 'utf8')).toBe(text);
-});
-
-Then('the T3 service environment becomes:', (world, text: string) => {
-  expect(readFileSync(serviceEnvironment(world), 'utf8')).toBe(`${text}\n`);
-});
-
-Then('it reports:', (world, text: string) => {
-  expect(JSON.parse(exposure(world).output)).toEqual(JSON.parse(text));
-});
-
-// ── The renderer subgroup of the desktop app ─────────────────────────────
-
-const DESKTOP_GROUP = '/app.slice/t3code-desktop.service';
-const renderers = part((world) => ({
-  cgroups: world.directory('t3-cgroups-'),
-  mainPid: '',
-  proc: world.directory('t3-proc-'),
-}));
-const desktopUnit = (world: BootstrapWorld) =>
-  join(renderers(world).cgroups, DESKTOP_GROUP);
-
-Given(
-  "the desktop app's subgroup holds these processes:",
-  (world, table: DataTable) => {
-    const app = join(desktopUnit(world), 'app');
-    mkdirSync(app, { recursive: true });
-    writeFileSync(join(desktopUnit(world), 'cgroup.subtree_control'), '');
-    const rows = table.hashes();
-    writeFileSync(
-      join(app, 'cgroup.procs'),
-      rows.map((row) => `${row['pid']}\n`).join('')
-    );
-    for (const row of rows) {
-      const process = join(renderers(world).proc, row['pid']!);
-      mkdirSync(process);
-      writeFileSync(
-        join(process, 'cmdline'),
-        `${row['arguments']!.replaceAll('\\0', '\0')}\0`
-      );
-      writeFileSync(join(process, 'cgroup'), `0::${DESKTOP_GROUP}/app\n`);
-    }
-  }
-);
-
-Given(
-  'process {int} now runs in the application scope of the app',
-  (world, pid: number) => {
-    writeFileSync(
-      join(renderers(world).proc, String(pid), 'cgroup'),
-      `0::/app.slice/app-com.t3tools.T3Code-${pid}.scope\n`
-    );
-  }
-);
-
-Given(
-  'GNOME moved the managed desktop with main PID {int} into its application scope',
-  (world, pid: number) => {
-    const state = renderers(world);
-    state.mainPid = String(pid);
-    const group = `/app.slice/app-com.t3tools.T3Code-${pid}.scope`;
-    const directory = join(state.cgroups, group);
-    mkdirSync(directory, { recursive: true });
-    const original = join(desktopUnit(world), 'app/cgroup.procs');
-    const members = readFileSync(original, 'utf8');
-    writeFileSync(original, '');
-    writeFileSync(join(directory, 'cgroup.procs'), members);
-    for (const member of members.trim().split('\n'))
-      writeFileSync(join(state.proc, member, 'cgroup'), `0::${group}\n`);
-  }
-);
-
-When(
-  'the renderer limits of {int} MiB high and {int} MiB max are applied',
-  (world, high: number, maximum: number) => {
-    const ran = spawnSync(
-      'python3',
-      [
-        '-I',
-        '-B',
-        join(checkout, 'ansible/ubuntu/t3-renderers.py'),
-        DESKTOP_GROUP,
-        String(high),
-        String(maximum),
-        '--cgroup-root',
-        renderers(world).cgroups,
-        '--proc',
-        renderers(world).proc,
-        '--main-pid',
-        renderers(world).mainPid,
-      ],
-      { encoding: 'utf8' }
-    );
-    expect(ran.stderr).toBe('');
-    expect(ran.status).toBe(0);
-  }
-);
-
-const moved = (world: BootstrapWorld): string[] => {
-  const procs = join(desktopUnit(world), 'renderers', 'cgroup.procs');
-  return existsSync(procs)
-    ? readFileSync(procs, 'utf8').split('\n').filter(Boolean)
-    : [];
-};
-
-Then(
-  'the renderers subgroup holds {int} and {int}',
-  (world, first: number, second: number) => {
-    expect(moved(world)).toEqual([String(first), String(second)]);
-  }
-);
-
-Then('the renderers subgroup holds no process', (world) => {
-  expect(moved(world)).toEqual([]);
-});
-
-Then(
-  'the renderers subgroup has memory.high {int} and memory.max {int}',
-  (world, high: number, maximum: number) => {
-    const group = join(desktopUnit(world), 'renderers');
-    expect(readFileSync(join(group, 'memory.high'), 'utf8')).toBe(String(high));
-    expect(readFileSync(join(group, 'memory.max'), 'utf8')).toBe(
-      String(maximum)
-    );
-  }
-);
-
-Then(
-  "the desktop app's unit has the memory controller enabled for its subgroups",
-  (world) => {
-    expect(
-      readFileSync(join(desktopUnit(world), 'cgroup.subtree_control'), 'utf8')
-    ).toBe('+memory');
-  }
-);
+// ── Launchers of an earlier release ──────────────────────────────────────
 
 const launcherMigration = part((world) => ({
   home: world.directory('legacy-launchers-'),

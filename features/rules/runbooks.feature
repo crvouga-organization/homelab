@@ -56,7 +56,7 @@ Feature: Every failure code has a runbook, and the documents quote real commands
       | VAULT_WORKER_TOKEN_NOT_ISSUED   | as the argument of a failed check     |
       | REMOTE_BOOTSTRAP_INCOMPLETE     | as the code a bootstrap starts with   |
       | APT_UPDATE_FAILED               | by the bootstrap's package step       |
-      | T3_NO_GRAPHICAL_SESSION         | in what a script on a worker says     |
+      | T3_RECOVERY_IN_PROGRESS         | in what a script on a worker says     |
       | T3_IDLE_UNKNOWN                 | in what a script on a worker prints   |
       | MANAGER_CLOCK_NOT_SYNCHRONISED  | at the start of an Ansible assertion  |
       | SSH_CONFIG_REJECTED             | at the start of an Ansible failure    |

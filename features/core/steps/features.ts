@@ -44,12 +44,9 @@ const features = (world: CoreWorld, id: string): WorkerFeatures =>
 // ── Declared features ────────────────────────────────────────────────────
 
 Then(
-  /^the worker "([^"]+)" has containers (on|off) and a "(desktop|headless)" session$/,
-  (world, id: string, containers: string, session: string) => {
-    expect(features(world, id)).toEqual({
-      containers: containers === 'on',
-      session: session as WorkerFeatures['session'],
-    });
+  /^the worker "([^"]+)" has containers (on|off)$/,
+  (world, id: string, containers: string) => {
+    expect(features(world, id)).toEqual({ containers: containers === 'on' });
   }
 );
 
@@ -77,7 +74,6 @@ When(
       world,
       await workerHostChecks('dev', world.commands.run, {
         containers: declared.containers ?? true,
-        session: declared.session ?? 'desktop',
       })
     );
   }
@@ -91,7 +87,7 @@ When(
       await workerHostChecks(
         'dev',
         world.commands.run,
-        { containers: true, session: 'desktop' },
+        { containers: true },
         note
       )
     );
@@ -139,7 +135,7 @@ When(
   (world, table: DataTable) => {
     reported(world, [
       featuresCheck(
-        { containers: false, session: 'desktop' },
+        { containers: false },
         parts(table),
         need(world, removal.get(world), 'what the worker held before')
       ),

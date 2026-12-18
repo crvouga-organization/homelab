@@ -33,18 +33,18 @@ Ansible policy. Developer checkouts and dirty work stay intact. A published CLI
 uses its source provenance; a source project action explicitly selects checkout
 HEAD. Private rosters contain connection paths and identities, not weaker policy.
 
-| Requirement                        | Declaration and enforcement                                                                                                                                                                                                                                                   |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One consistent dependency set      | `mise.toml` worker profile, `mise.lock`, Ubuntu snapshot/package pins; exact versions and deployed input hashes checked live                                                                                                                                                  |
-| Common service access              | Canonical required capabilities; declared GitHub account, worker's own renewable Vault session, authenticated singleton gateway catalog                                                                                                                                       |
-| One gateway host                   | The CLI proxy runs only on the manager; ownership/audit/recovery code rejects any install on a worker and missing singleton state                                                                                                                                             |
-| T3 connected and persistent        | One pinned T3 process: the desktop app in the auto-login session, or on a headless worker the pinned server as a lingering user unit; enabled/active with restart policy, bounded recovery timer, private endpoint, manager link matched to SSH-observed environment identity |
-| No idle sleep and session survival | systemd sleep masks, logind policy, designated-user lingering; running policy and boot timing checked, not inferred from files alone                                                                                                                                          |
-| Recovery after power loss          | Required boot services and recovery timers; on a physical worker the recognized restore-after-AC-loss firmware setting is set when the firmware exposes it, and read back afterwards (not applicable on a virtual machine); macOS `autorestart` where supported               |
-| Always-on services                 | `Restart=always` drop-ins for ssh, tailscaled, docker (with `containers`) and beszel-agent (launchd `KeepAlive` on macOS); health requires the running unit to report that policy                                                                                             |
-| Central dashboard                  | Pinned Beszel hub on the manager, every worker enrolled with its own token; health verifies hub reachability, registration, connection and fresh samples                                                                                                                      |
-| No routine password prompts        | Verified BatchMode SSH, `sudo -n`, source-owned NOPASSWD policy; missing initial authorization is a failure                                                                                                                                                                   |
-| Keep service authorization alive   | Native service credentials stay per-node; Vault self-renewal timer and GitHub recovery from authorized Vault credentials; expiring T3 links are reported before expiry                                                                                                        |
+| Requirement                        | Declaration and enforcement                                                                                                                                                                                                                                     |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One consistent dependency set      | `mise.toml` worker profile, `mise.lock`, Ubuntu snapshot/package pins; exact versions and deployed input hashes checked live                                                                                                                                    |
+| Common service access              | Canonical required capabilities; declared GitHub account, worker's own renewable Vault session, authenticated singleton gateway catalog                                                                                                                         |
+| One gateway host                   | The CLI proxy runs only on the manager; ownership/audit/recovery code rejects any install on a worker and missing singleton state                                                                                                                               |
+| T3 connected and persistent        | One pinned T3 process: the pinned server as a lingering user unit; enabled/active with restart policy, bounded recovery timer, private endpoint, manager link matched to SSH-observed environment identity                                                      |
+| No idle sleep and session survival | systemd sleep masks, logind policy, designated-user lingering; running policy and boot timing checked, not inferred from files alone                                                                                                                            |
+| Recovery after power loss          | Required boot services and recovery timers; on a physical worker the recognized restore-after-AC-loss firmware setting is set when the firmware exposes it, and read back afterwards (not applicable on a virtual machine); macOS `autorestart` where supported |
+| Always-on services                 | `Restart=always` drop-ins for ssh, tailscaled, docker (with `containers`) and beszel-agent (launchd `KeepAlive` on macOS); health requires the running unit to report that policy                                                                               |
+| Central dashboard                  | Pinned Beszel hub on the manager, every worker enrolled with its own token; health verifies hub reachability, registration, connection and fresh samples                                                                                                        |
+| No routine password prompts        | Verified BatchMode SSH, `sudo -n`, source-owned NOPASSWD policy; missing initial authorization is a failure                                                                                                                                                     |
+| Keep service authorization alive   | Native service credentials stay per-node; Vault self-renewal timer and GitHub recovery from authorized Vault credentials; expiring T3 links are reported before expiry                                                                                          |
 
 ## Worker features
 
@@ -54,11 +54,11 @@ fleet-wide under `worker.features`, or for one worker under its own
 it. A fleet that names no feature gets what every worker had before features
 existed.
 
-| Feature      | Values                | Default   | What it decides                                                                                                                                    |
-| ------------ | --------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `containers` | `true`, `false`       | `true`    | Docker: the Ubuntu packages, `docker.service`, the developer's `docker` group membership, the `docker-cli` tool and the Docker step of the disk GC |
-| `session`    | `desktop`, `headless` | `desktop` | How T3 runs: the desktop app in an auto-login graphical session, or the pinned server as a lingering user service with no display manager          |
-| `preset`     | `editing`             | none      | `editing`: no containers, a headless session and only the base tools (it adds no tool profile)                                                     |
+| Feature      | Values          | Default    | What it decides                                                                                                                                    |
+| ------------ | --------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `containers` | `true`, `false` | `true`     | Docker: the Ubuntu packages, `docker.service`, the developer's `docker` group membership, the `docker-cli` tool and the Docker step of the disk GC |
+| `session`    | `headless`      | `headless` | Still accepted for compatibility: every worker is headless (below), and `desktop` is refused                                                       |
+| `preset`     | `editing`       | none       | `editing`: no containers and only the base tools (it adds no tool profile)                                                                         |
 
 What each feature installs is listed once, under `features` in
 `ansible/ubuntu/policy.json`. A worker without it installs none of it, and its
@@ -69,62 +69,45 @@ the packages (not purged: images and volumes under `/var/lib/docker` stay
 until a person deletes them), the restart drop-in and the developer's group
 membership. `converge --dry-run` lists what each worker will lose (`plan`,
 under `removals`), and `worker:features` reports what the run removed and
-fails with `WORKER_FEATURE_REMOVAL_INCOMPLETE` while any of it remains. A
-headless worker installs no desktop-only package but removes none: a desktop
-the machine came with may depend on them.
+fails with `WORKER_FEATURE_REMOVAL_INCOMPLETE` while any of it remains.
 
-### Which workers run headless
+### Every worker is headless
 
-Decision (issue 495): a worker that nobody sits at runs `session: "headless"`;
-a worker whose screen a person uses, or that shares its screen
-(`screenSharing`), runs `desktop`. That makes the always-on build and agent
-machines (a mini PC in a rack, a rented server image, the `editing` preset)
-headless, and keeps the desktop path for a machine someone logs in to. Both
-paths stay supported: one setting per worker, and switching is a converge.
+Decision (issue 495, since extended to every worker): a worker runs T3 as the
+pinned server, `t3code-headless.service`, a lingering user service, and boots
+with no display manager or desktop. Nobody sits at a worker: a person uses T3
+through the manager's desktop app, which connects to the worker's server.
 
-Why. On a desktop worker the T3 server is one process of the Electron desktop
-app, next to the UI, the X11 or Wayland display stack, the GPU process, the
+Why. The T3 desktop app runs the server as one process of an Electron app,
+next to the UI, the X11 or Wayland display stack, the GPU process, the
 renderers and the accessibility bus. A diagnosed hang parked the main process in
 a blocking socket send (`wchan` `sock_alloc_send_pskb`) while the local API
-timed out, and every stop waited the full stop timeout (#501). The headless
-server (`t3code-headless.service`) is the same server without any of those
-peers: it starts at boot with nobody logged in, needs no display manager, GPU
-or desktop packages, and waits for no graphical session. A desktop worker that
-stays on the desktop app stores Chromium passwords in a file and disables
-Chromium's Secret portal key provider (`--password-store=basic
---disable-features=DbusSecretPortal`), so the locked login keyring of an
-unattended session cannot block its main thread or stall GNOME Keyring's Secret
-Service for other desktop services. Whether headless also stops the
-stalls is measured on the canary, not assumed (below).
+timed out, and every stop waited the full stop timeout (#501). The server is
+the same server without any of those peers: it starts at boot with nobody
+logged in, needs no display manager, GPU or desktop packages, and waits for no
+graphical session. A machine without a desktop also has less to update, less
+memory in use and fewer services that can wedge.
 
-What on a worker needs the desktop app, and what does not. Each row says where
-it is established:
+What a worker needs, and where each is established without a desktop:
 
-| Need                                                  | Desktop app? | Established by                                                                                                                                                                                                                                                                |
-| ----------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent turns, worktrees, builds                        | no           | T3 starts each agent with `systemd-run --user --scope` into `app-t3code-agents.slice`, a scope of the user manager and never of T3's unit. The VM test starts one with the environment of the headless server's own process and finds it there, under the managed limits      |
-| Provider sign-in                                      | no           | T3 Code signs in each provider on the worker itself; homelab holds no provider login.                                                                                                                                                                                         |
-| Pairing with the manager                              | no           | The manager has the worker mint a code with the pinned `t3 auth pairing create --json` over SSH and links it through its own T3 (`src/t3/peer-link.ts`, `src/t3/mesh.ts`); `~/.t3` and with it the environment identity are kept. The VM test mints a code against the server |
-| The IDE interface (`src/ide/t3.ts`, #98)              | no           | What the manager measures of a worker's T3 is the private route, the environment identity at `/.well-known/t3/environment`, the link and the version: all served by the server on `127.0.0.1:3773`, the same address as the desktop app                                       |
-| Browser tests (Playwright, Storybook)                 | no           | The `web` tool profile installs a pinned headless Chromium (`tasks/browser.yml`), checked by `worker:browser`. The VM test launches it with the server's environment and no display                                                                                           |
-| T3's own preview browser                              | not settled  | Nothing in this repository starts, configures or checks it on a worker; it is a feature of the pinned T3 release, so a canary check below confirms the headless server offers it                                                                                              |
-| Resource limits and the pressure guard                | no           | They act on `app-t3code-agents.slice`, `t3code-*.scope` and `run-*` units under the user manager (`tasks/resources.yml`, `pressure-guard.py`), whichever unit started T3                                                                                                      |
-| Recovery (`personal-worker-recovery`, `t3-health.sh`) | no           | It picks `t3code-headless.service` when that unit is enabled and then waits for no graphical session                                                                                                                                                                          |
-| Screen sharing (`screenSharing` in `fleet.json`)      | yes          | GNOME remote desktop shares the auto-login session; a worker with `screenSharing` is a desktop worker, and nothing refuses declaring both                                                                                                                                     |
-| A person using the machine                            | yes          | The UI is the desktop app (on the manager, T3 desktop connects to the worker's server either way)                                                                                                                                                                             |
+| Need                                                  | Established by                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent turns, worktrees, builds                        | T3 starts each agent with `systemd-run --user --scope` into `app-t3code-agents.slice`, a scope of the user manager and never of T3's unit. The VM test starts one with the environment of the server's own process and finds it there, under the managed limits               |
+| Provider sign-in                                      | T3 Code signs in each provider on the worker itself; homelab holds no provider login.                                                                                                                                                                                         |
+| Pairing with the manager                              | The manager has the worker mint a code with the pinned `t3 auth pairing create --json` over SSH and links it through its own T3 (`src/t3/peer-link.ts`, `src/t3/mesh.ts`); `~/.t3` and with it the environment identity are kept. The VM test mints a code against the server |
+| The IDE interface (`src/ide/t3.ts`, #98)              | What the manager measures of a worker's T3 is the private route, the environment identity at `/.well-known/t3/environment`, the link and the version: all served by the server on `127.0.0.1:3773`                                                                            |
+| Browser tests (Playwright, Storybook)                 | The `web` tool profile installs a pinned headless Chromium (`tasks/browser.yml`), checked by `worker:browser`. The VM test launches it with the server's environment and no display                                                                                           |
+| T3's own preview browser                              | Not settled: nothing in this repository starts, configures or checks it on a worker; it is a feature of the pinned T3 release, so a canary check below confirms the server offers it                                                                                          |
+| Resource limits and the pressure guard                | They act on `app-t3code-agents.slice`, `t3code-*.scope` and `run-*` units under the user manager (`tasks/resources.yml`, `pressure-guard.py`)                                                                                                                                 |
+| Recovery (`personal-worker-recovery`, `t3-health.sh`) | It recovers `t3code-headless.service` and waits for no graphical session                                                                                                                                                                                                      |
 
-What behaves the same under `t3code-headless.service`, and what was changed or
-differs:
+How the server runs:
 
-- **Agent scope creation.** A scope is created in the user manager, so the
-  unit that started T3 only matters for the environment T3 hands down
-  (`XDG_RUNTIME_DIR`, which `systemd-run --user` needs, `TMPDIR`,
-  `NODE_OPTIONS`): the two units declare the same ones. The limits of
-  `t3code-*.scope` and `run-*` are drop-ins under `/etc/systemd/user`, which
-  match by name. Agent sessions are verified in the environment of the unit
-  the worker runs (`agent:service-environment`); it used to read the desktop
-  unit's, which on a headless worker does not exist, so the sessions were
-  tried without `T3CODE_HOME`, `TMPDIR` and `NODE_OPTIONS`. Fixed.
+- **Agent scope creation.** A scope is created in the user manager, so T3's
+  unit only matters for the environment T3 hands down (`XDG_RUNTIME_DIR`,
+  which `systemd-run --user` needs, `TMPDIR`, `NODE_OPTIONS`), which the unit
+  declares. The limits of `t3code-*.scope` and `run-*` are drop-ins under
+  `/etc/systemd/user`, which match by name.
 - **The pressure guard's cgroup paths.** It is given
   `…/user@<uid>.service/app.slice/app-t3code.slice/app-t3code-agents.slice`
   (agents) and `…/app.slice` (detached jobs), independent of T3's unit; the
@@ -132,48 +115,75 @@ differs:
   that name `t3code-headless.service` as a unit the guard never stops or
   refuses. Stopping or restarting T3 leaves agent scopes running; the VM test
   restarts the server with an agent scope running.
-- **`Delegate=memory`.** The desktop unit delegates the memory controller and
-  keeps its own processes in a `DelegateSubgroup=app` only so that Electron
-  renderers can be moved into a subgroup with a memory ceiling
-  (`t3-renderers.py`, `worker:t3-renderers`). A server has no renderers, so
-  the headless unit delegates nothing and `worker:t3-renderers` is asked of
-  desktop workers only. Everything else the desktop unit declares (restart,
-  stop timeouts, `CPUWeight`, `IOWeight`, `MemoryLow`, `OOMScoreAdjust`,
-  `ManagedOOMPreference`) the headless unit declares identically, and the
-  listener sits in the unit's own cgroup, where `worker:t3-protection`
-  measures its reserve.
-- **`t3-health.sh`.** The same script recovers either unit: a stopped server is
-  started, a server whose local API misses three checks is restarted after a
-  hang snapshot and with backoff, a release or policy restart waits for an idle
-  worker and is bounded by `t3RestartMaxDeferralHours`. The idle probe reads
+- **No delegated memory controller.** A server has no renderers to move into
+  a subgroup, so the unit delegates nothing. It declares restart, stop
+  timeouts, `CPUWeight`, `IOWeight`, `MemoryLow`, `OOMScoreAdjust` and
+  `ManagedOOMPreference`, and `worker:t3-protection` measures its reserve.
+- **`t3-health.sh`.** A stopped server is started, a server whose local API
+  misses three checks is restarted after a hang snapshot and with backoff, a
+  release or policy restart waits for an idle worker and is bounded by
+  `t3RestartMaxDeferralHours`. The idle probe reads
   `~/.t3/userdata/statev2.sqlite`, which the VM test confirms the server
   creates.
-- **Loading a changed policy.** `t3-policy.yml` restarted only the desktop
-  unit, so a headless worker staged a changed policy (a new provider instance,
-  a policy edit) and never loaded it until T3 happened to restart, and
-  `t3:policy-loaded` failed. It now restarts the unit of the worker's session
-  (`t3_unit`), with the same idle-only rule. Fixed.
-- **Differs, on purpose.** No desktop packages, no auto-login, no
-  `t3-local-only.py` (the server is started with `--host 127.0.0.1` itself),
-  no screen sharing, no renderer limit, and the manager's desktop
-  preferences (`t3:client-settings`) are installed without restarting anything.
+- **Loading a changed policy.** `t3-policy.yml` restarts the server
+  (`t3_unit`) to load a changed policy, with the same idle-only rule.
+- **Bound to loopback.** The server is started with `--host 127.0.0.1`
+  itself, and the manager's desktop preferences (`t3:client-settings`) are
+  installed without restarting anything.
 
-Switching a worker. In the consumer's `fleet.json` set `features.session` to
-`"headless"` on that worker (or the `editing` preset, which also turns
-containers off), commit, and run `homelab converge`. The play stops and
-removes the desktop unit, installs `t3code-headless.service` from the pinned
-server archive the toolchain already holds, keeps `~/.t3` (environment
-identity, pairing, history), repoints recovery to the new unit and starts it;
-`converge --dry-run` lists what the worker loses. Back to `desktop` is the same
-edit and also keeps `~/.t3`. Apply this change in the consumer project.
+### The headless operating system
 
-Canary, before more workers follow: converge one unattended worker, confirm
-`worker:t3-recovery`, `worker:t3-health`, `worker:t3-protection` and the
-resource checks pass and the manager's link reconnects; open T3's preview
-browser on a thread of that worker; and compare the restarts and slow probes
-of `worker:t3-stability` over a week of normal agent load against the other
-worker, which stays desktop. If the watchdog still restarts the headless
-server, the cause is not the desktop stack, and #496 and #497 are what remain.
+`ansible/ubuntu/tasks/headless.yml`, part of the baseline, makes the machine
+under the server headless too. Every list it uses is under `headless` in
+`ansible/ubuntu/policy.json`:
+
+- It first requires `ssh.service` and `tailscaled.service` to be active, so
+  the routes that reach the worker stay up.
+- `removePackages` is the desktop a stock Ubuntu Desktop image brings: the
+  display manager and GNOME shell (`gdm3`, `gnome-shell`, `ubuntu-desktop`,
+  `ubuntu-desktop-minimal`, `xwayland`, …) and desktop services a worker does
+  not use (`cups`, `avahi-daemon`, `bluez`, `modemmanager`, …). Only these
+  are purged, and nothing is ever autoremoved.
+- `keepPackages` (`cloud-init`, `unattended-upgrades`, `network-manager`,
+  `gnome-keyring`, …) is marked manually installed first, so removing the
+  desktop never leaves what the worker still needs to a later autoremove.
+- apt simulates the removal first. If it would also take a package
+  `protectedPackages` matches (the kernel, Asahi and `m1n1`, firmware,
+  NVIDIA, OpenSSH, Tailscale, NetworkManager, netplan, systemd, cloud-init,
+  GNOME Keyring, …) or a package homelab pins, converge stops with
+  `WORKER_DESKTOP_REMOVAL_REFUSED` before anything changes, and a person
+  decides.
+- It then sets the default target to `multi-user.target`, stops
+  `display-manager.service` and purges the declared packages. The server,
+  agents and timers run under the lingering user manager and keep running.
+
+`worker:headless` measures the result: it fails with `WORKER_DESKTOP_PRESENT`
+when the worker boots to another target, a display manager runs, or any
+package `removePackages` names is installed. Converge measures it after the
+baseline, and a failure applies the baseline again; `homelab check --workers`
+reports it too. So a worker installed from an Ubuntu Desktop image and one
+installed from an Ubuntu Server image converge to the same machine.
+
+### A worker that ran the desktop app
+
+A `features.session` of `"desktop"` in `fleet.json` is refused: remove it (or
+set `"headless"`) in the consumer project, commit, and run `homelab converge`. `t3-headless.yml` stops and removes
+`t3code-desktop.service`, deletes `/opt/T3 Code (Nightly)`, its AppArmor
+profile and launcher entry, purges a `t3code` package an earlier install left,
+installs `t3code-headless.service` from the pinned server archive the
+toolchain already holds, keeps `~/.t3` (environment identity, pairing,
+history), repoints recovery to the server and starts it. A worker that shared
+its screen has the sharing retired (`retire-screen-sharing.yml`);
+`worker:screen-sharing-policy` fails with `RDP_RETIREMENT_FAILED` while any of
+it remains. The headless baseline then removes the desktop.
+
+Canary, before more workers follow: converge one worker that ran the desktop
+app, confirm `worker:headless`, `worker:t3-recovery`, `worker:t3-health`,
+`worker:t3-protection` and the resource checks pass and the manager's link
+reconnects; open T3's preview browser on a thread of that worker; and compare
+the restarts and slow probes of `worker:t3-stability` over a week of normal
+agent load against its week before. If the watchdog still restarts the server,
+the cause is not the desktop stack, and #496 and #497 are what remain.
 
 ## The class of a machine
 
@@ -213,8 +223,9 @@ outgrows its budget in `sizing.footprintMiB`
 | Tool profile `rust`                          |              | 1562 MiB     | 2048 MiB |
 | Tool profile `jvm`                           | 437 MiB      | 303 MiB      | 640 MiB  |
 
-What is not measured there, and stays an estimate: Ubuntu Server itself
-(about 3 to 5 GiB), the system packages of the baseline, the headless
+What is not measured there, and stays an estimate: Ubuntu itself without a
+desktop (about 3 to 5 GiB; a worker installed from a Desktop image keeps more,
+because removing its desktop autoremoves nothing), the system packages of the baseline, the headless
 Chromium the `web` profile installs as packages, the swap file (half of
 memory), and the engine and images of `containers`. The minimum adds those
 to the measured parts with room for the disk floors below.
@@ -349,27 +360,17 @@ no one at the machine. `t3Service.bootServingSeconds` (`ansible/ubuntu/policy.js
 The boot-time probe keeps its first observation in the worker's runtime
 directory across T3 restarts. Measurement begins on the first boot after
 installation. The watchdog and the external route both need the loopback
-API. A desktop
-worker's unit stores Chromium passwords in a file under `T3CODE_HOME` and
-disables Chromium's Secret portal key provider (`--password-store=basic
---disable-features=DbusSecretPortal`), so a locked login keyring never blocks
-the T3 path or GNOME Remote Desktop while the desktop's XDG Secret portal stays
-active; the RDP credential stays in the volatile session keyring. The VM test
+API. The VM test
 power-cycles the guest without a clean shutdown and requires the loopback
 API to answer and the production probe to record readiness within that
-limit. The optional desktop VM run also checks this limit and verifies RDP
-control while the login keyring is locked. Fleet acceptance also requires
+limit. Fleet acceptance also requires
 checking tunnel registration after a power cut on the deployed worker.
 
 The recovery timer keeps its unit name and watchdog log across upgrades.
-It operates the managed T3 service. A missing desktop session still reports
-`T3_NO_GRAPHICAL_SESSION`. If graphical auto-login fails, restore the
-graphical session before the desktop worker can serve T3 again. The
-headless worker can recover without a display or login.
+It operates `t3code-headless.service` and recovers it without a display or
+login.
 
-A manually started desktop keeps its listener and turns until an explicit
-`converge` adopts it while idle. If convergence found it busy, rerun
-`converge` when its turns finish. Workers still running or enabling the former
+Workers still running or enabling the former
 upstream `t3code.service` must finish their turns and stop and disable that
 unit before converging. Convergence removes the fleet's old coding-agent
 launcher link and leaves agent credentials in place.
@@ -396,9 +397,7 @@ power-loss test cannot be proved by the firmware reporting the setting:
 `sync` sets a recognized restore-after-AC-loss setting when the
 firmware exposes one, and `worker:power-loss-recovery` reads it back.
 Firmware that exposes no such setting stays unverified. A virtual machine's
-provider restarts it. A
-still-running headless `t3code.service` needs a deliberate migration to the
-desktop app; convergence preserves active work instead of killing it. External providers can
+provider restarts it. External providers can
 revoke authorization; renewal is not a substitute for an initially granted,
 renewable node identity. Required expired/missing credentials remain failures,
 never interactive password prompts or successful receipts.
@@ -448,7 +447,7 @@ Confirm the device and both read limits in the kernel's `io.max` after
 converge, especially on workers with layered storage.
 
 The application slice adds a shared memory and swap ceiling for the agents
-slice, desktop ACP children and the T3 backend. SSH login scopes and system
+slice, ACP children and the T3 backend. SSH login scopes and system
 services such as Tailscale sit outside it. The pinned T3 backend creates ACP
 groups inside its own cgroup. ACP therefore shares the application ceiling
 with the backend and its relay client. Independent ACP disk limits and

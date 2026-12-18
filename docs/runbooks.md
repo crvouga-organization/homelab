@@ -14,7 +14,7 @@ It reads a code by where it stands, never by the word it ends with. The CLI
 proxy documents the codes of its own commands in
 [its README](../cliproxy/README.md); the ones converge reports are here.
 
-There are 510 codes; 113 need a person.
+There are 492 codes; 110 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -178,16 +178,17 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 ## Worker size and features
 
-- **Meaning:** The machine is smaller than the minimum worker (`sizing.minimumWorker` in `ansible/ubuntu/policy.json`), more agent sessions run than its memory policy supports, its declared `features` in `fleet.json` are not ones homelab knows, or something homelab installed for a feature that is now off is still there.
-- **Confirm:** `homelab converge --dry-run` shows the `platform:worker-size` check of each worker and, under the plan, what turning a feature off removes; `homelab check --workers` shows `worker:features` and `worker:agent-sessions`.
-- **Fix:** Resize a machine below the minimum, then run `homelab converge`; nothing was installed on it. For a feature removal, run `homelab converge` again. For too many sessions, finish some or move work to a larger worker; to have the worker refuse sessions above a number you choose, declare `agentSessionLimit` in `fleet.json`.
-- **Escalate:** A package another package depends on stays installed until a person removes that one.
+- **Meaning:** The machine is smaller than the minimum worker (`sizing.minimumWorker` in `ansible/ubuntu/policy.json`), more agent sessions run than its memory policy supports, something homelab installed for a feature that is now off is still there, or the worker is not headless: it boots to a graphical target, runs a display manager or keeps desktop packages (`headless` in `ansible/ubuntu/policy.json`, applied by `ansible/ubuntu/tasks/headless.yml`).
+- **Confirm:** `homelab converge --dry-run` shows the `platform:worker-size` check of each worker and, under the plan, what turning a feature off removes; `homelab check --workers` shows `worker:features`, `worker:headless` and `worker:agent-sessions`. On the worker, `systemctl get-default` and `apt-get --simulate remove` of the declared desktop packages show what converge would do.
+- **Fix:** Resize a machine below the minimum, then run `homelab converge`; nothing was installed on it. For a feature removal or a desktop that is still there, run `homelab converge` again. For too many sessions, finish some or move work to a larger worker; to have the worker refuse sessions above a number you choose, declare `agentSessionLimit` in `fleet.json`.
+- **Escalate:** A package another package depends on stays installed until a person removes that one. A desktop removal apt says would take a protected package is refused and needs a person.
 
 - `AGENTS_OVER_CAPACITY`: the kernel measured a simultaneous agent-slice peak above the worker’s memory budget, or an older probe supplied only a session count above its estimated capacity. Inspect current memory pressure before moving sessions.
 - `AGENT_PEAK_PROJECTION`: individual peaks would exceed the budget if repeated together. The probe has no simultaneous measurement. Inspect the enclosing slice’s memory peak before changing capacity.
 - `AGENT_SESSION_LIMIT_EXCEEDED`: the number of scopes exceeds the declared session limit. Inspect the counted scopes and finish excess sessions.
 - `AGENT_SESSION_LIMIT_INACTIVE`: agent session limit inactive: `fleet.json` declares `agentSessionLimit` for the worker and the worker does not hold it, so it refuses no session. The summary says which: the user unit `personal-fleet-agent-session-limit.service` is not running, runs with another number, or the kernel holds another limit (`cgroup.max.descendants`) on the slice T3 starts agents in. Run `homelab converge`; on the worker, `systemctl --user status personal-fleet-agent-session-limit.service` shows why the unit stopped.
-- `WORKER_FEATURES_INVALID`: worker features invalid: the session is neither desktop nor headless.
+- `WORKER_DESKTOP_PRESENT`: the worker is not headless: the summary names the graphical boot target, the running display manager or the desktop packages it keeps. Run `homelab converge`, which boots it to `multi-user.target`, stops the display manager and removes the declared desktop packages.
+- `WORKER_DESKTOP_REMOVAL_REFUSED`: removing the declared desktop packages would also remove a package the policy protects (the kernel, boot loader, firmware, SSH, Tailscale, networking, cloud-init, the keyring) or one homelab pins; the message names them and nothing was changed. Decide whether the machine keeps or loses those, remove what depends on them by hand, then rerun converge. **Needs a person.**
 - `WORKER_FEATURE_REMOVAL_INCOMPLETE`: worker feature removal incomplete: a Docker package or the docker group membership is still there with containers off.
 - `WORKER_SIZE_BELOW_MINIMUM`: worker size below minimum: less memory, disk or CPUs than the minimum worker. **Needs a person.**
 
@@ -342,12 +343,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `T3_BASELINE_PREREQUISITES_REQUIRED`: t3 baseline prerequisites required.
 - `T3_CACHE_DRIFT`: t3 cache drift.
 - `T3_CHECKSUM_MISMATCH`: t3 checksum mismatch.
-- `T3_DESKTOP_INSTALL_FAILED`: t3 desktop install failed.
-- `T3_DESKTOP_HANDOFF_PENDING`: a desktop launched in the graphical session owns the listener. The timer checks for idle turns before handing it over to the managed service.
-- `T3_HANDOFF`: the recovery log records the orderly stop of the idle application scope.
-- `T3_LISTENER_OWNER_UNKNOWN`: inspect the listener on port 3773 and its user unit. Resolve the conflicting process before retrying. **Needs a person.**
 - `T3_RECOVERY_IN_PROGRESS`: another recovery holds the lock. The next timer tick remeasures the service.
-- `T3_DESKTOP_STOPPED`: t3 desktop stopped.
 - `T3_DOWNLOAD_UNAVAILABLE`: t3 download unavailable.
 - `T3_ENVIRONMENT_IDENTITY_CHANGED`: t3 environment identity changed.
 - `T3_EXECUTABLE_FAILED`: t3 executable failed.
@@ -378,8 +374,6 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `T3_CUSTOMIZATIONS_INVALID`: check that keybindings are a JSON array, theme files are regular files listed by the pinned T3 CLI, and the encoded customization snapshot fits the 1 MiB fleet state document limit.
 - `T3_CLIENT_SETTINGS_INVALID`: repair the manager’s client-settings.json so its settings are a JSON object.
 - `T3_CLIENT_SETTINGS_TOO_LARGE`: the desktop preferences exceed the fleet state's 1 MiB document limit. Reduce the document on the manager and rerun converge.
-- `T3_RENDERER_LIMIT_UNVERIFIED`: check the delegated renderer cgroup after an idle desktop restart and recovery timer tick.
-- `T3_RENDERERS_HIGH`: the desktop renderers exceed their memory budget. Reload the app when idle.
 - `T3_PROTECTION_ESCAPED`: the T3 listener lacks its CPU, I/O or memory reserve; the summary names which (`cpu`, `io`, `memory`). Run converge: it declares the reserve for the unit T3 serves from and reloads the user manager, which applies it to the running T3 without a restart. `io` alone, while the user manager does not hand the io controller down (measured in its `cgroup.subtree_control`; its `cgroup.controllers` lists io as soon as the declaration is loaded), is not T3 leaving its unit and only warns: converge declares the controller, and the user manager takes it on its next start, so reboot the worker while it runs no agent turn (`homelab converge --maintenance-reboot`, which reboots for it as for pending updates); restarting T3 does not change it.
 - `T3_PROTECTION_UNOBSERVED`: no process of the worker user listens on the T3 port, so there is no reserve to measure: T3 is stopped or restarting. See `worker:t3-recovery` and `worker:t3-health`.
 - `T3_RESTART_PENDING`: a restart of the worker's T3 (a new release, a staged policy, a return to loopback) waits for its agent turns to end. The remedy says how long it has waited and when its deadline falls: `personal-worker-recovery` applies it at the first check with no turn running, and `t3RestartMaxDeferralHours` after it was first deferred although turns run, which ends them. A failure means the deadline passed and the timer did not apply it: check `worker:service-recovery` and run `homelab converge`. To restart at once, run `homelab converge --restart-busy`.
@@ -391,8 +385,6 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `T3_RUNNING_VERSION_UNKNOWN`: `t3:running-version` could not read the version of the running server from its local API, or the release installed on the worker. Read `worker:t3-health`, then run `homelab converge`, which reinstalls the pinned T3.
 - `T3_RUNNING_VERSION_MISMATCH`: logged by `personal-worker-recovery` on the worker: T3 was restarted once for the installed release and still reports another version. It is not restarted again for that release and the run fails (`WORKER_RECOVERY_LAST_RUN_FAILED`). Run `homelab converge`, which reinstalls the pinned T3.
 - `T3_LEGACY_SERVER_RUNNING`: the former upstream `t3code.service` is active or enabled. Let its turns finish, then stop and disable it before running `converge`. **Needs a person.**
-- `T3_NO_GRAPHICAL_SESSION`: the desktop worker cannot serve T3 until its graphical session starts. Inspect the display manager and restore auto-login. **Needs a person.**
-- `T3_DESKTOP_UNMANAGED`: a standalone T3 desktop owns the listener. Run `converge` when its turns finish to adopt it.
 - `T3_RESTART_DEADLINE`: not a failure. `personal-worker-recovery` logs it when a restart of T3 has waited `t3RestartMaxDeferralHours` (`ansible/ubuntu/policy.json`) and is applied although agent turns run: they end. `worker:t3-deadline-restarts` counts these of the last 24 hours as a warning. Nothing is left to repair: send the threads whose turn ended their next message.
 - `WIP_GUARD_HEAVY`: a warning of `worker:wip-guard`: a run of the work-in-progress guard in the last 24 hours took longer than `resourceSafety.wipGuard.slowRunSeconds` or used more than `peakWarnMiB` (`ansible/ubuntu/policy.json`). Each run ends with a JSON `run` line in `journalctl --user -u personal-worker-wip-guard.service`. The cost is a worktree with a large tree of files Git does not ignore: ignore its build output or remove the worktree.
 - `T3_BOOT_SERVING_LATE`: a failure of `worker:t3-health`: T3 answers now, but its first successful loopback probe was later than `t3Service.bootServingSeconds` (`ansible/ubuntu/policy.json`) after this boot. A worker that lost power is given that long to serve on loopback with no one at the machine. Read the journal of the T3 unit and of `personal-worker-recovery` for what delayed the start.
@@ -720,26 +712,16 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 - `SQLITE_BUSY`: SQLite reports that another command holds the local guard. The CLI translates this into a locked message. Wait for that command to finish and retry; do not delete `sync.guard.sqlite` while commands are running. See [local command locking](state.md#local-command-locking).
 
-## Desktop sharing and unattended access
+## Retired desktop sharing and unattended access
 
-Read the worker checks in `homelab check --workers --json`. Compare the
-service, session, credential and endpoint findings before starting a client.
-See the GNOME desktop sharing and manager keychain procedures in
+Workers are headless, so nothing shares a desktop; converge retires the
+sharing a worker once had. Read the worker checks in
+`homelab check --workers --json`. See the manager keychain procedures in
 [Ubuntu sync](ubuntu-sync.md).
 
 - `GITHUB_KEYCHAIN_INACCESSIBLE`: the SSH session cannot read the manager login. Trigger the authorized manager LaunchAgent or run the requested sync from the manager desktop. **Needs a person.**
 - `GIT_CREDENTIAL_UNAVAILABLE`: Git has the gh helper configured. Check the GitHub principal in the same session.
-- `RDP_ACCOUNT_MISMATCH`: check that the enrolled account is the desktop user. **Needs a person.**
-- `RDP_CERTIFICATE_UNAVAILABLE`: verify the GNOME TLS certificate and the desktop user's read access.
-- `RDP_CREDENTIAL_UNAVAILABLE`: check the per-worker secret and the session credential publisher, then rerun sync.
-- `RDP_DESKTOP_UNAVAILABLE`: confirm automatic graphical login starts GNOME and Mutter on the worker.
-- `RDP_ENDPOINT_UNVERIFIED`: check that the manager sees the tailnet peer and the worker reported its certificate.
-- `RDP_NEGOTIATION_FAILED`: check the declared port and service. Verify the worker accepts RDP negotiation from the manager.
-- `RDP_POLICY_INCOMPLETE`: verify the firewall, session bus and credential publisher, then rerun sync.
-- `RDP_PORT_MISMATCH`: restore the declared port and check for another listener occupying it.
-- `RDP_RETIREMENT_FAILED`: restore the enrolled user session and confirm ownership of the managed credential service.
-- `RDP_SERVICE_STOPPED`: check the desktop login and rerun sync to start the sharing service.
-- `RDP_TLS_IDENTITY_MISMATCH`: verify the endpoint and certificate from the enrolled worker before using the saved connection. **Needs a person.**
+- `RDP_RETIREMENT_FAILED`: a worker that once shared its desktop could not retire the sharing service. Confirm ownership of the managed credential service (`/etc/systemd/system/homelab-rdp-credential.service`), then rerun converge.
 - `TAILSCALE_SSH_MACOS_UNSUPPORTED`: use a supported open-source macOS tailscaled installation for native SSH. **Needs a person.**
 - `TAILSCALE_SSH_NETWORK_REQUIRED`: declare the worker's tailnet name and account and verify its enrolled SSH route.
 - `TAILSCALE_SSH_VERIFICATION_FAILED`: confirm both devices have tailnet SSH authorization, the expected host keys, and unconditional access for the enrolled accounts. Check the manager distribution and the sudo privileges of the accounts applying the change.

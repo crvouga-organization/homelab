@@ -59,47 +59,42 @@ When(
   }
 );
 
-When(
-  'the policy play is given the variables of a worker with the {word} session',
-  (world, session: string) => {
-    world.staging = policyPlayVariables(
-      '/managed/t3',
-      {},
-      { username: 'dev', uid: 1000, homedir: '/home/dev' },
-      { session: session as 'desktop' | 'headless' }
-    );
-  }
-);
+When('the policy play is given the variables of a worker', (world) => {
+  world.staging = policyPlayVariables(
+    '/managed/t3',
+    {},
+    { username: 'dev', uid: 1000, homedir: '/home/dev' },
+    {}
+  );
+});
 
 Then('the policy play restarts the unit {string}', (world, unit: string) => {
   expect(world.staging?.['t3_unit']).toBe(unit);
 });
 
 Then(
-  "{string} asks the unit named by {string}, and the desktop app's unless it is named",
+  "{string} asks the unit named by {string}, and the server's unless it is named",
   (_world, playbook: string, variable: string) => {
     const text = readFileSync(
       resolve(import.meta.dir, '../../..', playbook),
       'utf8'
     );
     expect(text).toContain(
-      `{{ ${variable} | default('t3code-desktop.service') }}`
+      `{{ ${variable} | default('t3code-headless.service') }}`
     );
-    expect(text).not.toMatch(/is-active,\s*--quiet,\s*t3code-desktop\.service/);
+    expect(text).not.toContain('t3code-desktop.service');
   }
 );
 
 Then(
-  "{string} restarts a headless worker's T3 only when its unit already runs the executable",
+  '{string} restarts T3 only when its unit already runs the executable',
   (_world, playbook: string) => {
     const text = readFileSync(
       resolve(import.meta.dir, '../../..', playbook),
       'utf8'
     );
     expect(text).toContain('--property=ExecStart');
-    expect(text).toContain(
-      't3_unit_server is skipped or t3_executable in t3_unit_server.stdout'
-    );
+    expect(text).toContain('t3_executable in t3_unit_server.stdout');
   }
 );
 
@@ -177,14 +172,11 @@ When("the headless worker's T3 server is converged", async (world) => {
       world.installed = true;
       return world.installs;
     },
-    session: 'headless',
   });
 });
 
 When('the release of the T3 of a headless worker is checked', async (world) => {
-  world.checks = [
-    await runningVersionCheck(world.run, 1000, Date.now(), 'headless'),
-  ];
+  world.checks = [await runningVersionCheck(world.run, 1000, Date.now())];
 });
 
 /** The user unit a playbook declares, by the path it writes it to. */
@@ -468,22 +460,17 @@ const t3Service = (): Record<string, number> =>
   ).t3Service;
 
 Then(
-  'the units of the desktop app and of the headless server set {string} to the policy\'s "t3Service.{word}"',
+  'the unit of the T3 server sets {string} to the policy\'s "t3Service.{word}"',
   (_world, setting: string, key: string) => {
-    for (const file of ['t3-desktop.yml', 't3-headless.yml'])
-      expect(t3Unit(file).split('\n')).toContain(
-        `${setting}={{ t3Service.${key} }}`
-      );
+    expect(t3Unit('t3-headless.yml').split('\n')).toContain(
+      `${setting}={{ t3Service.${key} }}`
+    );
   }
 );
 
-Then(
-  'the units of the desktop app and of the headless server kill what does not stop',
-  () => {
-    for (const file of ['t3-desktop.yml', 't3-headless.yml'])
-      expect(t3Unit(file).split('\n')).toContain('SendSIGKILL=yes');
-  }
-);
+Then('the unit of the T3 server kills what does not stop', () => {
+  expect(t3Unit('t3-headless.yml').split('\n')).toContain('SendSIGKILL=yes');
+});
 
 Then(
   'the policy allows a stop of {int} seconds and gives the recovery unit {int} seconds',
