@@ -506,3 +506,20 @@
     argv: [/usr/sbin/update-grub]
   when: grub_recovery_config is changed
   changed_when: true
+# A power cut must cost at most the work in flight, never a repository. Git
+# fsyncs only packs by default: loose objects, refs and the index written just
+# before a cut can come back empty ("object file is empty"), which breaks the
+# worktree an agent was using. Machine-wide, so it covers every user and every
+# checkout; batch keeps the cost to one flush per command.
+- name: Make Git flush what it commits before reporting success
+  ansible.builtin.blockinfile:
+    path: '{{ unattendedRecovery.gitDurability.config }}'
+    create: true
+    owner: root
+    group: root
+    mode: '0644'
+    marker: '# {mark} homelab: durable Git writes across power loss'
+    block: |
+      [core]
+      	fsync = {{ unattendedRecovery.gitDurability.fsync }}
+      	fsyncMethod = {{ unattendedRecovery.gitDurability.fsyncMethod }}
