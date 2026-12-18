@@ -123,6 +123,24 @@ def read_events(path):
         return {}
 
 
+def inheritable_fds():
+    """Extra file descriptors inherited by the shell (such as <&3 or <&5)
+    that must reach the re-executed bash process and not stay open here."""
+    fds = []
+    try:
+        names = os.listdir('/proc/self/fd')
+    except OSError:
+        return fds
+    for name in names:
+        try:
+            fd = int(name)
+            if fd > 2 and os.get_inheritable(fd):
+                fds.append(fd)
+        except (ValueError, OSError):
+            pass
+    return fds
+
+
 def main():
     policy = json.loads(Path(__file__).with_name('agent-tool-policy.json').read_text())
     own = Path('/proc/self/cgroup').read_text().strip().split('0::', 1)[1]
@@ -147,8 +165,12 @@ def run_tool(policy, root, argv):
     env.pop('HOMELAB_HEAVY_ACTIVE', None)
     env.update(heavy_functions(policy.get('heavy', {}).get('names', [])))
     unit = 'homelab-tool-' + os.urandom(16).hex() + '.scope'
+    inherited = inheritable_fds()
     child = subprocess.Popen([
         '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect',
+        # Scope defaults to expanding ${VAR} in argv before exec, corrupting
+        # shell parameter expansions like ${ZSH_VERSION-} or '${HOME}'.
+        '--expand-environment=no',
         '--slice=app-t3code-agents.slice', '--unit=' + unit,
         # A per-tool MemoryHigh can leave a build stalled in reclaim for hours.
         '--property=MemoryMax=' + str(budget),
@@ -156,7 +178,13 @@ def run_tool(policy, root, argv):
         '--property=MemorySwapMax=' + str(policy['swapMiB']) + 'M',
         '--property=OOMPolicy=stop', '--property=IOAccounting=yes',
         '--property=TimeoutStopSec=10s',
-        '--', '/bin/bash', *argv], env=env)
+        '--', '/bin/bash', *argv], env=env, close_fds=False)
+    if isinstance(child.pid, int):
+        for fd in inherited:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     cancelled = None
 
