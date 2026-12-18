@@ -2,8 +2,10 @@ Feature: An unattended Ubuntu worker recovers without physical console access
   A worker that is plugged in must remain reachable and maintainable over SSH
   without anyone at a keyboard. Kernel panics, lockups and PID 1 hangs reboot
   automatically, GRUB never blocks at a boot menu or interactive fsck shell,
-  SSH and Tailscale are protected from the OOM killer, and a connectivity
-  watchdog restarts wedged networking or reboots after a prolonged outage.
+  SSH and Tailscale are protected from the OOM killer, a connectivity
+  watchdog restarts wedged networking or reboots after a prolonged outage, and
+  Git flushes what it commits, so pulling the plug costs at most the work in
+  flight, never a repository.
 
   Rule: The unattended recovery check passes only when every layer is present
 
@@ -18,6 +20,8 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | test -r /usr/local/lib/personal-fleet/connectivity-watchdog.py                    | succeeds                                                                                                   |
         | systemctl show ssh.service --property=OOMScoreAdjust --value                      | prints -1000                                                                                               |
         | systemctl show tailscaled.service --property=OOMScoreAdjust --value               | prints -1000                                                                                               |
+        | git config --file /etc/gitconfig --get core.fsync                                 | prints committed,index                                                                                     |
+        | git config --file /etc/gitconfig --get core.fsyncMethod                           | prints batch                                                                                               |
 
     Scenario: A fully configured worker passes unattended recovery verification
       When the unattended recovery of the worker is checked
@@ -43,6 +47,8 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | connectivity watchdog | systemctl is-active personal-fleet-connectivity-watchdog.timer                | fails         | connectivity-watchdog     |
         | ssh OOM protection    | systemctl show ssh.service --property=OOMScoreAdjust --value                  | prints 0      | oom-protection-ssh        |
         | tailscaled OOM guard  | systemctl show tailscaled.service --property=OOMScoreAdjust --value           | prints 0      | oom-protection-tailscaled |
+        | Git durable writes    | git config --file /etc/gitconfig --get core.fsync                             | fails         | git-durability            |
+        | Git batch flushing    | git config --file /etc/gitconfig --get core.fsyncMethod                       | prints fsync  | git-durability            |
 
   Rule: The connectivity watchdog self-heals wedged networking without reboot loops
 

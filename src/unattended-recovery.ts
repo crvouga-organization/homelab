@@ -9,7 +9,7 @@ export const CONNECTIVITY_WATCHDOG_TIMER =
 
 const REMEDY = {
   action:
-    'Run homelab converge to apply the unattended recovery policy (kernel panic/lockup reboot, systemd hardware watchdog, GRUB unattended boot, connectivity watchdog and remote-access OOM protection), then rerun homelab check --workers.',
+    'Run homelab converge to apply the unattended recovery policy (kernel panic/lockup reboot, systemd hardware watchdog, GRUB unattended boot, connectivity watchdog, power-loss-safe Git writes and remote-access OOM protection), then rerun homelab check --workers.',
   command: 'homelab converge --node <worker>',
 };
 
@@ -91,6 +91,26 @@ async function hasConnectivityWatchdog(run: Runner): Promise<boolean> {
   return timer.ok && script.ok;
 }
 
+/** Git flushes committed objects, refs and the index, so a power cut never
+ * leaves an empty object in a checkout. Read from the file converge writes,
+ * whatever the environment says about system configuration.
+ */
+async function hasGitDurability(run: Runner): Promise<boolean> {
+  const expected = policy.unattendedRecovery.gitDurability;
+  const read = (key: string) =>
+    run(['git', 'config', '--file', expected.config, '--get', key]);
+  const [fsync, method] = await Promise.all([
+    read('core.fsync'),
+    read('core.fsyncMethod'),
+  ]);
+  return (
+    fsync.ok &&
+    fsync.stdout.trim() === expected.fsync &&
+    method.ok &&
+    method.stdout.trim() === expected.fsyncMethod
+  );
+}
+
 async function missingOomProtections(run: Runner): Promise<string[]> {
   const missing: string[] = [];
   for (const service of policy.remoteAccessServices) {
@@ -110,7 +130,7 @@ async function missingOomProtections(run: Runner): Promise<string[]> {
 /** Measure unattended remote-server recovery settings on an Ubuntu worker:
  * kernel panic/oops/softlockup auto-reboot, systemd hardware watchdog drop-in,
  * GRUB recordfail/fsck.repair config (when GRUB is present), connectivity
- * self-healing watchdog timer, and OOM protection for remote-access services. */
+ * self-healing watchdog timer, Git's power-loss flushes, and OOM protection for remote-access services. */
 export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
   const id = 'worker:unattended-recovery';
   const missing: string[] = [];
@@ -121,6 +141,7 @@ export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
   if (!(await hasGrubUnattendedBoot(run))) missing.push('grub-unattended-boot');
   if (!(await hasConnectivityWatchdog(run)))
     missing.push('connectivity-watchdog');
+  if (!(await hasGitDurability(run))) missing.push('git-durability');
   missing.push(...(await missingOomProtections(run)));
 
   if (missing.length > 0)
@@ -135,6 +156,6 @@ export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
     id,
     status: 'pass',
     summary:
-      'Kernel panic/lockup reboot, systemd hardware watchdog, unattended GRUB boot, connectivity watchdog and remote-access OOM protection are configured.',
+      'Kernel panic/lockup reboot, systemd hardware watchdog, unattended GRUB boot, connectivity watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
   };
 }

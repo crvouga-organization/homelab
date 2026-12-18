@@ -510,7 +510,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'worker:parked-online': 'A parked worker is not online on the tailnet.',
   'worker:power-loss-recovery': 'The worker powers on after AC loss.',
   'worker:unattended-recovery':
-    'Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot, connectivity self-healing watchdog and remote-access OOM protection are configured.',
+    'Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot, connectivity self-healing watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
   'worker:wifi-powersave':
     'NetworkManager disables Wi-Fi power saving and runtime power_save is off on active Wi-Fi interfaces.',
   'worker:performance':
