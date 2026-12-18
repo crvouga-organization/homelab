@@ -1,25 +1,24 @@
 import policy from '../../ansible/ubuntu/policy.json';
 import type { Runner, Check } from '../types';
-import type { Session } from '../../bootstrap/worker-features';
 
-/** The user unit that runs the pinned desktop app (UI and embedded server). */
-export const T3_DESKTOP_UNIT = 't3code-desktop.service';
-/** The lingering user unit that runs the pinned native server on a headless
- * worker (`t3-headless.yml`). */
+/** The lingering user unit that runs the pinned native server, every
+ * worker's only T3 process (`t3-headless.yml`). */
 export const T3_HEADLESS_UNIT = 't3code-headless.service';
+/** The unit of the desktop app workers ran before every worker was headless;
+ * `t3-headless.yml` retires it. */
+export const T3_DESKTOP_UNIT = 't3code-desktop.service';
 
-/** The unit that runs T3 for a session type. */
-export function t3Unit(session: Session = 'desktop'): string {
-  return session === 'headless' ? T3_HEADLESS_UNIT : T3_DESKTOP_UNIT;
+/** The unit that runs T3 on a worker. */
+export function t3Unit(): string {
+  return T3_HEADLESS_UNIT;
 }
 
-/** Workers run one T3 process: on a desktop worker the desktop app, started
- * with the auto-login graphical session (`t3-desktop.yml`); on a headless
- * worker the pinned native server as a lingering user service
- * (`t3-headless.yml`). The play installs it, retires the other session
- * type's unit and starts it; this only refuses a foreign launcher beforehand
- * and measures the result afterwards. A launcher of the release the fleet
- * installed last is not foreign: the play upgrades it to the pin.
+/** Workers run one T3 process: the pinned native server as a lingering user
+ * service (`t3-headless.yml`). The play installs it, retires the desktop app
+ * a worker ran before and starts it; this only refuses a foreign launcher
+ * beforehand and measures the result afterwards. A launcher of the release
+ * the fleet installed last, or of the desktop app it installed before, is not
+ * foreign: the play replaces it with the pin.
  */
 export async function convergeT3Service(
   artifact: { path: string; version: string },
@@ -27,24 +26,16 @@ export async function convergeT3Service(
   steps: {
     /** Stages the policy; any check it returns stops here. */
     prepare?: () => Promise<Check[]>;
-    /** Applies the session type's playbook. */
+    /** Applies the playbook. */
     install?: () => Promise<boolean>;
-    session?: Session;
   } = {}
 ): Promise<Check[]> {
-  const {
-    prepare = async () => [],
-    install = async () => true,
-    session = 'desktop',
-  } = steps;
+  const { prepare = async () => [], install = async () => true } = steps;
   const existing = await run(['t3', '--version']);
   if (
     conflictingVersion(existing, artifact.version) &&
-    conflictingVersion(existing, await installedRelease(run, session)) &&
-    !(
-      session === 'headless' &&
-      !conflictingVersion(existing, await installedRelease(run, 'desktop'))
-    )
+    conflictingVersion(existing, await installedRelease(run)) &&
+    conflictingVersion(existing, await formerDesktopRelease(run))
   )
     return pending(
       'T3_EXECUTABLE_OWNER_CONFLICT',
@@ -53,67 +44,26 @@ export async function convergeT3Service(
   const preparation = await prepare();
   if (preparation.length) return preparation;
   if (!(await install()))
-    return pending(...SESSION_WORDS[session].installFailed);
-  return measureService(run, session);
-}
-
-async function measureService(run: Runner, session: Session): Promise<Check[]> {
-  const words = SESSION_WORDS[session];
-  const unit = t3Unit(session);
+    return pending(
+      'T3_SERVER_INSTALL_FAILED',
+      'Inspect the t3-headless.yml Ansible output (the pinned server in the toolchain, the user unit). T3 data in ~/.t3 is untouched.'
+    );
+  const unit = t3Unit();
   const active = await userctl(run, 'is-active', unit);
-  if (session === 'desktop') {
-    const blocked = await desktopPrerequisite(run, active.ok);
-    if (blocked) return blocked;
-  }
   const enabled = await userctl(run, 'is-enabled', unit);
-  if (!active.ok || !enabled.ok) return pending(...words.stopped(unit));
-  return [{ id: 't3:service', status: 'pass', summary: words.running }];
-}
-
-async function desktopPrerequisite(
-  run: Runner,
-  active: boolean
-): Promise<Check[] | undefined> {
-  if (!active) {
-    const graphical = await userctl(
-      run,
-      'is-active',
-      'graphical-session.target'
-    );
-    if (['inactive', 'failed'].includes(graphical.stdout.trim()))
-      return pending(
-        'T3_NO_GRAPHICAL_SESSION',
-        'Establish the declared graphical login. The recovery timer will start T3 in that session.'
-      );
-  }
-  const listener = await run([
-    'python3',
-    '-I',
-    '-B',
-    '/usr/local/lib/personal-fleet/t3-listener.py',
-  ]);
-  const owner = listener.ok ? listener.stdout.trim() : 'unknown';
-  if (active && owner === 'exposed')
+  if (!active.ok || !enabled.ok)
     return pending(
-      'T3_RESTART_PENDING',
-      'The managed desktop serves beyond loopback. Recovery restores local-only mode at the next idle check.'
+      'T3_SERVER_STOPPED',
+      `The T3 server is a lingering user service and needs no login. Inspect journalctl --user -u ${unit} and loginctl show-user for Linger=yes; ~/.t3 is preserved.`
     );
-  if (active && owner === 'free')
-    return pending(
-      'T3_DESKTOP_STOPPED',
-      'The desktop unit has started but its local listener is unavailable. Check the graphical login and the recovery timer.'
-    );
-  if (owner === 'unknown')
-    return pending(
-      'T3_LISTENER_OWNER_UNKNOWN',
-      'Inspect the process listening on port 3773 before starting the managed desktop.'
-    );
-  if (/^app-com\.t3tools\.T3Code-.*\.scope$/.test(owner))
-    return pending(
-      'T3_DESKTOP_HANDOFF_PENDING',
-      'Let the active turns finish. The recovery timer rechecks ownership and hands the listener to the managed desktop.'
-    );
-  return undefined;
+  return [
+    {
+      id: 't3:service',
+      status: 'pass',
+      summary:
+        'Pinned T3 server is enabled as a lingering user service and running, with no display. Private routing, policy and pairing remain separate checks.',
+    },
+  ];
 }
 
 /** How a worker's T3 restarts for a new release or policy, as the manager's
@@ -122,46 +72,12 @@ async function desktopPrerequisite(
  */
 export const T3_RESTART_MODES = ['keep-turns', 'restart-busy'] as const;
 
-/** What the check says of each session type: its codes and remedies. */
-const SESSION_WORDS: Record<
-  Session,
-  {
-    installFailed: [string, string];
-    stopped: (unit: string) => [string, string];
-    running: string;
-  }
-> = {
-  desktop: {
-    installFailed: [
-      'T3_DESKTOP_INSTALL_FAILED',
-      'Inspect the t3-desktop.yml Ansible output (package download, apt, GDM auto-login, user unit). T3 data in ~/.t3 is untouched.',
-    ],
-    stopped: (unit) => [
-      'T3_DESKTOP_STOPPED',
-      `The desktop app needs the auto-login graphical session. Reboot or log in on the machine, then inspect journalctl --user -u ${unit}; ~/.t3 is preserved.`,
-    ],
-    running:
-      'Pinned T3 desktop app is enabled for the auto-login session and running. Private routing, policy and pairing remain separate checks.',
-  },
-  headless: {
-    installFailed: [
-      'T3_SERVER_INSTALL_FAILED',
-      'Inspect the t3-headless.yml Ansible output (the pinned server in the toolchain, the user unit). T3 data in ~/.t3 is untouched.',
-    ],
-    stopped: (unit) => [
-      'T3_SERVER_STOPPED',
-      `The T3 server is a lingering user service and needs no login. Inspect journalctl --user -u ${unit} and loginctl show-user for Linger=yes; ~/.t3 is preserved.`,
-    ],
-    running:
-      'Pinned T3 server is enabled as a lingering user service and running, with no display. Private routing, policy and pairing remain separate checks.',
-  },
-};
-
 /** The recovery script, installed outside every revision (`tasks/recovery.yml`). */
 export const T3_HEALTH_SCRIPT = '/usr/local/lib/personal-fleet/t3-health.sh';
 
-/** The record of the package the desktop app was unpacked from
- * (`t3-desktop.yml`): `T3-Code-<version>-<arch>.deb`. */
+/** The record of the package the desktop app of a former desktop worker was
+ * unpacked from: `T3-Code-<version>-<arch>.deb`. `t3-headless.yml` removes
+ * it with the app. */
 export const T3_DESKTOP_RELEASE =
   '/opt/T3 Code (Nightly)/.personal-fleet-version';
 
@@ -205,14 +121,11 @@ const hoursAndMinutes = (seconds: number): string =>
 
 /** What a remedy says of a pending restart: how long it has waited and when
  * the deadline applies it. */
-export function deferralRemedy(
-  deferral: RestartDeferral,
-  session: Session = 'desktop'
-): string {
+export function deferralRemedy(deferral: RestartDeferral): string {
   const hours = policy.t3RestartMaxDeferralHours;
   const waited = deferral.waitedSeconds;
   if (deferral.overdue && waited !== undefined)
-    return `The restart has waited ${hoursAndMinutes(waited)}, longer than the ${hours} hours a restart is deferred at most, and personal-worker-recovery has not applied it. Check worker:service-recovery, then run homelab converge; restarting ${t3Unit(session)} on the worker ends its running turns.`;
+    return `The restart has waited ${hoursAndMinutes(waited)}, longer than the ${hours} hours a restart is deferred at most, and personal-worker-recovery has not applied it. Check worker:service-recovery, then run homelab converge; restarting ${t3Unit()} on the worker ends its running turns.`;
   const deadline =
     waited === undefined
       ? `${hours} hours after it was first deferred`
@@ -230,11 +143,10 @@ export function deferralRemedy(
 export async function runningVersionCheck(
   run: Runner,
   uid: number,
-  now: number = Date.now(),
-  session: Session = 'desktop'
+  now: number = Date.now()
 ): Promise<Check> {
   const running = await liveServerVersion(run);
-  const release = await installedRelease(run, session);
+  const release = await installedRelease(run);
   const id = 't3:running-version';
   if (!running || !release)
     return {
@@ -262,7 +174,7 @@ export async function runningVersionCheck(
         running === release
           ? `T3 runs the installed release ${release} and has not restarted for what converge staged since.`
           : `T3 runs ${running}; ${release} is installed.`
-      } ${deferralRemedy(deferral, session)}`,
+      } ${deferralRemedy(deferral)}`,
     },
   };
 }
@@ -440,25 +352,24 @@ export async function t3StabilityCheck(
   };
 }
 
-/** The release installed for the session: the desktop package the app was
- * unpacked from, or the versioned directory the server unit runs. */
-async function installedRelease(
-  run: Runner,
-  session: Session
-): Promise<string | undefined> {
-  if (session === 'headless') {
-    const shown = await run([
-      'systemctl',
-      '--user',
-      'show',
-      '--property=ExecStart',
-      '--value',
-      T3_HEADLESS_UNIT,
-    ]);
-    return shown.ok
-      ? /\/t3-([\w.+-]+?)-linux-[a-z0-9]+\/t3\b/.exec(shown.stdout)?.[1]
-      : undefined;
-  }
+/** The release the server unit runs: its versioned directory. */
+async function installedRelease(run: Runner): Promise<string | undefined> {
+  const shown = await run([
+    'systemctl',
+    '--user',
+    'show',
+    '--property=ExecStart',
+    '--value',
+    T3_HEADLESS_UNIT,
+  ]);
+  return shown.ok
+    ? /\/t3-([\w.+-]+?)-linux-[a-z0-9]+\/t3\b/.exec(shown.stdout)?.[1]
+    : undefined;
+}
+
+/** The release of the desktop app a former desktop worker ran, while its
+ * record is still there. */
+async function formerDesktopRelease(run: Runner): Promise<string | undefined> {
   const installed = await run(['cat', T3_DESKTOP_RELEASE]);
   return /^T3-Code-(.+)-[a-z0-9]+\.deb$/.exec(
     installed.ok ? installed.stdout.trim() : ''
@@ -501,17 +412,14 @@ function serverVersion(body: string): string | undefined {
 }
 
 /** When T3 last started; changes exactly when it restarts. */
-export async function t3StartedAt(
-  run: Runner,
-  session: Session = 'desktop'
-): Promise<string> {
+export async function t3StartedAt(run: Runner): Promise<string> {
   const shown = await run([
     'systemctl',
     '--user',
     'show',
     '--property=ActiveEnterTimestampMonotonic',
     '--value',
-    t3Unit(session),
+    t3Unit(),
   ]);
   return shown.ok ? shown.stdout.trim() : '';
 }

@@ -848,65 +848,6 @@ export async function pressureEvents(run: Runner): Promise<Check> {
   };
 }
 
-export async function rendererCheck(run: Runner): Promise<Check> {
-  const id = 'worker:t3-renderers';
-  const unit = await run([
-    'systemctl',
-    '--user',
-    'show',
-    't3code-desktop.service',
-    '--property=ControlGroup',
-    '--value',
-  ]);
-  const group = unit.stdout.trim();
-  if (
-    unit.ok &&
-    /^\/(?:[\w@.:-]+\/)*t3code-desktop\.service$/.test(group) &&
-    !group.split('/').includes('..')
-  ) {
-    const read = (name: string) =>
-      run(['cat', '/sys/fs/cgroup' + group + '/renderers/' + name]);
-    const [current, high, max] = await Promise.all([
-      read('memory.current'),
-      read('memory.high'),
-      read('memory.max'),
-    ]);
-    if (
-      current.ok &&
-      high.ok &&
-      max.ok &&
-      Number(high.stdout) === policy.resourceSafety.rendererHighMiB * MIB &&
-      Number(max.stdout) === policy.resourceSafety.rendererMaxMiB * MIB
-    ) {
-      const used = Number(current.stdout.trim());
-      if (Number.isSafeInteger(used) && used >= 0)
-        return used <= Number(high.stdout)
-          ? {
-              id,
-              status: 'pass',
-              summary: 'Desktop renderer memory is within its budget.',
-            }
-          : {
-              id,
-              status: 'warn',
-              summary: 'T3_RENDERERS_HIGH',
-              remedy: {
-                action: 'Reload desktop T3 when no agent turn is running.',
-              },
-            };
-    }
-  }
-  return {
-    id,
-    status: 'warn',
-    summary: 'T3_RENDERER_LIMIT_UNVERIFIED',
-    remedy: {
-      action:
-        'Apply converge and check the renderer subgroup after the desktop service next restarts and its recovery timer runs.',
-    },
-  };
-}
-
 function pressureCounts(output: string) {
   const stops = { cpu: 0, io: 0, memory: 0, unknown: 0 };
   let dryRuns = 0;

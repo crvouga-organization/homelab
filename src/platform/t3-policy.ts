@@ -1,20 +1,19 @@
 import { runAnsible } from './ansible';
 import policy from '../../ansible/ubuntu/t3/policy.json';
 import { deferralRemedy, restartDeferral, t3Unit } from './t3-service';
-import type { Session } from '../../bootstrap/worker-features';
 import { basename, dirname, join, resolve } from 'node:path';
 import { readlink, rename, rm, symlink } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import type { Runner, Check } from '../types';
 
-/** What `t3-policy.yml` is given. `t3_unit` is the unit of the worker's
- * session, the one it asks whether T3 runs and restarts when T3 has not
- * loaded the staged policy. */
+/** What `t3-policy.yml` is given. `t3_unit` is the unit of the worker's T3
+ * server, the one it asks whether T3 runs and restarts when T3 has not loaded
+ * the staged policy. */
 export function policyPlayVariables(
   executable: string,
   document: object,
   user: { username: string; uid: number; homedir: string },
-  target: { restartBusy?: boolean; session?: Session }
+  target: { restartBusy?: boolean }
 ) {
   return {
     t3_executable: executable,
@@ -23,7 +22,7 @@ export function policyPlayVariables(
     development_uid: user.uid,
     development_home: user.homedir,
     t3_restart_busy: target.restartBusy === true,
-    t3_unit: t3Unit(target.session),
+    t3_unit: t3Unit(),
   };
 }
 
@@ -31,7 +30,7 @@ export async function stageT3Policy(
   root: string,
   executable: string,
   run: Runner,
-  target: { node: string; restartBusy?: boolean; session?: Session }
+  target: { node: string; restartBusy?: boolean }
 ): Promise<Check> {
   const result = await runAnsible(run, 't3-policy.yml', {
     cwd: resolve(root, 'ansible/ubuntu'),
@@ -77,7 +76,7 @@ export async function verifyT3Policy(
       : 'T3_POLICY_RESTART_PENDING',
     remedy: {
       action:
-        'T3 did not load the installed policy after a restart. Inspect systemctl --user status t3code-desktop.service (t3code-headless.service on a headless worker) on the node, then rerun converge.',
+        'T3 did not load the installed policy after a restart. Inspect systemctl --user status t3code-headless.service on the node, then rerun converge.',
     },
   };
 }
@@ -104,7 +103,7 @@ export async function loadedT3Policy(
     now?: number;
   }
 ): Promise<Check> {
-  // A restarted desktop app takes a few seconds to come back with its server.
+  // A restarted server takes a few seconds to come back with its server.
   const check = await verifyT3Policy(
     executable,
     run,

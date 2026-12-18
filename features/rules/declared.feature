@@ -18,8 +18,7 @@ Feature: What a machine becomes is declared, once
       When every task of every playbook is read
       Then no package is installed in the state "latest"
       And only these packages are installed without an exact version:
-        | playbook                           | package                    |
-        | ansible/ubuntu/t3-desktop.yml      | {{ t3_desktop_libraries }} |
+        | playbook | package |
 
     Scenario: A download a playbook makes is checked against a pinned digest
       When every task of every playbook is read

@@ -158,15 +158,15 @@
             "properties": {
               "preset": {
                 "enum": ["editing"],
-                "description": "A named set of features, applied before the fields beside it. editing: no containers, a headless session and only the base tools (it adds no tool profile)."
+                "description": "A named set of features, applied before the fields beside it. editing: no containers and only the base tools (it adds no tool profile)."
               },
               "containers": {
                 "type": "boolean",
                 "description": "Docker on the worker: its packages, service, docker group membership, the docker-cli tool and the Docker step of the disk GC. Default true. Turning it off on an existing worker removes what homelab installed for it; converge --dry-run lists what."
               },
               "session": {
-                "enum": ["desktop", "headless"],
-                "description": "How the worker runs T3. desktop (default): the pinned desktop app in an auto-login graphical session. headless: the pinned T3 server as a lingering user service, with no display manager. ~/.t3 is kept when this changes."
+                "enum": ["headless"],
+                "description": "Every worker is headless: the pinned T3 server as a lingering user service, booting to multi-user.target with no display manager or desktop. Still accepted with its one value; desktop is refused."
               }
             },
             "description": "This worker's features, over the fleet-wide worker.features."
@@ -288,19 +288,6 @@
           "origin": {
             "const": "records",
             "description": "Written by homelab for a worker read from workerRecords, in the copy it installs and stores; do not write it."
-          },
-          "screenSharing": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["port"],
-            "properties": {
-              "port": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 65535
-              }
-            },
-            "description": "Share the existing GNOME desktop on this tailnet-only RDP port using the per-worker rdp-password secret."
           }
         }
       }
@@ -543,18 +530,18 @@
           "properties": {
             "preset": {
               "enum": ["editing"],
-              "description": "A named set of features, applied before the fields beside it. editing: no containers, a headless session and only the base tools (it adds no tool profile)."
+              "description": "A named set of features, applied before the fields beside it. editing: no containers and only the base tools (it adds no tool profile)."
             },
             "containers": {
               "type": "boolean",
               "description": "Docker on the worker: its packages, service, docker group membership, the docker-cli tool and the Docker step of the disk GC. Default true. Turning it off on an existing worker removes what homelab installed for it; converge --dry-run lists what."
             },
             "session": {
-              "enum": ["desktop", "headless"],
-              "description": "How the worker runs T3. desktop (default): the pinned desktop app in an auto-login graphical session. headless: the pinned T3 server as a lingering user service, with no display manager. ~/.t3 is kept when this changes."
+              "enum": ["headless"],
+              "description": "Every worker is headless: the pinned T3 server as a lingering user service, booting to multi-user.target with no display manager or desktop. Still accepted with its one value; desktop is refused."
             }
           },
-          "description": "Features every worker has unless its own features say otherwise. Absent: containers and a desktop session, as before features existed."
+          "description": "Features every worker has unless its own features say otherwise. Absent: containers."
         },
         "toolProfiles": {
           "type": "array",
@@ -997,22 +984,6 @@
                     }
                   },
                   "description": "Only with tailnet: an API credential of the tailnet's control plane that creates single-use auth keys for new workers. It stays on the manager."
-                },
-                "rdp-password": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["path", "field"],
-                  "properties": {
-                    "path": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9._/-]+$"
-                    },
-                    "field": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9_]+$"
-                    }
-                  },
-                  "description": "Password for desktop sharing. Read the per-worker variant of this field."
                 }
               },
               "description": "Required for every secret except github-token, which defaults to the field GITHUB_TOKEN beside proxy-client-key."

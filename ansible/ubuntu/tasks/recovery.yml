@@ -22,8 +22,15 @@
     - t3-stability.py
     - t3-boot-readiness.py
     - t3-hang-snapshot.sh
-    - t3-listener.py
     - t3-idle.py
+# The desktop app's scripts, installed while workers ran it: nothing runs them.
+- name: Remove the desktop app's recovery scripts
+  become: true
+  ansible.builtin.file:
+    path: '/usr/local/lib/personal-fleet/{{ item }}'
+    state: absent
+  loop:
+    - t3-listener.py
     - t3-renderers.py
     - t3-local-only.py
 - name: Declare the boot-time T3 readiness probe
@@ -64,7 +71,6 @@
       Description=Keep the managed worker T3 service running and responsive
       [Service]
       Type=oneshot
-      Environment=T3_RENDERER_HIGH_MIB={{ resourceSafety.rendererHighMiB }} T3_RENDERER_MAX_MIB={{ resourceSafety.rendererMaxMiB }}
       Environment=T3_RESTART_MAX_DEFERRAL_HOURS={{ t3RestartMaxDeferralHours }}
       Environment=T3_RESTART_BACKOFF_BASE_SECONDS={{ t3Service.restartBackoffBaseSeconds }} T3_RESTART_BACKOFF_MAX_SECONDS={{ t3Service.restartBackoffMaxSeconds }}
       Environment=T3_WATCHDOG_LOG_LINES={{ t3Service.watchdogLogLines }} T3_HANG_SNAPSHOTS_KEPT={{ t3Service.hangSnapshotsKept }}

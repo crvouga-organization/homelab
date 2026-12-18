@@ -101,7 +101,6 @@ Every failure code is in [the runbooks](runbooks.md).
 | `monitoring-tunnel-token`      | yes                          | `HOMELAB_SECRET_MONITORING_TUNNEL_TOKEN`      | `~/.config/homelab/secrets/monitoring-tunnel-token`      |
 | `proxy-tunnel-token`           | yes                          | `HOMELAB_SECRET_PROXY_TUNNEL_TOKEN`           | `~/.config/homelab/secrets/proxy-tunnel-token`           |
 | `github-token`                 | when its feature is declared | `HOMELAB_SECRET_GITHUB_TOKEN`                 | `~/.config/homelab/secrets/github-token`                 |
-| `rdp-password`                 | when its feature is declared | `HOMELAB_SECRET_RDP_PASSWORD`                 | `~/.config/homelab/secrets/rdp-password`                 |
 | `monitoring-backup-access-key` | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_ACCESS_KEY` | `~/.config/homelab/secrets/monitoring-backup-access-key` |
 | `monitoring-backup-secret-key` | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_SECRET_KEY` | `~/.config/homelab/secrets/monitoring-backup-secret-key` |
 | `notify-webhook-url`           | when its feature is declared | `HOMELAB_SECRET_NOTIFY_WEBHOOK_URL`           | `~/.config/homelab/secrets/notify-webhook-url`           |
@@ -125,7 +124,6 @@ Every failure code is in [the runbooks](runbooks.md).
 | `worker:git-push-auth`      | `src/definition.ts`, `src/git-identity.ts`          |
 | `worker:git-signing`        | `src/definition.ts`, `src/git-identity.ts`          |
 | `worker:github-sync`        | `src/worker-access-checks.ts`                       |
-| `worker:rdp-credential`     | `src/screen-sharing.ts`                             |
 | `worker:vault-renewal`      | `src/worker-access-checks.ts`                       |
 
 <!-- end: checks -->

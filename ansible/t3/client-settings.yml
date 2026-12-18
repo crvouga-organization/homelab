@@ -1,5 +1,5 @@
 ---
-- name: Install the manager's T3 desktop preferences
+- name: Install the manager's T3 client preferences
   hosts: localhost
   connection: local
   gather_facts: false
@@ -17,35 +17,16 @@
     - name: Refuse to replace a nonregular preferences file
       ansible.builtin.assert:
         that: not client_file.stat.exists or client_file.stat.isreg
-    - name: Record a required desktop restart before changing preferences
-      ansible.builtin.copy:
-        dest: '{{ client_path }}.restart-pending'
-        content: "homelab\n"
-        mode: '0600'
-      when:
-        - desktop_service | bool
-        - client_file.stat.checksum | default('') != client_checksum
-    - name: Install the complete desktop preferences
+    - name: Install the complete client preferences
       ansible.builtin.copy:
         dest: '{{ client_path }}'
         src: '{{ client_source }}'
         mode: '0600'
       no_log: true
       diff: false
-    - name: Check for a pending restart
-      ansible.builtin.stat:
-        path: '{{ client_path }}.restart-pending'
-      register: restart_pending
-    - name: Restart the desktop to load its preferences
-      environment:
-        XDG_RUNTIME_DIR: '{{ runtime_directory }}'
-      ansible.builtin.systemd_service:
-        scope: user
-        name: t3code-desktop.service
-        state: restarted
-      when: desktop_service | bool and restart_pending.stat.exists
-    - name: Clear the completed restart
+    # Workers ran a desktop app that restarted to load these; the server
+    # watches them. A record of a restart that never ran is cleared.
+    - name: Clear a recorded restart
       ansible.builtin.file:
         path: '{{ client_path }}.restart-pending'
         state: absent
-      when: restart_pending.stat.exists

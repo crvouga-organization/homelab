@@ -1,7 +1,6 @@
 import { expect } from 'bun:test';
 import {
   pressureEvents,
-  rendererCheck,
   t3Protection,
   verifyResourceSafety,
 } from '../../../src/platform/resource-verify';
@@ -253,6 +252,3 @@ When(
   }
 );
 
-When('the desktop renderer budget is measured', async (world) => {
-  world.checks = [await rendererCheck(world.run)];
-});

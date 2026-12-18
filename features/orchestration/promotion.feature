@@ -19,7 +19,7 @@ Feature: Only a failed configuration stops promotion past the canary
 
     Examples: Configuration that failed
       | check                    | status | summary                         | promotion |
-      | t3:service               | fail   | T3_DESKTOP_INSTALL_FAILED       | blocked   |
+      | t3:service               | fail   | T3_SERVER_INSTALL_FAILED        | blocked   |
       | ubuntu:baseline          | fail   | UBUNTU_BASELINE_INCOMPLETE      | blocked   |
       | workstation:installation | fail   | WORKSTATION_INSTALLATION_FAILED | blocked   |
 

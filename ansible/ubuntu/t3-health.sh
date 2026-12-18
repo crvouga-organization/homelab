@@ -1,12 +1,9 @@
 #!/bin/sh
 # Keep the worker's T3 up, responsive and on the installed release: the
-# desktop app (UI and server) on a desktop worker, the native server
-# (t3code-headless.service, t3-headless.yml) on a headless one. Run every
-# minute by personal-worker-recovery.timer (managed by converge,
-# tasks/recovery.yml), from the stable copy the role installs beside
-# t3-idle.py.
-# - Report a conflicting server or a missing desktop session without
-#   operating either the foreign service or the display manager.
+# native server (t3code-headless.service, t3-headless.yml). Run every minute
+# by personal-worker-recovery.timer (managed by converge, tasks/recovery.yml),
+# from the stable copy the role installs beside t3-idle.py.
+# - Report a conflicting server without operating the foreign service.
 # - Stopped or failed: reset its start limit and start it.
 # - Running but its local API has not answered for three checks in a row:
 #   restart it, since a hung server serves no turns. The first failed check
@@ -29,9 +26,7 @@ url=http://127.0.0.1:3773/.well-known/t3/environment
 runtime="${XDG_RUNTIME_DIR:?}"
 failures="$runtime/personal-t3-health-failures"
 pending="$runtime/personal-t3-restart-pending"
-handoff="$runtime/personal-t3-desktop-handoff"
 restarted="$runtime/personal-t3-restarted-for"
-installed="${T3_DESKTOP_DIR:-/opt/T3 Code (Nightly)}/.personal-fleet-version"
 here=$(dirname "$0")
 limit=3
 # What the watchdog leaves behind: its decisions, and a snapshot per hang.
@@ -42,7 +37,7 @@ backoff_base="${T3_RESTART_BACKOFF_BASE_SECONDS:-120}"
 backoff_max="${T3_RESTART_BACKOFF_MAX_SECONDS:-1800}"
 log_lines="${T3_WATCHDOG_LOG_LINES:-4000}"
 hangs_kept="${T3_HANG_SNAPSHOTS_KEPT:-10}"
-# Both the installed timer and the play hold this lock through handoff/start.
+# Both the installed timer and the play hold this lock through a start.
 exec 9>"$runtime/personal-t3-recovery.lock"
 if [ "${1:-}" = --apply ]; then
   flock -w 120 9 || { echo "T3_RECOVERY_IN_PROGRESS"; exit 1; }
@@ -50,12 +45,7 @@ elif ! flock -n 9; then
   echo "T3_RECOVERY_IN_PROGRESS"
   exit 0
 fi
-unit=t3code-desktop.service
-headless=
-if systemctl --user is-enabled --quiet t3code-headless.service; then
-  unit=t3code-headless.service
-  headless=1
-fi
+unit=t3code-headless.service
 stage=${2:-}
 force=${3:-}
 record_pending() {
@@ -107,69 +97,6 @@ if systemctl --user is-active --quiet t3code.service ||
   exit 1
 fi
 
-if [ -z "$headless" ] && ! systemctl --user is-active --quiet graphical-session.target; then
-  rm -f "$failures"
-  echo "T3_NO_GRAPHICAL_SESSION"
-  [ "${1:-}" = --apply ] && exit 0
-  exit 1
-fi
-
-if [ -z "$headless" ]; then
-  owner=$(python3 -I -B "$here/t3-listener.py") || exit 1
-  case "$owner" in
-    managed)
-      # A previous invocation may have stopped after systemd started the
-      # replacement. The new managed process already loaded the staged files.
-      if [ -f "$handoff" ]; then rm -f "$pending" "$handoff"; fi
-      ;;
-    free)
-      # Electron may close its socket before releasing its single-instance
-      # lock. Wait for systemd to finish the outstanding scope stop.
-      previous=$(cat "$handoff" 2>/dev/null)
-      case "$previous" in
-        app-com.t3tools.T3Code-*.scope)
-          state=$(systemctl --user show "$previous" -p ActiveState --value)
-          case "$state" in
-            deactivating)
-              [ "${1:-}" = --apply ] || exit 0
-              systemctl --user stop "$previous" || exit 1
-              [ "$(python3 -I -B "$here/t3-listener.py")" = free ] || exit 0
-              ;;
-            active | activating) exit 0 ;;
-          esac
-          ;;
-      esac
-      ;;
-    exposed) record_pending ;;
-    app-com.t3tools.T3Code-*.scope)
-      if [ "${1:-}" != --apply ]; then
-        echo "T3_DESKTOP_UNMANAGED: converge to adopt the desktop after its turns finish."
-        exit 1
-      fi
-      if [ "$force" != --force ] && ! python3 -I -B "$here/t3-idle.py" --state "${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite"; then
-        record_pending
-        echo "T3_RESTART_PENDING: desktop handoff waits for active turns."
-        exit 0
-      fi
-      # Remeasure after the idle probe. An interrupted handoff resumes from
-      # the listener that actually exists on the next invocation.
-      [ "$(python3 -I -B "$here/t3-listener.py")" = "$owner" ] || exit 1
-      printf '%s\n' "$owner" > "$handoff" || exit 1
-      echo "T3_HANDOFF: stopping the desktop scope for explicit adoption."
-      record_pending
-      systemctl --user stop "$owner" || exit 1
-      # Confirm the port is free before starting the managed service.
-      [ "$(python3 -I -B "$here/t3-listener.py")" = free ] || exit 0
-      state=$(systemctl --user show "$owner" -p ActiveState --value)
-      case "$state" in active | activating | deactivating) exit 0 ;; esac
-      ;;
-    *)
-      echo "T3_LISTENER_OWNER_UNKNOWN"
-      [ "${1:-}" = --apply ] && exit 0
-      exit 1
-      ;;
-  esac
-fi
 if ! systemctl --user is-active --quiet "$unit"; then
   # A T3 that starts loads everything staged: no restart is pending after it.
   rm -f "$failures"
@@ -177,16 +104,10 @@ if ! systemctl --user is-active --quiet "$unit"; then
   systemctl --user reset-failed "$unit" 2>/dev/null
   systemctl --user start "$unit" || exit 1
   systemctl --user is-active --quiet "$unit" || exit 1
-  rm -f "$pending" "$handoff"
+  rm -f "$pending"
   exit 0
 fi
 [ "$stage" != --stage ] || record_pending
-if [ -z "$headless" ] && [ -n "${T3_RENDERER_HIGH_MIB:-}" ]; then
-  group=$(systemctl --user show "$unit" --property=ControlGroup --value)
-  main_pid=$(systemctl --user show "$unit" --property=MainPID --value)
-  python3 -I -B "$here/t3-renderers.py" --main-pid "$main_pid" "$group" "$T3_RENDERER_HIGH_MIB" "$T3_RENDERER_MAX_MIB" ||
-    echo "T3 renderer limits could not be applied."
-fi
 probe_started=$(date +%s%N)
 if ! environment=$(curl --fail --silent --max-time 10 "$url"); then
   # Only timed observations count toward the unresponsive threshold.
@@ -224,12 +145,8 @@ record probe ",\"ok\":true,\"ms\":$((($(date +%s%N) - probe_started) / 1000000))
 rm -f "$failures"
 
 running=$(printf '%s' "$environment" | sed -n 's/.*"serverVersion" *: *"\([^"]*\)".*/\1/p')
-if [ -n "$headless" ]; then
-  # The release is the versioned directory the unit runs the server from.
-  release=$(systemctl --user show --property=ExecStart --value "$unit" | sed -n 's|.*/t3-\([^/ ]*\)-linux-[a-z0-9]*/t3 .*|\1|p' | head -n 1)
-else
-  release=$(sed -n 's/^T3-Code-\(.*\)-[a-z0-9]*\.deb$/\1/p' "$installed" 2>/dev/null)
-fi
+# The release is the versioned directory the unit runs the server from.
+release=$(systemctl --user show --property=ExecStart --value "$unit" | sed -n 's|.*/t3-\([^/ ]*\)-linux-[a-z0-9]*/t3 .*|\1|p' | head -n 1)
 reason=
 [ -f "$pending" ] && reason="the staged policy"
 if [ -n "$release" ] && [ "$running" != "$release" ]; then

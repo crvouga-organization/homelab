@@ -481,16 +481,10 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'A container starts and exits on a worker whose containers feature is on.',
   'tailscale:native-ssh':
     'The enrolled accounts can reach both native Tailscale SSH servers unattended.',
-  'worker:rdp-service': 'The GNOME desktop sharing service is running.',
-  'worker:rdp-session':
-    'The graphical session provides remote desktop control.',
-  'worker:rdp-port': 'The stable RDP port is configured and listening.',
-  'worker:rdp-credential': 'The desktop session can read its RDP credential.',
-  'worker:rdp-certificate': 'The worker reports its configured TLS identity.',
-  'worker:rdp-endpoint':
-    'The manager verifies RDP negotiation and the worker certificate.',
   'worker:screen-sharing-policy':
-    'The worker applied its declared desktop sharing policy.',
+    'A worker that shared its desktop retired the sharing service, its credential and its publisher.',
+  'worker:headless':
+    'The worker boots to multi-user.target with no display manager and none of the desktop packages the policy removes.',
   'worker:exposure':
     'Nothing listens on the worker beyond loopback and the tailnet but what the declared exposure policy allows, and the fleet firewall that closes the rest is loaded; not applicable without an address outside the tailnet.',
   'worker:features':
@@ -553,8 +547,6 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'The watchdog restarted T3 no more than the policy allows in the last 24 hours, and the T3 local API answered quickly.',
   'worker:t3-deadline-restarts':
     'No pending restart of T3 reached its deadline in the last 24 hours: none ended running agent turns.',
-  'worker:t3-renderers':
-    'Desktop renderer memory is within its declared budget.',
   'worker:t3-protection':
     'The T3 listener has its CPU, I/O and memory reserve; fails naming the reserve it lacks, or as unobserved while nothing listens on the T3 port.',
   'worker:t3-recovery':

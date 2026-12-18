@@ -15,6 +15,7 @@ import './tools';
 import './capabilities';
 import './health';
 import './features';
+import './headless';
 import './activity';
 
 export { CoreWorld, core } from './world';
