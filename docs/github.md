@@ -121,7 +121,7 @@ A `sync` fails with `github:sync` when the node cannot be signed in.
 | `github:git-credential` | git asks gh for its GitHub credential.                                                                                                                                  |
 | `worker:github-sync`    | Why a worker is not signed in: `GITHUB_TOKEN_MISSING`, `GITHUB_TOKEN_REJECTED`, `GITHUB_LOGIN_MISMATCH`, `GITHUB_UNREACHABLE`.                                          |
 | `github:workflow`       | From `check-github`: the first step of clone, branch, commit, push, pull request, checks and comment that failed.                                                       |
-| `github:runners`        | Each worker runs the declared number of static runners, and the manager is not running the old listener.                                                                 |
+| `github:runners`        | Each worker runs the declared number of static runners, and the manager is not running the old listener.                                                                |
 
 ## Verifying the whole workflow
 

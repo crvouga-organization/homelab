@@ -296,23 +296,15 @@ async function applyAll(
   return { ensured, configure };
 }
 
-/** Register the declared runners. The App key stays on the manager and is
- * read only when a runner is missing. The registration token goes to the
- * helper on stdin and is not reported.
+/** Mint one registration token on the manager and configure the workers that
+ * reported missing runners.
  */
-export async function ensureRunners(
-  hooks: RunnerHooks = {}
+async function configureWorkers(
+  policy: GithubRunners,
+  probed: Applied,
+  hooks: RunnerHooks,
+  run: Runner
 ): Promise<RunnerReport> {
-  const definition = hooks.definition ?? fleet;
-  const policy = githubPolicy(definition).runners;
-  if (!policy) return { ok: true, declared: false };
-  const planned = assignments(policy, definition, hooks.only);
-  if ('code' in planned) return { ok: false, code: planned.code };
-  const run = hooks.run ?? runCommand;
-  const probed = await applyAll(policy, planned, undefined, run);
-  const probedReport = reportOf(policy, probed.ensured, false);
-  if (probed.code) return { ...probedReport, ok: false, code: probed.code };
-  if (probed.configure.length === 0) return probedReport;
   const secret = hooks.secret ?? fleetSecret;
   const privateKey = await secret('github-runners-app-key');
   if (!privateKey)
@@ -332,6 +324,26 @@ export async function ensureRunners(
   if (applied.configure.length > 0)
     return { ...reported, ok: false, code: 'RUNNER_APPLY_FAILED' };
   return reported;
+}
+
+/** Register the declared runners. The App key stays on the manager and is
+ * read only when a runner is missing. The registration token goes to the
+ * helper on stdin and is not reported.
+ */
+export async function ensureRunners(
+  hooks: RunnerHooks = {}
+): Promise<RunnerReport> {
+  const definition = hooks.definition ?? fleet;
+  const policy = githubPolicy(definition).runners;
+  if (!policy) return { ok: true, declared: false };
+  const planned = assignments(policy, definition, hooks.only);
+  if ('code' in planned) return { ok: false, code: planned.code };
+  const run = hooks.run ?? runCommand;
+  const probed = await applyAll(policy, planned, undefined, run);
+  const probedReport = reportOf(policy, probed.ensured, false);
+  if (probed.code) return { ...probedReport, ok: false, code: probed.code };
+  if (probed.configure.length === 0) return probedReport;
+  return configureWorkers(policy, probed, hooks, run);
 }
 
 /** One worker, after its converge has installed the runner. Null when the
