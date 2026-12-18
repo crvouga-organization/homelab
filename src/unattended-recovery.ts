@@ -65,6 +65,17 @@ async function hasSystemdWatchdog(run: Runner): Promise<boolean> {
   );
 }
 
+/** systemd pets the watchdog only when a device exists: a configured
+ * timeout without one never resets a hung machine. A virtual machine's
+ * provider restarts it instead, so only physical hardware needs one.
+ */
+async function hasHardwareWatchdog(run: Runner): Promise<boolean> {
+  const { device } = policy.unattendedRecovery.hardwareWatchdog;
+  const state = await run(['cat', `${device}/state`]);
+  if (state.ok) return state.stdout.trim() === 'active';
+  return (await run(['systemd-detect-virt', '--quiet'])).ok;
+}
+
 async function hasGrubUnattendedBoot(run: Runner): Promise<boolean> {
   const hasGrub = await run(['test', '-f', '/etc/default/grub']);
   if (!hasGrub.ok) return true;
@@ -128,7 +139,8 @@ async function missingOomProtections(run: Runner): Promise<string[]> {
 }
 
 /** Measure unattended remote-server recovery settings on an Ubuntu worker:
- * kernel panic/oops/softlockup auto-reboot, systemd hardware watchdog drop-in,
+ * kernel panic/oops/softlockup auto-reboot, systemd hardware watchdog drop-in
+ * and a device it is petting,
  * GRUB recordfail/fsck.repair config (when GRUB is present), connectivity
  * self-healing watchdog timer, Git's power-loss flushes, and OOM protection for remote-access services. */
 export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
@@ -138,6 +150,7 @@ export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
   if (!(await hasKernelPanicRecovery(run)))
     missing.push('kernel-panic-recovery');
   if (!(await hasSystemdWatchdog(run))) missing.push('systemd-watchdog');
+  if (!(await hasHardwareWatchdog(run))) missing.push('hardware-watchdog');
   if (!(await hasGrubUnattendedBoot(run))) missing.push('grub-unattended-boot');
   if (!(await hasConnectivityWatchdog(run)))
     missing.push('connectivity-watchdog');
@@ -156,6 +169,6 @@ export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
     id,
     status: 'pass',
     summary:
-      'Kernel panic/lockup reboot, systemd hardware watchdog, unattended GRUB boot, connectivity watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
+      'Kernel panic/lockup reboot, systemd hardware watchdog on a live watchdog device, unattended GRUB boot, connectivity watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
   };
 }

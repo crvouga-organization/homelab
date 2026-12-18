@@ -372,6 +372,50 @@
       RebootWatchdogSec={{ unattendedRecovery.rebootWatchdogSec }}
   register: systemd_watchdog_config
   when: ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+# RuntimeWatchdogSec does nothing without a watchdog device. Ubuntu's kernel
+# package blacklists every watchdog driver, so an AMD machine boots without
+# one and a hard hang never resets. modprobe by name loads a blacklisted
+# driver; systemd-modules-load does not, hence a unit. PID 1 opens the device
+# by itself once it appears.
+- name: Select the hardware watchdog driver this processor needs
+  ansible.builtin.set_fact:
+    hardware_watchdog_driver: >-
+      {{
+        unattendedRecovery.hardwareWatchdog.driverByCpuVendor[vendor]
+        if vendor in unattendedRecovery.hardwareWatchdog.driverByCpuVendor
+        else ''
+      }}
+  vars:
+    vendor: "{{ ansible_facts.processor | default([]) | select('in', unattendedRecovery.hardwareWatchdog.driverByCpuVendor) | first | default('') }}"
+  when: ansible_facts.virtualization_role | default('NA') != 'guest'
+- name: Declare loading of the blacklisted hardware watchdog driver at boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ unattendedRecovery.hardwareWatchdog.unit }}
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by personal converge: ansible/ubuntu/tasks/power.yml
+      [Unit]
+      Description=Load the hardware watchdog driver the kernel package blacklists
+      DefaultDependencies=no
+      After=systemd-modules-load.service
+      Before=sysinit.target
+      ConditionPathExists=!/dev/watchdog0
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/modprobe {{ hardware_watchdog_driver }}
+      [Install]
+      WantedBy=sysinit.target
+  when: hardware_watchdog_driver | default('') != ''
+- name: Load the hardware watchdog driver now and at every boot
+  ansible.builtin.systemd_service:
+    name: '{{ unattendedRecovery.hardwareWatchdog.unit }}'
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: hardware_watchdog_driver | default('') != ''
 - name: Raise the default open-file limit for new services
   ansible.builtin.copy:
     dest: /etc/systemd/system.conf.d/61-personal-fleet-nofile.conf

@@ -1,11 +1,12 @@
 Feature: An unattended Ubuntu worker recovers without physical console access
   A worker that is plugged in must remain reachable and maintainable over SSH
   without anyone at a keyboard. Kernel panics, lockups and PID 1 hangs reboot
-  automatically, GRUB never blocks at a boot menu or interactive fsck shell,
-  SSH and Tailscale are protected from the OOM killer, a connectivity
-  watchdog restarts wedged networking or reboots after a prolonged outage, and
-  Git flushes what it commits, so pulling the plug costs at most the work in
-  flight, never a repository.
+  automatically, through a hardware watchdog that is really armed, GRUB never
+  blocks at a boot menu or interactive fsck shell, SSH and Tailscale are
+  protected from the OOM killer, a connectivity watchdog restarts wedged
+  networking or reboots after a prolonged outage, and Git flushes what it
+  commits, so pulling the plug costs at most the work in flight, never a
+  repository.
 
   Rule: The unattended recovery check passes only when every layer is present
 
@@ -14,6 +15,7 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | command                                                                           | answer                                                                                                     |
         | /usr/sbin/sysctl -n kernel.panic kernel.panic_on_oops kernel.softlockup_panic     | prints 10\n1\n1                                                                                            |
         | cat /etc/systemd/system.conf.d/60-personal-fleet.conf                             | prints [Manager]\nRuntimeWatchdogSec=60s\nRebootWatchdogSec=5min                                           |
+        | cat /sys/class/watchdog/watchdog0/state                                           | prints active                                                                                              |
         | test -f /etc/default/grub                                                         | succeeds                                                                                                   |
         | cat /etc/default/grub.d/60-personal-fleet.cfg                                     | prints GRUB_TIMEOUT=3\nGRUB_RECORDFAIL_TIMEOUT=3\nGRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX fsck.repair=yes" |
         | systemctl is-active personal-fleet-connectivity-watchdog.timer                    | prints active                                                                                              |
@@ -32,6 +34,19 @@ Feature: An unattended Ubuntu worker recovers without physical console access
       When the unattended recovery of the worker is checked
       Then the check passes
 
+    Scenario: A virtual machine without a watchdog device still passes
+      Given the command "cat /sys/class/watchdog/watchdog0/state" fails
+      And the command "systemd-detect-virt --quiet" succeeds
+      When the unattended recovery of the worker is checked
+      Then the check passes
+
+    Scenario: A physical machine whose watchdog driver is not loaded fails
+      Given the command "cat /sys/class/watchdog/watchdog0/state" fails
+      And the command "systemd-detect-virt --quiet" fails
+      When the unattended recovery of the worker is checked
+      Then the check fails
+      And the summary of the check contains "hardware-watchdog"
+
     Scenario Outline: Missing <layer> fails unattended recovery naming <finding>
       Given the command "<command>" <answer>
       When the unattended recovery of the worker is checked
@@ -43,6 +58,7 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | layer                 | command                                                                       | answer        | finding                   |
         | kernel panic reboot   | /usr/sbin/sysctl -n kernel.panic kernel.panic_on_oops kernel.softlockup_panic | prints 0\n0\n0 | kernel-panic-recovery     |
         | systemd watchdog      | cat /etc/systemd/system.conf.d/60-personal-fleet.conf                         | fails         | systemd-watchdog          |
+        | armed watchdog        | cat /sys/class/watchdog/watchdog0/state                                       | prints inactive | hardware-watchdog       |
         | GRUB unattended boot  | cat /etc/default/grub.d/60-personal-fleet.cfg                                 | fails         | grub-unattended-boot      |
         | connectivity watchdog | systemctl is-active personal-fleet-connectivity-watchdog.timer                | fails         | connectivity-watchdog     |
         | ssh OOM protection    | systemctl show ssh.service --property=OOMScoreAdjust --value                  | prints 0      | oom-protection-ssh        |
