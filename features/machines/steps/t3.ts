@@ -94,9 +94,7 @@ Then(
       'utf8'
     );
     expect(text).toContain('--property=ExecStart');
-    expect(text).toContain(
-      't3_executable in t3_unit_server.stdout'
-    );
+    expect(text).toContain('t3_executable in t3_unit_server.stdout');
   }
 );
 
@@ -178,9 +176,7 @@ When("the headless worker's T3 server is converged", async (world) => {
 });
 
 When('the release of the T3 of a headless worker is checked', async (world) => {
-  world.checks = [
-    await runningVersionCheck(world.run, 1000, Date.now()),
-  ];
+  world.checks = [await runningVersionCheck(world.run, 1000, Date.now())];
 });
 
 /** The user unit a playbook declares, by the path it writes it to. */
@@ -472,12 +468,9 @@ Then(
   }
 );
 
-Then(
-  'the unit of the T3 server kills what does not stop',
-  () => {
-    expect(t3Unit('t3-headless.yml').split('\n')).toContain('SendSIGKILL=yes');
-  }
-);
+Then('the unit of the T3 server kills what does not stop', () => {
+  expect(t3Unit('t3-headless.yml').split('\n')).toContain('SendSIGKILL=yes');
+});
 
 Then(
   'the policy allows a stop of {int} seconds and gives the recovery unit {int} seconds',

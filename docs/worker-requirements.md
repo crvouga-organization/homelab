@@ -87,8 +87,10 @@ the seed has joined the machine to the tailnet.
 
 ## What is not needed
 
-- A display, a desktop or a GPU: `"session": "headless"` (the `editing`
-  preset) runs T3 as a service with no graphical session.
+- A display, a desktop or a GPU: every worker runs T3 as a service with no
+  graphical session. A Server image or a Desktop image both work; converge
+  removes the desktop of a Desktop image and `worker:headless` measures it
+  ([the worker contract](worker-contract.md#the-headless-operating-system)).
 - A public inbound port, a fixed address or a domain name.
 - Git, curl, Python, Node, Bun or mise beforehand: `sync` installs them.
 - Docker beforehand: the `containers` feature (on unless a worker turns it

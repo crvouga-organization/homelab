@@ -19,8 +19,9 @@ from vm_fixture import memory_fixture_ready, validate_fixture_paths
 ROOT = Path('/artifacts')
 MODE = os.environ.get('HOMELAB_VM_MODE', 'baseline')
 BOOTSTRAP = MODE == 'bootstrap'
-# The desktop session needs a desktop installed in the guest: several GiB and
-# a graphical login on QEMU's virtual display. Opt in with FLEET_TEST_DESKTOP=1.
+# A worker converged from an Ubuntu Desktop image ends headless: the guest
+# installs the desktop first, several GiB and a graphical login on QEMU's
+# virtual display. Opt in with FLEET_TEST_DESKTOP=1.
 DESKTOP = os.environ.get('FLEET_TEST_DESKTOP') == '1'
 # The load soak test (soak_fixture.py) runs for this many seconds when it is
 # set, and then replaces the rest of the baseline run: the scheduled soak job
@@ -28,7 +29,6 @@ DESKTOP = os.environ.get('FLEET_TEST_DESKTOP') == '1'
 SOAK_SECONDS = int(os.environ.get('FLEET_SOAK_SECONDS') or 0)
 HOME = '/home/fleettest'
 SERVER = 't3code-headless.service'
-APP = 't3code-desktop.service'
 IMAGE_SHA = '5645d0318ad21f643ebb1ac4567514620e9893380b07b0201fda163baa5b7eb5'
 # Package installs from snapshot.ubuntu.com can take over ten minutes when the
 # snapshot service is slow. Allow the production baseline's thirty minutes
@@ -424,15 +424,8 @@ ssh_keys:
             (ROOT / 'fixture-before-reboot.log').write_text(setup.stdout + setup.stderr)
             reboot(ssh)
             t3 = test_headless(ssh)
-            assert t3, 'desktop recovery requires the pinned T3 build'
-            test_desktop(ssh, t3)
-
-            def cut_power():
-                nonlocal vm
-                vm = power_cycle(vm, log)
-
-            test_screen_sharing(ssh, cut_power)
-            print('Desktop T3 and RDP recovered after an unclean power cycle with the login keyring locked', flush=True)
+            assert t3, 'the desktop image test requires the pinned T3 build'
+            test_desktop_image(ssh, command, fixture_setup)
             return
         # Simulate an installed old policy and both persistent and runtime
         # overrides on existing slices; converge must migrate them live.
@@ -474,11 +467,7 @@ done
         reboot(ssh)
         t3 = test_headless(ssh)
         if SOAK_SECONDS:
-            if t3 and DESKTOP:
-                test_desktop(ssh, t3)
-                test_soak(ssh, APP)
-            else:
-                test_soak(ssh, SERVER)
+            test_soak(ssh, SERVER)
             return
         test_agent_pressure(ssh)
         test_agent(ssh)
@@ -527,7 +516,7 @@ def pins():
     """The T3 release mise.toml pins, with its digests: never written here."""
     with open('/workspace/mise.toml', 'rb') as source:
         variables = tomllib.load(source)['vars']
-    return variables['t3_version'], variables['t3_linux_x64_sha256'], variables['t3_desktop_amd64_sha256']
+    return variables['t3_version'], variables['t3_linux_x64_sha256']
 
 
 def download(url, target, digest):
@@ -625,7 +614,7 @@ def test_soak(ssh, unit):
     is probed every second and the series is the evidence. Fails on any probe
     above two seconds or unanswered, any restart by the watchdog and any stop
     that needed SIGKILL."""
-    kind = 'desktop' if unit == APP else 'headless'
+    kind = 'headless'
     seconds = SOAK_SECONDS
     for name, text in (('soak-probe.py', soak_fixture.PROBE), ('soak-load.py', soak_fixture.LOAD),
                        ('soak-worktrees.sh', soak_fixture.WORKTREE_SCRIPT)):
@@ -680,7 +669,7 @@ def test_soak(ssh, unit):
 def test_headless(ssh):
     """A headless worker on a stock server image: the pinned T3 server as a
     lingering user service (t3-headless.yml), recovered by the timer."""
-    version, server_sha, _ = pins()
+    version, server_sha = pins()
     name = f't3-{version}-linux-x64'
     archive = ROOT / f'{name}.tar.gz'
     download(f'https://github.com/pingdotgg/t3code/releases/download/v{version}/{name}.tar.gz', archive, server_sha)
@@ -810,269 +799,33 @@ def after_headless_reboot(ssh, t3):
     print('headless T3 server started at boot with nobody logged in and loaded the managed policy', flush=True)
 
 
-def test_desktop(ssh, t3):
-    """Opt-in: the same worker switched to the desktop session keeps ~/.t3,
-    runs the desktop app in the auto-login session after a reboot, and the
-    recovery timer starts a stopped app."""
-    version, _, desktop_sha = pins()
-    name = f'T3-Code-{version}-amd64.deb'
-    package = ROOT / name
-    download(f'https://github.com/pingdotgg/t3code/releases/download/v{version}/{name}', package, desktop_sha)
+def test_desktop_image(ssh, command, fixture_setup):
+    """A worker that booted from an Ubuntu Desktop image converges to the
+    machine a Server image gives: the baseline boots it to multi-user.target,
+    stops the display manager and removes the declared desktop packages, and
+    the T3 server keeps answering with ~/.t3 kept, before and after a reboot."""
     print('Installing the graphical desktop in the disposable guest', flush=True)
     run(ssh + ['sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes ubuntu-desktop-minimal'])
-    print('Graphical desktop installed; switching the guest to desktop T3', flush=True)
-    desktop = dict(t3_desktop_url=f'https://github.com/pingdotgg/t3code/releases/download/v{version}/{name}', t3_desktop_name=name, t3_desktop_sha256=desktop_sha)
-    applied = play(ssh, 't3-desktop.yml', **desktop)
-    (ROOT / 't3-desktop-first.log').write_text(applied.stdout + applied.stderr)
-    run(ssh + [f'! test -e ~/.config/systemd/user/{SERVER} && test "$(cat ~/.t3/fleet-test-preserved)" = preserved'])
-    # The app serves on loopback only whatever its desktop settings say.
-    run(ssh + ['mkdir -p ~/.t3/userdata && echo \'{"serverExposureMode": "network-accessible"}\' > ~/.t3/userdata/desktop-settings.json'])
+    run(ssh + ['sudo systemctl set-default graphical.target'])
     reboot(ssh)
-    wait_for(ssh, answers(APP), 300, 'the desktop app did not start in the auto-login session after a reboot')
-    run(ssh + ['test "$(ss -H -l -n -t "sport = :3773" | awk \'{print $4}\' | sort -u)" = 127.0.0.1:3773'])
-    # As converge does: recovery only once the app runs, which a desktop
-    # worker does only after the reboot into its graphical session.
-    play(ssh, 'recovery.yml')
-    group = user(ssh, f'systemctl --user show {APP} -p ControlGroup --value').stdout.strip()
-    renderers = '/sys/fs/cgroup' + group + '/renderers'
-    wait_for(ssh, f'grep -q "[0-9]" {renderers}/cgroup.procs', 150,
-             'desktop recovery did not place renderers in their own cgroup')
-    policy = json.loads(Path('/workspace/ansible/ubuntu/policy.json').read_text())
-    ceiling = policy['resourceSafety']['rendererMaxMiB'] * 1024**2
-    run(ssh + [f'test "$(cat {renderers}/memory.max)" = {ceiling}'])
-    # Reproduce a manually launched Electron app owning the socket in a
-    # graphical application scope. The transient service supplies the
-    # graphical environment. GNOME names the new scope after the actual PID.
-    user(ssh, f'systemctl --user stop personal-worker-recovery.timer {APP}')
-    run(ssh + ['python3 -'], input="""import json
-from pathlib import Path
-path = Path.home() / '.t3/userdata/desktop-settings.json'
-settings = json.loads(path.read_text())
-settings['serverExposureMode'] = 'network-accessible'
-path.write_text(json.dumps(settings))
-""")
-    user(ssh, 'systemd-run --user --quiet --unit=fixture-desktop "/opt/T3 Code (Nightly)/t3code" --ozone-platform=x11')
-    owner = 'python3 -I -B /usr/local/lib/personal-fleet/t3-listener.py'
-    wait_for(ssh, f'{owner} | grep -Eq "^app-com[.]t3tools[.]T3Code-.*[.]scope$"', 120, 'unmanaged app did not acquire the listener')
-    scope = run(ssh + [owner]).stdout.strip()
-    # Use a disposable activity database so the application can continue to
-    # own its real state. Both actors inspect a real listener and systemd scope.
-    run(ssh + ['mkdir -p busy/userdata && python3 -'], input="""import sqlite3
-with sqlite3.connect('busy/userdata/statev2.sqlite') as db:
-    db.execute("CREATE TABLE IF NOT EXISTS orchestration_v2_projection_runs (status TEXT)")
-    db.execute("DELETE FROM orchestration_v2_projection_runs")
-    db.execute("INSERT INTO orchestration_v2_projection_runs VALUES ('running')")
-""")
-    health = 'T3CODE_HOME=$HOME/busy /bin/sh /usr/local/lib/personal-fleet/t3-health.sh'
-    marker = '/run/user/1000/personal-t3-restart-pending'
-    assert 'T3_DESKTOP_UNMANAGED' in user(ssh, health + '; test $? -eq 1').stdout
-    assert 'T3_RESTART_PENDING' in user(ssh, health + ' --apply').stdout
-    first_deferred = run(ssh + [f'cat {marker}']).stdout
-    user(ssh, health + ' --apply')
-    assert run(ssh + [f'cat {marker}']).stdout == first_deferred
-    run(ssh + [f'test "$({owner})" = {scope}'])
-    # A tick leaves the standalone app alone even when it has become idle.
-    user(ssh, 'systemctl --user start personal-worker-recovery.service; test $? -eq 1')
-    run(ssh + [f'test "$({owner})" = {scope}'])
-    play(ssh, 't3-desktop.yml', **desktop)
-    wait_for(ssh, answers(APP), 150, 'managed app did not take over the idle desktop')
-    pid = main_pid(ssh, APP)
-    for _ in range(2):
-        play(ssh, 't3-desktop.yml', **desktop)
-    user(ssh, 'systemctl --user start personal-worker-recovery.service')
-    assert pid != '0' and main_pid(ssh, APP) == pid
-    run(ssh + [f'test "$({owner})" = managed && {answers(APP)}'])
-    properties = user(ssh, f'systemctl --user show {APP} -p UnitFileState -p Restart -p NRestarts').stdout.splitlines()
-    assert {'UnitFileState=enabled', 'Restart=always', 'NRestarts=0'} <= set(properties)
-    assert exposure(ssh, publicSsh=True)['status'] == 'pass'
-
-    # The recovery check may see the app stopping and start it again, which
-    # cancels the stop job: that is the recovery this measures.
-    user(ssh, f'systemctl --user stop {APP} 2>&1 | grep -v "^Job for {APP} canceled" || true')
-    took = wait_for(ssh, answers(APP), 150, 'the recovery timer did not start the stopped desktop app')
-    run(ssh + ['test "$(cat ~/.t3/fleet-test-preserved)" = preserved'])
-    print(f'desktop T3 app: switched from headless keeping ~/.t3, auto-login after reboot, stopped app started by the timer in {took:.0f} s', flush=True)
-
-
-
-def assert_login_keyring_locked(ssh):
-    # Read the running Secret Service on the graphical user's bus. SSH does
-    # not reliably inherit that bus address, and the probe must not activate
-    # a replacement service while GNOME is still starting.
-    property_get = ('busctl --address=unix:path=/run/user/1000/bus --auto-start=no --timeout=3s '
-                    'call org.freedesktop.secrets /org/freedesktop/secrets/collection/login '
-                    'org.freedesktop.DBus.Properties Get ss org.freedesktop.Secret.Collection Locked')
-    deadline = time.monotonic() + 30
-    while True:
-        observed = subprocess.run(ssh + [property_get], capture_output=True, text=True, timeout=10)
-        if observed.returncode == 0:
-            assert observed.stdout.strip() == 'v b true', 'unrelated login keyring was unlocked'
-            return
-        if time.monotonic() >= deadline:
-            (ROOT / 'last-failure.log').write_text(observed.stderr)
-            raise AssertionError('login keyring metadata unavailable on the desktop user bus')
-        time.sleep(1)
-
-
-def run_rdp_control(ssh, command, password, phase):
-    # The guest reports its last stage and a bounded client log on exit.
-    # Redact before writing any subprocess output to the artifact.
-    try:
-        result = subprocess.run(ssh + [command], capture_output=True, text=True, timeout=110)
-        if result.returncode == 0:
-            return
-        status = f'exit {result.returncode}'
-        output = result.stdout + result.stderr
-    except subprocess.TimeoutExpired as expired:
-        status = 'SSH command timed out'
-        output = b''.join(part or b'' for part in (expired.stdout, expired.stderr)).decode(errors='replace')
-    diagnostic = output.replace(password, '[redacted]')
-    (ROOT / 'last-failure.log').write_text(f'RDP control after {phase}: {status}\n{diagnostic[-12288:]}')
-    raise AssertionError(f'RDP control after {phase}: {status}; inspect private artifact last-failure.log')
-
-
-def test_screen_sharing(ssh, cut_power):
-    """Use a full RDP client against the disposable auto-login desktop."""
-    import secrets
-    password = secrets.token_urlsafe(32)
-    config = variables(rdp_host='desktop.example.test', rdp_port=TAILNET_ONLY_PORT,
-                       rdp_password=password)
-    # The fixture password travels only over stdin and in owner-only files
-    # inside the disposable guest. Neither ssh nor the client receives it in argv.
-    run(ssh + ['umask 077; cat > rdp-vars.json'], input=config)
-    run(ssh + ['umask 077; cat > rdp-password'], input=password + '\n')
-    apply = 'cd baseline && ansible-playbook screen-sharing.yml --extra-vars @../rdp-vars.json'
-    print('Configuring RDP and installing the disposable client', flush=True)
-    run(ssh + [apply])
-    run(ssh + ['sudo apt-get install -y freerdp3-x11 xvfb xdotool xauth'])
-    probe = Path('/workspace/bootstrap/rdp-probe.py').read_text()
-    run(ssh + ['cat > rdp-probe.py'], input=probe)
-    cert_probe = f'python3 rdp-probe.py 127.0.0.1 {TAILNET_ONLY_PORT}'
-    wait_for(ssh, cert_probe, 45, 'RDP did not negotiate TLS')
-    fingerprint = run(ssh + [cert_probe]).stdout.strip()
-    run(ssh + ['systemctl --user stop gnome-remote-desktop.service && gsettings set org.gnome.desktop.remote-desktop.rdp port 3397'])
-    run(ssh + [apply])
-    run(ssh + [apply])
-    # Observe the compositor's actual pointer in the disposable session.
-    # This works with a keyring prompt on screen: authentication and control
-    # must succeed while unrelated login secrets stay locked.
-    extension = '.local/share/gnome-shell/extensions/rdp-observer@example.test'
-    major = run(ssh + ['gnome-shell --version']).stdout.split()[-1].split('.')[0]
-    run(ssh + [f'mkdir -p {extension} && cat > {extension}/metadata.json'],
-        input=json.dumps({'uuid': 'rdp-observer@example.test', 'name': 'Test pointer observer',
-                          'description': 'Disposable RDP control test', 'shell-version': [major]}))
-    run(ssh + [f'cat > {extension}/extension.js'], input="""import GLib from 'gi://GLib';
-export default class Observer {
-    enable() {
-        this.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
-            const [x, y] = global.get_pointer();
-            GLib.file_set_contents(GLib.get_user_runtime_dir() + '/rdp-pointer', x + ' ' + y);
-            return GLib.SOURCE_CONTINUE;
-        });
-    }
-    disable() { GLib.Source.remove(this.timer); }
-}
-""")
-    # Keep Ubuntu's GNOME Secret portal active so the test proves T3 Code does
-    # not trigger a synchronous login keyring unlock prompt that stalls GNOME
-    # Remote Desktop's lookup in the separate session collection.
-    run(ssh + ["""set -eu
-test ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/xdg-desktop-portal/portals.conf"
-grep -qx 'org.freedesktop.impl.portal.Secret=gnome-keyring;' /usr/share/xdg-desktop-portal/gnome-portals.conf
-"""])
-    # PAM's login mode creates an encrypted collection in a private session.
-    # Only the saved collection goes into the desktop that will auto-login.
-    run(ssh + ["""set -eu
-seed=$(mktemp -d)
-trap 'rm -rf "$seed"' EXIT
-mkdir -m 700 "$seed/run"
-unset GNOME_KEYRING_CONTROL
-XDG_DATA_HOME="$seed" XDG_RUNTIME_DIR="$seed/run" dbus-run-session -- sh -ec '
-    gnome-keyring-daemon --login >/dev/null
-    gnome-keyring-daemon --start --components=secrets >/dev/null
-'
-install -Dm 600 "$seed/keyrings/login.keyring" "${XDG_DATA_HOME:-$HOME/.local/share}/keyrings/login.keyring"
-"""], input=secrets.token_urlsafe(32))
-    for unclean in (False, True):
-        phase = 'unclean power cycle' if unclean else 'reboot'
-        print(f'Checking RDP desktop recovery after {phase}', flush=True)
-        if unclean:
-            previous_boot = boot_id(ssh)
-            cut_power()
-            after_unclean_boot(ssh, APP, previous_boot)
-        else:
-            reboot(ssh)
-        wait_for(ssh, cert_probe, 90, 'RDP did not recover unattended')
-        assert run(ssh + [cert_probe]).stdout.strip() == fingerprint
-        assert holds_tailnet_only(ssh)
-        assert_login_keyring_locked(ssh)
-        # Launch the client on a separate X display. Move the pointer through
-        # that client and observe its effect on the shared GNOME desktop.
-        run_rdp_control(ssh, f"""set -eu
-umask 077
-printf '%s\n' 'RDP stage: enable pointer observer'
-gnome-extensions enable rdp-observer@example.test
-export RDP_PIN={fingerprint.replace(':', '')}
-printf '%s\n' 'RDP stage: start Xvfb'
-timeout --kill-after=5s 95s xvfb-run -a bash -se <<'CLIENT'
-stage='locate FreeRDP'
-pid=
-log=$(mktemp)
-cleanup() {{
-  status=$?
-  if test -n "$pid"; then
-    kill "$pid" 2>/dev/null || true
-  fi
-  if test "$status" -ne 0; then
-    printf 'RDP stage failed: %s (exit %s)\n' "$stage" "$status" >&2
-    # Drop a truncated first line before redaction on the host, so the
-    # excerpt cannot start partway through a credential.
-    if test "$(wc -c < "$log")" -gt 8192; then
-      tail -c 8192 "$log" | sed '1d' >&2
-    else
-      cat "$log" >&2
-    fi
-  fi
-  rm -f "$log"
-}}
-trap cleanup EXIT
-trap 'exit 124' TERM
-client=$(command -v xfreerdp3 || command -v xfreerdp)
-stage='wait for FreeRDP window'
-"$client" /v:127.0.0.1:{TAILNET_ONLY_PORT} /u:fleettest /from-stdin:force /cert:fingerprint:sha256:$RDP_PIN <rdp-password >"$log" 2>&1 &
-pid=$!
-for i in $(seq 1 45); do
-  window=$(xdotool search --onlyvisible --pid "$pid" 2>/dev/null | head -1)
-  test -z "$window" || break
-  if ! kill -0 "$pid" 2>/dev/null; then
-    wait "$pid" || exit "$?"
-    exit 1
-  fi
-  sleep 1
-done
-test -n "$window"
-stage='focus the FreeRDP window'
-timeout 5s xdotool windowfocus --sync "$window"
-# Move the pointer on the shared desktop before and after the manager's probe.
-move_pointer() {{
-  for i in $(seq 1 20); do
-    xdotool mousemove --window "$window" "$1" "$2"
-    sleep 0.3
-    test "$(cat "$XDG_RUNTIME_DIR/rdp-pointer" 2>/dev/null)" != "$1 $2" || return 0
-    kill -0 "$pid"
-  done
-  return 1
-}}
-stage='observe remote pointer before the TLS probe'
-move_pointer 140 170
-stage='run the TLS probe with a connected client'
-python3 rdp-probe.py 127.0.0.1 {TAILNET_ONLY_PORT} >/dev/null
-stage='observe remote pointer after the TLS probe'
-move_pointer 230 250
-kill -0 "$pid"
-CLIENT""", password, phase)
-        assert_login_keyring_locked(ssh)
-    print('RDP desktop control verified after drift repair, reboot and unclean power cycle with the login keyring locked; the TLS probe preserved the connected client', flush=True)
+    wait_for(ssh, 'systemctl is-active --quiet display-manager.service', 180, 'the desktop image did not start its display manager')
+    wait_for(ssh, answers(SERVER), 120, 'the T3 server did not answer on the desktop image')
+    setup = run(ssh + [fixture_setup])
+    (ROOT / 'fixture-desktop-image.log').write_text(setup.stdout + setup.stderr)
+    applied = run(ssh + [command])
+    (ROOT / 'desktop-image-apply.log').write_text(applied.stdout + applied.stderr)
+    headless = 'test "$(systemctl get-default)" = multi-user.target && ! systemctl is-active --quiet display-manager.service && ! dpkg-query -W -f="${db:Status-Abbrev}" gdm3 gnome-shell 2>/dev/null | grep -q "^ii"'
+    run(ssh + [headless])
+    # What the removal must keep: the routes in, the network and first boot.
+    run(ssh + ['systemctl is-active --quiet ssh.service && dpkg-query -W -f="${db:Status-Abbrev}" cloud-init | grep -q "^ii"'])
+    run(ssh + ['test "$(apt-mark showauto cloud-init)" = ""'])
+    wait_for(ssh, answers(SERVER), 60, 'the T3 server stopped when the desktop was removed')
+    repeat = run(ssh + [command])
+    assert 'changed=0' in repeat.stdout, 'a second baseline on the headless desktop image changed the worker'
+    reboot(ssh)
+    run(ssh + [headless])
+    after_headless_reboot(ssh, {'server': run(ssh + ['readlink -f ~/.t3/bin/t3 || true']).stdout.strip() or 't3'})
+    print('A worker converged from a Desktop image boots headless, with its desktop removed and T3 serving', flush=True)
 
 
 def holds_tailnet_only(ssh):

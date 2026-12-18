@@ -115,8 +115,8 @@ AMD C3 and Apple CPU power-down idle states were already enabled, as was AMD
 preferred-core scheduling. AMD NVMe APST already allowed 100 ms latency and
 audio controllers already used runtime suspension. One SSD had recurring
 correctable PCIe receiver errors before tuning, so aggressive ASPM and generic
-peripheral autosuspend were not applied. Active VMs, coding sessions, desktop
-sharing, Redis and safety monitors were preserved. No unnecessary workload was
+peripheral autosuspend were not applied. Active VMs, coding sessions,
+Redis and safety monitors were preserved. No unnecessary workload was
 established strongly enough to justify termination. The fanless macOS manager
 retains its awake policy and its available proxy/monitoring containers.
 

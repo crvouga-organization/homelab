@@ -416,10 +416,12 @@ Nothing on a worker or on the manager authenticates through it.
    }
    ```
 
-   A worker may add `"features": { "preset": "editing" }` for a rented
-   machine that only edits code: no Docker, and T3 as a headless server with
-   no desktop. `containers` and `session` set each one; fleet-wide defaults go
-   under `worker.features`. The [worker contract](docs/worker-contract.md)
+   Every worker is headless: T3 runs as the pinned server, and converge
+   removes the desktop of an Ubuntu Desktop image, so a Desktop or a Server
+   image both work. A worker may add `"features": { "preset": "editing" }`
+   for a rented machine that only edits code: no Docker and only the base
+   tools. `containers` sets Docker alone; fleet-wide defaults go under
+   `worker.features`. The [worker contract](docs/worker-contract.md)
    says what each feature installs and the minimum size of a worker.
    `"agentSessionLimit": 12`, on a worker or under `worker`, has the worker
    refuse agent sessions above that number; without it nothing is refused
@@ -495,7 +497,7 @@ and what the manager measures of each worker. Enabling one is `ides` in
 
 | IDE               | `ides`    | Manager                                             | Workers                                         |
 | ----------------- | --------- | --------------------------------------------------- | ----------------------------------------------- |
-| T3 Code           | `t3`      | Pinned CLI and signed desktop, updates off          | Pinned desktop app, locked policy, pairing      |
+| T3 Code           | `t3`      | Pinned CLI and signed desktop, updates off          | Pinned server, locked policy, pairing           |
 | super.engineering | `super`   | Your own install; one SSH workspace per worker      | Reached over SSH; nothing installed by homelab  |
 | Orca              | `orca`    | Your own install; every worker as an SSH host       | Each worker lists the others; nothing installed |
 | Paradev           | `paradev` | Your own install, signed in; `hosts add` per worker | Each worker adds every other machine over SSH   |

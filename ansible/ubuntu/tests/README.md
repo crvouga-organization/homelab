@@ -28,15 +28,14 @@ docker run --rm --device /dev/kvm \
   personal-fleet-test-tools
 ```
 
-Add `-e FLEET_TEST_DESKTOP=1` to run the desktop recovery scenario.
-It starts from a headless worker, installs a graphical desktop in the
-guest, and checks auto-login and recovery on QEMU's virtual display.
-The Ubuntu VM workflow's desktop option runs this scenario in a separate
+Add `-e FLEET_TEST_DESKTOP=1` to run the desktop image scenario.
+It starts from a converged worker, installs a graphical desktop in the
+guest and boots it to its display manager, then converges again and checks
+the worker ends headless. The Ubuntu VM workflow's desktop option runs this scenario in a separate
 job alongside baseline and bootstrap, each with a 30-minute limit.
 
-The harness downloads the T3 release `mise.toml` pins (the server archive and,
-for the desktop session, the desktop package) and verifies the Ubuntu image
-and both T3 artifacts against their pinned checksums before use. It generates
+The harness downloads the T3 server archive `mise.toml` pins and verifies the
+Ubuntu image and the T3 archive against their pinned checksums before use. It generates
 fixture SSH identities, trusts only that explicit host key, and uses QEMU's
 private forwarded SSH port. It does not mount host credentials, host networking,
 the Docker socket, or production application data. All VM logs and fixture keys
@@ -91,7 +90,7 @@ The tracked test covers:
   answers. The table's default policy would close the port there alone: that
   the rule also closes it to containers, and that the tailnet reaches it, are
   **not** shown here.
-- The headless session on a stock server image with no display manager:
+- The T3 server on a stock server image with no display manager:
   `t3-headless.yml` runs the pinned T3 server as a lingering user service, a
   second run changes nothing and keeps its PID, a killed server process is
   restarted by its unit, a stopped server is started by the recovery timer
@@ -109,18 +108,13 @@ The tracked test covers:
   server's state database. After an unclean power cycle on the same disk,
   the loopback API answers on a new boot, the production readiness probe
   records a time within the declared boot limit, and T3 state is preserved.
-- With `FLEET_TEST_DESKTOP=1`, the desktop session: the same worker switched
-  to `t3-desktop.yml` keeps `~/.t3` and loses the server's unit, the desktop
-  app runs in the auto-login session after a reboot, and a stopped app is
-  started by the recovery timer. A separately launched desktop keeps its
-  listener while busy and hands it to the managed service when idle. Repeated
-  applies preserve the healthy PID. A FreeRDP client controls the existing
-  desktop after a clean reboot and an unclean power cycle with the login
-  keyring locked and Ubuntu's GNOME Secret portal active. GNOME Remote Desktop
-  reads its real credential from the session collection while T3 Code avoids
-  both libsecret and the XDG Secret portal. The desktop power cycle checks the
-  same live API and production readiness evidence. The manager's TLS probe runs
-  between two pointer movements on the same authenticated session.
+- With `FLEET_TEST_DESKTOP=1`, a worker from a Desktop image: the guest
+  installs `ubuntu-desktop-minimal` and boots to its display manager with the
+  T3 server answering. The baseline then boots it to `multi-user.target`,
+  stops the display manager and removes the desktop packages, keeps SSH and
+  `cloud-init` (marked manually installed), and the T3 server keeps
+  answering. A second apply changes nothing, and after a reboot the worker is
+  still headless with the server started before anyone logged in.
 - Pinned stock Beszel hub, missing native Docker/Compose installation, repeated
   no-op, and container restart after reboot.
 - Native Beszel agent installation through the production private-variable-file
@@ -203,7 +197,7 @@ the fleet configuration in place, and when a second run transfers nothing and
 finishes within two minutes. `HOMELAB_TEST_FRESH_BOX=keep` leaves the
 container for inspection.
 
-A container has no systemd, desktop session, Tailscale or Vault login, so the
+A container has no systemd, Tailscale or Vault login, so the
 node checks that need them (baseline services, T3, provider accounts) are
 printed, not asserted; the VM tests above cover the OS baseline and T3.
 Uncommitted edits are not part of the tested revision.
@@ -211,8 +205,8 @@ Uncommitted edits are not part of the tested revision.
 ## Load soak
 
 `FLEET_SOAK_SECONDS=1200 bun ansible/ubuntu/tests/run-vm.ts baseline` replaces
-the rest of the baseline run with the load soak: after the headless T3 server
-is installed (and the desktop app, with `FLEET_TEST_DESKTOP=1`), agent scopes
+the rest of the baseline run with the load soak: after the T3 server is
+installed, agent scopes
 start heavy CPU, memory and I/O jobs over 72 worktrees (some with large
 untracked trees) while `wip-guard`, the disk GC and the recovery timer run, and
 the T3 local API is probed every second. It fails on an unanswered probe or one

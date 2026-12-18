@@ -61,8 +61,8 @@ These are refused today. What each would need, beyond a row here:
   for the Debian suite, the platform probe accepting `ID=debian`, and the
   bootstrap and `tasks/release.yml` accepting it in place of
   `UBUNTU_BASELINE_MISMATCH`. The playbooks assume Ubuntu's archive keyring,
-  snapshot service and unattended-upgrades origins, and the GNOME desktop
-  T3 runs in; each needs a Debian equivalent. Then a fresh-box image and job.
+  snapshot service and unattended-upgrades origins, and the Ubuntu desktop
+  packages the headless policy removes; each needs a Debian equivalent. Then a fresh-box image and job.
 - **macOS workers.** Everything a worker platform names differs: launchd in
   place of systemd as the service manager, a logged-in user session in place
   of a lingering systemd user manager, Homebrew or pinned downloads in place

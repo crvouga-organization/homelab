@@ -40,24 +40,21 @@ When('the headless policy of the workers is read', (world) => {
   );
 });
 
-Then(
-  'no package the headless policy removes is one homelab pins',
-  (world) => {
-    const read = policy(world);
-    const pinned = new Set([
-      ...Object.keys(read.packages),
-      ...Object.keys(read.browser.packages),
-      ...read.releases.flatMap((release) => [
-        ...Object.keys(release.packages ?? {}),
-        ...Object.keys(release.browserPackages ?? {}),
-      ]),
-      ...Object.values(read.features).flatMap((part) => part.packages ?? []),
-    ]);
-    expect(
-      read.headless.removePackages.filter((name) => pinned.has(name))
-    ).toEqual([]);
-  }
-);
+Then('no package the headless policy removes is one homelab pins', (world) => {
+  const read = policy(world);
+  const pinned = new Set([
+    ...Object.keys(read.packages),
+    ...Object.keys(read.browser.packages),
+    ...read.releases.flatMap((release) => [
+      ...Object.keys(release.packages ?? {}),
+      ...Object.keys(release.browserPackages ?? {}),
+    ]),
+    ...Object.values(read.features).flatMap((part) => part.packages ?? []),
+  ]);
+  expect(
+    read.headless.removePackages.filter((name) => pinned.has(name))
+  ).toEqual([]);
+});
 
 Then('no package the headless policy removes is protected', (world) => {
   expect(
@@ -77,9 +74,9 @@ Then('no package the headless policy keeps is one it removes', (world) => {
 Then(
   'these packages are protected from the removal:',
   (world, table: DataTable) => {
-    expect(
-      table.list().filter((name) => !isProtected(world, name))
-    ).toEqual([]);
+    expect(table.list().filter((name) => !isProtected(world, name))).toEqual(
+      []
+    );
   }
 );
 

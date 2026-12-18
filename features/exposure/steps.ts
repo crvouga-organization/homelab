@@ -707,4 +707,3 @@ Then(
     expect(String(assertion['fail_msg'])).toStartWith(`${code};`);
   }
 );
-

@@ -8,7 +8,8 @@
 # Only the packages policy.json `headless.removePackages` names are removed,
 # and nothing is autoremoved. apt simulates the removal first: one that would
 # also take a package `headless.protectedPackages` matches, or one homelab
-# pins, is refused before anything changes. What the removal leaves
+# pins, or would install anything (apt may install an alternative to satisfy
+# a package that stays), is refused before anything changes. What the removal leaves
 # auto-installed and the machine still needs (`headless.keepPackages`) is
 # marked manually installed first, so no later autoremove takes it.
 # worker:headless measures the result.
@@ -23,7 +24,7 @@
     headless_keep: "{{ headless.keepPackages | select('in', ansible_facts.packages) | list }}"
 - name: Keep what removing the desktop would leave auto-installed
   ansible.builtin.command:
-    argv: '{{ [''apt-mark'', ''manual''] + headless_keep }}'
+    argv: "{{ ['apt-mark', 'manual'] + headless_keep }}"
   environment:
     LC_ALL: C
   register: headless_marked
@@ -31,22 +32,25 @@
   when: headless_keep | length > 0
 - name: Simulate removing the desktop
   ansible.builtin.command:
-    argv: '{{ [''apt-get'', ''--simulate'', ''remove'', ''--purge''] + headless_present }}'
+    argv: "{{ ['apt-get', '--simulate', 'remove', '--purge'] + headless_present }}"
   environment:
     LC_ALL: C
   register: headless_simulated
   changed_when: false
   check_mode: false
   when: headless_present | length > 0
-- name: Name every package the removal would take
+- name: Name every package the removal would take or install
   ansible.builtin.set_fact:
     headless_taken: "{{ headless_simulated.stdout_lines | default([]) | select('match', '^(Remv|Purg) ') | map('split', ' ') | map(attribute=1) | list }}"
+    headless_installed: "{{ headless_simulated.stdout_lines | default([]) | select('match', '^Inst ') | map('split', ' ') | map(attribute=1) | list }}"
 - name: Refuse a removal that would take more than the desktop
   ansible.builtin.assert:
-    that: headless_refused | length == 0
-    fail_msg: 'WORKER_DESKTOP_REMOVAL_REFUSED; removing the desktop would also remove {{ headless_refused | join('', '') }}. Nothing was changed: a person decides what keeps or removes those.'
+    that:
+      - headless_refused | length == 0
+      - headless_installed | length == 0
+    fail_msg: "WORKER_DESKTOP_REMOVAL_REFUSED; removing the desktop would also remove {{ headless_refused | join(', ') or 'nothing protected' }} and install {{ headless_installed | join(', ') or 'nothing' }}. Nothing was changed: a person decides what keeps or removes those."
   vars:
-    headless_refused: "{{ (headless_taken | select('match', headless.protectedPackages) | list) + (headless_taken | intersect(packages.keys() | list + browser.packages.keys() | list)) | unique }}"
+    headless_refused: "{{ ((headless_taken | select('match', headless.protectedPackages) | list) + (headless_taken | intersect(packages.keys() | list + browser.packages.keys() | list))) | unique }}"
 - name: Boot to the multi-user target
   ansible.builtin.file:
     src: /usr/lib/systemd/system/multi-user.target

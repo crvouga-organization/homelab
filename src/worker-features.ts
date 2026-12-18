@@ -31,9 +31,7 @@ function parts(name: keyof typeof policy.features): FeatureParts {
 /** What a worker with these features does not get: the parts of each
  * feature that is off. The same lists `tasks/features.yml` leaves out. */
 export function partsOff(features: WorkerFeatures): FeatureParts {
-  const off = [
-    ...(features.containers ? [] : [parts('containers')]),
-  ];
+  const off = [...(features.containers ? [] : [parts('containers')])];
   return {
     packages: off.flatMap((entry) => entry.packages),
     services: off.flatMap((entry) => entry.services),

@@ -155,7 +155,7 @@ Feature: converge --dry-run says what a sync would change, and changes nothing
           Removes from worker-one: package docker.io, package docker-compose-v2, package docker-buildx, service docker.service (with its package), dev's membership of the docker group, tool docker-cli, the Docker step of the disk GC
         """
 
-    Scenario: Moving a worker to the editing preset also retires the desktop app, keeping ~/.t3
+    Scenario: Moving a worker to the editing preset removes only its containers
       Given the fleet configuration last applied gives the worker "worker-two" the features {}
       And the fleet configuration to apply gives the worker "worker-two" the features {"preset": "editing"}
       When the plan from "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" is made for the machines "worker-two"
@@ -167,7 +167,6 @@ Feature: converge --dry-run says what a sync would change, and changes nothing
         | dev's membership of the docker group                                      |
         | tool docker-cli                                                           |
         | the Docker step of the disk GC                                            |
-        | user unit t3code-desktop.service (the T3 desktop app stops; ~/.t3 is kept) |
 
     Scenario: Turning a feature on removes nothing
       Given the fleet configuration last applied gives the worker "worker-one" the features {"containers": false}

@@ -163,4 +163,3 @@ async function healthContext(
     coverage,
   };
 }
-

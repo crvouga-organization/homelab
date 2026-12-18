@@ -61,7 +61,7 @@ Exit 75 means defer until the returned Unix `retryAt`; honor that across
 callers. Only the helper observes this cooldown and 10% reserve. It never
 intercepts writes, changes authentication or controls T3's native requests.
 
-Headless Ubuntu workers also load `t3-github.mjs` in the native `t3 serve`
+Ubuntu workers also load `t3-github.mjs` in the native `t3 serve`
 process. The play probes the pinned executable before changing its user unit.
 The `t3code-headless.service.d/60-homelab-github.conf` drop-in survives a
 base unit rewrite by an older deployment. Converge checks the effective

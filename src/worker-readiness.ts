@@ -1,8 +1,5 @@
 import { agentOomCheck } from './platform/agent-oom-check';
-import {
-  pressureEvents,
-  t3Protection,
-} from './platform/resource-verify';
+import { pressureEvents, t3Protection } from './platform/resource-verify';
 import { workerCapacity } from './worker-capacity';
 import {
   backgroundActivityChecks,

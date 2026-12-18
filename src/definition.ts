@@ -5,10 +5,7 @@ import {
   type WorkerPolicy,
 } from './worker-policy';
 import type { ToolProfile } from '../bootstrap/worker-tools';
-import {
-  featuresFault,
-  type Preset,
-} from '../bootstrap/worker-features';
+import { featuresFault, type Preset } from '../bootstrap/worker-features';
 import { readFileSync } from 'node:fs';
 import { FleetUsageError } from './errors';
 import { record } from './config';

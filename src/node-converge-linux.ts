@@ -328,9 +328,7 @@ async function convergeT3(
   );
   if (!serviceReady) return checks;
   if (clientSettings)
-    checks.push(
-      await workerClientSettings(clientSettings, run)
-    );
+    checks.push(await workerClientSettings(clientSettings, run));
   if (checks.every((check) => check.status === 'pass'))
     checks.push(
       await loadedT3Policy(artifact.path, run, {

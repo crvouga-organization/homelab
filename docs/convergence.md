@@ -14,19 +14,17 @@ is missing from it.
 | Playbook                                   | Converges                                                                        |
 | ------------------------------------------ | -------------------------------------------------------------------------------- |
 | `ansible/ubuntu/tests/fixture.yml`         | Disposable VM setup only: marker-gated package timers and package-lock readiness |
-| `ansible/ubuntu/baseline.yml`              | A worker's packages, Docker, services, power, user, SSH, disk                    |
+| `ansible/ubuntu/baseline.yml`              | A worker's packages, Docker, services, power, user, SSH, disk and headless OS    |
 | `ansible/ubuntu/quiet.yml`                 | Hardware-specific CPU quiet policy, also imported by baseline                    |
 | `ansible/ubuntu/quiet-rollback.yml`        | Restore pre-quiet CPU policy ownership and governors                             |
 | `ansible/ubuntu/native-ssh.yml`            | Enroll and verify native SSH in both directions                                  |
 | `ansible/ubuntu/t3-mesh.yml`               | Replace or create one declared full-access T3 grant                              |
-| `ansible/ubuntu/screen-sharing.yml`        | Configure GNOME desktop sharing and publish its per-worker credential            |
-| `ansible/ubuntu/retire-screen-sharing.yml` | Retire managed sharing before changing the firewall                              |
+| `ansible/ubuntu/retire-screen-sharing.yml` | Retire the desktop sharing a worker once had, before changing the firewall       |
 | `ansible/ubuntu/tailscale.yml`             | Tailscale on a worker                                                            |
-| `ansible/ubuntu/t3-desktop.yml`            | The T3 desktop app on a desktop worker                                           |
-| `ansible/ubuntu/t3-headless.yml`           | The T3 server as a lingering user service on a headless worker                   |
+| `ansible/ubuntu/t3-headless.yml`           | The T3 server as a lingering user service, retiring the desktop app              |
 | `ansible/ubuntu/t3-policy.yml`             | T3's administrator policy                                                        |
 | `ansible/ubuntu/t3-route.yml`              | T3's private tailnet route                                                       |
-| `ansible/ubuntu/recovery.yml`              | Recovery of a stopped T3 desktop app or server                                   |
+| `ansible/ubuntu/recovery.yml`              | Recovery of a stopped T3 server                                                  |
 | `ansible/ubuntu/worker-account.yml`        | The declared account on an image that lets only root in, from the manager        |
 | `ansible/ubuntu/reboot.yml`                | One worker's first-converge or maintenance reboot, from the manager              |
 | `ansible/ubuntu/tailscale-upgrade.yml`     | One worker's maintenance upgrade of Tailscale to its pin, from the manager       |
@@ -51,11 +49,12 @@ report drift, and only that drift (`features/monitoring/agent-lifecycle.feature`
 
 The fresh-box scenarios exercise the production SSH bootstrap, including interrupted
 package, checkout and toolchain phases. An unchanged second apply compares the
-installed Bun, Node and gh files. In the bootstrap VM, a headless worker receives
+installed Bun, Node and gh files. In the bootstrap VM, a worker receives
 a Git signing identity. The test changes its Git author, runs the production
 bootstrap again, and compares the T3 process start, public signing key, SSH host
 key, Bun binary and baseline files across repair and the following apply.
-The desktop VM also exercises graphical login, listener handoff and recovery.
+The desktop VM installs GNOME first and proves converge leaves the worker
+headless, with the desktop removed and the T3 server running.
 
 ## Not Ansible yet
 
@@ -71,7 +70,6 @@ The desktop VM also exercises graphical login, listener handoff and recovery.
 | The T3 server archive                                                                   | `bootstrap/native-t3.ts`                                                                    | Installed with the toolchain, checked against the digest in `mise.toml`; a `t3` role would replace it                       |
 | The AWS CLI on Windows                                                                  | `bootstrap/native-aws.ts`                                                                   | Windows is not a fleet role                                                                                                 |
 | Docker Desktop on the manager                                                           | `bootstrap/docker-desktop.sh`                                                               | A person installs and approves it on macOS; homelab only measures it                                                        |
-| Desktop sharing endpoint measurement                                                    | `bootstrap/rdp-probe.py`                                                                    | A read-only RDP negotiation verifies the worker certificate without starting a desktop session                              |
 | A worker's service credentials from Vault                                               | `bootstrap/worker-github.ts`, `bootstrap/worker-auth.ts`                                    | A login belongs to a machine and a person; it is read from a session, never declared                                        |
 | The manager's own convergence: proxy, profiles, hub, agent                              | `src/cli/fleet-sync-manager.ts`                                                             | Orchestrates the manager playbooks and the proxy's own installer; the proxy is not a playbook yet (`docs/declared.md`)      |
 | Scheduled runs                                                                          | `src/cli/fleet-sync-schedule.ts`, `src/platform/launchd.ts`, `src/platform/systemd-user.ts` | Writes a launchd job or systemd timer from TypeScript; listed in `docs/declared.md` as a schedule that should be a playbook |
@@ -88,7 +86,7 @@ row of the table above moves into one of those roles.
 
 The manager snapshots T3 desktop preferences once per full sync. Workers apply
 `ansible/t3/client-settings.yml` under the worker operation lock and measure the
-installed preferences after restarting a changed desktop. T3 watches its keybindings
+installed preferences; the server watches them, so nothing restarts. T3 watches its keybindings
 and published themes. Workers install changed files and remove retired files
 with `ansible/t3/customizations.yml`. The manager uses the same playbook when
 recovering these files from fleet state.
