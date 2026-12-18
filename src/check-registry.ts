@@ -259,7 +259,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'github:principal': 'The node is signed in to GitHub as its declared login.',
   'github:rate-limit': 'The GitHub rate limit left is above the warning floor.',
   'github:runners':
-    'The actions runner listener is loaded on the manager when the fleet declares runners.',
+    'Each worker runs the declared number of static runners, and the manager is not running the old listener.',
   'github:sync':
     'converge signed this node in to GitHub from the stored credential.',
   'github:token-current': 'The node uses the GitHub token the store holds now.',

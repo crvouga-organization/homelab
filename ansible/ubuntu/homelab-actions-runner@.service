@@ -1,15 +1,17 @@
 [Unit]
-Description=Homelab ephemeral actions runner %i
+Description=Homelab actions runner %i
 
 [Service]
 Type=simple
 User=homelab-runner
 Group=homelab-runner
 WorkingDirectory=/var/lib/homelab-actions-runner/instances/%i
-ExecStart=/var/lib/homelab-actions-runner/instances/%i/run-jit.sh
-Restart=no
+ExecStart=/var/lib/homelab-actions-runner/instances/%i/run.sh
+Restart=always
+RestartSec=5
 TimeoutStartSec=120
-TimeoutStopSec=30
+TimeoutStopSec=120
+KillMode=process
 ProtectHome=yes
 PrivateTmp=yes
 ProtectSystem=strict

@@ -23,10 +23,18 @@ Feature: How a fleet signs in to GitHub is declared in its fleet configuration
   Scenario: A Vault fleet that names no location for the GitHub token keeps it in the shared document
     Then a Vault fleet reads "github-token" from "fleet/prd" field "GITHUB_TOKEN"
 
-  Scenario: A runners block names the scale set and the App that mints its runners
-    When the github block {"runners":{"organization":"example-org","name":"homelab","app":{"clientId":"Iv1.example","installationId":1}}} is read
-    Then the scale set is "homelab" in "example-org" with at least 0 and the labels "homelab"
+  Scenario: A runners block names a fixed count and the App that registers them
+    When the github block {"runners":{"organization":"example-org","globalNamespace":"example","name":"homelab","app":{"clientId":"Iv1.example","installationId":1}}} is read
+    Then the runners are "homelab" in "example-org" under "example", 1 each, with the labels "homelab"
 
   Scenario: A runners block that names an unknown field is refused
-    When the github block {"runners":{"organization":"example-org","name":"homelab","idle":1,"app":{"clientId":"Iv1.example","installationId":1}}} is read
+    When the github block {"runners":{"organization":"example-org","globalNamespace":"example","name":"homelab","idle":1,"app":{"clientId":"Iv1.example","installationId":1}}} is read
+    Then the configuration is refused, saying "Invalid github block"
+
+  Scenario: A runners block that still names a minimum is refused
+    When the github block {"runners":{"organization":"example-org","globalNamespace":"example","name":"homelab","min":0,"app":{"clientId":"Iv1.example","installationId":1}}} is read
+    Then the configuration is refused, saying "Invalid github block"
+
+  Scenario: A runners block whose name part contains the separator is refused
+    When the github block {"runners":{"organization":"example-org","globalNamespace":"ex--ample","name":"homelab","app":{"clientId":"Iv1.example","installationId":1}}} is read
     Then the configuration is refused, saying "Invalid github block"

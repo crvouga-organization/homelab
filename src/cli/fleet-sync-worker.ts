@@ -20,6 +20,7 @@ import {
   updatesPending,
   type RebootReason,
 } from '../worker-reboot';
+import { ensureWorkerRunners } from '../github/runners';
 import {
   tailscaleUpgradePending,
   upgradeTailscale,
@@ -124,8 +125,26 @@ export async function deployWorker(
     result.checks.push(await nativeSsh(await playbookNode(), deployment));
     result.checks.push(...(await connectivity(target, deployment)));
   }
+  result.checks.push(
+    ...(await workerRunners(target.id, result.checks, deployment.definition))
+  );
   result.checks.unshift(...before, ...maintenance);
   return result;
+}
+
+async function workerRunners(
+  id: string,
+  checks: Check[],
+  definition: FleetDefinition
+): Promise<Check[]> {
+  if (
+    checks.some(
+      (check) => check.id === 'ubuntu:baseline' && check.status === 'fail'
+    )
+  )
+    return [];
+  const runners = await ensureWorkerRunners(id, { definition });
+  return runners ? [runners] : [];
 }
 
 /** The roster entry a playbook is applied to: its own workspace when that is

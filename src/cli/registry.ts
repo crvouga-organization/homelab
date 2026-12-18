@@ -175,8 +175,8 @@ export const COMMANDS: CommandSpec[] = [
     [
       'runners',
       'Run self-hosted Actions runners',
-      'Run the GitHub Actions scale-set listener on the manager. GitHub decides how many ephemeral runners the set needs. Each one starts on a worker the fleet placement chooses. --dry-run plans and mints nothing.',
-      ['runners', 'github', 'actions', 'scale', 'self-hosted'],
+      'Register a fixed number of GitHub Actions runners on each worker. The count and the name parts come from github.runners. --dry-run lists the names and mints nothing.',
+      ['runners', 'github', 'actions', 'self-hosted'],
       true,
     ],
     [

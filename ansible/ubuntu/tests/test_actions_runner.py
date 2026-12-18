@@ -1,4 +1,4 @@
-"""The runner helper rejects unsafe names and never prints a jit config."""
+"""The runner helper rejects unsafe names and never prints a registration token."""
 
 import importlib.util
 import io
@@ -29,98 +29,172 @@ class ActionsRunnerHelper(unittest.TestCase):
         install = self.root / 'install'
         install.mkdir()
         (install / 'run.sh').write_text('#!/bin/sh\n')
+        (install / 'config.sh').write_text('#!/bin/sh\n')
 
-    def run_request(self, request, commands):
+    def run_request(self, request, commands, configured=None, stop_code=0):
         stdout = io.StringIO()
 
         def fake_cmd(argv, timeout=None):
             commands.append(list(argv))
+            if len(argv) >= 2 and argv[1] == 'stop':
+                return stop_code
             if len(argv) >= 2 and argv[1] == 'is-active':
-                started = any(item[1] == 'start' for item in commands[:-1])
-                return 0 if started else 1
+                enabled = any(item[1] == 'enable' for item in commands[:-1])
+                return 0 if enabled else 1
             return 0
+
+        def fake_run(argv, cwd, user, group, stdout, stderr, timeout, check):
+            commands.append(list(argv))
+            if configured is not None and argv[0:2] == ['./config.sh', '--unattended']:
+                (Path(cwd) / '.runner').write_text(
+                    json.dumps({'agentName': configured})
+                )
+
+            class Completed:
+                returncode = 0
+
+            return Completed()
 
         with (
             patch.object(actions.os, 'geteuid', return_value=0),
             patch.object(actions.os, 'chown', lambda *_args: None),
             patch.object(actions.pwd, 'getpwnam', return_value=FakeUser()),
             patch.object(actions, 'run_cmd', fake_cmd),
+            patch.object(actions.subprocess, 'run', fake_run),
             patch.object(actions.sys, 'stdin', io.StringIO(json.dumps(request))),
             patch.object(actions.sys, 'stdout', stdout),
         ):
             self.assertEqual(actions.main(), 0)
         return stdout.getvalue()
 
-    def test_rejects_a_name_that_escapes_the_instance_directory(self):
+    def request(self, index='1', name='example--homelab--worker-one--1'):
+        return {
+            'op': 'ensure',
+            'url': 'https://github.com/example-org',
+            'token': 'REGSECRETVALUE',
+            'labels': ['homelab', 'worker-one'],
+            'group': 'Default',
+            'runners': [{'index': index, 'name': name}],
+        }
+
+    def test_rejects_an_index_that_escapes_the_instance_directory(self):
         commands = []
         text = self.run_request(
-            {
-                'op': 'apply',
-                'start': [{'name': '../escape', 'jitconfig': 'JITSECRETVALUE'}],
-                'stop': [],
-            },
+            self.request(index='../escape', name='example--homelab--worker-one--1'),
             commands,
         )
         self.assertIn('RUNNER_REQUEST', text)
-        self.assertNotIn('JITSECRETVALUE', text)
+        self.assertNotIn('REGSECRETVALUE', text)
         self.assertEqual(commands, [])
         self.assertFalse((self.root.parent / 'escape').exists())
 
-    def test_apply_stdout_does_not_contain_the_jit_config(self):
+    def test_stdout_does_not_contain_the_registration_token(self):
         commands = []
-        text = self.run_request(
-            {
-                'op': 'apply',
-                'start': [
-                    {'name': 'hl.worker-one.1', 'jitconfig': 'JITSECRETVALUE'}
-                ],
-                'stop': [],
-            },
-            commands,
+        text = self.run_request(self.request(), commands, configured='example--homelab--worker-one--1')
+        self.assertNotIn('REGSECRETVALUE', text)
+        self.assertIn('example--homelab--worker-one--1', text)
+        self.assertTrue((self.root / 'instances' / '1' / 'run.sh').is_file())
+        configured = any(
+            item[:2] == ['./config.sh', '--unattended'] for item in commands
         )
-        self.assertNotIn('JITSECRETVALUE', text)
-        self.assertIn('hl.worker-one.1', text)
-        jit = self.root / 'instances' / 'hl.worker-one.1' / 'jitconfig'
-        self.assertEqual(jit.read_text(), 'JITSECRETVALUE')
+        self.assertTrue(configured)
 
-    def test_a_failed_start_removes_the_instance_directory(self):
+    def test_a_runner_that_already_has_the_name_is_not_registered_again(self):
+        dest = self.root / 'instances' / '1'
+        dest.mkdir(parents=True)
+        (dest / 'run.sh').write_text('#!/bin/sh\n')
+        (dest / '.runner').write_text(
+            json.dumps({'agentName': 'example--homelab--worker-one--1'})
+        )
+        commands = []
+        text = self.run_request(self.request(), commands)
+        self.assertNotIn('REGSECRETVALUE', text)
+        self.assertFalse(
+            any(item[:1] == ['./config.sh'] for item in commands)
+        )
+        self.assertIn('example--homelab--worker-one--1', text)
+
+    def test_a_missing_runner_asks_to_be_configured(self):
+        commands = []
+        request = self.request()
+        del request['token']
+        text = self.run_request(request, commands)
+        body = json.loads(text)
+        self.assertIs(body.get('configure'), True)
+        self.assertNotIn('REGSECRETVALUE', text)
+        self.assertFalse(any(item[:1] == ['./config.sh'] for item in commands))
+        self.assertFalse((self.root / 'instances' / '1').exists())
+
+    def test_an_already_configured_runner_starts_without_a_token(self):
+        dest = self.root / 'instances' / '1'
+        dest.mkdir(parents=True)
+        (dest / 'run.sh').write_text('#!/bin/sh\n')
+        (dest / '.runner').write_text(
+            json.dumps({'agentName': 'example--homelab--worker-one--1'})
+        )
+        commands = []
+        request = self.request()
+        del request['token']
+        text = self.run_request(request, commands)
+        body = json.loads(text)
+        self.assertTrue(body['ok'])
+        self.assertNotIn('configure', body)
+        self.assertNotIn('REGSECRETVALUE', text)
+        self.assertFalse(any(item[:1] == ['./config.sh'] for item in commands))
+        self.assertIn('example--homelab--worker-one--1', text)
+
+    def test_a_failed_configure_removes_the_instance_directory(self):
         commands = []
 
-        def fail(argv, timeout=None):
-            commands.append(argv)
-            return 1
+        def fail(argv, cwd, user, group, stdout, stderr, timeout, check):
+            commands.append(list(argv))
+
+            class Completed:
+                returncode = 1
+
+            return Completed()
 
         stdout = io.StringIO()
         with (
             patch.object(actions.os, 'geteuid', return_value=0),
             patch.object(actions.os, 'chown', lambda *_args: None),
             patch.object(actions.pwd, 'getpwnam', return_value=FakeUser()),
-            patch.object(actions, 'run_cmd', fail),
+            patch.object(actions, 'run_cmd', lambda *_args, **_kwargs: 0),
+            patch.object(actions.subprocess, 'run', fail),
             patch.object(
-                actions.sys,
-                'stdin',
-                io.StringIO(
-                    json.dumps(
-                        {
-                            'op': 'apply',
-                            'start': [
-                                {
-                                    'name': 'hl.worker-one.1',
-                                    'jitconfig': 'JITSECRETVALUE',
-                                }
-                            ],
-                            'stop': [],
-                        }
-                    )
-                ),
+                actions.sys, 'stdin', io.StringIO(json.dumps(self.request()))
             ),
             patch.object(actions.sys, 'stdout', stdout),
         ):
             self.assertEqual(actions.main(), 0)
         text = stdout.getvalue()
         self.assertIn('RUNNER_START_FAILED', text)
-        self.assertNotIn('JITSECRETVALUE', text)
-        self.assertFalse((self.root / 'instances' / 'hl.worker-one.1').exists())
+        self.assertNotIn('REGSECRETVALUE', text)
+        self.assertFalse((self.root / 'instances' / '1').exists())
+
+    def test_an_old_instance_directory_is_removed(self):
+        old = self.root / 'instances' / 'hl.worker-one.1'
+        old.mkdir(parents=True)
+        commands = []
+        text = self.run_request(
+            self.request(), commands, configured='example--homelab--worker-one--1'
+        )
+        self.assertNotIn('REGSECRETVALUE', text)
+        self.assertFalse(old.exists())
+        self.assertTrue((self.root / 'instances' / '1').is_dir())
+
+    def test_an_old_directory_is_removed_when_its_unit_cannot_be_stopped(self):
+        old = self.root / 'instances' / 'hl.worker-one.1'
+        old.mkdir(parents=True)
+        commands = []
+        text = self.run_request(
+            self.request(),
+            commands,
+            configured='example--homelab--worker-one--1',
+            stop_code=1,
+        )
+        self.assertNotIn('REGSECRETVALUE', text)
+        self.assertFalse(old.exists())
 
 
 if __name__ == '__main__':

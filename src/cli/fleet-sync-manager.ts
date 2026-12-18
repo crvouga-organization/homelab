@@ -315,7 +315,7 @@ export async function managerBootRecovery(
 export const MANAGER_RECEIPT = 'macos-manager';
 
 /** The manager playbook's postconditions, in the order a receipt rechecks them.
- * A declared runner scale set also requires its listener job.
+ * The old runner listener must stay unloaded. Workers run the static count.
  */
 function managerPlaybookInput(
   definition: Pick<FleetDefinition, 'manager' | 'storage' | 'github'>
@@ -326,15 +326,13 @@ function managerPlaybookInput(
     // The disk GC's policy (storage.disposable in fleet.json).
     fleet_storage_disposable: disposableStorage(definition),
     fleet_storage_target_used_percent: definition.storage?.targetUsedPercent,
-    ...(definition.github?.runners ? { actions_runners: true } : {}),
   };
 }
 
 async function managerPolicyHolds(
   run: Runner,
   host: ManagerHost,
-  uid: number,
-  definition: Pick<FleetDefinition, 'github'>
+  uid: number
 ): Promise<boolean> {
   if ((await host.powerDrift(run)).drifted.length !== 0) return false;
   if ((await launcherCheck(run)).status !== 'pass') return false;
@@ -342,11 +340,8 @@ async function managerPolicyHolds(
   if (!(await jobLoaded(run, uid, macos.diskGc.label))) return false;
   if (!(await jobLoaded(run, uid, macos.worktreeReaper.label))) return false;
   if (!(await jobLoaded(run, uid, macos.buildPressure.label))) return false;
-  if (
-    definition.github?.runners !== undefined &&
-    !(await jobLoaded(run, uid, macos.actionsRunners.label))
-  )
-    return false;
+  // A loaded listener is the old balancer. Converge removes it.
+  if (await jobLoaded(run, uid, macos.actionsRunners.label)) return false;
   return true;
 }
 
@@ -399,7 +394,7 @@ export async function convergeManagerPolicy(
         join(root, 'ansible/ubuntu/policy.json'),
       ],
       checkFirst: true,
-      verify: () => managerPolicyHolds(run, host, uid, definition),
+      verify: () => managerPolicyHolds(run, host, uid),
       ...(receipts ? { directory: receipts } : {}),
       ...(scratch ? { scratch } : {}),
       ...(now === undefined ? {} : { now }),

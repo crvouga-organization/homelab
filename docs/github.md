@@ -121,7 +121,7 @@ A `sync` fails with `github:sync` when the node cannot be signed in.
 | `github:git-credential` | git asks gh for its GitHub credential.                                                                                                                                  |
 | `worker:github-sync`    | Why a worker is not signed in: `GITHUB_TOKEN_MISSING`, `GITHUB_TOKEN_REJECTED`, `GITHUB_LOGIN_MISMATCH`, `GITHUB_UNREACHABLE`.                                          |
 | `github:workflow`       | From `check-github`: the first step of clone, branch, commit, push, pull request, checks and comment that failed.                                                       |
-| `github:runners`        | The actions runner listener is loaded on the manager when the fleet declares runners.                                                                                   |
+| `github:runners`        | Each worker runs the declared number of static runners, and the manager is not running the old listener.                                                                |
 
 ## Verifying the whole workflow
 
@@ -133,21 +133,23 @@ whatever failed, and reports anything it could not remove.
 
 ## Self-hosted runners
 
-When `github.runners` is set, the manager runs GitHub's scale-set listener
-as `homelab runners` (launchd `dev.homelab.actions-runners`). GitHub decides
-how many ephemeral runners the set needs. Each one starts on a worker the
-fleet's existing placement chooses, and exits after one job.
+When `github.runners` is set, every worker runs `count` runners and keeps
+them running. Nothing measures load or chooses a machine. The manager does
+not run a job, and converge unloads the old listener
+`dev.homelab.actions-runners`.
 
-The scale-set name is the `runs-on` label. A workflow opts in with that
-name, plus any extra labels the block lists. `ubuntu-latest` stays on
-GitHub-hosted runners.
+A runner's name is `globalNamespace--name--machine--index`, for example
+`example--homelab--worker-one--1`. `name` is the `runs-on` label. The
+machine id is a label too, so a workflow can name one worker. `count`
+defaults to 1. `ubuntu-latest` stays on GitHub-hosted runners.
 
 ```json
 "github": {
   "runners": {
     "organization": "example-org",
+    "globalNamespace": "example",
     "name": "homelab",
-    "min": 0,
+    "count": 1,
     "app": { "clientId": "Iv1.example", "installationId": 1 }
   }
 }
@@ -156,13 +158,16 @@ GitHub-hosted runners.
 The App private key is the secret `github-runners-app-key` (field
 `GITHUB_RUNNERS_APP_KEY`). It stays on the manager. A Vault fleet names a
 location workers are not granted; it is not in the shared document. The App
-needs `organization_self_hosted_runners` on the organisation.
+needs `organization_self_hosted_runners` on the organisation. Converge
+asks each worker first. It reads the App key and mints a registration
+token only when a runner is not registered yet, and passes that token to
+the worker helper on stdin. A runner that is already registered is only
+started, and converge does not call GitHub. The token is not printed.
 
-`homelab runners --dry-run` plans the listener and mints nothing. Converge
-the workers before the listener starts a runner: the worker play installs
-the pinned actions runner and the helper. The job user `homelab-runner` has
-no developer home, no sudo and no docker group, so a job that needs apt,
-docker or the developer home fails on purpose.
+`homelab runners --dry-run` lists the names and mints nothing. Converge
+installs the pinned actions runner and registers the count. The job user
+`homelab-runner` has no developer home, no sudo and no docker group, so a
+job that needs apt, docker or the developer home fails on purpose.
 
 ## Not yet
 

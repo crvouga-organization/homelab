@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 504 codes; 108 need a person.
+There are 502 codes; 110 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -289,23 +289,21 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 ## Actions runners
 
-- **Meaning:** The manager's scale-set listener, or an ephemeral runner it starts on a worker, did not come up as `github.runners` declares.
-- **Confirm:** `github:runners` from `homelab check` on the manager, and `homelab runners --dry-run`. The listener job is `dev.homelab.actions-runners`.
-- **Fix:** Run `homelab converge`. It installs the pinned runner on each worker and loads the listener. A workflow opts in with the scale-set name as `runs-on`.
+- **Meaning:** A worker is not running the fixed count `github.runners` declares, or the manager is still running the old listener.
+- **Confirm:** `github:runners` from `homelab check` on the manager, and `homelab runners --dry-run`. The old listener job is `dev.homelab.actions-runners`, and it is not loaded.
+- **Fix:** Run `homelab converge`. It installs the pinned runner on each worker, starts a runner that is already registered, registers one that is not, and unloads the old listener. A workflow opts in with the namespace as `runs-on`.
 - **Escalate:** Storing the App private key, or a worker that is not x86_64 or aarch64, needs a person.
 
-- `GITHUB_RUNNERS_NOT_LOADED`: the listener job is not loaded. Run `homelab converge` on the manager.
-- `GITHUB_RUNNERS_FAILING`: a warning. The listener job is loaded and its last exit was not 0. Read `~/.local/share/personal/fleet/manager/logs/dev.homelab.actions-runners.err.log`, then run `homelab converge`.
+- `GITHUB_RUNNERS_LISTENER_LOADED`: the old listener job is still loaded. Run `homelab converge` on the manager. It unloads `dev.homelab.actions-runners`.
 - `GITHUB_RUNNERS_KEY_MISSING`: the manager can read its secrets and `github-runners-app-key` is not among them. Store the GitHub App private key (Vault field `GITHUB_RUNNERS_APP_KEY`) for the manager only, then run `homelab converge`. **Needs a person.**
-- `RUNNERS_LISTENER_FAILED`: `homelab runners` exited before the listener stayed up. Run `homelab converge` and read that error log.
-- `RUNNERS_STATE`: a runner started or stopped and the manager could not record it. Run `homelab converge`.
+- `RUNNER_TOKEN`: the manager could not mint a registration token from the App. Run `homelab converge`. When it repeats, confirm the App is installed and its key is the one in the store. **Needs a person.**
 - `RUNNER_ARCH`: the worker is not x86_64 or aarch64, so the pinned actions runner has no archive for it. Move the worker to one of those architectures. **Needs a person.**
 - `RUNNER_INSTALL_MISSING`: the worker has no pinned runner install. Run `homelab converge`.
 - `RUNNER_HELPER_MISSING`: the worker has no runner helper. Run `homelab converge`.
-- `RUNNER_PRIVILEGE`: the runner helper was not allowed to run as root. Run `homelab converge`, which installs the helper for the listener to call.
-- `RUNNER_REQUEST`: the listener asked for a runner the helper refuses: a name, a worker, or a config that does not match. Run `homelab converge`. When it repeats, it is an issue.
-- `RUNNER_NAME`: a worker was chosen and every runner name for it is already recorded. Run `homelab converge`. When it repeats, it is an issue.
-- `RUNNER_START_FAILED`: the ephemeral runner process did not stay up. Run `homelab converge` and read the worker's journal for `homelab-actions-runner`.
+- `RUNNER_PRIVILEGE`: the runner helper was not allowed to run as root. Run `homelab converge`, which installs the helper.
+- `RUNNER_REQUEST`: the helper refused the request: a name, an index, or a label that does not match. Run `homelab converge`. When it repeats, it is an issue.
+- `RUNNER_NAME`: a declared runner name is longer than GitHub allows. Shorten `globalNamespace`, `name`, or the worker id. **Needs a person.**
+- `RUNNER_START_FAILED`: the runner process did not stay up. Run `homelab converge` and read the worker's journal for `homelab-actions-runner`.
 - `RUNNER_APPLY_FAILED`: the worker helper answered with something other than a result it is allowed to report. Run `homelab converge`.
 
 ## Tailscale
