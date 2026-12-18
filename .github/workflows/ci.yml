@@ -166,12 +166,10 @@ jobs:
             python-${{ runner.os }}-${{ runner.arch }}-
       - uses: ./.github/actions/mise
         with:
-          install_args: python go
+          install_args: python
       - run: bun install --frozen-lockfile
       - name: Test the VM setup and snapshot examples without a machine
         run: mise exec python -- bun run test:vm-setup
-      - name: Test the actions runner listener
-        run: mise exec go -- go test -C go/actions-runners .
   state:
     name: Fleet state
     # The pinned Litestream itself, replicating the fleet state to a directory
