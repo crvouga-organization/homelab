@@ -32,6 +32,10 @@ export const OPTIONAL_SECRET_NAMES = [
   // that creates one single-use key per new worker. It stays on the manager:
   // no worker ever receives it.
   'tailnet-admin',
+  // The crypt(3) hash (never the password) every worker gives root and its
+  // developer account, so one password opens any worker's console and sudo
+  // (src/account-password.ts). Without it root stays locked.
+  'account-password-hash',
 ] as const;
 export type SecretName =
   (typeof SECRET_NAMES)[number] | (typeof OPTIONAL_SECRET_NAMES)[number];
@@ -92,9 +96,14 @@ export const secretVariant = (name: SecretName, node?: string): string =>
   node ? `${name}-${node}` : name;
 
 /** Where a Vault fleet keeps a secret. A fleet that names no location of its
- * own for the GitHub token keeps it in the field `GITHUB_TOKEN` of its shared
- * document.
+ * own for the GitHub token or the account password hash keeps them in the
+ * fields `GITHUB_TOKEN` and `ACCOUNT_PASSWORD_HASH` of its shared document,
+ * which every worker reads.
  */
+const IN_SHARED_DOCUMENT: Partial<Record<SecretName, string>> = {
+  'github-token': 'GITHUB_TOKEN',
+  'account-password-hash': 'ACCOUNT_PASSWORD_HASH',
+};
 export function vaultLocation(
   config: Extract<SecretsConfig, { provider: 'vault' }>,
   name: SecretName,
@@ -102,10 +111,10 @@ export function vaultLocation(
 ): VaultLocation | null {
   const location =
     config.locations[name as keyof typeof config.locations] ??
-    (name === 'github-token'
+    (IN_SHARED_DOCUMENT[name]
       ? {
           path: config.document,
-          field: 'GITHUB_TOKEN',
+          field: IN_SHARED_DOCUMENT[name],
         }
       : null);
   if (!location) return null;

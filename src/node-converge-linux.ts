@@ -17,7 +17,8 @@ import { convergeT3Route, T3_ROUTE } from './platform/t3-route';
 import { IDES } from './ide';
 import { enabled, settingsChecks } from './ide/orchestrate';
 import { idesOf } from './ide/definition';
-import { fleet } from './fleet-config';
+import { fleet, secretVia } from './fleet-config';
+import { convergeAccountPassword } from './account-password';
 import { disposableStorage } from './definition';
 import { managedT3 } from '../bootstrap/native-t3';
 import {
@@ -136,6 +137,16 @@ export async function convergeLinux(
     ...(await attempt('git:configuration', () =>
       convergeGitIdentity(root, fleet.git, run)
     ))
+  );
+  checks.push(
+    ...(await attempt('worker:account-password', async () => [
+      await convergeAccountPassword(
+        root,
+        userInfo().username,
+        secretVia(run),
+        run
+      ),
+    ]))
   );
   checks.push(
     ...(await attempt('worker:readiness', () => workerReadiness(run, node)))

@@ -1,6 +1,7 @@
 import { ansibleAvailable } from '../support/ansible';
 import { runFeatures } from '../support/gherkin';
 import { MachinesWorld, machines } from './steps/world';
+import './steps/account-password';
 import './steps/agent-limits';
 import './steps/ansible';
 import './steps/launchd';

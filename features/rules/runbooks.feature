@@ -19,6 +19,7 @@ Feature: Every failure code has a runbook, and the documents quote real commands
     Given these names stand where a code stands and are not codes:
       | name                             | what it is                                             |
       | GITHUB_TOKEN                     | the field of a secret                                  |
+      | ACCOUNT_PASSWORD_HASH            | the field of a secret                                  |
       | GITHUB_OK                        | the result of a GitHub sign-in that worked             |
       | REPLACE_WITH_ABSOLUTE_SSH_CONFIG | a placeholder in the editor settings onboarding prints |
       | REPLACE_WITH_SAME_OPENSSH_BINARY | a placeholder in the editor settings onboarding prints |

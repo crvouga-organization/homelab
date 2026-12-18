@@ -100,6 +100,7 @@ Every failure code is in [the runbooks](runbooks.md).
 | `notify-ntfy-url`              | when its feature is declared | `HOMELAB_SECRET_NOTIFY_NTFY_URL`              | `~/.config/homelab/secrets/notify-ntfy-url`              |
 | `tailnet-auth-key`             | when its feature is declared | `HOMELAB_SECRET_TAILNET_AUTH_KEY`             | `~/.config/homelab/secrets/tailnet-auth-key`             |
 | `tailnet-admin`                | when its feature is declared | `HOMELAB_SECRET_TAILNET_ADMIN`                | `~/.config/homelab/secrets/tailnet-admin`                |
+| `account-password-hash`        | when its feature is declared | `HOMELAB_SECRET_ACCOUNT_PASSWORD_HASH`        | `~/.config/homelab/secrets/account-password-hash`        |
 
 <!-- end: secrets -->
 
