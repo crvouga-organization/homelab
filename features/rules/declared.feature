@@ -29,7 +29,6 @@ Feature: What a machine becomes is declared, once
       When the TypeScript sources are searched for commands that change a machine
       Then more than 100 source files were searched
       And only these files run such a command:
-        | src/cli/fleet-sync-schedule.ts |
         | src/platform/launchd.ts        |
         | src/platform/systemd-user.ts   |
 

@@ -150,8 +150,11 @@ Given('the command is run outside any project', (world) => {
   world.defer(() => process.chdir(before));
 });
 
-Given('npm installs any package it is asked to', (world) => {
-  world.commands.answer((command) => command[0] === 'npm', succeeded());
+const releaseInstaller = (command: string[]): boolean =>
+  command[1]?.endsWith('src/release-install.ts') ?? false;
+
+Given('the release installer installs any release it is asked to', (world) => {
+  world.commands.answer(releaseInstaller, succeeded());
 });
 
 Given('the platform installs a scheduled job it is asked to', (world) => {
@@ -163,14 +166,18 @@ Given('the platform installs a scheduled job it is asked to', (world) => {
   } as unknown as Platform;
 });
 
-Then('npm installed exactly {string}', (world, spec: string) => {
-  const installs = world.commands.calls.filter(
-    (call) => call.command[0] === 'npm'
-  );
-  expect(installs).toHaveLength(1);
-  expect(installs[0]!.command.at(-1)).toBe(spec);
-  expect(installs[0]!.command).toContain('--ignore-scripts');
-});
+Then(
+  'the release installer installed exactly {string} at {string}',
+  (world, name: string, version: string) => {
+    const installs = world.commands.calls.filter((call) =>
+      releaseInstaller(call.command)
+    );
+    expect(installs).toHaveLength(1);
+    const command = installs[0]!.command;
+    expect(command[command.indexOf('--name') + 1]).toBe(name);
+    expect(command[command.indexOf('--version') + 1]).toBe(version);
+  }
+);
 
 Then(
   'the scheduled job {string} runs, every {int} minutes:',

@@ -1,8 +1,8 @@
 // The opt-in schedule runs this file from the exact release that installed it.
-// Each tick stages the registry release separately so a failed install or
+// Each tick stages the latest GitHub Release separately so a failed install or
 // converge leaves the installed scheduler available for retry or recovery.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import {
@@ -33,7 +33,6 @@ export async function followRelease(
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
   try {
-    writeFileSync(join(prefix, 'package.json'), '{"private":true}\n', 'utf8');
     const installed = await execute(
       installReleaseCommand(prefix, name, 'latest'),
       'install'
@@ -74,7 +73,7 @@ if (import.meta.main) {
     async (args, stage) =>
       spawnSync(args[0]!, args.slice(1), {
         stdio: stage === 'install' ? 'ignore' : 'inherit',
-        timeout: stage === 'install' ? 120_000 : 1_800_000,
+        timeout: stage === 'install' ? 300_000 : 1_800_000,
       }).status === 0
   );
   if (code) {

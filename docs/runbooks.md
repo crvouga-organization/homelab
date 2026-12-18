@@ -14,7 +14,7 @@ It reads a code by where it stands, never by the word it ends with. The CLI
 proxy documents the codes of its own commands in
 [its README](../cliproxy/README.md); the ones converge reports are here.
 
-There are 492 codes; 110 need a person.
+There are 501 codes; 112 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -771,8 +771,17 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `PULL_NEVER_REPORTED`: the bucket has no report for the worker. Run targeted converge on the manager to bootstrap it.
 - `PULL_VERIFICATION_STALE`: more than two drift verification intervals have passed. Check worker connectivity and the timer journal. On the manager run `homelab converge --node ID` to reinstall the declared timer over SSH.
 - `FLEET_MANAGER_SSH_AUTH_FAILED`: the manager answered SSH and rejected authentication. Bootstrap directly from the fleet project on the macOS manager with `homelab converge`. Restore authorized SSH access for subsequent hand-offs.
-- `SCHEDULE_RELEASE_INSTALL_FAILED`: the following schedule could not stage the published release. Check registry connectivity. The next tick retries.
+- `SCHEDULE_RELEASE_INSTALL_FAILED`: the following schedule could not install the latest GitHub Release; `src/release-install.ts` refused it with one of the `RELEASE_*` codes below, which running it by hand prints. The installed release is unchanged, and the next tick retries.
 - `SCHEDULE_RELEASE_INVALID`: the staged package lacks valid release provenance or a usable entry point. Restore the pinned schedule from the project with `homelab converge --schedule enable --apply --yes`.
+- `RELEASE_USAGE`: the release installer was started without `--name`, `--prefix` and `--version`, or the package names no GitHub `repository` in package.json. Run it as `homelab converge --schedule follow` or `enable` starts it.
+- `RELEASE_VERSION_INVALID`: the version asked for is neither `X.Y.Z` nor `latest`. Ask for a published version.
+- `RELEASE_DOWNLOAD_FAILED`: `gh release download` failed: no network to GitHub, `gh` is not on the schedule's PATH or not signed in, or the release does not exist. Run `gh release view --repo <repository>` on the manager to see which.
+- `RELEASE_ASSETS_INVALID`: the release does not hold exactly one `homelab-X.Y.Z.tar.gz`, its `SHA256SUMS` and its `.sigstore.json` attestation, or holds another version than the one asked for. Nothing was unpacked; a release published by `release.yml` holds all three.
+- `RELEASE_DIGEST_MISMATCH`: the tarball does not match the digest `SHA256SUMS` lists for it. Nothing was unpacked. Releases are immutable, so this is a corrupted download or a tampered asset: download it again, and if it still does not match, report it as a security issue. **Needs a person.**
+- `RELEASE_ATTESTATION_FAILED`: `gh attestation verify` did not prove the tarball was built by the source repository's `release.yml`. Nothing was unpacked. An old `gh` without attestation support fails this too (`gh attestation --help`); otherwise treat the release as untrusted and report it. **Needs a person.**
+- `RELEASE_UNPACK_FAILED`: the verified tarball did not unpack to `homelab-X.Y.Z/` with a package.json. The installed release is unchanged; report the release.
+- `RELEASE_DEPENDENCIES_FAILED`: `bun install --frozen-lockfile --production --ignore-scripts` failed in the unpacked release: no network to the package registry, or a lockfile Bun refuses. The installed release is unchanged and the next tick retries.
+- `RELEASE_INSTALL_FAILED`: the verified release could not be moved to `node_modules/` in the schedule's runtime. The previous release was put back. Check the permissions and free space of `~/.local/share/personal/fleet/manager/runtime`.
 - `SCHEDULE_RELEASE_CONVERGE_FAILED`: inspect the candidate's converge report in the schedule log. Correct the reported failure and retry, or enable the pinned schedule from the project.
 - `DEPLOYMENT_BUCKET_NOT_CONFIGURED`: no storage bucket is configured under `state` in `fleet.json`, so no deployment could be published for pull-based workers. Configure `state` in `fleet.json` and rerun converge. **Needs a person.**
 - `DEPLOYMENT_PUBLISH_FAILED`: uploading the revision bundle, deployment manifest or current pointer to the fleet bucket failed. Verify bucket credentials and connectivity with `homelab state`, then rerun converge.
