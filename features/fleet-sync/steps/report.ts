@@ -253,6 +253,18 @@ Given(
     });
   }
 );
+Given('the manager also warns {string}', (world, id: string) => {
+  const manager = state(world).report!.nodes.find(
+    (node) => node.role === 'manager'
+  )!;
+  manager.checks.push({ id, status: 'warn', summary: 'advisory' });
+});
+Then('the manager has no pending version', (world) => {
+  const parity = state(world).report!.versionParity!;
+  expect(
+    parity.nodes.find((node) => node.node === fleet.manager.id)?.pending
+  ).toEqual([]);
+});
 Given('the workers are awaiting pull verification', (world) => {
   const report = state(world).report!;
   report.applied = false;
