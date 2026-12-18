@@ -451,6 +451,8 @@
     "origins": ["security", "updates"],
     "esm": true,
     "pendingFailDays": 3,
+    "intervalHours": 4,
+    "randomDelayMinutes": 15,
     "idleReboot": {
       "idleMinutes": 30,
       "minUptimeMinutes": 60,

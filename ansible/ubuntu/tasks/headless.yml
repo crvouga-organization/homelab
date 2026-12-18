@@ -5,13 +5,18 @@
 # ends like one converged from a Server image. The T3 server is a lingering
 # user service (t3-headless.yml) and needs none of it.
 #
-# Only the packages policy.json `headless.removePackages` names are removed,
-# and nothing is autoremoved. apt simulates the removal first: one that would
+# The packages policy.json `headless.removePackages` names are removed first.
+# apt simulates the removal first: one that would
 # also take a package `headless.protectedPackages` matches, or one homelab
 # pins, or would install anything (apt may install an alternative to satisfy
 # a package that stays), is refused before anything changes. What the removal leaves
 # auto-installed and the machine still needs (`headless.keepPackages`) is
 # marked manually installed first, so no later autoremove takes it.
+#
+# Then what nothing installed needs any more goes too, so every worker keeps
+# the same packages whatever image it came from. A leftover that is protected
+# or pinned is marked manually installed and stays; apt simulates the rest
+# and the same refusal applies before anything is removed.
 # worker:headless measures the result.
 - name: Require the routes that reach the worker before removing the desktop
   ansible.builtin.command:
@@ -84,3 +89,46 @@
     autoremove: false
     lock_timeout: '{{ aptLockTimeoutSeconds }}'
   when: headless_present | length > 0
+- name: Simulate removing what nothing needs
+  ansible.builtin.command:
+    argv: [apt-get, --simulate, autoremove, --purge]
+  environment:
+    LC_ALL: C
+  register: orphans_listed
+  changed_when: false
+  check_mode: false
+- name: Keep the leftovers that are protected or pinned
+  ansible.builtin.command:
+    argv: "{{ ['apt-mark', 'manual'] + orphans_kept }}"
+  environment:
+    LC_ALL: C
+  register: orphans_marked
+  changed_when: orphans_marked.stdout_lines | reject('search', 'already set') | list | length > 0
+  when: orphans_kept | length > 0
+  vars:
+    orphans_taken: "{{ orphans_listed.stdout_lines | select('match', '^(Remv|Purg) ') | map('split', ' ') | map(attribute=1) | list }}"
+    orphans_kept: "{{ ((orphans_taken | select('match', headless.protectedPackages) | list) + (orphans_taken | intersect(packages.keys() | list + browser.packages.keys() | list + headless.keepPackages))) | unique }}"
+- name: Simulate removing the remaining leftovers
+  ansible.builtin.command:
+    argv: [apt-get, --simulate, autoremove, --purge]
+  environment:
+    LC_ALL: C
+  register: orphans_simulated
+  changed_when: false
+  check_mode: false
+- name: Refuse a cleanup that would take a protected package or install one
+  ansible.builtin.assert:
+    that:
+      - orphans_refused | length == 0
+      - orphans_installed | length == 0
+    fail_msg: "WORKER_ORPHAN_REMOVAL_REFUSED; removing unneeded packages would also remove {{ orphans_refused | join(', ') or 'nothing protected' }} and install {{ orphans_installed | join(', ') or 'nothing' }}. Nothing was removed."
+  vars:
+    orphans_removed: "{{ orphans_simulated.stdout_lines | select('match', '^(Remv|Purg) ') | map('split', ' ') | map(attribute=1) | list }}"
+    orphans_installed: "{{ orphans_simulated.stdout_lines | select('match', '^Inst ') | map('split', ' ') | map(attribute=1) | list }}"
+    orphans_refused: "{{ ((orphans_removed | select('match', headless.protectedPackages) | list) + (orphans_removed | intersect(packages.keys() | list + browser.packages.keys() | list + headless.keepPackages))) | unique }}"
+- name: Remove what nothing needs
+  ansible.builtin.apt:
+    autoremove: true
+    purge: true
+    lock_timeout: '{{ aptLockTimeoutSeconds }}'
+  when: orphans_simulated.stdout_lines | select('match', '^(Remv|Purg) ') | list | length > 0
