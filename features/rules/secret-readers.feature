@@ -17,6 +17,7 @@ Feature: Every reader of a secret answers a blocked read the same way
     Then they are exactly these, and each answers as it says:
       | source                           | a secret it could not read                |
       | bootstrap/worker-github.ts       | is answered by the reader it hands it to  |
+      | src/account-password.ts          | is blocked through the shared answer      |
       | src/auth-checks.ts               | is answered by the reader it hands it to  |
       | src/cli/fleet-node-lifecycle.ts  | is blocked through the shared answer      |
       | src/cli/fleet-node-seed.ts       | is blocked through the shared answer      |
@@ -30,6 +31,7 @@ Feature: Every reader of a secret answers a blocked read the same way
       | src/monitoring/hub-access.ts     | is blocked through the shared answer      |
       | src/monitoring/hub.ts            | is blocked through the shared answer      |
       | src/monitoring/manager-hub.ts    | is blocked through the shared answer      |
+      | src/node-converge-linux.ts       | is answered by the reader it hands it to  |
       | src/node-converge-shared.ts      | is answered by the reader it hands it to  |
       | src/notify.ts                    | is blocked through the shared answer      |
       | src/tailnet-cleanup.ts           | is blocked through the shared answer      |

@@ -1731,6 +1731,14 @@
       "requirement": true
     },
     {
+      "id": "worker:account-password",
+      "meaning": "Root and the developer account have the fleet's one password (account-password-hash); SSH still accepts keys only.",
+      "severity": "required",
+      "repair": {
+        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
+      }
+    },
+    {
       "id": "worker:agent-oom",
       "meaning": "The kernel killed no process inside an agent scope in the last 24 hours, so no agent saw a tool die for memory.",
       "severity": "required",

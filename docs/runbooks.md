@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 489 codes; 105 need a person.
+There are 491 codes; 106 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -185,6 +185,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `AGENT_PEAK_PROJECTION`: individual peaks would exceed the budget if repeated together. The probe has no simultaneous measurement. Inspect the enclosing slice’s memory peak before changing capacity.
 - `AGENT_SESSION_LIMIT_EXCEEDED`: the number of scopes exceeds the declared session limit. Inspect the counted scopes and finish excess sessions.
 - `AGENT_SESSION_LIMIT_INACTIVE`: agent session limit inactive: `fleet.json` declares `agentSessionLimit` for the worker and the worker does not hold it, so it refuses no session. The summary says which: the user unit `personal-fleet-agent-session-limit.service` is not running, runs with another number, or the kernel holds another limit (`cgroup.max.descendants`) on the slice T3 starts agents in. Run `homelab converge`; on the worker, `systemctl --user status personal-fleet-agent-session-limit.service` shows why the unit stopped.
+- `ACCOUNT_PASSWORD_HASH_INVALID`: the value stored as `account-password-hash` is not a crypt(3) hash (`$6$…` or `$y$…`), so it was not given to any account. Store a hash, never the password: `openssl passwd -6` reads the password from standard input. Then run `homelab converge`. **Needs a person.**
+- `ACCOUNT_PASSWORD_DIFFERS`: root or the developer account (named in the summary) still has another password after converge applied the fleet's hash, or the accounts could not be read with `sudo -n`. Run `homelab converge --node <worker>` and read the account-password playbook output; the hash is never printed.
 - `WORKER_DESKTOP_PRESENT`: the worker is not headless: the summary names the graphical boot target, the running display manager or the desktop packages it keeps. Run `homelab converge`, which boots it to `multi-user.target`, stops the display manager and removes the declared desktop packages.
 - `WORKER_PACKAGES_UNNEEDED`: a warning. The worker keeps packages nothing installed needs any more (the summary counts them and names the first few), so it differs from the other workers. Converge removes them within the hour (a worker re-applies its policy every `pullAgent.driftCheckMinutes`); run `homelab converge` to do it now.
 - `WORKER_ORPHAN_REMOVAL_REFUSED`: removing the packages nothing needs would also remove a package the policy protects or pins, or install one; the message names them and nothing was removed. Converge marks protected and pinned leftovers as manually installed first, so this means apt resolved something unexpected: inspect `apt-get --simulate autoremove --purge` on the worker and decide. **Needs a person.**

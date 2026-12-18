@@ -507,6 +507,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'A worker parked on purpose: listed with the time since, not contacted and never the canary (not-applicable). As a command result, the worker was parked or resumed.',
   'worker:parked-online': 'A parked worker is not online on the tailnet.',
   'worker:power-loss-recovery': 'The worker powers on after AC loss.',
+  'worker:account-password':
+    "Root and the developer account have the fleet's one password (account-password-hash); SSH still accepts keys only.",
   'worker:unattended-recovery':
     'Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot, connectivity self-healing watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
   'worker:wifi-powersave':
