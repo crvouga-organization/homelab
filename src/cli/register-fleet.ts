@@ -11,6 +11,7 @@ import { fleetWatch, watchServices } from './fleet-watch';
 import type { Check, NodeReport } from '../types';
 import { fleet } from '../fleet-config';
 import { registerGithubVerify } from './github-verify';
+import { registerRunners } from './runners';
 import { fleetRestore, type FleetRestoreOptions } from './fleet-restore';
 import { fleetValidate, type FleetValidateOptions } from './fleet-validate';
 import {
@@ -653,4 +654,5 @@ export function registerFleet(
   registerRepair(registration);
   registerNodes(registration);
   registerGithubVerify(program, complete);
+  registerRunners(program, complete);
 }

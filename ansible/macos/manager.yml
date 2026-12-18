@@ -763,7 +763,7 @@
         mode: '0600'
         content: |
           # Managed by homelab: manager job logs
-          {% for label in [fleetSync.label, fleetWatch.label, diskGc.label, worktreeReaper.label, buildPressure.label] %}
+          {% for label in [fleetSync.label, fleetWatch.label, diskGc.label, worktreeReaper.label, buildPressure.label, actionsRunners.label] %}
           {% for stream in ['out', 'err'] %}
           {{ logs_directory }}/{{ label }}.{{ stream }}.log 600 {{ jobLogs.keep }} {{ jobLogs.maxKiB }} * NZ
           {% endfor %}
@@ -908,3 +908,123 @@
       when: retired_docker.rc == 0
       register: retired_proxy_down
       changed_when: "'Removed' in retired_proxy_down.stderr"
+
+# The actions runner listener is GitHub's scale-set listener
+# (github.com/actions/scaleset). It runs only when fleet.json declares
+# github.runners (actions_runners). GitHub decides how many ephemeral
+# runners the set needs. Each one starts on a worker the fleet's existing
+# placement chooses. KeepAlive, not an interval: the listener long-polls.
+# A manager restart must leave the scale set registered, so this job only
+# starts and stops the process.
+- name: Listen for actions runner scale-set messages
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: false
+  vars_files:
+    - policy.json
+  vars:
+    runners_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
+    runners_label: '{{ actionsRunners.label }}'
+    runners_logs: '{{ runners_home }}/{{ jobLogs.directory }}'
+    runners_plist: '{{ runners_home }}/Library/LaunchAgents/{{ runners_label }}.plist'
+  tasks:
+    - name: Read the user id for the actions runner launchd domain
+      ansible.builtin.command:
+        argv: [/usr/bin/id, -u]
+      check_mode: false
+      changed_when: false
+      register: runners_uid
+    - name: Name the actions runner launchd domain
+      ansible.builtin.set_fact:
+        runners_domain: 'gui/{{ runners_uid.stdout }}'
+      changed_when: false
+    - name: Create the directories of the actions runner listener
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: directory
+        mode: '0700'
+      loop:
+        - '{{ runners_logs }}'
+        - '{{ runners_home }}/Library/LaunchAgents'
+      when: actions_runners | default(false) | bool
+    - name: Install the actions runner launch agent
+      ansible.builtin.copy:
+        dest: '{{ runners_plist }}'
+        mode: '0644'
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <!-- Managed by homelab: actions runners -->
+          <plist version="1.0"><dict>
+            <key>Label</key><string>{{ runners_label }}</string>
+            <key>ProgramArguments</key><array>
+              <string>{{ runners_home }}/.local/bin/mise</string>
+              <string>exec</string>
+              <string>--locked</string>
+              <string>bun</string>
+              <string>--</string>
+              <string>bun</string>
+              <string>src/cli/cli.ts</string>
+              <string>runners</string>
+            </array>
+            <key>WorkingDirectory</key><string>{{ runners_home }}/.local/share/personal/fleet/current</string>
+            <key>EnvironmentVariables</key><dict>
+              <key>PATH</key><string>{{ runners_home }}/.local/share/mise/shims:{{ runners_home }}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+            </dict>
+            <key>RunAtLoad</key><true/>
+            <key>KeepAlive</key><true/>
+            <key>ThrottleInterval</key><integer>20</integer>
+            <key>ProcessType</key><string>Background</string>
+            <key>Umask</key><integer>63</integer>
+            <key>StandardOutPath</key><string>{{ runners_logs }}/{{ runners_label }}.out.log</string>
+            <key>StandardErrorPath</key><string>{{ runners_logs }}/{{ runners_label }}.err.log</string>
+          </dict></plist>
+      when: actions_runners | default(false) | bool
+      register: runners_agent
+    - name: Inspect whether the actions runner listener is loaded
+      ansible.builtin.command:
+        argv: [/bin/launchctl, print, '{{ runners_domain }}/{{ runners_label }}']
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: runners_loaded
+    # launchd caches a loaded definition: a changed plist needs a reload.
+    - name: Unload a stale actions runner listener
+      ansible.builtin.command:
+        argv:
+          [/bin/launchctl, bootout, '{{ runners_domain }}/{{ runners_label }}']
+      when: >-
+        actions_runners | default(false) | bool and
+        (runners_agent | default({})).changed | default(false) and
+        runners_loaded.rc == 0
+      failed_when: false
+      changed_when: true
+    - name: Load the actions runner listener
+      ansible.builtin.command:
+        argv:
+          [
+            /bin/launchctl,
+            bootstrap,
+            '{{ runners_domain }}',
+            '{{ runners_plist }}',
+          ]
+      when: >-
+        actions_runners | default(false) | bool and
+        ((runners_agent | default({})).changed | default(false) or
+        runners_loaded.rc != 0)
+      changed_when: true
+    - name: Unload the actions runner listener when runners are not declared
+      ansible.builtin.command:
+        argv:
+          [/bin/launchctl, bootout, '{{ runners_domain }}/{{ runners_label }}']
+      when:
+        - not (actions_runners | default(false) | bool)
+        - runners_loaded.rc == 0
+      failed_when: false
+      changed_when: true
+    - name: Remove the actions runner listener when runners are not declared
+      ansible.builtin.file:
+        path: '{{ runners_plist }}'
+        state: absent
+      when: not (actions_runners | default(false) | bool)

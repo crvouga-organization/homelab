@@ -323,7 +323,7 @@ export const MANAGER_RECEIPT = 'macos-manager';
  */
 export async function convergeManagerPolicy(
   run: Runner,
-  definition: Pick<FleetDefinition, 'manager' | 'storage'>,
+  definition: Pick<FleetDefinition, 'manager' | 'storage' | 'github'>,
   host: ManagerHost = MACOS_MANAGER,
   {
     root = PACKAGE_ROOT,
@@ -358,6 +358,7 @@ export async function convergeManagerPolicy(
         fleet_storage_disposable: disposableStorage(definition),
         fleet_storage_target_used_percent:
           definition.storage?.targetUsedPercent,
+        ...(definition.github?.runners ? { actions_runners: true } : {}),
       }),
     },
     {
@@ -376,7 +377,9 @@ export async function convergeManagerPolicy(
         (await watchLoaded(run, uid)) &&
         (await jobLoaded(run, uid, macos.diskGc.label)) &&
         (await jobLoaded(run, uid, macos.worktreeReaper.label)) &&
-        (await jobLoaded(run, uid, macos.buildPressure.label)),
+        (await jobLoaded(run, uid, macos.buildPressure.label)) &&
+        (definition.github?.runners === undefined ||
+          (await jobLoaded(run, uid, macos.actionsRunners.label))),
       ...(receipts ? { directory: receipts } : {}),
       ...(scratch ? { scratch } : {}),
       ...(now === undefined ? {} : { now }),

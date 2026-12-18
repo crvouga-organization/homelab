@@ -517,6 +517,20 @@ Then('the configuration is refused, saying {string}', (world, text: string) => {
 });
 
 Then(
+  'the scale set is {string} in {string} with at least {int} and the labels {string}',
+  (world, name: string, organization: string, min: number, labels: string) => {
+    expect(world.policy?.runners).toEqual({
+      organization,
+      name,
+      labels: labels.split(','),
+      group: 'Default',
+      min,
+      app: { clientId: 'Iv1.example', installationId: 1 },
+    });
+  }
+);
+
+Then(
   'a Vault fleet reads {string} from {string} field {string}',
   (_world, name: 'github-token', path: string, field: string) => {
     if (fleet.secrets.provider !== 'vault')

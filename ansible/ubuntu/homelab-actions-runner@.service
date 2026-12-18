@@ -1,0 +1,26 @@
+[Unit]
+Description=Homelab ephemeral actions runner %i
+
+[Service]
+Type=simple
+User=homelab-runner
+Group=homelab-runner
+WorkingDirectory=/var/lib/homelab-actions-runner/instances/%i
+ExecStart=/var/lib/homelab-actions-runner/instances/%i/run-jit.sh
+Restart=no
+TimeoutStartSec=120
+TimeoutStopSec=30
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/homelab-actions-runner/instances/%i
+OOMScoreAdjust=500
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077

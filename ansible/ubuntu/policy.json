@@ -567,5 +567,16 @@
       "qdisc": "fq",
       "congestionControl": "bbr"
     }
+  },
+  "actionsRunner": {
+    "version": "2.339.1",
+    "sha256": {
+      "x64": "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f",
+      "arm64": "e281e58381a03c67a5f4387b0323ac57c879e24872a46e14570b1ef0690f49d0"
+    },
+    "account": "homelab-runner",
+    "root": "/var/lib/homelab-actions-runner",
+    "unit": "homelab-actions-runner@.service",
+    "helper": "/usr/local/lib/personal-fleet/actions-runner.py"
   }
 }

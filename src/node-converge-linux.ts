@@ -18,6 +18,7 @@ import { IDES } from './ide';
 import { enabled, settingsChecks } from './ide/orchestrate';
 import { idesOf } from './ide/definition';
 import { fleet, secretVia } from './fleet-config';
+import { githubPolicy } from './github/policy';
 import { convergeAccountPassword } from './account-password';
 import { disposableStorage } from './definition';
 import { managedT3 } from '../bootstrap/native-t3';
@@ -231,6 +232,7 @@ async function applyBaseline(
         // The disk GC's policy (tasks/resources.yml, storage.disposable).
         fleet_storage_disposable: disposableStorage(fleet),
         fleet_storage_target_used_percent: fleet.storage?.targetUsedPercent,
+        actions_runners: githubPolicy(fleet).runners !== undefined,
       }),
     },
     {
@@ -247,6 +249,14 @@ async function baselineServicesActive(
   run: Runner,
   features: WorkerFeatures
 ): Promise<boolean> {
+  const declared = githubPolicy(fleet).runners !== undefined;
+  const helper = await run(['test', '-x', ubuntuPolicy.actionsRunner.helper]);
+  const runner = await run([
+    'test',
+    '-x',
+    `${ubuntuPolicy.actionsRunner.root}/install/run.sh`,
+  ]);
+  if (declared !== (helper.ok && runner.ok)) return false;
   const system = await run([
     'systemctl',
     'is-active',

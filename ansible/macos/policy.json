@@ -40,6 +40,9 @@
     "label": "dev.homelab.notify",
     "intervalMinutes": 15
   },
+  "actionsRunners": {
+    "label": "dev.homelab.actions-runners"
+  },
   "vaultRenewal": {
     "incrementHours": 48,
     "expiryWarnHours": 24

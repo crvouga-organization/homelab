@@ -46,6 +46,7 @@ Feature: The command catalog
         | repair          |
         | enroll          |
         | check-github    |
+        | runners         |
         | replace         |
         | provision       |
         | park            |
@@ -68,6 +69,7 @@ Feature: The command catalog
         | enroll         |
         | repair         |
         | check-github   |
+        | runners        |
         | replace        |
         | provision      |
         | park           |

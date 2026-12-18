@@ -102,6 +102,10 @@ interface Playbook {
   /** Whether launchd holds the notify job. */
   watching: boolean;
   reaping?: boolean;
+  /** Whether fleet.json declares actions runners. */
+  runners?: boolean;
+  /** Whether launchd holds the actions runner listener. */
+  scaling?: boolean;
   /** Whether fleet.json says storage is disposable. */
   disposable?: boolean;
   /** Where the receipts and variables of the scenario are kept. */
@@ -142,6 +146,14 @@ Given("launchd does not hold the manager's worktree reaper job", (world) => {
   playbook(world).reaping = false;
 });
 
+Given('the fleet declares actions runners', (world) => {
+  playbook(world).runners = true;
+});
+
+Given('launchd does not hold the actions runner listener', (world) => {
+  playbook(world).scaling = false;
+});
+
 Given('fleet.json says storage is disposable', (world) => {
   playbook(world).disposable = true;
 });
@@ -155,14 +167,15 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
   world.commands.answer('test -x', succeeded());
   world.commands.answer(
     (command) => command[0] === '/bin/launchctl' && command[1] === 'print',
-    (command) =>
-      (
-        command.at(-1)?.endsWith('/dev.homelab.worktree-reaper')
-          ? kept.reaping !== false
-          : kept.watching
-      )
-        ? succeeded('state = waiting')
-        : failed()
+    (command) => {
+      const target = command.at(-1) ?? '';
+      const loaded = target.endsWith('/dev.homelab.worktree-reaper')
+        ? kept.reaping !== false
+        : target.endsWith('/dev.homelab.actions-runners')
+          ? kept.scaling !== false
+          : kept.watching;
+      return loaded ? succeeded('state = waiting') : failed();
+    }
   );
   world.commands.answer(
     (command) =>
@@ -175,7 +188,10 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
       >;
       const stage = command.includes('--check') ? kept.check : kept.apply;
       if (stage === 'fails') return failed();
-      if (!command.includes('--check')) kept.watching = true;
+      if (!command.includes('--check')) {
+        kept.watching = true;
+        if (kept.runners) kept.scaling = true;
+      }
       return succeeded();
     }
   );
@@ -185,6 +201,25 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
       {
         manager: { ...fleet.manager },
         ...(kept.disposable ? { storage: { disposable: true } } : {}),
+        ...(kept.runners
+          ? {
+              github: {
+                manager: 'fleet' as const,
+                credential: 'shared' as const,
+                scopes: [],
+                repositories: [],
+                organizations: [],
+                runners: {
+                  organization: 'example-org',
+                  name: 'homelab',
+                  labels: ['homelab'],
+                  group: 'Default',
+                  min: 0,
+                  app: { clientId: 'Iv1.example', installationId: 1 },
+                },
+              },
+            }
+          : {}),
       },
       MACOS_MANAGER,
       {

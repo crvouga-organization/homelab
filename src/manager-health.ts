@@ -2,6 +2,8 @@ import { statSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import macos from '../ansible/macos/policy.json';
+import { fleet } from './fleet-config';
+import { githubPolicy } from './github/policy';
 import { launcherCheck } from './workstation-checks';
 import { diskGcReportCheck, readDiskGcReport } from './disk-gc-report';
 import type { Check, Runner } from './types';
@@ -32,7 +34,42 @@ export async function managerHealth(
     await managerJobLogs(run, home, user, uid),
     managerResourceCoverage(),
     await managerLegacyAgents(run, home, uid),
+    ...(githubPolicy(fleet).runners ? [await managerRunners(run, uid)] : []),
   ];
+}
+
+/** The scale-set listener is a manager singleton. Workers only run the
+ * ephemeral job processes it starts.
+ */
+export async function managerRunners(run: Runner, uid: number): Promise<Check> {
+  const label = macos.actionsRunners.label;
+  const result = await run(['/bin/launchctl', 'print', `gui/${uid}/${label}`], {
+    timeoutMs: 10_000,
+  });
+  if (!result.ok)
+    return {
+      id: 'github:runners',
+      status: 'fail',
+      summary: 'GITHUB_RUNNERS_NOT_LOADED',
+      remedy: {
+        action: `Run homelab converge on the manager: it installs the runner on every worker and loads ${label}. The listener reads github-runners-app-key, which stays on the manager.`,
+      },
+    };
+  const exit = /last exit code = (\d+)/.exec(result.stdout)?.[1];
+  if (exit !== undefined && exit !== '0')
+    return {
+      id: 'github:runners',
+      status: 'warn',
+      summary: `GITHUB_RUNNERS_FAILING exit ${exit}`,
+      remedy: {
+        action: `Its last run failed. Read ~/${macos.jobLogs.directory}/${label}.err.log.`,
+      },
+    };
+  return {
+    id: 'github:runners',
+    status: 'pass',
+    summary: `The actions runner listener is loaded (${label}).`,
+  };
 }
 
 /** The one grant every administrator step of the manager is given with. */

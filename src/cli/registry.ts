@@ -173,6 +173,13 @@ export const COMMANDS: CommandSpec[] = [
       true,
     ],
     [
+      'runners',
+      'Run self-hosted Actions runners',
+      'Run the GitHub Actions scale-set listener on the manager. GitHub decides how many ephemeral runners the set needs. Each one starts on a worker the fleet placement chooses. --dry-run plans and mints nothing.',
+      ['runners', 'github', 'actions', 'scale', 'self-hosted'],
+      true,
+    ],
+    [
       'replace',
       'Replace a worker with a fresh machine',
       'Preview, or with --apply --yes carry out, putting a fresh machine in place of a declared worker under the same id: verify the new device on the tailnet, pin its host key (--host-key), bind the roster entry to it and issue it a Vault token of its own, revoking the old one. Then converge --node ID converges it. Running it again changes nothing.',

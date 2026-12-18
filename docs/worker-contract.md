@@ -70,6 +70,11 @@ membership. `converge --dry-run` lists what each worker will lose (`plan`,
 under `removals`), and `worker:features` reports what the run removed and
 fails with `WORKER_FEATURE_REMOVAL_INCOMPLETE` while any of it remains.
 
+Actions runners are not a worker feature. When `github.runners` is declared,
+every worker gets the job user `homelab-runner`: no developer home, no sudo
+and no docker group. The listener on the manager starts one ephemeral unit
+per job and removes it when the job ends.
+
 ### Every worker is headless
 
 Decision (issue 495, since extended to every worker): a worker runs T3 as the

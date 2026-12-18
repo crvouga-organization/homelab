@@ -28,6 +28,7 @@ Feature: Every reader of a secret answers a blocked read the same way
       | src/github/checks.ts             | is blocked through the shared answer      |
       | src/github/converge.ts           | is blocked through the shared answer      |
       | src/github/credential.ts         | is answered by the reader it hands it to  |
+      | src/github/runner-scale.ts       | is blocked through the shared answer      |
       | src/monitoring/hub-access.ts     | is blocked through the shared answer      |
       | src/monitoring/hub.ts            | is blocked through the shared answer      |
       | src/monitoring/manager-hub.ts    | is blocked through the shared answer      |

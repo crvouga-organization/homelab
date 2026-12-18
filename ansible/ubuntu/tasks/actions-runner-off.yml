@@ -1,0 +1,52 @@
+---
+- name: Read the runner ownership marker
+  ansible.builtin.slurp:
+    src: '{{ actionsRunner.root }}/.homelab-owned'
+  register: runner_marker
+  failed_when: false
+
+- name: Remove a runner homelab installed
+  when:
+    - runner_marker.content is defined
+    - (runner_marker.content | b64decode) is search('Managed by homelab: actions runner')
+  block:
+    - name: Find runner instances
+      ansible.builtin.find:
+        paths: '{{ actionsRunner.root }}/instances'
+        file_type: directory
+      register: runner_instances
+      failed_when: false
+
+    - name: Stop each runner instance
+      ansible.builtin.systemd:
+        name: '{{ actionsRunner.unit | regex_replace("@.service$", "@" ~ (item.path | basename) ~ ".service") }}'
+        state: stopped
+      loop: '{{ runner_instances.files | default([]) }}'
+      failed_when: false
+
+    - name: Remove the runner unit
+      ansible.builtin.file:
+        path: /etc/systemd/system/{{ actionsRunner.unit }}
+        state: absent
+      register: runner_unit_removed
+
+    - name: Reload systemd after removing the runner unit
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: runner_unit_removed.changed
+
+    - name: Remove the runner tree
+      ansible.builtin.file:
+        path: '{{ actionsRunner.root }}'
+        state: absent
+
+    - name: Remove the runner account
+      ansible.builtin.user:
+        name: '{{ actionsRunner.account }}'
+        state: absent
+        remove: true
+
+    - name: Remove the runner helper
+      ansible.builtin.file:
+        path: '{{ actionsRunner.helper }}'
+        state: absent
