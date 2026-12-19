@@ -1,3 +1,4 @@
+import { workerVersion } from './t3/version';
 import { workerClientSettings } from './t3/client-settings';
 import { existsSync } from 'node:fs';
 import ubuntuPolicy from '../ansible/ubuntu/policy.json';
@@ -367,7 +368,7 @@ async function convergeT3(
     }))
   );
   const version = await runningVersionCheck(run, userInfo().uid, Date.now());
-  checks.push(version);
+  checks.push(version, await workerVersion(node, run, root));
   if (version.status !== 'fail')
     checks.push(
       ...(await convergeT3Route(run, () => publishT3Route(root, run)))

@@ -50,14 +50,16 @@ export function versionCheck(
 }
 
 export async function workerVersion(
-  node: FleetNode,
+  node: FleetNode | string,
   run: Runner,
   workspace: string
 ): Promise<Check> {
+  // A worker pulling the deployment measures its own server locally.
+  const local = typeof node === 'string';
   return versionCheck(
-    (await liveServerVersion(run, sshArgs(node))) ?? null,
+    (await liveServerVersion(run, local ? [] : sshArgs(node))) ?? null,
     await pinnedT3Version(workspace),
-    `worker ${node.id}`,
+    `worker ${local ? node : node.id}`,
     'Run converge for that worker: it installs the pinned desktop app and restarts T3 when its policy changed.'
   );
 }

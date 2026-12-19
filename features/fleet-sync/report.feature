@@ -215,3 +215,18 @@ Feature: converge prints a short report that is the same every time
       When parity and acceptance are evaluated for publication
       Then worker parity remains incomplete and publication acceptance is true
       And the manager has no pending version
+
+  Rule: Ubuntu package pins are minimums
+
+    Scenario Outline: Only a verified newer package warning satisfies the minimum
+      Given the worker "worker-one", online and applied at "abcdef0123456789" after 10 ms, reports:
+        | check               | status   | summary   |
+        | worker:package:curl | <status> | <summary> |
+      When version parity is measured for the declared fleet
+      Then the version "worker:package:curl" on "worker-one" is <result>
+
+      Examples:
+        | status | summary                          | result  |
+        | warn   | PACKAGE_NEWER_THAN_PIN curl 2, pinned 1 | met     |
+        | warn   | PACKAGE_UNKNOWN                  | pending |
+        | fail   | PACKAGE_BELOW_PIN curl 1, pinned 2 | pending |

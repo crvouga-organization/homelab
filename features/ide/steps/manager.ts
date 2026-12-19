@@ -299,11 +299,11 @@ Given(
 );
 
 Given(
-  /^the worker server answers the environment query with '(.*)'$/,
-  (world, body: string) => {
+  /^the (local )?worker server answers the environment query with '(.*)'$/,
+  (world, local: string | undefined, body: string) => {
     world.commands.answer(
       (argv) =>
-        argv[0] === 'ssh' &&
+        argv[0] === (local ? 'curl' : 'ssh') &&
         argv.includes('http://127.0.0.1:3773/.well-known/t3/environment'),
       body === 'unreachable' ? failed() : succeeded(withPin(body))
     );
@@ -392,3 +392,10 @@ Then('{string} imports it', (_world, playbook: string) => {
     )
   ).toBe(true);
 });
+
+When(
+  'the worker {string} checks its own T3 version',
+  async (world, id: string) => {
+    world.checks = [await workerVersion(id, world.run, ROOT)];
+  }
+);
