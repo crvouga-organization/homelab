@@ -1,5 +1,8 @@
 [Unit]
 Description=Homelab actions runner %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -8,10 +11,10 @@ Group=homelab-runner
 WorkingDirectory=/var/lib/homelab-actions-runner/instances/%i
 ExecStart=/var/lib/homelab-actions-runner/instances/%i/run.sh
 Restart=always
-RestartSec=5
+RestartSec=10
 TimeoutStartSec=120
 TimeoutStopSec=120
-KillMode=process
+KillMode=mixed
 ProtectHome=yes
 PrivateTmp=yes
 ProtectSystem=strict
@@ -26,3 +29,6 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
 UMask=0077
+
+[Install]
+WantedBy=multi-user.target

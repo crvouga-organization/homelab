@@ -1,22 +1,31 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { expect } from 'bun:test';
 import ubuntu from '../../../ansible/ubuntu/policy.json';
 import { fleet } from '../../../src/fleet-config';
 import { DEFAULT_GITHUB } from '../../../src/github/policy';
 import {
+  checkWorkerRunners,
   ensureRunners,
   planRunners,
   type RunnerReport,
 } from '../../../src/github/runners';
-import type { CommandResult, Runner } from '../../../src/types';
-import { succeeded } from '../../support/commands';
+import type { Check, CommandResult, Runner } from '../../../src/types';
+import { failed, succeeded } from '../../support/commands';
 import { standInSecrets } from '../../support/secrets';
 import { github, type GithubWorld } from './world';
 
 const { Given, When, Then } = github;
 
+const UNIT_PATH = resolve(
+  import.meta.dir,
+  '../../../ansible/ubuntu/homelab-actions-runner@.service'
+);
+
 interface Runners {
   count: number;
   report: RunnerReport;
+  workerCheck: Check | null;
   stdin: string;
   command: string;
   secretRead: boolean;
@@ -30,6 +39,7 @@ function state(world: GithubWorld): Runners {
     found = {
       count: 1,
       report: { ok: false },
+      workerCheck: null,
       stdin: '',
       command: '',
       secretRead: false,
@@ -142,6 +152,56 @@ When('the static runners are already running', async (world) => {
   });
 });
 
+When(
+  'the static runners are ensured with {string} unreachable and registration returns {string}',
+  async (world, offlineWorker: string, token: string) => {
+    const kept = state(world);
+    const secret = standInSecrets(() => {
+      kept.secretRead = true;
+      return 'APPKEYVALUE';
+    });
+    const run: Runner = async (command, options) => {
+      const input = options?.input ?? '';
+      remember(kept, command, input);
+      if (command.some((arg) => arg.includes(offlineWorker)))
+        return failed('ssh: connect timed out');
+      return helperAnswer(input, false);
+    };
+    kept.report = await ensureRunners({
+      definition: definition(kept.count),
+      secret,
+      run,
+      mint: async () => ({ token }),
+    });
+  }
+);
+
+When(
+  'the worker runner health check runs with all units active, enabled and restarting',
+  async (world) => {
+    const kept = state(world);
+    const run: Runner = async () =>
+      succeeded('UnitFileState=enabled\nActiveState=active\nRestart=always\n');
+    kept.workerCheck = await checkWorkerRunners(
+      run,
+      definition(kept.count).github.runners
+    );
+  }
+);
+
+When(
+  'the worker runner health check runs with unit {int} active but not enabled',
+  async (world, _unit: number) => {
+    const kept = state(world);
+    const run: Runner = async () =>
+      succeeded('UnitFileState=static\nActiveState=active\nRestart=always\n');
+    kept.workerCheck = await checkWorkerRunners(
+      run,
+      definition(kept.count).github.runners
+    );
+  }
+);
+
 Then(
   'the plan names {string} on {string}',
   (world, name: string, worker: string) => {
@@ -188,4 +248,37 @@ Then('the App key was read', (world) => {
 Then('the helper ran', (world) => {
   expect(state(world).command).toContain(ubuntu.actionsRunner.helper);
   expect(state(world).report.ok).toBe(true);
+});
+
+Then('the report records {string} as ensured', (world, worker: string) => {
+  expect(
+    state(world).report.runners?.some((item) => item.worker === worker)
+  ).toBe(true);
+});
+
+Then(
+  'the report records {string} as failed with {string}',
+  (world, worker: string, code: string) => {
+    expect(state(world).report.ok).toBe(false);
+    expect(state(world).report.failed).toContainEqual({ worker, code });
+  }
+);
+
+Then('the worker runner health check passes', (world) => {
+  expect(state(world).workerCheck?.id).toBe('github:runners');
+  expect(state(world).workerCheck?.status).toBe('pass');
+});
+
+Then(
+  'the worker runner health check fails with {string}',
+  (world, code: string) => {
+    expect(state(world).workerCheck?.id).toBe('github:runners');
+    expect(state(world).workerCheck?.status).toBe('fail');
+    expect(state(world).workerCheck?.summary).toContain(code);
+  }
+);
+
+Then('the runner systemd unit declares {string}', (_world, line: string) => {
+  const unit = readFileSync(UNIT_PATH, 'utf8');
+  expect(unit).toContain(line);
 });

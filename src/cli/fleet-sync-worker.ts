@@ -125,14 +125,16 @@ export async function deployWorker(
     result.checks.push(await nativeSsh(await playbookNode(), deployment));
     result.checks.push(...(await connectivity(target, deployment)));
   }
-  result.checks.push(
-    ...(await workerRunners(target.id, result.checks, deployment.definition))
+  result.checks = await applyWorkerRunners(
+    target.id,
+    result.checks,
+    deployment.definition
   );
   result.checks.unshift(...before, ...maintenance);
   return result;
 }
 
-async function workerRunners(
+async function applyWorkerRunners(
   id: string,
   checks: Check[],
   definition: FleetDefinition
@@ -142,9 +144,10 @@ async function workerRunners(
       (check) => check.id === 'ubuntu:baseline' && check.status === 'fail'
     )
   )
-    return [];
+    return checks;
   const runners = await ensureWorkerRunners(id, { definition });
-  return runners ? [runners] : [];
+  if (!runners) return checks;
+  return [...checks.filter((check) => check.id !== 'github:runners'), runners];
 }
 
 /** The roster entry a playbook is applied to: its own workspace when that is
