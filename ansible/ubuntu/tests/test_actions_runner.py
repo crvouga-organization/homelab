@@ -1,4 +1,6 @@
-"""The runner helper rejects unsafe names and never prints a registration token."""
+"""The runner helper rejects unsafe names, keeps runners enabled across reboots,
+handles .NET UTF-8 BOMs and config drift, and never prints a registration token.
+"""
 
 import importlib.util
 import io
@@ -31,7 +33,36 @@ class ActionsRunnerHelper(unittest.TestCase):
         (install / 'run.sh').write_text('#!/bin/sh\n')
         (install / 'config.sh').write_text('#!/bin/sh\n')
 
-    def run_request(self, request, commands, configured=None, stop_code=0):
+    def seed_instance(
+        self,
+        index='1',
+        name='example--homelab--worker-one--1',
+        url='https://github.com/example-org',
+        *,
+        bom=False,
+        credentials=True,
+        meta=None,
+    ):
+        dest = self.root / 'instances' / index
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / 'run.sh').write_text('#!/bin/sh\n')
+        if credentials:
+            (dest / '.credentials').write_text('{}')
+        runner_json = json.dumps({'agentName': name, 'gitHubUrl': url})
+        encoding = 'utf-8-sig' if bom else 'utf-8'
+        (dest / '.runner').write_text(runner_json, encoding=encoding)
+        if meta is not None:
+            (dest / actions.META_FILE).write_text(json.dumps(meta))
+        return dest
+
+    def run_request(
+        self,
+        request,
+        commands,
+        configured=None,
+        stop_code=0,
+        enabled_code=None,
+    ):
         stdout = io.StringIO()
 
         def fake_cmd(argv, timeout=None):
@@ -41,14 +72,21 @@ class ActionsRunnerHelper(unittest.TestCase):
             if len(argv) >= 2 and argv[1] == 'is-active':
                 enabled = any(item[1] == 'enable' for item in commands[:-1])
                 return 0 if enabled else 1
+            if len(argv) >= 2 and argv[1] == 'is-enabled':
+                if enabled_code is not None:
+                    return enabled_code
+                enabled = any(item[1] == 'enable' for item in commands[:-1])
+                return 0 if enabled else 1
             return 0
 
         def fake_run(argv, cwd, user, group, stdout, stderr, timeout, check):
             commands.append(list(argv))
             if configured is not None and argv[0:2] == ['./config.sh', '--unattended']:
                 (Path(cwd) / '.runner').write_text(
-                    json.dumps({'agentName': configured})
+                    json.dumps({'agentName': configured}),
+                    encoding='utf-8-sig',
                 )
+                (Path(cwd) / '.credentials').write_text('{}')
 
             class Completed:
                 returncode = 0
@@ -57,7 +95,7 @@ class ActionsRunnerHelper(unittest.TestCase):
 
         with (
             patch.object(actions.os, 'geteuid', return_value=0),
-            patch.object(actions.os, 'chown', lambda *_args: None),
+            patch.object(actions.os, 'lchown', lambda *_args: None),
             patch.object(actions.pwd, 'getpwnam', return_value=FakeUser()),
             patch.object(actions, 'run_cmd', fake_cmd),
             patch.object(actions.subprocess, 'run', fake_run),
@@ -67,13 +105,19 @@ class ActionsRunnerHelper(unittest.TestCase):
             self.assertEqual(actions.main(), 0)
         return stdout.getvalue()
 
-    def request(self, index='1', name='example--homelab--worker-one--1'):
+    def request(
+        self,
+        index='1',
+        name='example--homelab--worker-one--1',
+        labels=None,
+        group='Default',
+    ):
         return {
             'op': 'ensure',
             'url': 'https://github.com/example-org',
             'token': 'REGSECRETVALUE',
-            'labels': ['homelab', 'worker-one'],
-            'group': 'Default',
+            'labels': labels or ['homelab', 'worker-one'],
+            'group': group,
             'runners': [{'index': index, 'name': name}],
         }
 
@@ -90,29 +134,68 @@ class ActionsRunnerHelper(unittest.TestCase):
 
     def test_stdout_does_not_contain_the_registration_token(self):
         commands = []
-        text = self.run_request(self.request(), commands, configured='example--homelab--worker-one--1')
+        text = self.run_request(
+            self.request(), commands, configured='example--homelab--worker-one--1'
+        )
         self.assertNotIn('REGSECRETVALUE', text)
         self.assertIn('example--homelab--worker-one--1', text)
         self.assertTrue((self.root / 'instances' / '1' / 'run.sh').is_file())
+        self.assertTrue((self.root / 'instances' / '1' / actions.META_FILE).is_file())
         configured = any(
             item[:2] == ['./config.sh', '--unattended'] for item in commands
         )
         self.assertTrue(configured)
 
-    def test_a_runner_that_already_has_the_name_is_not_registered_again(self):
-        dest = self.root / 'instances' / '1'
-        dest.mkdir(parents=True)
-        (dest / 'run.sh').write_text('#!/bin/sh\n')
-        (dest / '.runner').write_text(
-            json.dumps({'agentName': 'example--homelab--worker-one--1'})
-        )
+    def test_a_runner_that_already_has_the_name_and_bom_is_not_registered_again(self):
+        self.seed_instance(bom=True)
         commands = []
         text = self.run_request(self.request(), commands)
         self.assertNotIn('REGSECRETVALUE', text)
-        self.assertFalse(
-            any(item[:1] == ['./config.sh'] for item in commands)
-        )
+        self.assertFalse(any(item[:1] == ['./config.sh'] for item in commands))
         self.assertIn('example--homelab--worker-one--1', text)
+
+    def test_missing_credentials_triggers_reconfiguration(self):
+        self.seed_instance(credentials=False)
+        commands = []
+        request = self.request()
+        del request['token']
+        text = self.run_request(request, commands)
+        body = json.loads(text)
+        self.assertIs(body.get('configure'), True)
+
+    def test_label_drift_stops_existing_unit_and_reconfigures(self):
+        self.seed_instance(
+            meta={
+                'name': 'example--homelab--worker-one--1',
+                'url': 'https://github.com/example-org',
+                'group': 'Default',
+                'labels': ['homelab', 'worker-one'],
+            }
+        )
+        commands = []
+        text = self.run_request(
+            self.request(labels=['homelab', 'worker-one', 'gpu']),
+            commands,
+            configured='example--homelab--worker-one--1',
+        )
+        body = json.loads(text)
+        self.assertTrue(body['ok'])
+        self.assertNotIn('REGSECRETVALUE', text)
+        stop_idx = commands.index(['systemctl', 'stop', actions.unit_name('1')])
+        cfg_idx = next(
+            i for i, item in enumerate(commands) if item[:1] == ['./config.sh']
+        )
+        self.assertLess(stop_idx, cfg_idx)
+
+    def test_fails_when_unit_is_not_enabled_for_boot(self):
+        self.seed_instance()
+        commands = []
+        request = self.request()
+        del request['token']
+        text = self.run_request(request, commands, enabled_code=1)
+        body = json.loads(text)
+        self.assertFalse(body['ok'])
+        self.assertEqual(body['error'], 'RUNNER_START_FAILED')
 
     def test_a_missing_runner_asks_to_be_configured(self):
         commands = []
@@ -126,12 +209,7 @@ class ActionsRunnerHelper(unittest.TestCase):
         self.assertFalse((self.root / 'instances' / '1').exists())
 
     def test_an_already_configured_runner_starts_without_a_token(self):
-        dest = self.root / 'instances' / '1'
-        dest.mkdir(parents=True)
-        (dest / 'run.sh').write_text('#!/bin/sh\n')
-        (dest / '.runner').write_text(
-            json.dumps({'agentName': 'example--homelab--worker-one--1'})
-        )
+        self.seed_instance()
         commands = []
         request = self.request()
         del request['token']
@@ -157,7 +235,7 @@ class ActionsRunnerHelper(unittest.TestCase):
         stdout = io.StringIO()
         with (
             patch.object(actions.os, 'geteuid', return_value=0),
-            patch.object(actions.os, 'chown', lambda *_args: None),
+            patch.object(actions.os, 'lchown', lambda *_args: None),
             patch.object(actions.pwd, 'getpwnam', return_value=FakeUser()),
             patch.object(actions, 'run_cmd', lambda *_args, **_kwargs: 0),
             patch.object(actions.subprocess, 'run', fail),

@@ -28,6 +28,11 @@ const HELPER_ERRORS = new Set([
 
 const API = 'https://api.github.com';
 
+export interface WorkerRunnerFailure {
+  worker: string;
+  code: string;
+}
+
 /** What `homelab runners` reports. A registration token never appears here. */
 export interface RunnerReport {
   ok: boolean;
@@ -39,6 +44,7 @@ export interface RunnerReport {
   namespace?: string;
   count?: number;
   runners?: { worker: string; names: string[] }[];
+  failed?: WorkerRunnerFailure[];
 }
 
 export interface RunnerHooks {
@@ -171,6 +177,7 @@ async function postToken(
   try {
     const response = await fetchImpl(url, {
       method: 'POST',
+      signal: AbortSignal.timeout(30_000),
       headers: {
         Authorization: authorization,
         Accept: 'application/vnd.github+json',
@@ -275,7 +282,8 @@ interface Applied {
   ensured: Assignment[];
   /** Workers that still need a registration. Empty when every one is up. */
   configure: Assignment[];
-  code?: string;
+  /** Workers that failed. One offline worker never stops the rest. */
+  failed: WorkerRunnerFailure[];
 }
 
 /** `token` is omitted until a worker says a runner is not registered. */
@@ -287,13 +295,24 @@ async function applyAll(
 ): Promise<Applied> {
   const ensured: Assignment[] = [];
   const configure: Assignment[] = [];
+  const failed: WorkerRunnerFailure[] = [];
   for (const assignment of planned) {
     const code = await ensureOnWorker(policy, assignment, token, run);
     if (code === 'configure') configure.push(assignment);
-    else if (code) return { ensured, configure, code };
+    else if (code) failed.push({ worker: assignment.worker.id, code });
     else ensured.push(assignment);
   }
-  return { ensured, configure };
+  return { ensured, configure, failed };
+}
+
+function finalizeReport(
+  policy: GithubRunners,
+  ensured: Assignment[],
+  failed: WorkerRunnerFailure[]
+): RunnerReport {
+  const reported = reportOf(policy, ensured, false);
+  if (failed.length === 0) return reported;
+  return { ...reported, ok: false, code: failed[0]!.code, failed };
 }
 
 /** Mint one registration token on the manager and configure the workers that
@@ -307,23 +326,37 @@ async function configureWorkers(
 ): Promise<RunnerReport> {
   const secret = hooks.secret ?? fleetSecret;
   const privateKey = await secret('github-runners-app-key');
-  if (!privateKey)
-    return {
-      ok: false,
-      code: await unreadSecretCode(secret, 'GITHUB_RUNNERS_KEY_MISSING'),
-    };
+  if (!privateKey) {
+    const code = await unreadSecretCode(secret, 'GITHUB_RUNNERS_KEY_MISSING');
+    return finalizeReport(policy, probed.ensured, [
+      ...probed.failed,
+      ...probed.configure.map((item) => ({ worker: item.worker.id, code })),
+    ]);
+  }
   const minted = await (hooks.mint ?? registrationTokens)(policy, privateKey);
-  if (!minted) return { ok: false, code: 'RUNNER_TOKEN' };
+  if (!minted) {
+    return finalizeReport(policy, probed.ensured, [
+      ...probed.failed,
+      ...probed.configure.map((item) => ({
+        worker: item.worker.id,
+        code: 'RUNNER_TOKEN',
+      })),
+    ]);
+  }
   const applied = await applyAll(policy, probed.configure, minted.token, run);
-  const reported = reportOf(
+  const failed: WorkerRunnerFailure[] = [
+    ...probed.failed,
+    ...applied.failed,
+    ...applied.configure.map((item) => ({
+      worker: item.worker.id,
+      code: 'RUNNER_APPLY_FAILED',
+    })),
+  ];
+  return finalizeReport(
     policy,
     [...probed.ensured, ...applied.ensured],
-    false
+    failed
   );
-  if (applied.code) return { ...reported, ok: false, code: applied.code };
-  if (applied.configure.length > 0)
-    return { ...reported, ok: false, code: 'RUNNER_APPLY_FAILED' };
-  return reported;
 }
 
 /** Register the declared runners. The App key stays on the manager and is
@@ -340,10 +373,68 @@ export async function ensureRunners(
   if ('code' in planned) return { ok: false, code: planned.code };
   const run = hooks.run ?? runCommand;
   const probed = await applyAll(policy, planned, undefined, run);
-  const probedReport = reportOf(policy, probed.ensured, false);
-  if (probed.code) return { ...probedReport, ok: false, code: probed.code };
-  if (probed.configure.length === 0) return probedReport;
+  if (probed.configure.length === 0)
+    return finalizeReport(policy, probed.ensured, probed.failed);
   return configureWorkers(policy, probed, hooks, run);
+}
+
+function runnerUnitState(stdout: string): string | null {
+  const missing = [
+    !/^ActiveState=active$/m.test(stdout) ? 'inactive' : '',
+    !/^UnitFileState=enabled$/m.test(stdout) ? 'not-enabled' : '',
+    !/^Restart=always$/m.test(stdout) ? 'no-restart' : '',
+  ].filter(Boolean);
+  return missing.length > 0 ? missing.join(',') : null;
+}
+
+async function runnerUnitProblem(
+  run: Runner,
+  unit: string
+): Promise<string | null> {
+  const shown = await run([
+    'systemctl',
+    'show',
+    unit,
+    '--property=UnitFileState,ActiveState,Restart',
+  ]);
+  if (!shown.ok) return `${unit} (unreachable)`;
+  const state = runnerUnitState(shown.stdout);
+  return state ? `${unit} (${state})` : null;
+}
+
+/** Read-only worker check: every declared runner service must be active,
+ * enabled for boot, and configured with Restart=always.
+ */
+export async function checkWorkerRunners(
+  run: Runner,
+  policy: GithubRunners | undefined
+): Promise<Check | null> {
+  if (!policy) return null;
+  const problems: string[] = [];
+  for (let nth = 1; nth <= policy.count; nth += 1) {
+    const unit = ubuntu.actionsRunner.unit.replace(
+      '@.service',
+      `@${nth}.service`
+    );
+    const problem = await runnerUnitProblem(run, unit);
+    if (problem) problems.push(problem);
+  }
+  if (problems.length > 0) {
+    return {
+      id: 'github:runners',
+      status: 'fail',
+      summary: `RUNNER_UNIT_UNHEALTHY ${problems.join(', ')}`,
+      remedy: {
+        action:
+          'Run homelab converge on the manager to register, enable and start the declared static runners.',
+      },
+    };
+  }
+  return {
+    id: 'github:runners',
+    status: 'pass',
+    summary: `${policy.count} static runner service${policy.count === 1 ? '' : 's'} active, enabled for boot and restarting unconditionally.`,
+  };
 }
 
 /** One worker, after its converge has installed the runner. Null when the

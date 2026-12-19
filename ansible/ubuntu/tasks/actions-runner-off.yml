@@ -17,10 +17,11 @@
       register: runner_instances
       failed_when: false
 
-    - name: Stop each runner instance
+    - name: Stop and disable each runner instance
       ansible.builtin.systemd:
         name: '{{ actionsRunner.unit | regex_replace("@.service$", "@" ~ (item.path | basename) ~ ".service") }}'
         state: stopped
+        enabled: false
       loop: '{{ runner_instances.files | default([]) }}'
       failed_when: false
 
