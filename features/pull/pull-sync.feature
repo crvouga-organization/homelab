@@ -165,6 +165,20 @@ Feature: Workers automatically pull the approved deployment from the bucket
       Then the manager confirms the worker pulled the deployment
       And the manager read the worker status 1 time
 
+    Scenario Outline: A successful pull still needs live monitoring on a scheduled run
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3}'
+      And worker "worker-one" reconciles
+      And the manager observes "beszel:freshness" as "<status>" on the hub
+      When the manager checks worker "worker-one" without waiting
+      Then the manager confirms the worker pulled the deployment
+      And the pull report includes the current hub observation
+
+      Examples:
+        | status |
+        | pass   |
+        | fail   |
+
     Scenario: Watch overview summarizes converged, failed, parked and pending workers
       Given a pull bucket
       And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
