@@ -45,10 +45,10 @@ Feature: A worker's manifest proves it can be rebuilt
     release replace the common ones, so a 24.04 worker at its pins passes,
     and one holding the 26.04 curl differs from them.
     Given the worker runs Ubuntu "24.04", with every package at the pin of that release
-    And someone upgraded the package "curl" to "8.18.0-1ubuntu2.8" on the worker
+    And the worker has "curl" from Ubuntu "26.04"
     When the operator runs measure for "worker-one"
     Then the command exits with 1
-    And the check "worker:manifest" fails, naming "packages:curl 8.5.0-2ubuntu10.16 -> 8.18.0-1ubuntu2.8"
+    And the check "worker:manifest" reports the exact cross-release package difference
 
   Scenario: A worker of another accepted release at that release's pins passes
     Given the worker runs Ubuntu "24.04", with every package at the pin of that release
