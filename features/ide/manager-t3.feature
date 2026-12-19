@@ -100,6 +100,17 @@ Feature: The manager runs the T3 release the workers run
         | malformed                     | warns with "T3_VERSION_UNKNOWN" |
         | unreachable                   | warns with "T3_VERSION_UNKNOWN" |
 
+    Scenario Outline: A worker that pulls a deployment compares its own server with the pin
+      Given the local worker server answers the environment query with '<response>'
+      When the worker "worker-one" checks its own T3 version
+      Then the check "t3:version" <outcome>
+
+      Examples:
+        | response                      | outcome                         |
+        | {"serverVersion":"<pinned>"}  | passes                          |
+        | {"serverVersion":"0.1.0"}     | warns with "T3_VERSION_SKEW"    |
+        | unreachable                   | warns with "T3_VERSION_UNKNOWN" |
+
   Rule: T3 on the manager does not update itself
 
     Scenario Outline: A policy with updates <mode> <outcome>

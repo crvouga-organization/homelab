@@ -72,9 +72,16 @@ export function pendingVersions(
     const observations = entry.checks.filter((check) => check.id === id);
     return (
       !observations.length ||
-      observations.some(
-        (check) => check.status !== 'pass' && check.status !== 'not-applicable'
-      )
+      observations.some((check) => {
+        // Ubuntu pins are minimums. Keep the warning for strict runs.
+        if (
+          id.startsWith('worker:package:') &&
+          check.status === 'warn' &&
+          check.summary.startsWith('PACKAGE_NEWER_THAN_PIN ')
+        )
+          return false;
+        return check.status !== 'pass' && check.status !== 'not-applicable';
+      })
     );
   });
 }

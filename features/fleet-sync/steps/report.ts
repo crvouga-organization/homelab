@@ -307,3 +307,13 @@ Then(
     expect(report.acceptance?.accepted).toBe(report.ok);
   }
 );
+
+Then(
+  'the version {string} on {string} is {word}',
+  (world, id: string, node: string, result: string) => {
+    const entry = state(world).report!.versionParity!.nodes.find(
+      (item) => item.node === node
+    )!;
+    expect(entry.pending.includes(id)).toBe(result === 'pending');
+  }
+);
