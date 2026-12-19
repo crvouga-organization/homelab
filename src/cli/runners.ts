@@ -25,10 +25,15 @@ export async function runnersCommand(
 
 function runnerText(report: RunnerReport): string {
   if (report.declared === false) return 'Runners are not declared.';
-  if (report.code) return report.code;
   const lines = (report.runners ?? []).map(
     (item) => `${item.worker}: ${item.names.join(', ')}`
   );
+  const failed = (report.failed ?? []).map(
+    (item) => `${item.worker}: ${item.code}`
+  );
+  if (report.code) {
+    return [report.code, ...lines, ...failed].join('\n');
+  }
   const heading = report.dryRun
     ? `Static runners, ${report.count} on each worker.`
     : 'Static runners ensured.';
