@@ -39,7 +39,10 @@ import {
 } from '../package-info';
 import { syncProgress, type SyncProgress } from './fleet-sync-progress';
 import { saveReport } from './fleet-sync-report';
-import { synchronizeMonitoring } from './fleet-sync-monitoring';
+import {
+  synchronizeMonitoring,
+  verifyPulledMonitoring,
+} from './fleet-sync-monitoring';
 import { convergeManager } from './fleet-sync-manager';
 import { FleetUsageError } from '../errors';
 import { selectNodes } from '../config';
@@ -505,7 +508,10 @@ function deployWithMonitoring(
     const manifest = ui.published();
     const pulled =
       ui.store && manifest
-        ? await waitForPulledWorker(ui.store, node, manifest, ui)
+        ? await waitForPulledWorker(ui.store, node, manifest, {
+            ...ui,
+            monitoring: () => verifyPulledMonitoring(node.id, canonical, run),
+          })
         : null;
     if (pulled) return pulled;
     if (!payload || payload.revision !== revision)
@@ -631,6 +637,7 @@ export async function waitForPulledWorker(
     progress: SyncProgress;
     wait: boolean;
     waitTimeoutMs: number;
+    monitoring: () => Promise<Check[]>;
   }
 ): Promise<WorkerDeployment | null> {
   let prior;
@@ -659,7 +666,7 @@ export async function waitForPulledWorker(
     prior.deploymentId === manifest.id &&
     ((!ui.wait && !prior.ok) || !staleVerification(prior.verifiedAt))
   )
-    return pulledWorkerReport(node, manifest, prior);
+    return pulledWorkerReport(node, manifest, prior, ui.monitoring);
   if (!ui.wait) {
     return {
       node: node.id,
@@ -694,18 +701,27 @@ export async function waitForPulledWorker(
       ],
     };
   }
-  return pulledWorkerReport(node, manifest, reported);
+  return pulledWorkerReport(node, manifest, reported, ui.monitoring);
 }
 
-function pulledWorkerReport(
+async function pulledWorkerReport(
   node: FleetNode,
   manifest: WorkerDeploymentManifest,
-  reported: WorkerPullStatus
-): NodeReport {
+  reported: WorkerPullStatus,
+  monitoring: () => Promise<Check[]>
+): Promise<NodeReport> {
+  // Initial enrollment can include old hub readings. Only the manager's
+  // current observation establishes parity on a successful pull.
+  const checks = reported.ok
+    ? [
+        ...reported.checks.filter((check) => !check.id.startsWith('beszel:')),
+        ...(await monitoring()),
+      ]
+    : reported.checks;
   return {
     node: node.id,
     checks: [
-      ...reported.checks,
+      ...checks,
       {
         id: 'worker:pull-sync',
         status: reported.ok ? 'pass' : 'fail',

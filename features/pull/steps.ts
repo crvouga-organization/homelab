@@ -40,7 +40,7 @@ import {
   WORKER_ACCESS_KEY_ID_ENV,
   WORKER_SECRET_KEY_ENV,
 } from '../../src/pull/worker-bucket';
-import type { CommandResult, Runner } from '../../src/types';
+import type { Check, CommandResult, Runner } from '../../src/types';
 
 export class PullWorld extends World {
   bucketDir?: string;
@@ -56,6 +56,7 @@ export class PullWorld extends World {
   overview?: FleetPullOverview | null;
   pullReport?: WorkerDeployment | null;
   statusReads = 0;
+  hubChecks: Check[] = [];
   serializedWorkerBucket?: string;
   cleanRevisions = new Set<string>();
 
@@ -561,6 +562,7 @@ async function checkPull(world: PullWorld, node: string, wait: boolean) {
       targeted: false,
       progress: syncProgress(false),
       waitTimeoutMs: 1000,
+      monitoring: async () => world.hubChecks,
     }
   );
 }
@@ -601,3 +603,16 @@ Then(
     );
   }
 );
+
+Given(
+  'the manager observes {string} as {string} on the hub',
+  (world, id: string, status: Check['status']) => {
+    world.hubChecks.push({ id, status, summary: id });
+  }
+);
+
+Then('the pull report includes the current hub observation', (world) => {
+  expect(world.pullReport?.checks).toEqual(
+    expect.arrayContaining(world.hubChecks)
+  );
+});

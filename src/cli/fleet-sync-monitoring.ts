@@ -41,6 +41,21 @@ export function synchronizeMonitoringWith(
 }
 export const synchronizeMonitoring = synchronizeMonitoringWith();
 
+/** Pull workers cannot attest to what the private hub actually received. */
+export async function verifyPulledMonitoring(
+  node: string,
+  definition: FleetDefinition,
+  run: Runner
+): Promise<Check[]> {
+  try {
+    const hub = hubUrl(definition);
+    const access = await hubAccess(hub, run);
+    return (await verifyBeszel(hub, node, access.request)).checks;
+  } catch (error) {
+    return unavailable(errorCode(error));
+  }
+}
+
 /** The manager is always a monitored system on its own hub: after the hub
  * converges, converge enrolls the manager like a worker, but installs its
  * agent locally as a per-user launch agent (no SSH, no sudo).
