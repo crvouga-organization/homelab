@@ -25,6 +25,7 @@ interface Measuring {
   release?: string;
   measured: WorkerManifest[];
   reference?: string;
+  packageDifference?: string;
 }
 const measurings = new WeakMap<FleetSyncWorld, Measuring>();
 
@@ -89,6 +90,32 @@ Given(
       ...policy.packages,
       ...policy.releases.find((entry) => entry.release === release)?.packages,
     });
+  }
+);
+
+Given(
+  'the worker has {string} from Ubuntu {string}',
+  async (world, name: string, release: string) => {
+    const policy = await ubuntuPolicy();
+    const source = policy.releases.find((entry) => entry.release === release);
+    const entry = measuring(world).packages.find(([key]) => key === name);
+    if (!entry || !source) throw new Error('Unknown package or release');
+    const version = source.packages?.[name] ?? policy.packages[name];
+    if (!version || version === entry[1])
+      throw new Error('Expected different package pins');
+    measuring(world).packageDifference =
+      `packages:${name} ${entry[1]} -> ${version}`;
+    entry[1] = version;
+  }
+);
+
+Then(
+  'the check {string} reports the exact cross-release package difference',
+  (world, id: string) => {
+    expect(check(world, id)?.status).toBe('fail');
+    expect(check(world, id)?.summary).toContain(
+      measuring(world).packageDifference!
+    );
   }
 );
 
