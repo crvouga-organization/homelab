@@ -1,9 +1,16 @@
 ---
+# Without a placement preference the block is removed, and removing it from a
+# file that is not there is nothing to do rather than an error.
+- name: Find the personal guidance files
+  ansible.builtin.stat:
+    path: "{{ lookup('ansible.builtin.env', 'HOME') }}/{{ item }}"
+  loop: [.codex/AGENTS.md, .claude/CLAUDE.md]
+  register: guidance
 - name: Keep one placement preference alongside personal guidance
   vars:
     preference: '{{ placementDefaults | combine(fleet_placement | default({})) }}'
   ansible.builtin.blockinfile:
-    path: "{{ lookup('ansible.builtin.env', 'HOME') }}/{{ item }}"
+    path: "{{ lookup('ansible.builtin.env', 'HOME') }}/{{ item.item }}"
     create: '{{ fleet_placement is defined }}'
     mode: '0600'
     state: "{{ 'present' if fleet_placement is defined else 'absent' }}"
@@ -19,4 +26,7 @@
       device jobs and architecture-specific work in place. If offline, stale,
       incompatible or uncertain, explain why and stay put or wait. Never infer
       permission to connect, transfer data or start agents from this preference.
-  loop: [.codex/AGENTS.md, .claude/CLAUDE.md]
+  loop: '{{ guidance.results }}'
+  loop_control:
+    label: '{{ item.item }}'
+  when: fleet_placement is defined or item.stat.exists
