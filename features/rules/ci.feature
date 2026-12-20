@@ -34,7 +34,6 @@ Feature: Every pull request is checked the way machines run
     And its "features" job runs "bun test --parallel"
     And its "features" job sets "HOMELAB_TEST_VAULT" to "required"
     And its "features" job sets "HOMELAB_TEST_PNPM" to "required"
-    And its "features" job sets "HOMELAB_TEST_PWSH" to "required"
 
   Scenario: Format, types and lint run beside the features
     Then the "CI" workflow runs on "pull_request"

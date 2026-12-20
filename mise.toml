@@ -7,7 +7,7 @@ min_version = "2026.12.6"
 
 [settings]
 lockfile = true
-lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64"]
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64"]
 
 [tool_alias]
 # Upstream no longer builds Delta for Intel macOS. Conda-forge ships all five platforms.
@@ -104,8 +104,6 @@ t3_darwin_arm64_sha256 = "dd500377eec4381e77f104c0a10ce34976420fdf4205f70abb79df
 # SHA256SUMS omits it, so this digest was computed from the release asset.
 # Workers run the server archive above; no worker runs a desktop app.
 t3_desktop_darwin_arm64_sha256 = "6e340f2fc9e10e3f9237260cb7a161a10342b050bc696f069f9dc359ac12826c"
-# Official AWS v2 Windows MSI, same version as tools.aws; checked before execution.
-aws_windows_msi_sha256 = "65b82923074b154e3ec5375716b886e3c5bd5483714cc94ba1e67a04dfbb6715"
 # Docker Desktop supplies the macOS engine, Compose and Buildx as one vendor bundle.
 # Official release/checksums: https://docs.docker.com/desktop/release-notes/#4980
 docker_desktop_version = "4.98.0"

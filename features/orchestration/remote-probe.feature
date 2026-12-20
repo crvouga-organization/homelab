@@ -3,7 +3,6 @@ Feature: The probe is sent to a worker whole, over SSH
   probe from its own source and feeds it to the worker's runtime on standard
   input, in the worker's checkout.
 
-  @posix
   Scenario: The bundled probe runs from standard input in a checkout that holds no homelab package
     Nothing is stubbed but the network: the command an SSH session would run on
     the worker runs in a local shell instead, with the real bundle on its

@@ -1,4 +1,3 @@
-@posix
 Feature: The bootstrap finishes an interrupted package run before it installs its prerequisites
   A sync cut off while a package was being installed or upgraded (the
   session dropped, the machine lost power) leaves dpkg with packages unpacked

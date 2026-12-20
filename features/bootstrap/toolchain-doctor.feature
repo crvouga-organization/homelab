@@ -74,8 +74,7 @@ Feature: The doctor checks a machine's toolchain
       When the doctor checks mise itself against the pin "2026.11.11"
       Then the check "mise" fails
 
-  Rule: A tool with no artifact for this platform is skipped, but not native Windows AWS
-    On Windows aws is installed by its own installer, not by mise.
+  Rule: A tool with no artifact for this platform is skipped
 
     Scenario Outline: On <platform> the doctor checks <checked>
       Given the toolchain pins:
@@ -88,7 +87,7 @@ Feature: The doctor checks a machine's toolchain
 
       Examples:
         | platform | checked            |
-        | win32    | "aws"              |
+        | freebsd  | no tool            |
         | linux    | "tmux", "aws" |
         | darwin   | "tmux", "aws" |
 
@@ -172,7 +171,6 @@ Feature: The doctor checks a machine's toolchain
       When the doctor checks the global mise configuration
       Then the check "global-mise-config" passes
 
-  @posix
   Scenario Outline: An optional harness only warns when the inherited PATH resolves it through mise
     Given a harness command "<command>" on this PATH:
       | directory | target          |

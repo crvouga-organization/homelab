@@ -17,8 +17,7 @@ runFeatures({
   steps: [ide],
   world: () => new IdeWorld(),
   skip: (tags) =>
-    (tags.includes('@posix') && process.platform === 'win32') ||
-    (tags.includes('@t3-desktop') &&
-      !process.env['HOMELAB_TEST_MANAGER_DESKTOP']),
+    tags.includes('@t3-desktop') &&
+    !process.env['HOMELAB_TEST_MANAGER_DESKTOP'],
   timeoutMs: 30_000,
 });

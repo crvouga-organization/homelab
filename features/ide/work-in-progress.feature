@@ -6,7 +6,6 @@ Feature: A lost worker loses at most one interval of work in progress
   Background:
     Given an agent worktree on the branch "feature" whose remote holds its first commit
 
-  @posix
   Scenario: Changed and new files are saved to the recovery ref of the worker
     Given the worktree has a changed file "README.md" and a new file "notes.txt"
     When the work-in-progress guard runs for the worker "worker-one"
@@ -16,18 +15,15 @@ Feature: A lost worker loses at most one interval of work in progress
     And the worktree still shows "README.md" as changed and "notes.txt" as new
     And the branch "feature" did not move
 
-  @posix
   Scenario: A worktree whose work is already on its remote pushes nothing
     When the work-in-progress guard runs for the worker "worker-one"
     Then the remote holds no recovery ref
 
-  @posix
   Scenario: Committed work that was never pushed is saved
     Given the worktree has a commit that was never pushed
     When the work-in-progress guard runs for the worker "worker-one"
     Then the remote holds "refs/recovery/worker-one/feature" at the branch "feature"
 
-  @posix
   Scenario: A worktree whose work was saved and has not changed is not read again
     Given the worktree has a changed file "README.md" and a new file "notes.txt"
     And the work-in-progress guard has run for the worker "worker-one"
@@ -35,7 +31,6 @@ Feature: A lost worker loses at most one interval of work in progress
     Then the guard skipped the worktree because it is "unchanged"
     And the run reports its duration and peak memory
 
-  @posix
   Scenario: A file changed again after it was saved is saved again
     Given the worktree has a changed file "README.md" and a new file "notes.txt"
     And the work-in-progress guard has run for the worker "worker-one"
@@ -43,7 +38,6 @@ Feature: A lost worker loses at most one interval of work in progress
     When the work-in-progress guard runs again for the worker "worker-one"
     Then "README.md" of the ref "refs/recovery/worker-one/feature" holds "changed again"
 
-  @posix
   Scenario Outline: A run over its budget resumes where it stopped and starves no worktree
     A busy worker spends a bounded amount of work per tick. Each run visits at
     least one worktree and the next run continues after it, in a stable order:

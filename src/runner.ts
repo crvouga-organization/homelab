@@ -11,8 +11,7 @@ const MAX_OUTPUT_BYTES = 1024 * 1024;
 
 function terminate(child: ChildProcess): void {
   try {
-    if (process.platform !== 'win32' && child.pid)
-      process.kill(-child.pid, 'SIGKILL');
+    if (child.pid) process.kill(-child.pid, 'SIGKILL');
     else child.kill('SIGKILL');
   } catch {}
 }
@@ -41,7 +40,7 @@ async function reap(
   group: number | undefined,
   privileged: (group: number) => Promise<void> = signalThroughSudo
 ): Promise<void> {
-  if (process.platform === 'win32' || !group) return;
+  if (!group) return;
   for (let waited = 0; waited < 500; waited += 25) {
     if (!groupExists(group)) return;
     await pause(25);
@@ -84,7 +83,7 @@ export function runCommand(
       },
       stdio: childStdio(options.preserveOperationLock),
       windowsHide: true,
-      detached: process.platform !== 'win32',
+      detached: true,
     }) as ChildProcessWithoutNullStreams;
     let stdout = '';
     let stderr = '';

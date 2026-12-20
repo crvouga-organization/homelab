@@ -110,12 +110,10 @@ Feature: The manager reaches a worker over SSH
 
   Rule: A path is quoted so a POSIX shell evaluates none of it
 
-    @posix
     Scenario: A quoted path reaches a shell exactly as it was written
       When a POSIX shell prints the path "/tmp/a'b $(printf evil); test", quoted
       Then it prints exactly "/tmp/a'b $(printf evil); test"
 
-    @posix
     Scenario: The command sent to a worker enters its checkout by the quoted path
       Given this worker:
         | id        | dev-one                       |

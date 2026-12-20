@@ -93,14 +93,6 @@
     },
     {
       "role": "toolchain only",
-      "platform": "Windows",
-      "versions": "any",
-      "architectures": "x64",
-      "status": "best effort",
-      "note": "No fleet role: bootstrap/bootstrap.ps1 installs the pinned tools (docs/machine-setup.md)."
-    },
-    {
-      "role": "toolchain only",
       "platform": "Alpine",
       "versions": "any",
       "architectures": "any",

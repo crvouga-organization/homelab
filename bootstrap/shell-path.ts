@@ -2,7 +2,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { spawnSync } from 'node:child_process';
 
 export function appendOnce(path: string, block: string): void {
   const current = existsSync(path) ? readFileSync(path, 'utf8') : '';
@@ -11,37 +10,11 @@ export function appendOnce(path: string, block: string): void {
   writeFileSync(path, `${current}\n${block}\n`);
 }
 
-export function miseDataDir(
-  platform = process.platform,
-  env = process.env,
-  home = homedir()
-): string {
-  const fallback =
-    platform === 'win32'
-      ? env['LOCALAPPDATA'] || join(home, 'AppData', 'Local')
-      : join(home, '.local', 'share');
-  return env['MISE_DATA_DIR'] || join(env['XDG_DATA_HOME'] || fallback, 'mise');
-}
-
-function persistWindowsPath(bin: string, shims: string): void {
-  const script =
-    "$paths = @($env:WORKSPACE_TOOL_BIN, $env:WORKSPACE_TOOL_SHIMS); $old = [Environment]::GetEnvironmentVariable('Path', 'User'); $new = (($paths + ($old -split ';') | Where-Object { $_ } | Select-Object -Unique) -join ';'); [Environment]::SetEnvironmentVariable('Path', $new, 'User')";
-  const result = spawnSync(
-    'powershell.exe',
-    ['-NoProfile', '-Command', script],
-    {
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        WORKSPACE_TOOL_BIN: bin,
-        WORKSPACE_TOOL_SHIMS: shims,
-      },
-    }
+export function miseDataDir(env = process.env, home = homedir()): string {
+  return (
+    env['MISE_DATA_DIR'] ||
+    join(env['XDG_DATA_HOME'] || join(home, '.local', 'share'), 'mise')
   );
-  if (result.status !== 0)
-    throw new Error(
-      'Could not persist the user PATH. See docs/machine-setup.md.'
-    );
 }
 
 export function configurePosixShellPath(
@@ -87,10 +60,6 @@ function removeManagedPathBlocks(text: string): string {
 export function configureShellPath(): void {
   const bin = join(homedir(), '.local', 'bin');
   const shims = process.env['MISE_SHIMS_DIR'] || join(miseDataDir(), 'shims');
-  if (process.platform === 'win32') {
-    persistWindowsPath(bin, shims);
-    return;
-  }
   configurePosixShellPath(bin, shims);
   const fishQuote = (value: string) =>
     `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;

@@ -407,15 +407,6 @@ Then('{string} names no mise release number', (_world, path: string) => {
   expect(read(path)).not.toMatch(RELEASE);
 });
 
-Then(
-  '{string} reads $MiseVersion from min_version in mise.toml',
-  (_world, path: string) => {
-    expect(read(path)).toMatch(
-      /^\$MiseVersion = \(Select-String -Path \(Join-Path \$WorkspaceDir 'mise\.toml'\) -Pattern '\^min_version = /m
-    );
-  }
-);
-
 Then('{string} requires one exact Python version', (_world, path: string) => {
   expect(read(path)).toMatch(/^requires-python = "==\d+\.\d+\.\d+"$/m);
 });
@@ -866,7 +857,6 @@ const NOT_CONVERGENCE = [
   'bootstrap/project-action.sh',
   'bootstrap/fleet-manager-run.sh',
   'bootstrap/verify-t3-archive.py',
-  'bootstrap/bootstrap.ps1',
 ];
 
 When('the bootstrap scripts and modules are listed', async (world) => {

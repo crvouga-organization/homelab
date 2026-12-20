@@ -2,11 +2,11 @@
  * Platform abstraction for the `personal` CLI.
  *
  * Every OS-specific behavior lives behind this interface so the commands stay
- * platform-agnostic. Concrete adapters (darwin / linux / windows) implement
+ * platform-agnostic. Concrete adapters (darwin / linux) implement
  * the same contract via polymorphism; `getPlatform()` is the factory.
  */
 
-export type PlatformName = 'darwin' | 'linux' | 'windows' | 'unknown';
+export type PlatformName = 'darwin' | 'linux' | 'unknown';
 
 export type NotificationKind =
   'finished' | 'interrupted' | 'question' | 'permission' | 'error';
@@ -81,7 +81,7 @@ export type Platform = {
   opencodeDir(): string;
   /** `~/.cache` (or the OS equivalent) — daemon sockets live here. */
   cacheDir(): string;
-  /** Preferred global bin dir (`~/.local/bin` or Windows equivalent). */
+  /** Preferred global bin dir (`~/.local/bin`). */
   globalBinDir(): string;
 
   /** Whether `swiftc` builds / shell shims apply on this platform. */

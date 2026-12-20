@@ -3,11 +3,11 @@
 > revised. The README is authoritative, and what a machine must offer to be a
 > worker is listed only in [worker requirements](worker-requirements.md).
 
-## Machine setup: macOS, Windows and Linux
+## Machine setup: macOS and Linux
 
 This is the shared development setup for **crvouga/homelab**. One versioned
 manifest, `mise.toml`, owns the developer tools; `mise.lock` and `.mise/locks/`
-own resolved artifacts and dependency graphs. Both bootstraps apply that same
+own resolved artifacts and dependency graphs. The bootstrap applies that same
 manifest to the current user globally. Other projects can override versions with
 their own mise configuration. No paid account or cloud secrets are needed to
 install the toolchain.
@@ -21,24 +21,6 @@ downloaded and run by hand.
 
 To develop homelab, run `bash bootstrap/bootstrap.sh` from a checkout. The
 script only ever installs the toolchain of the checkout it is in.
-
-Native Windows, in x64 PowerShell (5.1 or newer):
-
-```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/crvouga/homelab/main/bootstrap/bootstrap.ps1 -OutFile "$env:TEMP\workspace-bootstrap.ps1"
-& "$env:TEMP\workspace-bootstrap.ps1"
-```
-
-If script execution is blocked, use a process-scoped policy for this reviewed
-script: `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\workspace-bootstrap.ps1"`.
-Do not change the machine-wide execution policy. WSL is optional: run the Linux
-bootstrap **inside WSL**, from a checkout there, to install Linux tools; the
-native Windows and WSL tool installations, Docker connections and credentials
-are separate.
-
-On Windows the default checkout is `~\workspace`; override it with
-`-WorkspaceDir C:\path\workspace`. An existing checkout is reused, never reset
-or implicitly pulled. From a checkout, run `& ./bootstrap/bootstrap.ps1`.
 
 The scripts install checksum-verified mise **2026.10.24**, trust this repository's
 configuration, install pinned Bun, install the shared tools with `--locked`, copy
@@ -57,16 +39,12 @@ Unix PATH blocks cover `.profile`, existing `.bash_profile`/`.bash_login`,
 `.bashrc`, `.zshenv`, `.zshrc` and fish's config. Zsh uses `ZDOTDIR` when set.
 POSIX blocks are quiet, idempotent
 and placed before interactive-only early returns, so noninteractive SSH/agent
-commands can find the same shims without loading an interactive UI. Windows updates only the user's PATH; AWS CLI v2 additionally uses the official
-versioned MSI (a UAC prompt may appear) because mise's AWS recipe supports only
-macOS/Linux. Its version comes from the same manifest and its Windows SHA-256 is
-pinned in `vars.aws_windows_msi_sha256`; no unversioned installer is executed.
-CI/non-interactive setup never opens an elevation prompt and requires an
-administrator context if that MSI needs installation. Existing unrelated mise config/lockfiles
+commands can find the same shims without loading an interactive UI.
+Existing unrelated mise config/lockfiles
 are refused: back them up and move them first, then merge intentional overrides
 using project configs. `MISE_CONFIG_DIR` and `XDG_CONFIG_HOME` are respected for
 configuration; the PATH step also respects `MISE_DATA_DIR`, `XDG_DATA_HOME` and
-`MISE_SHIMS_DIR`, including Windows' `%LOCALAPPDATA%` default.
+`MISE_SHIMS_DIR`.
 
 Fleet's remote bootstrap invokes this same owner with a private `--status-file`
 path. The JSON record contains only a version, installer phase and status, never
@@ -87,13 +65,6 @@ A mismatch leaves the running service and application state untouched.
   error. On Debian/Ubuntu with Git already installed, use
   `sudo apt-get install git curl ca-certificates tar unzip xz-utils build-essential`.
   Alpine/musl is not in this baseline.
-- **Native Windows x64:** Git for Windows (includes OpenSSH and Git Bash).
-  Bootstrap installs it through WinGet if missing; without WinGet, install Git
-  from https://git-scm.com/download/win. Windows ARM64 is not yet validated.
-  For packages with native C/C++ addons, install Visual Studio Build Tools with
-  the Desktop development with C++ workload and Windows SDK. Enable Developer
-  Mode if using workstation symlink features; core toolchain setup uses copies
-  and does not require symlinks or an administrator shell.
 
 Git, OS compilers/SDKs, Docker Engine/Desktop, desktop apps, and kernel versions
 are **OS prerequisites**, not covered by the mise lock. The same tool versions
@@ -112,7 +83,7 @@ The generated guide includes the exact tool table from `mise.toml` below. Scope:
   dependencies installed from `bun.lock`; do not install duplicate global copies.
 - **Languages/builds:** Python (precompiled), uv/uvx, Go, Rust/Cargo/rustfmt/Clippy,
   CMake, Ninja and Just. OS compilers/linkers remain prerequisites: Apple Command
-  Line Tools, Linux build-essential/GCC, or Windows MSVC Build Tools + SDK.
+  Line Tools or Linux build-essential/GCC.
   Java (Temurin 25 LTS) and .NET 10 SDK are locked on-demand tools.
   Project manifests still select project-specific language/library versions.
 - **CLI utilities:** ripgrep (`rg`), fd, fzf, bat, delta, jq and Mike Farah yq.
@@ -132,13 +103,10 @@ The generated guide includes the exact tool table from `mise.toml` below. Scope:
   Java/.NET SDKs and MCP Inspector are locked lazy tools. Install one with
   `mise install --locked <tool>`, for example `mise install --locked gcloud`, or
   install the whole catalog with `mise install --locked --include-lazy`.
-  AWS SAM is currently macOS/Linux only in mise; native Windows users can use
-  AWS's supported SAM installer when their project needs it.
   Lazy tools are excluded from the base doctor's required checks; large SDKs
   may require their documented OS prerequisites and project-specific versions.
 
-**nvm is intentionally replaced by mise's Node version management.** Unix nvm
-and nvm-windows are different implementations. Use `mise use node@<version>` in
+**nvm is intentionally replaced by mise's Node version management.** Use `mise use node@<version>` in
 a project instead of `nvm install/use`; root `.nvmrc` remains a compatibility pin
 for existing CI. Remove/disable old nvm, fnm, asdf or Volta shell initialization
 if it shadows managed tools. Never silently delete another manager's files.
@@ -160,8 +128,7 @@ mise exec -- bun bootstrap/doctor.ts --docker
 Doctor fails missing/wrong required tool versions and missing Git/npm. Missing
 GitHub authentication and Docker runtime/plugins are warnings unless Docker is
 explicitly required. `--json` emits structured checks without credential values.
-`mise doctor` diagnoses mise itself. Use `where.exe node` / `Get-Command node -All`
-on Windows, or `type -a node` on Unix, to find conflicting installations.
+`mise doctor` diagnoses mise itself. Use `type -a node` to find conflicting installations.
 
 Authentication remains per-machine and interactive; never copy tokens into Git:
 
@@ -240,9 +207,6 @@ one identical unprivileged binary on all OSes.
   Complete its first-run agreement/setup in the app. Repeated invocation reuses
   an existing installation. The shared mise Docker client remains in use.
   Vendor installation documentation: Docker Desktop from https://docs.docker.com/desktop/setup/install/mac-install/.
-- **Windows:** install/start Docker Desktop from https://docs.docker.com/desktop/setup/install/windows-install/.
-  `winget install --exact --id Docker.DockerDesktop` is the package-manager route.
-  Enable its WSL2 backend/virtualization prerequisites and finish any reboot.
 - **Linux:** follow https://docs.docker.com/engine/install/ for the distribution.
   Install Engine plus `docker-buildx-plugin` and `docker-compose-plugin`, then
   start the daemon (usually `sudo systemctl enable --now docker`). Use Docker's
@@ -264,7 +228,7 @@ Most binary tools have platform URLs/checksums in `mise.lock`; npm/Python tools
 also have dependency graphs in `.mise/locks/`. Rust is managed by the native
 Rustup backend: mise pins the exact release, and Rustup verifies its versioned
 component distribution manifests rather than recording component hashes in mise's
-lock. AWS Windows uses the reviewed MSI checksum in the same manifest.
+lock.
 
 MCP Inspector's dependency graph currently selects the manually published Pino
 9.14.0 backport, whose npm publisher metadata differs from the newer 10.x trusted
@@ -313,8 +277,7 @@ Review the sync plan before applying. SSH must already work and nodes must be in
 your local fleet roster; bootstrap does not create accounts, pair T3, authorize
 SSH keys or copy credentials. Remote Bash sessions depend on sshd sourcing
 `.bashrc`; shells launched with startup files disabled need an explicit PATH or
-the absolute `~/.local/bin/mise exec --locked -- COMMAND` entry point. On Windows,
-restart the parent editor/agent process to inherit the updated user PATH.
+the absolute `~/.local/bin/mise exec --locked -- COMMAND` entry point.
 
 To change versions: edit pins with `mise use --pin <tool>@<version>` (or edit
 `mise.toml`), run `mise lock`, review `mise.toml`, `mise.lock` and any `.mise/locks/`

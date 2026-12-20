@@ -9,7 +9,7 @@ Feature: One adapter for each operating system
       | reported | platform |
       | darwin   | darwin   |
       | linux    | linux    |
-      | win32    | windows  |
+      | win32    | unknown  |
       | freebsd  | unknown  |
 
   Scenario Outline: The platform "<platform>" has an adapter that names its directories and its notifier
@@ -22,7 +22,6 @@ Feature: One adapter for each operating system
       | platform |
       | darwin   |
       | linux    |
-      | windows  |
       | unknown  |
 
   Scenario Outline: The platform "<platform>" cannot build the Swift notifier
@@ -32,7 +31,7 @@ Feature: One adapter for each operating system
     Examples:
       | platform |
       | linux    |
-      | windows  |
+      | unknown  |
 
   Scenario: Whether macOS can build the Swift notifier depends on the machine, and the answer is steady
     When the adapter of the platform "darwin" is asked for

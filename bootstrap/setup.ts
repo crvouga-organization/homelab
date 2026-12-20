@@ -17,7 +17,6 @@ import {
 } from './global-config';
 import { configureShellPath } from './shell-path';
 import { harnessHandoffChecks } from './doctor';
-import { installNativeAws } from './native-aws';
 import { installNativeT3 } from './native-t3';
 
 /** Pauses before each further try of a download: a registry or release host
@@ -67,7 +66,6 @@ export async function syncTools(
     : [];
   run(['mise', 'install', '--locked', ...selected], RETRY_PAUSES_SECONDS);
   observe('aws');
-  if (!worker) await installNativeAws();
   observe('t3');
   await installNativeT3();
   observe('global-config');

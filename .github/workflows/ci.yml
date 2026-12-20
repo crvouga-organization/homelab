@@ -127,9 +127,6 @@ jobs:
         with:
           install_args: python vault uv pnpm
       - run: bun install --frozen-lockfile
-      # The runner's own PowerShell runs bootstrap/bootstrap.ps1 (@pwsh in
-      # features/bootstrap): Windows PowerShell is the machine's there too,
-      # never a pinned tool. A runner without it fails instead of skipping.
       - name: Run the features
         if: matrix.shard.features != ''
         env:
@@ -137,7 +134,6 @@ jobs:
           HOMELAB_TEST_VAULT: required
           HOMELAB_TEST_PNPM: required
           HOMELAB_TEST_ANSIBLE: required
-          HOMELAB_TEST_PWSH: required
         run: |
           set -euo pipefail
           read -r -a selected <<< "$FEATURES"
