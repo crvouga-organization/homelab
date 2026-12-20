@@ -50,6 +50,12 @@ def idle(proc, paths, builds=False):
                 require(not any(target.is_relative_to(path) for path in paths), 'working directory or open file')
         except FileNotFoundError:
             require(not process.exists(), 'process evidence incomplete')
+        except PermissionError:
+            # The user's service manager and its PAM helper hold credentials
+            # that make /proc refuse even their own user; they are not a
+            # build or a session. Any other process that cannot be read stays
+            # unknown, which keeps what it may hold.
+            require((process / 'comm').read_text().strip() in ('systemd', '(sd-pam)'), 'process evidence incomplete')
 
 
 def git(root, *args):

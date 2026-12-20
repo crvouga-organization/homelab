@@ -97,6 +97,27 @@ class Maintenance(unittest.TestCase):
         self.assertIn('unreachable', self.inspect(True)['reason'])
         self.assertTrue(self.tree.exists())
 
+    def test_unreadable_processes_block_removal_unless_they_are_the_user_service_manager(self):
+        directory = self.home
+        for part in ('.gradle', 'caches', 'build-cache-1'):
+            directory /= part
+            directory.mkdir(mode=0o700)
+        entry = directory / ('a' * 32)
+        entry.write_bytes(gzip.compress(tarfile.TarInfo('METADATA').tobuf()))
+        self.enterContext(patch.object(os, 'O_NOATIME', getattr(os, 'O_NOATIME', 0), create=True))
+        process = self.proc / '333'
+        (process / 'fd').mkdir(parents=True)
+        (process / 'cwd').symlink_to(self.home)
+        real = os.readlink
+        def readlink(path, *args, **kwargs):
+            if Path(path).parent == process:
+                raise PermissionError(13, 'Permission denied')
+            return real(path, *args, **kwargs)
+        self.enterContext(patch.object(os, 'readlink', readlink))
+        for name, status in [('worker', 'skipped'), ('systemd', 'preview'), ('(sd-pam)', 'preview')]:
+            (process / 'comm').write_text(name)
+            self.assertEqual(MAINT.maintain_cache(self.home, entry.name, POLICY, self.proc, False)['status'], status, name)
+
     def test_only_idle_private_gradle_entries_can_be_removed(self):
         # Every component must be private even on workers with umask 0002.
         directory = self.home
