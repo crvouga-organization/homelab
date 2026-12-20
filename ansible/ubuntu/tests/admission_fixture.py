@@ -36,7 +36,11 @@ def verify():
                                    len(os.sched_getaffinity(0)), 'fixture', print)
         assert handle is None
         entry = home / '.gradle/caches/build-cache-1' / ('a' * 32)
-        entry.parent.mkdir(parents=True)
+        # The guest's umask (002 for a user with its own group) would make these
+        # group-writable, which maintenance rightly refuses as shared.
+        for directory in (home / '.gradle', home / '.gradle/caches', entry.parent):
+            directory.mkdir(mode=0o700)
+            directory.chmod(0o700)
         entry.write_bytes(gzip.compress(tarfile.TarInfo('METADATA').tobuf()))
         for path in [entry, entry.parent]:
             os.utime(path, (1, 1))
