@@ -31,7 +31,7 @@ python = "3.15.3"
 uv = "0.13.16"
 go = "1.27.5"
 jq = "1.8.2"
-yq = "4.54.3"
+yq = "4.55.1"
 ripgrep = "16.0.0"
 # Terminal multiplexer for long agent and build sessions on a worker.
 tmux = { version = "3.8", os = ["linux", "macos"] }
