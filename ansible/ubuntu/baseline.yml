@@ -122,7 +122,7 @@
       when: development_source is defined
     - name: Install actions runners when the fleet declares them
       ansible.builtin.import_tasks: tasks/actions-runner.yml
-      when: actions_runners | bool
+      when: actions_runners | default(false) | bool
     - name: Remove actions runners when the fleet does not declare them
       ansible.builtin.import_tasks: tasks/actions-runner-off.yml
-      when: not (actions_runners | bool)
+      when: not (actions_runners | default(false) | bool)
