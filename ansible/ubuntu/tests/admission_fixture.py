@@ -11,7 +11,9 @@ from tempfile import TemporaryDirectory
 
 
 def verify():
-    assert Path('/etc/homelab-disposable-vm').read_text().strip() == 'homelab-disposable-vm'
+    # The marker is root's (mode 0400); the guest user may use sudo.
+    marker = subprocess.check_output(['sudo', '-n', 'cat', '/etc/homelab-disposable-vm'], text=True, timeout=20)
+    assert marker.strip() == 'homelab-disposable-vm'
     root = Path('/usr/local/lib/personal-fleet-agent-tool')
     policy = json.loads((root / 'agent-tool-policy.json').read_text())
     command = 'cd /sys/fs/cgroup"$(cut -c4- /proc/self/cgroup)" && cat memory.max ../memory.max cpu.max memory.events'
