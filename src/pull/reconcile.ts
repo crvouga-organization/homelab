@@ -457,6 +457,28 @@ async function checkGates(
   return null;
 }
 
+/** The local record of a worker that has just converged: it keeps the time
+ * the revision was first healthy, which a soak period counts from.
+ */
+function convergedState(
+  manifest: WorkerDeploymentManifest,
+  previous: LocalPullState | null,
+  finishedAt: Date
+): LocalPullState {
+  const at = finishedAt.toISOString();
+  return {
+    version: 1,
+    deploymentId: manifest.id,
+    revision: manifest.revision,
+    configSha256: manifest.configSha256,
+    verifiedAt: at,
+    convergedAt:
+      previous?.revision === manifest.revision
+        ? (previous.convergedAt ?? at)
+        : at,
+  };
+}
+
 async function runLocalConverge(
   options: ReconcileOptions,
   checkout: string,
@@ -497,14 +519,8 @@ async function runLocalConverge(
   ];
   const ok = converge.ok && !checks.some(blocking);
   const finishedAt = timing.now();
-  const nextLocal: LocalPullState | null = ok
-    ? {
-        version: 1,
-        deploymentId: manifest.id,
-        revision: manifest.revision,
-        configSha256: manifest.configSha256,
-        verifiedAt: finishedAt.toISOString(),
-      }
+  const nextLocal = ok
+    ? convergedState(manifest, timing.previous, finishedAt)
     : timing.previous;
   if (ok && nextLocal) {
     await switchCurrentAndPrune(options.home, manifest.revision);
@@ -521,6 +537,9 @@ async function runLocalConverge(
     durationMs: Math.max(0, finishedAt.getTime() - timing.startedMs),
     previous: nextLocal,
     checks,
+    ...(ok && nextLocal?.convergedAt
+      ? { convergedAt: nextLocal.convergedAt }
+      : {}),
     ...(firstFail ? { failureCode: firstFail.summary } : {}),
   });
   await writeWorkerStatus(options.store, status);
@@ -669,6 +688,7 @@ function buildStatus(input: {
   durationMs: number;
   previous: LocalPullState | null;
   checks: Check[];
+  convergedAt?: string;
   failureCode?: string;
 }): WorkerPullStatus {
   return {
@@ -681,6 +701,7 @@ function buildStatus(input: {
     ok: input.ok,
     verifiedAt: input.now.toISOString(),
     durationMs: input.durationMs,
+    ...(input.convergedAt ? { convergedAt: input.convergedAt } : {}),
     ...(input.previous
       ? {
           lastVerifiedDeploymentId: input.previous.deploymentId,

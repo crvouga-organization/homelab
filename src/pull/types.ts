@@ -130,6 +130,11 @@ const WorkerStatusSchema = z.object({
   status: workerStateField,
   ok: z.boolean(),
   verifiedAt: isoTimeField,
+  /** When this worker first reported this revision converged and healthy.
+   * Later drift checks move `verifiedAt`, never this: it is what a soak
+   * period counts from.
+   */
+  convergedAt: isoTimeField.optional(),
   durationMs: z.number().finite().nonnegative(),
   lastVerifiedDeploymentId: sha256Field.optional(),
   lastVerifiedRevision: revisionField.optional(),
@@ -143,6 +148,7 @@ const LocalPullStateSchema = z.object({
   revision: revisionField,
   configSha256: sha256Field,
   verifiedAt: isoTimeField,
+  convergedAt: isoTimeField.optional(),
 });
 
 export type CurrentDeploymentPointer = z.infer<typeof CurrentPointerSchema>;
