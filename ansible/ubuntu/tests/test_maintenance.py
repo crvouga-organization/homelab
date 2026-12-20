@@ -97,7 +97,7 @@ class Maintenance(unittest.TestCase):
         self.assertIn('unreachable', self.inspect(True)['reason'])
         self.assertTrue(self.tree.exists())
 
-    def test_unreadable_processes_block_removal_unless_they_are_the_user_service_manager(self):
+    def test_unreadable_processes_block_removal_unless_they_are_the_users_own_session_plumbing(self):
         directory = self.home
         for part in ('.gradle', 'caches', 'build-cache-1'):
             directory /= part
@@ -114,7 +114,7 @@ class Maintenance(unittest.TestCase):
                 raise PermissionError(13, 'Permission denied')
             return real(path, *args, **kwargs)
         self.enterContext(patch.object(os, 'readlink', readlink))
-        for name, status in [('worker', 'skipped'), ('systemd', 'preview'), ('(sd-pam)', 'preview')]:
+        for name, status in [('worker', 'skipped'), ('systemd', 'preview'), ('(sd-pam)', 'preview'), ('sshd-session', 'preview')]:
             (process / 'comm').write_text(name)
             self.assertEqual(MAINT.maintain_cache(self.home, entry.name, POLICY, self.proc, False)['status'], status, name)
 
