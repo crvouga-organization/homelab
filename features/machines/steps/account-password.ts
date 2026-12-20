@@ -40,7 +40,8 @@ Given(
 Given('Ansible applies the account password playbook', (world) => {
   world.commands.answer(
     (command) =>
-      command[0] === 'ansible-playbook' &&
+      // The manager runs Ansible through uv, so the word is not always first.
+      command.includes('ansible-playbook') &&
       command.some((word) => word.endsWith('/account-password.yml')),
     (command) => {
       const file = command[command.indexOf('--extra-vars') + 1]!.slice(1);
