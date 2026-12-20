@@ -16,7 +16,5 @@ runFeatures({
   directory: import.meta.dir,
   steps: [cli],
   world: () => new CliWorld(),
-  // What POSIX file modes and symbolic links promise does not hold on Windows.
-  skip: (tags) => tags.includes('@posix') && process.platform === 'win32',
   timeoutMs: 30_000,
 });

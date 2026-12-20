@@ -71,7 +71,6 @@ Then('the roster file is as it was', async (world) => {
 });
 
 Then('only its owner can read or write the roster file', async (world) => {
-  if (process.platform === 'win32') return;
   expect((await stat(where(world).config)).mode & 0o777).toBe(0o600);
 });
 

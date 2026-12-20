@@ -8,7 +8,7 @@ export function onboarding(node: FleetNode, launcher = 'homelab'): object {
     node: node.id,
     applied: false,
     steps: [
-      'On the new node, review and run bootstrap/bootstrap.sh (or bootstrap.ps1 for native Windows). Use docs/machine-setup.md. This installs the shared locked toolchain; it does not enable SSH.',
+      'On the new node, review and run bootstrap/bootstrap.sh. Use docs/machine-setup.md. This installs the shared locked toolchain; it does not enable SSH.',
       'Enable the OS SSH service as the operator on a trusted private network. Do not expose SSH publicly or create cloud resources.',
       'Create a distinct per-machine SSH key and authorize its PUBLIC key on the destination. Verify host fingerprints out of band. Keep private keys and auth tokens on their original machines.',
       'In the manager SSH config, configure this alias with the real HostName, User, IdentityFile, optional Port/ProxyJump and IdentitiesOnly yes. Fleet will not write or overwrite SSH configuration.',

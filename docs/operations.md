@@ -224,10 +224,7 @@ need normal repository validation. A green install is not a healthy fleet.
    remote workspace in VS Code and test the linked peer in T3 Settings →
    Connections. These are the end-to-end acceptance gates.
 
-Remote nodes require macOS/Linux/WSL and a **POSIX SSH shell**. Native Windows
-supports local commands/diagnostics; use a WSL SSH endpoint for remote checks.
-Fleet does not guess cmd.exe/PowerShell quoting. Use the existing native Windows
-bootstrap and run local reports when a WSL endpoint is unavailable.
+Remote nodes require macOS/Linux/WSL and a **POSIX SSH shell**.
 
 ## Explicit sync
 

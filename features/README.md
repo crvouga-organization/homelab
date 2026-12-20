@@ -98,9 +98,7 @@ skipped where it cannot.
 | `@required`    | Only where `HOMELAB_TEST_LITESTREAM=required`, to prove nothing was skipped                    |
 | `@t3-desktop`  | On macOS with `HOMELAB_TEST_MANAGER_DESKTOP` set; stages the pinned app temporarily            |
 | `@macos`       | On macOS only; the manager job of CI runs them                                                 |
-| `@posix`       | Not on Windows                                                                                 |
 | `@systemd`     | With `HOMELAB_TEST_SYSTEMD=1` on Linux with a user systemd manager; disposable test units only |
 | `@linux`       | On Linux only                                                                                  |
 | `@bash`        | Where `/bin/bash` exists                                                                       |
 | `@zsh`         | Where `/bin/zsh` exists                                                                        |
-| `@pwsh`        | Where `pwsh` is on PATH, or `HOMELAB_TEST_PWSH=required`; the machine's own PowerShell         |

@@ -17,7 +17,6 @@ import {
 import {
   appendOnce,
   configurePosixShellPath,
-  miseDataDir,
 } from '../../../bootstrap/shell-path';
 import { steps } from '../../support/gherkin';
 import { lines, part, type BootstrapWorld } from './world';
@@ -277,24 +276,4 @@ Then('it prints the line {string}', (world, line: string) => {
 
 Then('it prints nothing to standard error', (world) => {
   expect(shell(world).ran!.stderr).toBe('');
-});
-
-// ── Where mise keeps its data ────────────────────────────────────────────
-
-const located = part(() => ({ data: undefined as string | undefined }));
-
-When(
-  /^the mise data directory is located on "([^"]*)" for the home "([^"]*)", with (.+)$/,
-  (world, platform: NodeJS.Platform, home: string, setting: string) => {
-    const [name, value] = setting.split('=');
-    located(world).data = miseDataDir(
-      platform,
-      value === undefined ? {} : { [name!]: value },
-      home
-    );
-  }
-);
-
-Then('mise keeps its data in {string}', (world, directory: string) => {
-  expect(located(world).data).toBe(directory);
 });

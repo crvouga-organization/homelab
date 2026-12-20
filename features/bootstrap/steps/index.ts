@@ -9,7 +9,6 @@ import { projectAction } from './project-action';
 import { notes } from './release-notes';
 import { releaseVersion } from './release-version';
 import { toolchain } from './toolchain';
-import { windows } from './windows';
 import { worker } from './worker';
 import { BootstrapWorld, common } from './world';
 
@@ -21,7 +20,6 @@ export const bootstrap = [
   installer,
   toolchain,
   mise,
-  windows,
   worker,
   diskGc,
   idleReboot,

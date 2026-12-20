@@ -7,7 +7,7 @@ os=$(uname -s)
 case "$os" in
   Darwin) platform=macos ;;
   Linux) platform=linux ;;
-  *) echo 'Use bootstrap.ps1 for native Windows.' >&2; exit 1 ;;
+  *) echo 'Only macOS and Linux are supported.' >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
   arm64|aarch64) arch=arm64 ;;

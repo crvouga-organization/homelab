@@ -435,7 +435,6 @@ Feature: The disk GC removes only what a node can rebuild
       | maintenance-timeout | maintenance | timeout |
       | maintenance-spawn | maintenance | os_error |
 
-  @posix
   Scenario: A fetch timeout stops its pack writer too
     When a managed Git operation times out while its helper is waiting to write
     Then the helper never writes after the operation returns

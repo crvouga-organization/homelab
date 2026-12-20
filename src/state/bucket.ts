@@ -195,7 +195,7 @@ export function withCredentials(
  */
 export function readBucket(path: string): Bucket | null {
   if (!existsSync(path)) return null;
-  if (process.platform !== 'win32' && (statSync(path).mode & 0o077) !== 0)
+  if ((statSync(path).mode & 0o077) !== 0)
     throw new FleetUsageError(
       `${path} holds bucket credentials and must be private. Run chmod 600 on it.`
     );

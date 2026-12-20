@@ -27,7 +27,7 @@ export function repairScript(
     'set -eu',
     '# Generated repair plan. Review before running in your own terminal.',
     '# Automated steps use existing owners. Native login commands below are commented and require operator approval.',
-    '# POSIX shell required; Windows operators can use the personal commands directly.',
+    '# POSIX shell required.',
   ];
   for (const target of targets) {
     const actions = automaticRepairs(steps, target.name);

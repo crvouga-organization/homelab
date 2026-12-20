@@ -25,7 +25,6 @@ import {
   publishGlobalConfig,
   withTrustedPaths,
 } from '../../../bootstrap/global-config';
-import { awsWindowsArtifact } from '../../../bootstrap/native-aws';
 import { run } from '../../../bootstrap/setup';
 import { steps, type DataTable } from '../../support/gherkin';
 import { lines, part, type BootstrapWorld } from './world';
@@ -283,18 +282,6 @@ Then(
 );
 
 Then(
-  'on Windows {string} comes from its native installer, at the pinned version and with a SHA-256 digest',
-  (world, name: string) => {
-    const artifact = awsWindowsArtifact(
-      lock(world).config as unknown as Parameters<typeof awsWindowsArtifact>[0]
-    );
-    const pin = lock(world).base.find((tool) => tool.name === name);
-    expect(artifact.version).toBe(pin!.version);
-    expect(artifact.sha256).toMatch(/^[a-f0-9]{64}$/);
-  }
-);
-
-Then(
   'every other tool carries a {string} checksum for each platform it is installed on',
   (world, prefix: string) => {
     const { config, base } = lock(world);
@@ -304,8 +291,6 @@ Then(
       for (const platform of config!.settings.lockfile_platforms) {
         // A tool restricted to some operating systems is never installed elsewhere.
         if (os && !os.includes(platform.split('-')[0]!)) continue;
-        // On Windows aws is not installed by mise: see its own step.
-        if (name === 'aws' && platform === 'windows-x64') continue;
         const artifact = row?.[`platforms.${platform}`] as
           { checksum?: string } | undefined;
         expect(artifact?.checksum, `${name} ${platform}`).toStartWith(prefix);

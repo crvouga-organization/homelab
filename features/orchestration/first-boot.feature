@@ -1,4 +1,3 @@
-@posix
 Feature: The bootstrap waits for the machine's own first boot before any package work
   A new machine answers SSH before its first boot has finished: cloud-init
   may still be growing the disk and installing packages. The remote

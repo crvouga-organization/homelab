@@ -6,6 +6,5 @@ export function detectPlatformName(
 ): PlatformName {
   if (platform === 'darwin') return 'darwin';
   if (platform === 'linux') return 'linux';
-  if (platform === 'win32') return 'windows';
   return 'unknown';
 }

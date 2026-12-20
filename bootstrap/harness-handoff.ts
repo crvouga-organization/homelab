@@ -47,7 +47,7 @@ export function harnessHandoff(env = process.env, platform = process.platform) {
   if (platform !== 'darwin' && platform !== 'linux')
     return { shadowed, missing };
 
-  const data = miseDataDir(platform, env);
+  const data = miseDataDir(env);
   const shims = env['MISE_SHIMS_DIR'] || join(data, 'shims');
   const managed = [shims, join(data, 'installs')].flatMap((directory) => [
     directory,

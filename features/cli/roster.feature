@@ -78,7 +78,6 @@ Feature: The roster of workers
       Then it is refused with "locked"
       And no roster is written
 
-    @posix
     Scenario: A roster that is a symbolic link is refused and what it links to is left alone
       Given the roster is a symbolic link to a file that lists these workers:
         | id      | ssh     | workspace           |

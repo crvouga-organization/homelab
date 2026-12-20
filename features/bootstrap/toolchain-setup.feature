@@ -247,5 +247,4 @@ Feature: The shared toolchain is published as the global mise configuration
       And every tool installed from a dependency graph is locked by a "sha256:" digest
       And the lock of every such graph records "integrity:"
       And "rust" is locked by the backend "core:rust", at a release number
-      And on Windows "aws" comes from its native installer, at the pinned version and with a SHA-256 digest
       And every other tool carries a "sha256:" checksum for each platform it is installed on
