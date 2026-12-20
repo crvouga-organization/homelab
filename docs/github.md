@@ -169,6 +169,15 @@ installs the pinned actions runner and registers the count. The job user
 `homelab-runner` has no developer home, no sudo and no docker group, so a
 job that needs apt, docker or the developer home fails on purpose.
 
+The organisation's Default runner group allows every repository, public ones
+included, so any workflow of the organisation can ask for `runs-on: homelab`.
+Use the pool only for a one-off build that GitHub's runners cannot do, such
+as one that needs a licence held on a worker. This repository's pull request,
+release and night stay on GitHub's runners. The `Runners` workflow runs one
+job on the pool every night and by hand: it must run as `homelab-runner`,
+without sudo, and a failure, or no runner taking the job in five minutes,
+queues an issue.
+
 ## Not yet
 
 - Short-lived GitHub App installation tokens minted by the manager.

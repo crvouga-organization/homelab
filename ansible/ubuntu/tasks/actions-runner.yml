@@ -86,3 +86,11 @@
   ansible.builtin.systemd:
     daemon_reload: true
   when: runner_unit.changed
+
+# A running runner keeps the sandbox it started with. try-restart leaves a
+# runner that is not running as it is.
+- name: Restart the running runners when the unit changed
+  ansible.builtin.command:
+    argv: [systemctl, try-restart, 'homelab-actions-runner@*.service']
+  when: runner_unit.changed
+  changed_when: true

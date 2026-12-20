@@ -105,6 +105,16 @@ Feature: Every pull request is checked the way machines run
     And its "tailnet" job runs "bun test features/tailnet-box"
     And its "tailnet" job sets "HOMELAB_TEST_TAILNET_BOX" to "required"
 
+  Scenario: The self-hosted runner pool is tested every night, never for a pull request
+    Pull requests and releases stay on GitHub's runners. Only this workflow
+    and one-off builds use the pool, and its job runs on a worker as the
+    unprivileged job user.
+    Then the "Runners" workflow runs on "schedule"
+    And the "Runners" workflow runs on "workflow_dispatch"
+    And the "Runners" workflow does not run on "pull_request"
+    And its "pool" job runs "homelab-runner"
+    And the "Release" workflow has no "pool" job
+
   Scenario: The load soak is tested every week, never before a merge
     Then the "Load soak" workflow runs on "schedule"
     And the "Load soak" workflow runs on "workflow_dispatch"
