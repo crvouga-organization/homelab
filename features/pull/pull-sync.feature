@@ -54,6 +54,15 @@ Feature: Workers automatically pull the approved deployment from the bucket
       Then the reconcile outcome is "applied"
       And worker "worker-one" reported status "converged" for the current deployment
 
+    Scenario: A drift check keeps the time the revision first converged
+      A soak period counts from the first healthy report of a revision, not
+      from the latest check.
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
+      And worker "worker-one" has already reconciled at "2026-12-01T10:00:00.000Z"
+      When worker "worker-one" reconciles at "2026-12-01T11:05:00.000Z"
+      Then worker "worker-one" first converged this revision at "2026-12-01T10:00:00.000Z"
+
     Scenario: A config-only change reconciles immediately without re-downloading the bundle
       Given a pull bucket and a worker "worker-one"
       And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
