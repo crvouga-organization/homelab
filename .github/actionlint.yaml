@@ -1,0 +1,4 @@
+# The self-hosted pool (docs/github.md): runs-on names its scale-set label.
+self-hosted-runner:
+  labels:
+    - homelab

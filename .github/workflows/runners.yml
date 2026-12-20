@@ -1,0 +1,72 @@
+name: Runners
+# The self-hosted runner pool (docs/github.md) takes a job and keeps its
+# promises: the job runs on a worker as the unprivileged job user, with no
+# sudo. Only this workflow and one-off builds use the pool; every other
+# workflow stays on GitHub's runners. It runs every night and by hand, never
+# before a merge and never for a pull request, because a pool job runs on a
+# worker: a failure queues an issue.
+on:
+  schedule:
+    - cron: '53 4 * * *'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  pool:
+    name: A job on the self-hosted pool
+    runs-on: homelab
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run as the job user, without sudo
+        run: |
+          set -eu
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH user=$(id -un)"
+          [ "$(id -un)" = homelab-runner ] || { echo '::error::The job does not run as homelab-runner.'; exit 1; }
+          ! sudo -n true 2> /dev/null || { echo '::error::The job user has sudo.'; exit 1; }
+          git rev-parse HEAD
+  # A job nobody takes waits a day, and a queued job cannot fail. When the
+  # pool is empty, stop the run here so that it fails within minutes.
+  deadline:
+    name: A runner takes the job
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run when the pool job is still waiting
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 60); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+              --jq '.jobs[] | select(.name == "A job on the self-hosted pool") | .status')
+            [ "$state" = queued ] || [ -z "$state" ] || exit 0
+            sleep 5
+          done
+          echo '::error::No runner took the job in five minutes.'
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          sleep 60
+          exit 1
+  queue:
+    name: Queue a failure
+    if: always()
+    needs: [pool, deadline]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Queue a failure or close it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIER: runners
+          RESULTS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+        run: bun .github/scripts/ci-issues.ts

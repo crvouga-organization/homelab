@@ -168,6 +168,8 @@ Feature: Checks run in tiers, inside hard time limits, and a failure stays queue
     And every job of it is stopped after at most 30 minutes
     Then the "Tailnet" workflow runs on "schedule"
     And every job of it is stopped after at most 30 minutes
+    Then the "Runners" workflow runs on "schedule"
+    And every job of it is stopped after at most 30 minutes
 
   Scenario: A whole run shares one issue lookup and only changes matching jobs in its tier
     Given these open CI issues:
@@ -224,6 +226,11 @@ Feature: Checks run in tiers, inside hard time limits, and a failure stays queue
     Then the "Tailnet" workflow's "queue" job needs "tailnet"
     And its "queue" job runs "bun .github/scripts/ci-issues.ts"
     And its "queue" job sets "TIER" to "tailnet"
+    And its "queue" job runs whatever became of them
+    And its "queue" job may write issues
+    Then the "Runners" workflow's "queue" job needs "pool" and "deadline"
+    And its "queue" job runs "bun .github/scripts/ci-issues.ts"
+    And its "queue" job sets "TIER" to "runners"
     And its "queue" job runs whatever became of them
     And its "queue" job may write issues
     Then the "Load soak" workflow's "queue" job needs "soak"
