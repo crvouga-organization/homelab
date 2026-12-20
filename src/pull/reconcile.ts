@@ -457,6 +457,41 @@ async function checkGates(
   return null;
 }
 
+/** The local record of a worker that has just converged: it keeps the time
+ * the revision was first healthy, which a soak period counts from.
+ */
+function convergedState(
+  manifest: WorkerDeploymentManifest,
+  previous: LocalPullState | null,
+  finishedAt: Date
+): LocalPullState {
+  const at = finishedAt.toISOString();
+  return {
+    version: 1,
+    deploymentId: manifest.id,
+    revision: manifest.revision,
+    configSha256: manifest.configSha256,
+    verifiedAt: at,
+    convergedAt:
+      previous?.revision === manifest.revision
+        ? (previous.convergedAt ?? at)
+        : at,
+  };
+}
+
+const encodedClientSettings = (manifest: WorkerDeploymentManifest): string =>
+  Buffer.from(manifest.clientSettings ?? '', 'utf8').toString('base64');
+
+const CONVERGE_FAILED: Check = {
+  id: 'worker:pull-sync',
+  status: 'fail',
+  summary: 'PULL_CONVERGE_FAILED',
+  remedy: {
+    action:
+      'Local node convergence did not produce valid evidence. Inspect journalctl -u homelab-worker-pull on the worker.',
+  },
+};
+
 async function runLocalConverge(
   options: ReconcileOptions,
   checkout: string,
@@ -478,37 +513,17 @@ async function runLocalConverge(
     ],
     {
       cwd: checkout,
-      input: manifest.clientSettings
-        ? Buffer.from(manifest.clientSettings, 'utf8').toString('base64')
-        : '',
+      input: encodedClientSettings(manifest),
       timeoutMs: 1_800_000,
     }
   );
-  const checks = parseConvergeOutput(converge.stdout) ?? [
-    {
-      id: 'worker:pull-sync',
-      status: 'fail',
-      summary: 'PULL_CONVERGE_FAILED',
-      remedy: {
-        action:
-          'Local node convergence did not produce valid evidence. Inspect journalctl -u homelab-worker-pull on the worker.',
-      },
-    },
-  ];
+  const checks = parseConvergeOutput(converge.stdout) ?? [CONVERGE_FAILED];
   const ok = converge.ok && !checks.some(blocking);
   const finishedAt = timing.now();
-  const nextLocal: LocalPullState | null = ok
-    ? {
-        version: 1,
-        deploymentId: manifest.id,
-        revision: manifest.revision,
-        configSha256: manifest.configSha256,
-        verifiedAt: finishedAt.toISOString(),
-      }
-    : timing.previous;
-  if (ok && nextLocal) {
-    await switchCurrentAndPrune(options.home, manifest.revision);
-  }
+  const converged = ok
+    ? convergedState(manifest, timing.previous, finishedAt)
+    : null;
+  if (converged) await switchCurrentAndPrune(options.home, manifest.revision);
   const firstFail = checks.find(blocking);
   const status = buildStatus({
     node: options.node,
@@ -519,14 +534,13 @@ async function runLocalConverge(
     ok,
     now: finishedAt,
     durationMs: Math.max(0, finishedAt.getTime() - timing.startedMs),
-    previous: nextLocal,
+    previous: converged ?? timing.previous,
     checks,
+    ...(converged?.convergedAt ? { convergedAt: converged.convergedAt } : {}),
     ...(firstFail ? { failureCode: firstFail.summary } : {}),
   });
   await writeWorkerStatus(options.store, status);
-  if (ok && nextLocal) {
-    await writeLocalState(options.home, nextLocal);
-  }
+  if (converged) await writeLocalState(options.home, converged);
   return { action: 'applied', status };
 }
 
@@ -669,6 +683,7 @@ function buildStatus(input: {
   durationMs: number;
   previous: LocalPullState | null;
   checks: Check[];
+  convergedAt?: string;
   failureCode?: string;
 }): WorkerPullStatus {
   return {
@@ -681,6 +696,7 @@ function buildStatus(input: {
     ok: input.ok,
     verifiedAt: input.now.toISOString(),
     durationMs: input.durationMs,
+    ...(input.convergedAt ? { convergedAt: input.convergedAt } : {}),
     ...(input.previous
       ? {
           lastVerifiedDeploymentId: input.previous.deploymentId,

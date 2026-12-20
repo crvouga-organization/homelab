@@ -69,6 +69,11 @@ export interface InstallInput {
   /** An exact `X.Y.Z`, or `latest`. */
   version: string;
   repository: string;
+  /** Where the unpacked release goes, from the version it carries and the
+   * directory it was unpacked to; null refuses it. Default:
+   * `<prefix>/node_modules/<name>`.
+   */
+  place?: (unpacked: string, version: string) => string | null;
   /** Runs one command; true when it exits 0. */
   run?: (command: string[], cwd: string) => boolean;
 }
@@ -214,7 +219,10 @@ export function installRelease(input: InstallInput): Outcome {
     const tarball = join(directory, assets.tarball);
     const unpacked = unpack(run, staging, tarball, assets.version);
     if ('code' in unpacked) return { ok: false, code: unpacked.code };
-    const target = join(input.prefix, 'node_modules', input.name);
+    const target = input.place
+      ? input.place(unpacked.root, assets.version)
+      : join(input.prefix, 'node_modules', input.name);
+    if (target === null) return { ok: false, code: 'RELEASE_INSTALL_FAILED' };
     return swap(unpacked.root, target, staging)
       ? { ok: true, version: assets.version }
       : { ok: false, code: 'RELEASE_INSTALL_FAILED' };

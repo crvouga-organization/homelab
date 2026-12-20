@@ -484,6 +484,14 @@ Then(
 );
 
 Then(
+  'worker {string} first converged this revision at {string}',
+  async (world, id: string, iso: string) => {
+    const status = await readWorkerStatus(world.ensureBucket(), id);
+    expect(status?.convergedAt).toBe(iso);
+  }
+);
+
+Then(
   'worker {string} reported status {string} for revision {string}',
   async (world, id: string, expected: string, revision: string) => {
     const status = await readWorkerStatus(world.ensureBucket(), id);
