@@ -8,17 +8,36 @@ in `nodes` and the settings for the manager's tunnel and API credentials.
 After the public cutover, manager convergence retires its inference
 LaunchAgent, local listener, tunnel connector, and gateway credentials.
 
-Run the packaged `ansible/inference/edge/origins.yml` play from a trusted
-operator's machine against the Ubuntu workers. Use an Ansible inventory
-with an `inference_workers` group. Each entry supplies the fleet ID as
-`edge_id`, its existing account as `edge_user`, and controller-side
-secret file paths as `edge_tunnel_token_file` and
-`edge_origin_token_file`. Supply the consumer fleet configuration's
-absolute path as `edge_fleet_file`. Use a separate random origin bearer
-credential of at least 32 characters for each worker. The playbook installs
-two independently supervised systemd services. Its runtime and artifacts
-use a separate directory so an existing SSH deployment can serve during
-staging. Plan disk space for both caches during the migration.
+Each worker with a placement installs its origin itself, on every pull: two
+independently supervised systemd services, one for the origin and one for its
+tunnel (`ansible/inference/edge/origins.yml`). No manager takes part, and a
+release or a changed placement reaches every origin with the worker's own
+update. The origin restarts then, which interrupts its active generations. Its
+runtime and artifacts use a directory of their own, so plan disk space for
+both caches while an earlier SSH deployment still has one. A worker that loses
+its placement stops both services and keeps its models.
+
+Give every worker a separate random origin bearer of at least 32 characters
+and its own tunnel token, and declare where they are as
+`inference-origin-token` and `inference-tunnel-token`. With Vault, write
+`{node}` in the path so that each worker has a document of its own:
+
+```json
+{
+  "inference-origin-token": {
+    "path": "inference/origins/{node}",
+    "field": "ORIGIN_TOKEN"
+  },
+  "inference-tunnel-token": {
+    "path": "inference/tunnels/{node}",
+    "field": "TUNNEL_TOKEN"
+  }
+}
+```
+
+The policy homelab writes for a worker grants it those two documents and no
+other worker's. A worker whose login may not read them keeps the credentials
+it was installed with, so a rotation does not reach it until it may.
 
 In the Cloudflare infrastructure project, create one remotely managed
 tunnel and proxied hostname per worker. Point each ingress at
@@ -42,7 +61,8 @@ Configure these bindings through the infrastructure project:
 
 The gateway compares live readiness from the worker origins. It prefers a
 warm replica with an available slot, then compares occupancy and measured
-generation speed. Each origin reserves capacity before dispatch and loads
+generation speed. Only when no replica has room does it let one unload its idle
+models to serve another; active generations are never displaced. Each origin reserves capacity before dispatch and loads
 and expires models using the placement's normal budgets. The gateway tries
 another worker only when the origin explicitly refused admission before
 dispatch. It streams successful responses directly and includes the same

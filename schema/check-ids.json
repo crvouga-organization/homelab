@@ -612,6 +612,14 @@
       }
     },
     {
+      "id": "inference:origin",
+      "meaning": "The worker's declared inference origin and its tunnel run, or a worker without a placement runs neither.",
+      "severity": "required",
+      "repair": {
+        "manual": "Each worker converges its own inference origin; follow the remedy, then run converge."
+      }
+    },
+    {
       "id": "manager:boot-recovery",
       "meaning": "The manager comes back by itself after a power cut or reboot.",
       "severity": "required",

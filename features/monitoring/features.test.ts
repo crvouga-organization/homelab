@@ -5,6 +5,7 @@ import { discardAgentBox } from './steps/agent-box';
 import './steps/agents';
 import './steps/session-box';
 import './steps/anchor';
+import './steps/inference-origin';
 import './steps/hub';
 import './steps/backups';
 import './steps/watchdog';

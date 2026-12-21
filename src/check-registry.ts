@@ -266,6 +266,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'github:token-current': 'The node uses the GitHub token the store holds now.',
   'github:workflow':
     'check-github completed clone, branch, commit, push, pull request, checks and comment on the sandbox repository.',
+  'inference:origin':
+    "The worker's declared inference origin and its tunnel run, or a worker without a placement runs neither.",
   'manager:boot-recovery':
     'The manager comes back by itself after a power cut or reboot.',
   'manager:clock': 'The manager keeps its clock on network time.',

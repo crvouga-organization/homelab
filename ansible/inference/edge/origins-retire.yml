@@ -1,0 +1,36 @@
+---
+# A worker without an inference placement stops its origin and tunnel. The
+# downloaded models and the credentials stay where they are.
+- name: Stop the inference origin of a worker without a placement
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Resolve the existing worker account
+      ansible.builtin.getent:
+        database: passwd
+        key: '{{ edge_user }}'
+      register: edge_user_info
+    - name: Stop the tunnel, so no new request arrives
+      ansible.builtin.systemd_service:
+        name: homelab-inference-tunnel
+        enabled: false
+        state: stopped
+    - name: Stop the inference origin
+      become: true
+      become_user: '{{ edge_user }}'
+      vars:
+        edge_uid: '{{ edge_user_info.ansible_facts.getent_passwd[edge_user][1] }}'
+      environment:
+        XDG_RUNTIME_DIR: '/run/user/{{ edge_uid }}'
+        DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/{{ edge_uid }}/bus'
+      ansible.builtin.systemd_service:
+        name: homelab-inference-origin
+        scope: user
+        enabled: false
+        state: stopped
+    - name: Remove the tunnel's unit, which marks this worker as an origin
+      ansible.builtin.file:
+        path: /etc/systemd/system/homelab-inference-tunnel.service
+        state: absent

@@ -327,10 +327,12 @@ class Routing(unittest.TestCase):
             with ThreadPoolExecutor(1) as pool:
                 pool.submit(server.serve_forever, 0.01)
 
-                def request(method, path, auth=True):
+                def request(method, path, auth=True, reclaim=False):
                     conn = http.client.HTTPConnection(*server.server_address, timeout=3)
                     try:
                         headers = {"Authorization": "Bearer origin"} if auth else {}
+                        if reclaim:
+                            headers["X-Homelab-Reclaim"] = "true"
                         body = json.dumps({"model": "small"}) if method == "POST" else None
                         conn.request(method, path, body, headers)
                         with conn.getresponse() as response:
@@ -345,9 +347,19 @@ class Routing(unittest.TestCase):
                     self.assertEqual(status, 200)
                     self.assertEqual(discovery["node"], "first")
                     self.assertEqual(discovery["models"][0]["slots"], 1)
+                    self.assertIs(discovery["models"][0]["reclaim"], False)
                     route = "/v1/chat/completions"
                     with patch.object(self.router, "ready", return_value=False):
                         self.assertEqual(request("POST", route)[:2], (503, "rejected"))
+                    # Room only after unloading idle models: offered as such,
+                    # and used only when the gateway asks for it.
+                    with patch.object(self.router, "ready", side_effect=lambda key, *, targeted=False: targeted):
+                        self.assertIs(request("GET", "/status")[2]["models"][0]["reclaim"], True)
+                        self.assertEqual(request("POST", route)[:2], (503, "rejected"))
+                        with patch.object(self.router.sessions["first"], "rpc",
+                                          return_value=iter([b'{"choices": []}'])) as rpc:
+                            self.assertEqual(request("POST", route, reclaim=True)[0], 200)
+                        self.assertEqual(rpc.call_args.args[0], "targeted-chat")
                     with patch.object(self.router.sessions["first"], "rpc", side_effect=gateway.Failure(503)):
                         self.assertEqual(request("POST", route)[:2], (503, None))
                 finally:

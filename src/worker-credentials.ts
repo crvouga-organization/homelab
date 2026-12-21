@@ -50,12 +50,32 @@ function anchorDocuments(
   );
 }
 
+/** The documents of a worker's own inference origin (src/inference-origin.ts).
+ * Only a location with a document per worker is granted: a shared one would
+ * give this worker the credentials of the others. */
+function inferenceDocuments(
+  node: string,
+  { secrets, services }: Pick<FleetDefinition, 'secrets' | 'services'>
+): string[] {
+  const { inference } = services;
+  if (
+    secrets.provider !== 'vault' ||
+    inference?.gateway !== 'cloudflare-worker' ||
+    !inference.nodes[node]
+  )
+    return [];
+  return (['inference-origin-token', 'inference-tunnel-token'] as const)
+    .filter((name) => secrets.locations[name]?.path.includes('{node}'))
+    .flatMap((name) => vaultLocation(secrets, name, node)?.path ?? []);
+}
+
 const marker = (node: string): string =>
   `# homelab: the policy of the worker ${node}. Written by homelab; do not edit.`;
 
 /** The least a worker needs: the fleet's shared document (the GitHub token
- * unless the fleet keeps it elsewhere), its own token document and, on the
- * anchor, the documents of the services it hosts. Nothing grants a
+ * unless the fleet keeps it elsewhere), its own token document, those
+ * of its own inference origin and, on the anchor, the documents of the
+ * services it hosts. Nothing grants a
  * worker the documents of the others, so one worker's token cannot read
  * another's. Token renewal and lookup come from Vault's default policy.
  */
@@ -63,13 +83,14 @@ export function workerVaultPolicy(
   node: string,
   vault: VaultConfig = resolveVaultConfig(),
   shared: string = sharedDocument(),
-  definition: Pick<FleetDefinition, 'anchor' | 'secrets'> = fleet
+  definition: Pick<FleetDefinition, 'anchor' | 'secrets' | 'services'> = fleet
 ): string {
   const own = workerTokenLocation(node, vault);
   const documents = new Set([
     shared,
     own.path,
     ...anchorDocuments(node, definition),
+    ...inferenceDocuments(node, definition),
   ]);
   return [
     marker(node),

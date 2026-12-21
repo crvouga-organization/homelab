@@ -142,26 +142,32 @@ async function chat(request, models, { body, limit }) {
     .map((model) => ({ ...model, tie: Math.random() }))
     .sort(
       (a, b) =>
+        Number(a.reclaim === true) - Number(b.reclaim === true) ||
         Number(b.loaded) - Number(a.loaded) ||
         a.active / a.slots - b.active / b.slots ||
         b.tokensPerSecond - a.tokensPerSecond ||
         a.tie - b.tie
     );
-  for (const { origin } of candidates) {
-    const reply = await dispatch(request, origin, body);
+  for (const { origin, reclaim } of candidates) {
+    const reply = await dispatch(request, origin, body, reclaim === true);
     if (reply) return reply;
   }
   return error(429, 'All eligible placements are busy');
 }
 
-async function dispatch(request, origin, body) {
+async function dispatch(request, origin, body, reclaim) {
   const { fetchOrigin } = origin;
   let reply;
   try {
     reply = await fetchOrigin(origin.url + '/v1/chat/completions', {
       method: 'POST',
       redirect: 'error',
-      headers: { ...origin.headers, 'Content-Type': 'application/json' },
+      headers: {
+        ...origin.headers,
+        'Content-Type': 'application/json',
+        // Every ready replica is full: let this one unload its idle models.
+        ...(reclaim && { 'X-Homelab-Reclaim': 'true' }),
+      },
       body: JSON.stringify(body),
       signal: request.signal,
     });

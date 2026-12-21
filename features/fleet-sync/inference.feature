@@ -135,3 +135,17 @@ Feature: The manager configures inference for active nodes
       | worker-two | small | false  | 0      | 2     |
     When the Cloudflare gateway receives a model discovery request
     Then the Cloudflare model "small" lists ready workers "worker-one,worker-two"
+
+  Scenario Outline: Edge routing unloads idle models only when no replica has room
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active   | slots | reclaim |
+      | worker-one | small | false  | 0        | 2     | true    |
+      | worker-two | small | true   | <active> | 2     | false   |
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is 200 and reports worker "<worker>"
+    And the gateway let only "<reclaimed>" unload idle models
+
+    Examples:
+      | active | worker     | reclaimed  |
+      | 1      | worker-two |            |
+      | 2      | worker-one | worker-one |

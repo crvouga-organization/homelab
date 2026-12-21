@@ -23,6 +23,11 @@ class OriginHandler(Handler):
             self.send_header("X-Homelab-Admission", "rejected")
             self.admission_rejected = False
 
+    def target(self):
+        # The gateway asks for this only when no replica has spare capacity:
+        # unload idle models here to make room, as an explicit target does.
+        return self.server.node if self.headers.get("X-Homelab-Reclaim") == "true" else None
+
     def route(self):
         if (self.command, self.path) == ("POST", "/v1/chat/completions"):
             if self.headers.get_all("X-Homelab-Node"):
@@ -35,11 +40,12 @@ class OriginHandler(Handler):
         with router.lock:
             models = []
             for key, spec in router.routes.items():
-                if router.ready(key):
+                spare = router.ready(key)
+                if spare or router.ready(key, targeted=True):
                     node, model = key
                     state = router.sessions[node].status["models"][model]
                     metrics = router.metrics[key]
-                    models.append(dict(id=model, loaded=bool(state.get("loaded")),
+                    models.append(dict(id=model, reclaim=not spare, loaded=bool(state.get("loaded")),
                                        active=metrics["active"], slots=spec["slots"], tools=spec["tools"],
                                        context=spec["context"], tokensPerSecond=metrics["tokensPerSecond"]))
         self.reply(dict(node=self.server.node, models=models))

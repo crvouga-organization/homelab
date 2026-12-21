@@ -22,6 +22,10 @@ export const OPTIONAL_SECRET_NAMES = [
   'inference-admin',
   'inference-cloudflare-account',
   'inference-cloudflare-token',
+  // What a worker's inference origin and its tunnel authenticate with: one
+  // of each per worker, read by that worker (src/inference-origin.ts).
+  'inference-origin-token',
+  'inference-tunnel-token',
   // The GitHub App private key the manager uses to register actions runners.
   // It stays on the manager: workers never receive it, so a Vault fleet
   // names a location workers are not granted instead of the shared document.
@@ -107,7 +111,9 @@ export const secretVariant = (name: SecretName, node?: string): string =>
  * own for the GitHub token or the account password hash keeps them in the
  * fields `GITHUB_TOKEN` and `ACCOUNT_PASSWORD_HASH` of its shared document,
  * which every worker reads. `github-runners-app-key` has no such default:
- * the App key that registers runners stays on the manager.
+ * the App key that registers runners stays on the manager. A node's own copy
+ * is a field named after the node, or, where the declared path says `{node}`,
+ * a document of its own, which a policy can grant to that node alone.
  */
 const IN_SHARED_DOCUMENT: Partial<Record<SecretName, string>> = {
   'github-token': 'GITHUB_TOKEN',
@@ -127,6 +133,10 @@ export function vaultLocation(
         }
       : null);
   if (!location) return null;
+  if (location.path.includes('{node}'))
+    return node
+      ? { ...location, path: location.path.replaceAll('{node}', node) }
+      : null;
   return node
     ? {
         path: location.path,
