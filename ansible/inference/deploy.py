@@ -1,12 +1,27 @@
 """Ansible helper. Stage the same private, self-contained runtime over fleet SSH."""
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
-FILES = ("engine.py", "node.py", "artifacts.py", "policy.json")
+FILES = ("engine.py", "node.py", "artifacts.py", "policy.json", "variants.py", "selection.py",
+         "native.py", "mlx_adapter.py", "onnx_adapter.py", "mlx.lock", "onnx.lock")
+
+
+def version(node, catalog):
+    # A disconnected worker can miss a backend change even if the code is
+    # unchanged. Bind its acknowledgement to the desired placement as well.
+    spec = {**node, "ssh": None}
+    pins = {s["model"]: catalog[s["model"]] for s in node["models"]}
+    key = hashlib.sha256(json.dumps([spec, pins], sort_keys=True).encode())
+    for name in FILES:
+        key.update(hashlib.sha256((ROOT / name).read_bytes()).digest())
+    return key.hexdigest()
+
+
 # The remote Python interpreter comes with Ubuntu. All input travels on stdin.
 INSTALL = """
 import os, sys, tempfile
@@ -28,20 +43,37 @@ for name, body in files.items():
         os.replace(tmp.name, path)
         changed = True
 sys.path.insert(0, str(root))
-import artifacts
-print("changed" if artifacts.install(backend) or changed else "ok")
+import artifacts, variants
+changed = artifacts.install(node["backend"]) or changed
+needed = set()
+for spec in node["models"]:
+    if spec["state"] != "absent":
+        names = list(variants.candidates(spec, catalog[spec["model"]], node["backend"]))
+        if not names:
+            raise RuntimeError("no compatible runtime")
+        needed.update(names)
+for name in sorted(needed - {"llama.cpp"}):
+    changed = variants.install(name) or changed
+receipt = root / "version"
+if not receipt.exists() or receipt.read_text() != signature:
+    with tempfile.NamedTemporaryFile(dir=root, delete=False, mode="w") as tmp:
+        tmp.write(signature)
+    os.replace(tmp.name, receipt)
+    changed = True
+print("changed" if changed else "ok")
 """
 
 
-def deploy(node):
+def deploy(node, catalog):
     files = {name: (ROOT / name).read_bytes() for name in FILES}
     prefix = node["ssh"]
     command = [*prefix, "/usr/bin/python3 -I -"] if prefix else [sys.executable, "-I", "-"]
-    source = f'backend = {node["backend"]!r}\nfiles = {files!r}\n' + INSTALL
+    policy = {**node, "ssh": None}
+    source = f"node={policy!r}\ncatalog={catalog!r}\nfiles={files!r}\nsignature={version(node, catalog)!r}\n" + INSTALL
     result = subprocess.run(command, input=source.encode(), stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=210)
     if prefix and result.returncode == 255:
-        return False  # Unreachable workers retry on the next policy apply.
+        return None  # Retry on the next scheduled converge.
     if result.returncode or result.stdout.strip() not in (b"ok", b"changed"):
         raise RuntimeError("inference deployment failed")
     return result.stdout.strip() == b"changed"
@@ -50,5 +82,10 @@ def deploy(node):
 if __name__ == "__main__":
     config = json.loads((ROOT / "config.json").read_text())
     with ThreadPoolExecutor(max_workers=6) as pool:
-        changes = list(pool.map(deploy, config["nodes"].values()))
+        changes = list(pool.map(lambda node: deploy(node, config["catalog"]), config["nodes"].values()))
+    pending = ROOT / "pending"
+    if None in changes:
+        pending.touch()
+    else:
+        pending.unlink(missing_ok=True)
     print("changed" if any(changes) else "ok")

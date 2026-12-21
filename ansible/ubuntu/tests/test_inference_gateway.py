@@ -29,7 +29,7 @@ class Nodes(unittest.TestCase):
         self.hardware = self.enterContext(patch.object(node, "hardware", return_value={"deviceFreeMiB": {}}))
         self.memory = self.enterContext(patch.object(node, "memory", return_value=(8192, 4096)))
         self.enterContext(patch.object(node, "admission_memory", side_effect=lambda: self.memory()[1]))
-        self.node.paths = {"small": "a", "large": "b"}
+        self.node.paths = {"small": {"llama.cpp": "a"}, "large": {"llama.cpp": "b"}}
 
     def test_cold_load_rejects_low_memory_and_wrong_device(self):
         self.memory.return_value = (8192, 2047)

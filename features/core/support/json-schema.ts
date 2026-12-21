@@ -21,6 +21,7 @@ const KNOWN = new Set([
   'additionalProperties',
   'items',
   'minItems',
+  'minProperties',
   'maxItems',
   'uniqueItems',
   'minimum',
@@ -102,6 +103,11 @@ export function conforms(schema: Schema, value: unknown): boolean {
   }
   if (typeOf(value) === 'object') {
     const fields = value as Record<string, unknown>;
+    if (
+      typeof schema['minProperties'] === 'number' &&
+      Object.keys(fields).length < schema['minProperties']
+    )
+      return false;
     const properties = (schema['properties'] ?? {}) as Record<string, Schema>;
     const required = (schema['required'] ?? []) as string[];
     if (required.some((key) => !(key in fields))) return false;

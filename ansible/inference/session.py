@@ -9,13 +9,15 @@ import threading
 import time
 import uuid
 
+import deploy
+
 
 class Failure(Exception):
     def __init__(self, status):
         self.status = status
 
 
-def command(node):
+def command(node, version):
     if node["ssh"] is None:
         return [sys.executable, "-u", str(Path(__file__).with_name("node.py"))]
     remote = '/usr/bin/python3 -u "$HOME/.local/share/homelab/inference/node.py"'
@@ -23,12 +25,16 @@ def command(node):
         # Keep access to the render group scoped to this process tree.
         remote = ('sudo -n -u "$(id -un)" -g render -- /usr/bin/env '
                   'XDG_RUNTIME_DIR="/run/user/$(id -u)" ' + remote)
-    return [*node["ssh"], remote]
+    # An offline worker might have missed the update. Do not send the new
+    # catalog to an old implementation that cannot enforce its constraints.
+    guard = 'test "$(cat "$HOME/.local/share/homelab/inference/version")" = ' + version
+    return [*node["ssh"], guard + " && " + remote]
 
 
 class Session:
     def __init__(self, node, catalog):
         self.node = node
+        self.version = deploy.version(node, catalog) if node["ssh"] else None
         self.policy = {"node": {**node, "ssh": None}, "catalog": catalog}
         self.lock = threading.Lock()
         self.writer = threading.Lock()
@@ -87,7 +93,7 @@ class Session:
                         raise Failure(503)
                     initial = self.proc is None
                     if initial:
-                        self.proc = subprocess.Popen(command(self.node), stdin=subprocess.PIPE,
+                        self.proc = subprocess.Popen(command(self.node, self.version), stdin=subprocess.PIPE,
                                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                         threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
                     proc = self.proc

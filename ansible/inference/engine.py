@@ -195,7 +195,7 @@ class Engine:
         self._process = self._directory = self._socket = None
         self._active = self._completed = 0
 
-    def _command(self):
+    def _llama(self):
         s = self.spec
         device = s["device"]
         cpu = device == "cpu"
@@ -208,12 +208,28 @@ class Engine:
                 "--ctx-size", str(s["context"] * s["slots"]), "--no-kv-unified",
                 "--poll", "0", "--no-context-shift", "--split-mode", "none", "--device", "none" if cpu else device,
                 "--gpu-layers", "0" if cpu else "all"]
+        if s.get("simple"):
+            # Match the non-thinking Qwen3 template used by both native engines.
+            args.extend(["--reasoning", "off", "--chat-template-kwargs", '{"enable_thinking":false}'])
         if cpu:
             args.extend(["--no-op-offload", "--no-kv-offload"])
         if device.startswith("Vulkan"):
             # Avoid paging weights into an already full shared-memory GPU budget.
             args.extend(["--load-mode", "none", "--lazy-mode", "off", "--no-repack",
                          "--no-warmup", "--batch-size", "512", "--ubatch-size", "512"])
+        return args
+
+    def _command(self):
+        s = self.spec
+        name = s.get("engine", "llama.cpp")
+        if name == "llama.cpp":
+            args = self._llama()
+        else:
+            if name not in ("mlx", "onnx") or s["slots"] != 1 or s["tools"]:
+                raise ValueError("invalid native placement")
+            root = Path(__file__).parent
+            args = [sys.executable, "-I", __file__, root / ("env-" + name) / "bin/python",
+                    "-I", root / "native.py", self._socket, self.path, json.dumps(s)]
         if LINUX:
             # The worker's run-.scope drop-in overrides MemoryMax on unnamed scopes.
             args = ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect",
@@ -227,6 +243,10 @@ class Engine:
         with stream:
             selected = False
             for line in iter(lambda: stream.readline(8192), b""):
+                if self.spec.get("engine") == "mlx":
+                    if line.strip() == b"native-ready mlx MTL0" and self.spec["device"] == "MTL0":
+                        offloaded.set()
+                    continue
                 if b"using device " + self.spec["device"].encode() + b" (" in line:
                     selected = True
                 match = re.search(rb"offloaded (\d+)/(\d+) layers to GPU", line)
@@ -290,6 +310,9 @@ class Engine:
         process, path = self._process, self._socket
         if not process or not path or process.poll() is not None:
             return False
+        # A serialized native server services health probes between generations.
+        if self._active and self.spec.get("engine") in ("mlx", "onnx"):
+            return True
         conn = _Connection(path, 1)
         try:
             conn.request("GET", "/health")

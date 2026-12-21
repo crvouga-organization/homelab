@@ -2,25 +2,62 @@ import { z } from 'zod';
 
 const alias = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
 const segment = '[A-Za-z0-9_][A-Za-z0-9_.-]*';
-// Same immutable GGUF locations and download limits as inference/artifacts.py.
-const artifact = z.strictObject({
-  url: z
+// Keep file limits and immutable locations in sync with inference/artifacts.py.
+const revision = new RegExp(
+  `^https://huggingface\\.co/${segment}/${segment}/resolve/[0-9a-f]{40}/`
+);
+const nativeSuffix =
+  '\\.(?:json|safetensors|model|txt|onnx|onnx\\.data|data|bin|onnx_data)';
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+const size = z.int().max(128 * 2 ** 30);
+function location(suffix: string) {
+  return z
     .string()
     .max(2048)
     .regex(
-      new RegExp(
-        `^https://huggingface\\.co/${segment}/${segment}/resolve/[0-9a-f]{40}/(?:${segment}/)*${segment}\\.gguf$`
-      )
-    ),
-  sha256: z.string().regex(/^[0-9a-f]{64}$/),
-  bytes: z
-    .int()
-    .min(4)
-    .max(128 * 2 ** 30),
+      new RegExp(`${revision.source}(?:${segment}/)*${segment}${suffix}$`)
+    );
+}
+
+const nativeFile = z.strictObject({
+  name: z
+    .string()
+    .max(255)
+    .regex(new RegExp(`^${segment}${nativeSuffix}$`)),
+  url: location(nativeSuffix),
+  sha256,
+  bytes: size.min(1),
 });
+const bundle = z
+  .array(nativeFile)
+  .min(1)
+  .max(32)
+  .refine((files) => {
+    const names = new Set(files.map((file) => file.name.toLowerCase()));
+    const revisions = new Set(
+      files.map((file) => file.url.match(revision)?.[0])
+    );
+    return names.size === files.length && revisions.size === 1;
+  }, 'distinct file names from one repository revision');
+const variants = z
+  .strictObject({
+    mlx: bundle.optional(),
+    onnx: bundle.optional(),
+  })
+  .refine((value) => value.mlx || value.onnx, 'at least one native variant');
+const artifact = z.union([
+  z.strictObject({
+    url: location('\\.gguf'),
+    sha256,
+    bytes: size.min(4),
+    variants: variants.optional(),
+  }),
+  z.strictObject({ variants }),
+]);
 
 const model = z.strictObject({
   model: alias,
+  engine: z.enum(['auto', 'llama.cpp', 'mlx', 'onnx']).optional(),
   device: z.string().regex(/^(?:cpu|(?:Vulkan|CUDA|MTL)(?:0|[1-9][0-9]?))$/),
   slots: z.int().min(1).max(128),
   context: z.int().min(1).max(1048576),
@@ -69,6 +106,38 @@ function parseShape(value: unknown): Inference {
   return parsed.data;
 }
 
+function nativeVariant(
+  instance: z.infer<typeof model>,
+  backend: z.infer<typeof node>['backend']
+) {
+  if (instance.slots !== 1 || instance.tools) return;
+  if (instance.device === 'MTL0') return 'mlx';
+  if (backend === 'cpu' && instance.device === 'cpu') return 'onnx';
+  return undefined;
+}
+
+function downloads(
+  instance: z.infer<typeof model>,
+  backend: z.infer<typeof node>['backend'],
+  pin: Inference['catalog'][string]
+): [string, number][] {
+  const engine = instance.engine ?? 'auto';
+  const files: [string, number][] = [];
+  if ((engine === 'auto' || engine === 'llama.cpp') && 'url' in pin)
+    files.push([pin.sha256, pin.bytes]);
+  const variant = nativeVariant(instance, backend);
+  if (variant && (engine === 'auto' || engine === variant)) {
+    const bundle = pin.variants?.[variant];
+    // The native cache keys each ordered file list as a single download.
+    if (bundle)
+      files.push([
+        JSON.stringify(bundle),
+        bundle.reduce((total, file) => total + file.bytes, 0),
+      ]);
+  }
+  return files;
+}
+
 function checkResources(
   id: string,
   settings: z.infer<typeof node>,
@@ -77,8 +146,14 @@ function checkResources(
   const files = new Map<string, number>();
   for (const instance of settings.models) {
     if (instance.state === 'absent') continue;
-    const pin = catalog[instance.model]!;
-    files.set(pin.sha256, pin.bytes);
+    const candidates = downloads(
+      instance,
+      settings.backend,
+      catalog[instance.model]!
+    );
+    if (!candidates.length)
+      throw new Error(`a compatible inference engine on ${id}`);
+    for (const [key, size] of candidates) files.set(key, size);
     if (instance.state === 'serve' && instance.memoryMiB > settings.budgetMiB)
       throw new Error(`an instance that fits the memory budget on ${id}`);
   }

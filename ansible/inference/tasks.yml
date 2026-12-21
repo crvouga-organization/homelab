@@ -59,6 +59,13 @@
             [
               node.py,
               engine.py,
+              native.py,
+              variants.py,
+              selection.py,
+              mlx_adapter.py,
+              onnx_adapter.py,
+              mlx.lock,
+              onnx.lock,
               artifacts.py,
               policy.json,
               deploy.py,
@@ -142,6 +149,7 @@
         - '{{ inference_root }}/inference-admin'
         - '{{ inference_root }}/config.json'
         - '{{ inference_root }}/metrics.json'
+        - '{{ inference_root }}/pending'
       when: fleet_inference is not defined
 
     - name: Start the inference gateway

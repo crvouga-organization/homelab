@@ -29,7 +29,7 @@ import { convergeGithub } from '../github/converge';
 import { PACKAGE_ROOT } from '../package-info';
 import { managerHealth } from '../manager-health';
 import { holdManagerVault } from './fleet-sync-vault';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import {
   MACOS_MANAGER,
@@ -413,12 +413,14 @@ export async function convergeManagerPolicy(
   host: ManagerHost = MACOS_MANAGER,
   {
     root = PACKAGE_ROOT,
+    home,
     scratch,
     receipts,
     uid = userInfo().uid,
     now,
   }: {
     root?: string;
+    home?: string;
     scratch?: string;
     receipts?: string;
     uid?: number;
@@ -464,7 +466,10 @@ export async function convergeManagerPolicy(
       verify: async () =>
         (await managerPolicyHolds(run, host, uid)) &&
         (!definition.services.inference ||
-          (await jobLoaded(run, uid, 'dev.homelab.inference'))),
+          (!existsSync(
+            join(home ?? homedir(), '.local/share/homelab/inference/pending')
+          ) &&
+            (await jobLoaded(run, uid, 'dev.homelab.inference')))),
       ...(receipts ? { directory: receipts } : {}),
       ...(scratch ? { scratch } : {}),
       ...(now === undefined ? {} : { now }),

@@ -23,6 +23,10 @@ Feature: A fleet can declare immutable models and where to run them
       }
       """
 
+  Scenario: Existing inference settings keep their original shape
+    When the fleet configuration is read
+    Then the inference settings are preserved as written
+
   Scenario: A worker can serve a catalog model on an accelerator
     When the fleet configuration is judged by the schema and by the parser
     Then both accept it
