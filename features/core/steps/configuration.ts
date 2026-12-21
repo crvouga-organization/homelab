@@ -74,6 +74,16 @@ Given(
   }
 );
 
+Given(
+  'the fleet configuration copies {string} to {string}',
+  (world, source: string, target: string) => {
+    const value = source
+      .split('.')
+      .reduce<unknown>((at, key) => (at as Fields)[key], written(world));
+    set(written(world), target, structuredClone(value));
+  }
+);
+
 Given('the fleet configuration leaves out {string}', (world, path: string) => {
   set(written(world), path, undefined);
 });
@@ -107,6 +117,13 @@ When('the fleet configuration is read', async (world) => {
 
 const definition = (world: CoreWorld) =>
   need(world, world.definition, 'a fleet configuration that was read');
+
+Then('the inference settings are preserved as written', (world) => {
+  const services = written(world)['services'] as Fields;
+  expect<unknown>(definition(world).services.inference).toStrictEqual(
+    services['inference']
+  );
+});
 
 Then(
   'it is refused with {string} at {string}',
