@@ -128,6 +128,40 @@ class Routing(unittest.TestCase):
         stats = self.router.snapshot()["nodes"]["first"]["models"]["small"]
         self.assertEqual((stats["requests"], stats["errors"], stats["active"]), (1, 1, 0))
 
+    def test_unload_releases_budget_before_the_next_request(self):
+        session = self.router.sessions["first"]
+        large = dict(session.node["models"][0], model="large")
+        session.node["models"].append(large)
+        self.router.routes["first", "large"] = large
+        session.status["models"]["large"] = {"cached": True, "loaded": True}
+        self.assertFalse(self.router.ready(("first", "small")))
+        fresh = json.loads(json.dumps(session.status))
+        fresh["models"]["large"]["loaded"] = False
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+            server.router = self.router
+            server.token, server.admin = b"Bearer client", b"Bearer operator"
+            with ThreadPoolExecutor(1) as pool, patch.object(
+                    session, "rpc", side_effect=[[], [json.dumps(fresh).encode()]]) as rpc:
+                pool.submit(server.serve_forever, 0.01)
+                try:
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                    conn.request("POST", "/unload", json.dumps({"model": "large"}),
+                                 {"Authorization": "Bearer operator", "X-Homelab-Node": "first"})
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertTrue(self.router.ready(("first", "small")))
+                    self.assertEqual([c.args[0] for c in rpc.call_args_list], ["unload", "status"])
+                    conn.close()
+                finally:
+                    server.shutdown()
+
+    def test_refresh_failure_drops_previous_capacity(self):
+        session = self.router.sessions["first"]
+        with patch.object(session, "rpc", side_effect=gateway.Failure(504)):
+            with self.assertRaises(gateway.Failure):
+                session.refresh()
+        self.assertFalse(self.router.ready(("first", "small")))
+
     def test_http_authorization_and_discovery(self):
         with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
             server.router = self.router

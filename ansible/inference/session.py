@@ -38,6 +38,7 @@ class Session:
         self.policy = {"node": {**node, "ssh": None}, "catalog": catalog}
         self.lock = threading.Lock()
         self.writer = threading.Lock()
+        self.sampling = threading.Lock()
         self.pending = {}
         self.proc = None
         self.status = {}
@@ -119,13 +120,26 @@ class Session:
             with self.lock:
                 self.pending.pop(key, None)
 
-    def monitor(self):
-        while not self.closed:
+    def refresh(self):
+        # A monitor sample started before an unload must never overwrite the
+        # newer capacity measurement that acknowledges the operation.
+        with self.sampling:
             try:
-                self.status = json.loads(b"".join(self.rpc("status", timeout=180)))
+                status = json.loads(b"".join(self.rpc("status", timeout=180)))
+                if not isinstance(status, dict) or not isinstance(status.get("models"), dict):
+                    raise ValueError()
+                self.status = status
                 self.sampled = time.monotonic()
             except (Failure, ValueError):
                 self.status = {}
+                raise Failure(503) from None
+
+    def monitor(self):
+        while not self.closed:
+            try:
+                self.refresh()
+            except Failure:
+                pass
             models = self.status.get("models", {}).values()
             warming = any(m["state"] != "absent" and not m["cached"] and not m["failed"] for m in models)
             time.sleep(2 if warming else 10)
