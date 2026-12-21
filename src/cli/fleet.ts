@@ -32,6 +32,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface FleetServices {
+  readInferenceMetrics?: () => Promise<string>;
   run: Runner;
   source: () => Promise<string>;
   /** The tailnet control plane fleet.json declares, asked for devices
@@ -108,6 +109,9 @@ async function dashboardCommand(
     ),
     nodes,
     {
+      inference: fleet.services.inference,
+      selected: options.node,
+      readInferenceMetrics: services.readInferenceMetrics,
       parked: readParked(),
       run: services.run,
       timeoutMs: options.timeout === undefined ? 15_000 : timeout(options),

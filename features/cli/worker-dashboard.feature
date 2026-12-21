@@ -29,6 +29,8 @@ Feature: A private worker monitoring snapshot on the manager
       | worker     | status      | CPU load    | memory      | PSI         | restarts    |
       | worker-one | Degraded    | 1.25        | 60%         | 0.5%        | 4           |
       | worker-two | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable |
+    And the dashboard did not read gateway metrics
+    And nothing it answers contains "inference"
     And only these programs were run:
       | ssh |
 
@@ -60,3 +62,82 @@ Feature: A private worker monitoring snapshot on the manager
     Then the HTML dashboard shows:
       | worker     | status  | CPU load | memory | PSI | restarts    |
       | worker-one | Reached | 0.5      | 80%    | 0%  | Unavailable |
+
+  Rule: The dashboard shows only current measurements for configured inference machines
+
+    Background:
+      Given inference is configured on these machines:
+        | id          | model |
+        | manager-mac | tiny  |
+        | worker-one  | tiny  |
+        | worker-two  | tiny  |
+
+    Scenario: The manager serves a model while one worker is offline and another has a broken measurement
+      Given the gateway snapshot from 10 seconds ago reads:
+        """
+        {"sampledAt":$TIME,"queue":2,"rejected":3,"nodes":{
+          "manager-mac":{
+            "hardware":{"ramMiB":8192,"availableMiB":4096,"gpuUtilization":null,"vramMiB":0,"vramFreeMiB":0,"devices":["private"]},
+            "models":{"tiny":{"loaded":true,"cached":true,"failed":false,"active":1,"slots":2,"requests":10,"errors":1,"latencyMs":12.5,"tokensPerSecond":8,"stats":{"memoryMiB":730,"peakMiB":800,"raw":"private"},"prompt":"private"},"private":{}}
+          },
+          "worker-one":{},
+          "worker-two":{
+            "hardware":{"ramMiB":16384,"availableMiB":2048,"gpuUtilization":50,"vramMiB":4096,"vramFreeMiB":1024},
+            "models":{"tiny":{"loaded":"<private>"}}
+          },
+          "private":{}
+        }}
+        """
+      When the operator runs "homelab check --dashboard"
+      Then the HTML dashboard includes:
+        | Gateway queue: 2 · Rejected: 3                                                              |
+        | <h3>manager-mac</h3>                                                                        |
+        | Available RAM: 4096 / 8192 MiB · GPU utilization: Unavailable                                |
+        | tiny</th><td>Loaded, Cached</td><td>1 / 2</td><td>730</td><td>10</td><td>1</td><td>12.5</td><td>8</td> |
+        | <h3>worker-one</h3><p>Unavailable</p>                                                       |
+        | GPU utilization: 50% · Free VRAM: 1024 / 4096 MiB                                           |
+      And it answers with at least:
+        """
+        {"inference":{"status":"Available","queue":2,"rejected":3,"nodes":{
+          "manager-mac":{"hardware":{"gpuUtilization":null},"models":{"tiny":{"active":1,"errors":1,"tokensPerSecond":8,"stats":{"memoryMiB":730,"peakMiB":800}}}},
+          "worker-one":{"status":"Unavailable"},
+          "worker-two":{"hardware":{"gpuUtilization":50},"models":{"tiny":null}}
+        }}}
+        """
+      And nothing it answers contains "private"
+
+    Scenario Outline: Unusable gateway samples leave worker monitoring intact
+      Given the gateway snapshot from <age> seconds ago reads:
+        """
+        <snapshot>
+        """
+      When the operator runs "homelab check --dashboard --json"
+      Then it exits with 0
+      And in the answer, "inference.status" is "<status>"
+      And in the answer, "workers.0.id" is "worker-one"
+      And nothing it answers contains "private"
+      And nothing it answers contains "rejected"
+
+      Examples:
+        | age | snapshot                                                       | status      |
+        | 46  | {"sampledAt":$TIME,"queue":1,"rejected":0,"nodes":{}}          | Stale       |
+        | 0   | {"sampledAt":$TIME,"queue":"private","rejected":0,"nodes":{}}  | Unavailable |
+        | 0   | {private                                                       | Unavailable |
+
+    Scenario: The gateway has not written a snapshot yet
+      Given the monitoring probe of "worker-one" reports:
+        """
+        load=0.5
+        """
+      When the operator runs "homelab check --dashboard"
+      Then the HTML dashboard includes:
+        | Gateway metrics: Unavailable |
+      And in the answer, "workers.0.cpuLoad" is 0.5
+
+    Scenario: Worker selection also scopes inference measurements
+      Given the gateway snapshot from 2 seconds ago reads:
+        """
+        {"sampledAt":$TIME,"queue":0,"rejected":0,"nodes":{}}
+        """
+      When the operator runs "homelab check --dashboard --node worker-two --json"
+      Then in the answer, "inference.nodes" is {"worker-two":{"status":"Unavailable"}}

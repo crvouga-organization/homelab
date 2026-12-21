@@ -369,8 +369,133 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["monitoring"],
-      "description": "Singleton services. Every one runs on the manager; workers are clients only.",
+      "description": "Services configured by the manager.",
       "properties": {
+        "inference": {
+          "type": "object",
+          "properties": {
+            "credentials": { "enum": ["local", "provider"] },
+            "catalog": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "pattern": "^https://huggingface\\.co/[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*/resolve/[0-9a-f]{40}/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.gguf$"
+                  },
+                  "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 4,
+                    "maximum": 137438953472
+                  }
+                },
+                "required": ["url", "sha256", "bytes"],
+                "additionalProperties": false
+              }
+            },
+            "nodes": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,62}$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "backend": {
+                    "type": "string",
+                    "enum": ["cpu", "vulkan", "metal", "cuda"]
+                  },
+                  "reserveMiB": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 16777216
+                  },
+                  "cacheMiB": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16777216
+                  },
+                  "budgetMiB": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16777216
+                  },
+                  "models": {
+                    "maxItems": 128,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "model": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+                        },
+                        "device": {
+                          "type": "string",
+                          "pattern": "^(?:cpu|(?:Vulkan|CUDA|MTL)(?:0|[1-9][0-9]?))$"
+                        },
+                        "slots": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 128
+                        },
+                        "context": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1048576
+                        },
+                        "threads": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1024
+                        },
+                        "memoryMiB": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 16777216
+                        },
+                        "tools": { "type": "boolean" },
+                        "state": {
+                          "type": "string",
+                          "enum": ["cached", "serve", "absent"]
+                        },
+                        "idleSeconds": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 86400
+                        }
+                      },
+                      "required": [
+                        "model",
+                        "device",
+                        "slots",
+                        "context",
+                        "threads",
+                        "memoryMiB",
+                        "tools",
+                        "state",
+                        "idleSeconds"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["backend", "reserveMiB", "budgetMiB", "models"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["catalog", "nodes"],
+          "additionalProperties": false
+        },
         "monitoring": {
           "type": "object",
           "additionalProperties": false,
@@ -929,6 +1054,38 @@
                     }
                   },
                   "description": "Optional: the GitHub App private key the manager uses to register runners. It stays on the manager, so this path is one workers are not granted. The file provider keeps it at github-runners-app-key."
+                },
+                "inference-token": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]+$"
+                    },
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
+                  },
+                  "description": "Manager-only bearer credential for the inference gateway."
+                },
+                "inference-admin": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]+$"
+                    },
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
+                  },
+                  "description": "Manager-only bearer credential for the inference gateway."
                 },
                 "tailnet-auth-key": {
                   "type": "object",

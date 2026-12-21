@@ -1,0 +1,262 @@
+"""Loopback OpenAI chat gateway. Only the manager has access to fleet SSH."""
+from collections import defaultdict
+from contextlib import contextmanager
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import threading
+import time
+
+from session import Failure, Session
+
+ROOT = Path(__file__).resolve().parent
+MAX_BODY = 1 << 20
+
+
+class Router:
+    def __init__(self, config):
+        self.catalog = config["catalog"]
+        self.sessions = {name: Session(node, config["catalog"])
+                         for name, node in config["nodes"].items()}
+        self.routes = {(name, s["model"]): s for name, node in config["nodes"].items()
+                       for s in node["models"] if s["state"] == "serve"}
+        self.lock = threading.Condition()
+        self.queue = self.rejected = 0
+        self.metrics = defaultdict(lambda: dict(active=0, requests=0, errors=0, latencyMs=0,
+                                                tokensPerSecond=0, last=0, retry=0))
+
+    def snapshot(self):
+        with self.lock:
+            nodes = {}
+            for name, session in self.sessions.items():
+                status = session.status
+                if time.monotonic() - session.sampled > 45 or not status:
+                    nodes[name] = {}
+                    continue
+                models = {}
+                for model, state in status["models"].items():
+                    stats = self.metrics[name, model]
+                    models[model] = {**state, **{k: v for k, v in stats.items()
+                                                 if k not in ("last", "retry")}}
+                nodes[name] = {**status, "models": models}
+            return dict(nodes=nodes, sampledAt=time.time(), queue=self.queue, rejected=self.rejected)
+
+    def monitor(self):
+        for session in self.sessions.values():
+            threading.Thread(target=session.monitor, daemon=True).start()
+        while True:
+            try:
+                tmp = ROOT / "metrics.tmp"
+                tmp.write_text(json.dumps(self.snapshot()))
+                tmp.replace(ROOT / "metrics.json")
+            except OSError:
+                pass
+            time.sleep(10)
+
+    def ready(self, key):
+        name, model = key
+        session = self.sessions[name]
+        s = self.routes[key]
+        now = time.monotonic()
+        status = session.status
+        state = status.get("models", {}).get(model, {})
+        hw = status.get("hardware", {})
+        if not state or not state.get("cached") or state.get("failed"):
+            return False
+        cold = not state.get("loaded")
+        if cold:
+            used = sum(other["memoryMiB"] for other in session.node["models"]
+                       if status["models"].get(other["model"], {}).get("loaded"))
+            if used + s["memoryMiB"] > session.node["budgetMiB"]:
+                return False
+            if s["device"] != "cpu" and hw.get("deviceFreeMiB", {}).get(s["device"], 0) < s["memoryMiB"]:
+                return False
+        required = session.node["reserveMiB"] + (s["memoryMiB"] if cold else 0)
+        free = hw.get("availableMiB", 0)
+        return (now - session.sampled < 45
+                and free >= required
+                and (not cold or hw.get("admissionMiB", free) >= s["memoryMiB"])
+                and (s["device"] == "cpu" or s["device"] in hw.get("devices", []))
+                and self.metrics[key]["retry"] <= now)
+
+    def models(self):
+        with self.lock:
+            return sorted({key[1] for key in self.routes if self.ready(key)})
+
+    @contextmanager
+    def reserve(self, model, target, body):
+        limit = body.get("max_completion_tokens", body.get("max_tokens", 1))
+        if type(limit) is not int or limit < 1 or ("max_tokens" in body and "max_completion_tokens" in body):
+            raise Failure(400)
+        candidates = [k for k, s in self.routes.items()
+                      if k[1] == model and (target is None or k[0] == target)
+                      and (not body.get("tools") or s["tools"]) and s["context"] > limit]
+        if not candidates:
+            raise Failure(404)
+
+        def rank(key):
+            m = self.metrics[key]
+            # Prefer a warm instance when equally busy, then measured generation speed.
+            state = self.sessions[key[0]].status.get("models", {}).get(key[1], {})
+            return (m["active"] / self.routes[key]["slots"], not state.get("loaded"),
+                    -m["tokensPerSecond"], m["last"])
+
+        with self.lock:
+            until = time.monotonic() + 3
+            while True:
+                ready = [k for k in candidates if self.ready(k)]
+                if not ready:
+                    self.rejected += 1
+                    raise Failure(503)
+                key = min(ready, key=rank)
+                stats = self.metrics[key]
+                if stats["active"] < self.routes[key]["slots"]:
+                    break
+                remaining = until - time.monotonic()
+                if remaining <= 0 or self.queue >= 8:
+                    self.rejected += 1
+                    raise Failure(429)
+                self.queue += 1
+                try:
+                    self.lock.wait(remaining)
+                finally:
+                    self.queue -= 1
+            stats["active"] += 1
+            stats["requests"] += 1
+            start = stats["last"] = time.monotonic()
+        try:
+            yield key, stats
+        except Exception as error:
+            with self.lock:
+                stats["errors"] += 1
+                if isinstance(error, Failure) and error.status >= 500:
+                    stats["retry"] = time.monotonic() + 15
+            raise
+        finally:
+            with self.lock:
+                stats["latencyMs"] = round((time.monotonic() - start) * 1000, 1)
+                stats["active"] -= 1
+                self.lock.notify_all()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, data, code=200):
+        payload = json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def handle_api(self):
+        self.started = False
+        try:
+            self.route()
+        except (ValueError, TypeError, RecursionError, Failure) as error:
+            if not self.started:
+                code = error.status if isinstance(error, Failure) else 400
+                self.reply({"error": {"message": self.responses[code][0], "code": code}}, code)
+
+    do_GET = do_POST = handle_api
+
+    def route(self):
+        auth = self.headers.get("Authorization", "").encode()
+        admin = hmac.compare_digest(auth, self.server.admin)
+        if not admin and not hmac.compare_digest(auth, self.server.token):
+            raise Failure(401)
+        router = self.server.router
+        if self.command == "GET":
+            if self.path == "/catalog" and admin:
+                return self.reply(router.catalog)
+            if self.path == "/v1/models":
+                return self.reply(dict(object="list", data=[
+                    dict(id=m, object="model", created=0, owned_by="homelab") for m in router.models()]))
+            if self.path == "/health":
+                ok = bool(router.models())
+                return self.reply({"ready": ok}, 200 if ok else 503)
+            if self.path == "/metrics" and admin:
+                return self.reply(router.snapshot())
+            raise Failure(404)
+        size = int(self.headers.get("Content-Length", "0"))
+        if not 0 < size <= MAX_BODY or self.headers.get("Transfer-Encoding"):
+            raise Failure(413)
+        body = json.loads(self.rfile.read(size))
+        if not isinstance(body, dict) or not isinstance(body.get("model"), str):
+            raise Failure(400)
+        target = self.headers.get("X-Homelab-Node")
+        model = body["model"]
+        if self.path in ("/load", "/unload") and admin:
+            if (target, model) not in router.routes:
+                raise Failure(404)
+            list(router.sessions[target].rpc(self.path[1:], model))
+            return self.reply({"ok": True})
+        if self.path != "/v1/chat/completions":
+            raise Failure(404)
+        stream = body.get("stream", False)
+        if type(stream) is not bool:
+            raise Failure(400)
+        with router.reserve(model, target, body) as ((name, _), stats):
+            if "max_tokens" not in body and "max_completion_tokens" not in body:
+                body["max_tokens"] = min(2048, router.routes[name, model]["context"] - 1)
+            chunks = router.sessions[name].rpc("chat", model, body)
+            # A failed or interrupted generation is never replayed on another node.
+            sample = bytearray()
+            for chunk in chunks:
+                if not self.started:
+                    self.send_response(200)
+                    self.send_header("X-Homelab-Node", name)
+                    self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+                    self.end_headers()
+                    self.started = True
+                self.wfile.write(chunk)
+                sample.extend(chunk)
+                if len(sample) > MAX_BODY:
+                    del sample[:-MAX_BODY]
+            if not self.started:
+                raise Failure(502)
+            for line in reversed(sample.splitlines()):
+                if b'"timings"' in line:
+                    try:
+                        rate = json.loads(line.removeprefix(b"data: "))["timings"]["predicted_per_second"]
+                        with router.lock:
+                            stats["tokensPerSecond"] = round(float(rate), 2)
+                    except (ValueError, TypeError, KeyError):
+                        pass
+                    break
+
+
+class Server(ThreadingHTTPServer):
+    slots = threading.BoundedSemaphore(48)
+
+    def process_request(self, request, address):
+        request.settimeout(15)
+        if self.slots.acquire(False):
+            super().process_request(request, address)
+        else:
+            self.shutdown_request(request)
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
+
+    def handle_error(self, *args):
+        pass  # Never log request bodies, credentials or engine diagnostics.
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    with Server(("127.0.0.1", 11435), Handler) as server:
+        server.router = Router(json.loads((ROOT / "config.json").read_text()))
+        server.token, server.admin = [b"Bearer " + (ROOT / purpose).read_bytes().strip()
+                                       for purpose in ("inference-token", "inference-admin")]
+        if min(len(server.token), len(server.admin)) < 39 or server.token == server.admin:
+            raise ValueError("invalid credentials")
+        threading.Thread(target=server.router.monitor, daemon=True).start()
+        server.serve_forever()

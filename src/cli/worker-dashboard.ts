@@ -1,3 +1,5 @@
+import { inferenceDashboard, inferenceHtml } from './inference-dashboard';
+import type { Inference } from '../inference';
 import { readFile } from 'node:fs/promises';
 import policy from '../../ansible/ubuntu/policy.json';
 import type { MachineDefinition } from '../definition';
@@ -15,10 +17,16 @@ export async function workerDashboard(
   workers: Pick<MachineDefinition, 'id'>[],
   nodes: FleetNode[],
   {
+    inference,
+    selected,
+    readInferenceMetrics,
     parked,
     run,
     timeoutMs,
   }: {
+    inference: Inference | undefined;
+    selected: string[] | undefined;
+    readInferenceMetrics: (() => Promise<string>) | undefined;
     parked: Record<string, string>;
     run: Runner;
     timeoutMs: number;
@@ -65,6 +73,9 @@ export async function workerDashboard(
       t3Restarts24h,
     };
   });
+  const metrics = inference
+    ? await inferenceDashboard(inference, selected, readInferenceMetrics)
+    : undefined;
   const sampledAt = new Date().toISOString();
   const cell = (value: number | null, suffix = '') =>
     value === null ? 'Unavailable' : `${value}${suffix}`;
@@ -74,7 +85,12 @@ export async function workerDashboard(
   );
   return {
     exitCode: 0,
-    data: { version: 1, sampledAt, workers: rows },
+    data: {
+      version: 1,
+      sampledAt,
+      workers: rows,
+      ...(metrics && { inference: metrics }),
+    },
     text: `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -95,7 +111,7 @@ export async function workerDashboard(
 <thead><tr><th scope="col">Worker</th><th scope="col">Status</th><th scope="col">CPU load (1 min)</th><th scope="col">Available memory</th><th scope="col">CPU PSI (10 s)</th><th scope="col">T3 restarts (24 h)</th></tr></thead>
 <tbody>${body.join('\n')}</tbody>
 </table></div>
-<p>Counts are watchdog restarts after T3 stopped responding. More than ${restartLimit} in 24 hours marks a worker degraded.</p>
+<p>Counts are watchdog restarts after T3 stopped responding. More than ${restartLimit} in 24 hours marks a worker degraded.</p>${metrics ? inferenceHtml(metrics) : ''}
 </html>`,
   };
 }

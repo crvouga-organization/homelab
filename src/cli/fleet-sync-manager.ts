@@ -1,5 +1,11 @@
 import { blocking, type Check, type Runner } from '../types';
-import { disposableStorage, type FleetDefinition } from '../definition';
+import { sshArgs } from '../ssh';
+import { readParked } from '../state/workers';
+import {
+  disposableStorage,
+  sshTarget,
+  type FleetDefinition,
+} from '../definition';
 import type { ManagerNode } from '../manager-sync';
 import { attempt } from '../node-converge-shared';
 import { toolchainChecks } from '../toolchain-checks';
@@ -314,13 +320,36 @@ export async function managerBootRecovery(
 /** The receipt of the manager's own playbook, beside the workers' ones. */
 export const MANAGER_RECEIPT = 'macos-manager';
 
-/** The manager playbook's postconditions, in the order a receipt rechecks them.
- * The old runner listener must stay unloaded. Workers run the static count.
- */
+type ManagerPolicy = Pick<
+  FleetDefinition,
+  'manager' | 'storage' | 'github' | 'services' | 'workers'
+>;
+
+function inferenceInput({ services, workers, manager }: ManagerPolicy) {
+  if (!services.inference) return undefined;
+  const { catalog, nodes } = services.inference;
+  const parked = readParked();
+  const active = Object.entries(nodes).filter(
+    ([id]) => id === manager.id || !Object.hasOwn(parked, id)
+  );
+  return {
+    catalog,
+    nodes: Object.fromEntries(
+      active.map(([id, node]) => {
+        if (id === manager.id) return [id, { ...node, ssh: null }];
+        const worker = workers.find((entry) => entry.id === id)!;
+        const ssh = sshArgs({ id, ssh: sshTarget(worker) });
+        return [id, { ...node, ssh }];
+      })
+    ),
+  };
+}
+
 function managerPlaybookInput(
-  definition: Pick<FleetDefinition, 'manager' | 'storage' | 'github'>
+  definition: ManagerPolicy
 ): Record<string, unknown> {
   return {
+    fleet_inference: inferenceInput(definition),
     fleet_watch_minutes: scheduleIntervals(definition.manager).watchMinutes,
     fleet_placement: definition.manager.placement,
     // The disk GC's policy (storage.disposable in fleet.json).
@@ -329,6 +358,9 @@ function managerPlaybookInput(
   };
 }
 
+/** The manager playbook's postconditions, in the order a receipt rechecks them.
+ * The old runner listener must stay unloaded. Workers run the static count.
+ */
 async function managerPolicyHolds(
   run: Runner,
   host: ManagerHost,
@@ -345,6 +377,29 @@ async function managerPolicyHolds(
   return true;
 }
 
+async function managerVariables(run: Runner, definition: ManagerPolicy) {
+  const variables = managerPlaybookInput(definition);
+  if (definition.services.inference?.credentials === 'provider') {
+    const read = secretVia(run);
+    const token = await read('inference-token');
+    const admin = await read('inference-admin');
+    const valid = /^[A-Za-z0-9._~-]{32,256}$/;
+    if (
+      !token ||
+      !admin ||
+      !valid.test(token) ||
+      !valid.test(admin) ||
+      token === admin
+    )
+      return null;
+    variables['inference_keys'] = {
+      'inference-token': token,
+      'inference-admin': admin,
+    };
+  }
+  return variables;
+}
+
 /** On every applying sync the manager applies `ansible/macos/manager.yml`
  * like a worker applies its baseline: in check mode first, then for real,
  * with a receipt that skips an unchanged playbook while its postconditions
@@ -354,7 +409,7 @@ async function managerPolicyHolds(
  */
 export async function convergeManagerPolicy(
   run: Runner,
-  definition: Pick<FleetDefinition, 'manager' | 'storage' | 'github'>,
+  definition: ManagerPolicy,
   host: ManagerHost = MACOS_MANAGER,
   {
     root = PACKAGE_ROOT,
@@ -376,25 +431,40 @@ export async function convergeManagerPolicy(
       status: 'not-applicable',
       summary: 'The manager playbook is for a macOS manager.',
     };
+  const variables = await managerVariables(run, definition);
+  if (!variables)
+    return {
+      id: 'manager:playbook',
+      status: 'fail',
+      summary: 'INFERENCE_CREDENTIALS_INVALID',
+      remedy: {
+        action:
+          'Provide distinct inference-token and inference-admin credentials in the manager secrets provider.',
+      },
+    };
   const result = await runAnsibleWithReceipt(
     run,
     join(root, 'ansible/macos/manager.yml'),
     {
       cwd: join(root, 'ansible/macos'),
       timeoutMs: 300_000,
-      input: JSON.stringify(managerPlaybookInput(definition)),
+      input: JSON.stringify(variables),
     },
     {
       name: MANAGER_RECEIPT,
       // The disk GC job runs the workers' collector with their policy.
       sources: [
         join(root, 'ansible/macos'),
+        join(root, 'ansible/inference'),
         join(root, 'ansible/ubuntu/disk-gc.py'),
         join(root, 'ansible/ubuntu/worktree-reaper.py'),
         join(root, 'ansible/ubuntu/policy.json'),
       ],
       checkFirst: true,
-      verify: () => managerPolicyHolds(run, host, uid),
+      verify: async () =>
+        (await managerPolicyHolds(run, host, uid)) &&
+        (!definition.services.inference ||
+          (await jobLoaded(run, uid, 'dev.homelab.inference'))),
       ...(receipts ? { directory: receipts } : {}),
       ...(scratch ? { scratch } : {}),
       ...(now === undefined ? {} : { now }),

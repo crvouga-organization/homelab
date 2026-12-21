@@ -1,0 +1,169 @@
+"""Run a fixture server on a real private socket without a model or a GPU."""
+from concurrent.futures import ThreadPoolExecutor
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SPEC = importlib.util.spec_from_file_location("engine", Path(__file__).parents[2] / "inference/engine.py")
+engine = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(engine)
+
+MODEL = dict(model="demo", device="cpu", context=512, slots=2, threads=3, memoryMiB=128)
+BODY = dict(messages=[dict(role="user", content="keep\n café 🔥  ")])
+SERVER = r'''
+import http.server, json, os, socketserver, sys, threading
+from pathlib import Path
+
+def arg(key):
+    return sys.argv[sys.argv.index(key) + 1]
+
+assert "LLAMA_ARG_HOST" not in os.environ
+assert arg("--ctx-size") == "1024" and arg("--parallel") == "2"
+assert arg("--threads") == "3" and arg("--fit") == "off"
+assert arg("--split-mode") == "none"
+assert arg("--gpu-layers") == ("0" if arg("--device") == "none" else "all")
+if arg("--model") == "bad":
+    sys.exit("confidential startup failure")
+print("using device Vulkan0 (GPU)", flush=True)
+print("offloaded " + arg("--model") + "/12 layers to GPU", flush=True)
+barrier = threading.Barrier(2, timeout=3)
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.path == "/health"
+        self.send_response(200)
+        self.end_headers()
+
+    def do_POST(self):
+        assert self.path == "/v1/chat/completions"
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if body.get("seed") == 42:
+            self.send_error(400, "confidential server error")
+            return
+        barrier.wait()
+        self.send_response(200)
+        self.end_headers()
+        data = json.dumps(body, ensure_ascii=False).encode()
+        self.wfile.write(b"data: " + data + b"\n\ndata: [DONE]\n\n" if body["stream"] else data)
+
+    def log_message(self, *args):
+        pass
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    pass
+
+with Server(arg("--host"), Handler) as server:
+    Path(arg("--host")).with_suffix(".pid").write_text(str(os.getpid()))
+    server.serve_forever()
+'''
+
+
+class InferenceEngine(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        binary = Path(directory) / "llama-server"
+        binary.write_text(f"#!{sys.executable}\n" + SERVER)
+        binary.chmod(0o700)
+        self.enterContext(patch.object(engine, "SERVER", binary))
+        self.enterContext(patch.dict(os.environ, LLAMA_ARG_HOST="unsafe"))
+        self.enterContext(patch.object(engine, "LINUX", False))
+
+    def instance(self, layers="12", device="cpu"):
+        instance = engine.Engine(dict(MODEL, device=device), Path(layers))
+        self.addCleanup(instance.close)
+        return instance
+
+    def test_private_concurrent_chat_and_shutdown(self):
+        instance = self.instance()
+        self.assertFalse(instance.healthy())
+        instance.start()
+        path = Path(instance._socket)
+        self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+        pid = int(path.with_suffix(".pid").read_text())
+
+        def chat(stream):
+            return b"".join(instance.chat(dict(BODY, stream=stream)))
+
+        with ThreadPoolExecutor(2) as pool:
+            data, stream = pool.map(chat, [False, True])
+        self.assertEqual(json.loads(data), dict(BODY, model="demo", stream=False))
+        self.assertEqual(stream, b"data: " + data.replace(b"false", b"true") + b"\n\ndata: [DONE]\n\n")
+        with self.assertRaisesRegex(ValueError, "^chat rejected$"):
+            list(instance.chat(dict(BODY, seed=42)))
+        self.assertEqual(instance.stats()["completed"], 2)
+        self.assertEqual(instance.stats()["active"], 0)
+        instance.close()
+        instance.close()
+        self.assertFalse(instance.healthy())
+        self.assertFalse(path.parent.exists())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_offload_requires_all_layers_on_selected_device(self):
+        instance = self.instance(device="Vulkan0")
+        instance.start()
+        self.assertTrue(instance.healthy())
+        for layers, device in [("11", "Vulkan0"), ("12", "Vulkan1")]:
+            other = self.instance(layers, device)
+            with self.assertRaisesRegex(RuntimeError, "offload"):
+                other.start()
+            self.assertFalse(other.healthy())
+            self.assertIsNone(other._directory)
+
+    def test_failed_start_is_sanitized(self):
+        instance = self.instance("bad")
+        with self.assertRaisesRegex(RuntimeError, "^engine failed to start$"):
+            instance.start()
+        self.assertIsNone(instance._directory)
+
+    def test_reject_extensions_and_media_before_contacting_server(self):
+        instance = self.instance()
+        for update in [
+            {"model": "another"}, {"chat_template": "custom"}, {"grammar": "custom"},
+            {"lora": []}, {"id_slot": 0}, {"tools": [{"type": "web_search"}]},
+            {"response_format": {"type": "json_schema", "json_schema": {"schema": {"$ref": "file:///secret"}}}},
+            {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://invalid"}}]}]},
+            {"messages": [{"role": "user", "content": [{"type": "text", "text": "ok", "file": "secret"}]}]},
+        ]:
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                list(instance.chat(dict(BODY, **update)))
+
+    def test_linux_scope(self):
+        with patch.object(engine, "LINUX", True):
+            args = self.instance()._command()
+        self.assertIn("--scope", args)
+        self.assertIn("--user", args)
+        self.assertIn("--property=MemoryMax=128M", args)
+        self.assertTrue(any(str(a).startswith("--unit=homelab-inference-") for a in args))
+
+    def test_shared_scope_headroom(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for file, value in {"high": 3000, "max": 5000, "current": 2300}.items():
+            (root / ("memory." + file)).write_text(str(value * engine.MIB))
+        (root / "memory.stat").write_text(f"inactive_file {300 * engine.MIB}\n")
+        self.assertEqual(engine.scope_headroom(root), 1000)
+        (root / "memory.high").write_text("max")
+        self.assertEqual(engine.scope_headroom(root), 3000)
+
+    def test_hardware(self):
+        def read(*cmd):
+            if "--list-devices" in cmd:
+                return "Available devices:\n  MTL0: Test GPU (128 MiB, 63 MiB free)\n  Vulkan0: llvmpipe (512 MiB, 511 MiB free)\n"
+            if "hw.memsize" in cmd:
+                return str(2**30)
+            return "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 64."
+
+        with patch.object(engine, "_read", read):
+            info = engine.hardware()
+        self.assertEqual(info["devices"], ["MTL0"])
+        self.assertEqual(info["vramFreeMiB"], 63)
+        self.assertEqual(info["availableMiB"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

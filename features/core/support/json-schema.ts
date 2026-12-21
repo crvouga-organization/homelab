@@ -13,6 +13,8 @@ const KNOWN = new Set([
   'const',
   'enum',
   'pattern',
+  'maxLength',
+  'propertyNames',
   'format',
   'required',
   'properties',
@@ -63,6 +65,11 @@ export function conforms(schema: Schema, value: unknown): boolean {
       !new RegExp(schema['pattern'], 'u').test(value)
     )
       return false;
+    if (
+      typeof schema['maxLength'] === 'number' &&
+      value.length > schema['maxLength']
+    )
+      return false;
     if (schema['format'] === 'email' && !EMAIL.test(value)) return false;
   }
   if (typeof value === 'number') {
@@ -99,9 +106,19 @@ export function conforms(schema: Schema, value: unknown): boolean {
     const required = (schema['required'] ?? []) as string[];
     if (required.some((key) => !(key in fields))) return false;
     for (const [key, item] of Object.entries(fields)) {
-      if (properties[key]) {
-        if (!conforms(properties[key], item)) return false;
+      if (
+        schema['propertyNames'] &&
+        !conforms(schema['propertyNames'] as Schema, key)
+      )
+        return false;
+      if (Object.hasOwn(properties, key)) {
+        if (!conforms(properties[key]!, item)) return false;
       } else if (schema['additionalProperties'] === false) return false;
+      else if (
+        typeof schema['additionalProperties'] === 'object' &&
+        !conforms(schema['additionalProperties'] as Schema, item)
+      )
+        return false;
     }
   }
   if (Array.isArray(schema['oneOf'])) {

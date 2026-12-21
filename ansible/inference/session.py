@@ -1,0 +1,131 @@
+"""Multiplex bounded request streams through one supervised SSH session."""
+import base64
+import json
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+
+class Failure(Exception):
+    def __init__(self, status):
+        self.status = status
+
+
+def command(node):
+    if node["ssh"] is None:
+        return [sys.executable, "-u", str(Path(__file__).with_name("node.py"))]
+    remote = '/usr/bin/python3 -u "$HOME/.local/share/homelab/inference/node.py"'
+    if node["backend"] == "vulkan":
+        # Keep access to the render group scoped to this process tree.
+        remote = ('sudo -n -u "$(id -un)" -g render -- /usr/bin/env '
+                  'XDG_RUNTIME_DIR="/run/user/$(id -u)" ' + remote)
+    return [*node["ssh"], remote]
+
+
+class Session:
+    def __init__(self, node, catalog):
+        self.node = node
+        self.policy = {"node": {**node, "ssh": None}, "catalog": catalog}
+        self.lock = threading.Lock()
+        self.writer = threading.Lock()
+        self.pending = {}
+        self.proc = None
+        self.status = {}
+        self.sampled = 0
+        self.closed = False
+
+    @staticmethod
+    def interrupt(stream, error):
+        try:
+            if stream.full():
+                stream.get_nowait()
+        except queue.Empty:
+            pass
+        stream.put_nowait((None, error))
+
+    def read(self, proc):
+        try:
+            for line in proc.stdout:
+                key, data, error = json.loads(line)
+                with self.lock:
+                    stream = self.pending.get(key)
+                if stream:
+                    try:
+                        stream.put((data, error), timeout=2)
+                    except queue.Full:
+                        # A stalled client must not block every stream indefinitely.
+                        with self.lock:
+                            self.pending.pop(key, None)
+                        self.interrupt(stream, 504)
+        finally:
+            with self.lock:
+                if self.proc is proc:
+                    self.proc = None
+                    self.status = {}
+                    for stream in self.pending.values():
+                        self.interrupt(stream, 503)
+                    self.pending.clear()
+            proc.stdin.close()
+            proc.stdout.close()
+            try:
+                proc.wait(8)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+    def rpc(self, action, model="", body=None, timeout=600):
+        key = uuid.uuid4().hex
+        stream = queue.Queue(32)
+        try:
+            with self.writer:
+                with self.lock:
+                    if self.closed:
+                        raise Failure(503)
+                    initial = self.proc is None
+                    if initial:
+                        self.proc = subprocess.Popen(command(self.node), stdin=subprocess.PIPE,
+                                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                        threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
+                    proc = self.proc
+                    self.pending[key] = stream
+                # The reader must be free to drain stdout while a long prompt is written.
+                if initial:
+                    proc.stdin.write(json.dumps(self.policy).encode() + b"\n")
+                proc.stdin.write(json.dumps([key, action, model, body]).encode() + b"\n")
+                proc.stdin.flush()
+            deadline = time.monotonic() + timeout
+            while True:
+                data, error = stream.get(timeout=max(0, deadline - time.monotonic()))
+                if error:
+                    raise Failure(error)
+                if data is None:
+                    return
+                yield base64.b64decode(data)
+        except queue.Empty:
+            raise Failure(504) from None
+        except (OSError, ValueError):
+            raise Failure(503) from None
+        finally:
+            with self.lock:
+                self.pending.pop(key, None)
+
+    def monitor(self):
+        while not self.closed:
+            try:
+                self.status = json.loads(b"".join(self.rpc("status", timeout=180)))
+                self.sampled = time.monotonic()
+            except (Failure, ValueError):
+                self.status = {}
+            models = self.status.get("models", {}).values()
+            warming = any(m["state"] != "absent" and not m["cached"] and not m["failed"] for m in models)
+            time.sleep(2 if warming else 10)
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            if self.proc:
+                self.proc.stdin.close()

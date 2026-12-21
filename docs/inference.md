@@ -1,0 +1,264 @@
+# Inference
+
+The manager exposes OpenAI text chat at `http://127.0.0.1:11435/v1`.
+It forwards requests to private engine sockets over existing fleet SSH
+sessions. Local inference on the manager uses the same protocol on pipes.
+No worker opens a TCP listener. No model is downloaded until the fleet
+declares its exact artifact and placement.
+
+## Declare a workload
+
+In the consumer project, add `inference` beside `monitoring` in
+`services`. The following example uses the example fleet. Replace the
+artifact placeholders with the three values in `smokeModel` from the
+[release policy](../ansible/inference/policy.json) for a small test.
+Use the same version of that file as the installed package.
+
+```json
+{
+  "credentials": "local",
+  "catalog": {
+    "small": {
+      "url": "REPLACE_WITH_IMMUTABLE_URL",
+      "sha256": "REPLACE_WITH_SHA256",
+      "bytes": 396705472
+    }
+  },
+  "nodes": {
+    "worker-one": {
+      "backend": "cpu",
+      "reserveMiB": 4096,
+      "budgetMiB": 2048,
+      "models": [
+        {
+          "model": "small",
+          "state": "serve",
+          "device": "cpu",
+          "memoryMiB": 2048,
+          "context": 2048,
+          "slots": 2,
+          "threads": 4,
+          "idleSeconds": 90,
+          "tools": true
+        }
+      ]
+    }
+  }
+}
+```
+
+For another model use a public, single-file GGUF. Read the upstream model
+card and license. The Hugging Face API at
+`https://huggingface.co/api/models/OWNER/REPOSITORY?blobs=true` lists the
+commit in `sha` and artifact metadata in `siblings`. Use the file's
+`lfs.sha256`, exact `size` and
+`https://huggingface.co/OWNER/REPOSITORY/resolve/COMMIT/FILENAME.gguf`.
+The installer validates HTTPS redirects, bytes, header and digest, reserves
+free disk and publishes by atomic rename. The total declared download size
+per node is bounded by `cacheMiB`, which defaults to twice `budgetMiB`.
+Identical digests count once. Explicitly retire old files to reclaim space. Never put credentials in a URL.
+
+Commit the configuration. Preview with `homelab converge --dry-run`, then
+run `homelab converge --no-restart-busy` on the manager. Changes to the
+gateway or placement restart the gateway and interrupt active generations.
+Allow them to finish first. The manager playbook installs engines in
+parallel. The gateway verifies and downloads models asynchronously. Check
+`homelab check --dashboard --json` before sending traffic. A parked worker
+is excluded when the manager reconverges.
+
+| Desired result        | Configuration and action                                                                                                                                 |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discover hardware     | Give the node a backend and empty `models`, converge, inspect `/metrics`                                                                                 |
+| Cache without serving | Set `state` to `cached` and converge                                                                                                                     |
+| Enable on demand      | Set `state` to `serve` and converge                                                                                                                      |
+| Warm or unload        | POST `/load` or `/unload` with administrator access and a node ID                                                                                        |
+| Stop serving          | Change to `cached` and converge. Unloading alone allows a later request to reload                                                                        |
+| Replace               | Add a second alias with the new pin, test it, switch clients, then retire the old alias                                                                  |
+| Delete                | Set `state` to `absent`, converge and confirm the worker was reached before removing the entry. Shared digests remain until the last reference is absent |
+| Retire                | Delete artifacts first if desired. Remove `services.inference` and converge to stop the gateway and remove its keys and configuration                    |
+
+A node can host multiple instances under distinct aliases. Reuse an alias
+across machines for balancing. Declare each GPU separately by its reported
+device ID. Instances use one device and never split a model across nodes.
+For an external GPU check the IDs again after attaching or disconnecting it.
+
+## Choose an engine and limits
+
+The current adapter runs the pinned llama.cpp server with GGUF on
+Ubuntu x86-64 and arm64 or Apple Silicon macOS. Backend choices are
+`cpu` with `cpu`, `vulkan` with `Vulkan0`, `cuda` with `CUDA0`, and
+`metal` with `MTL0`. GPU indices start at zero. Only explicit `cpu`
+placements run CPU inference. The gateway requires a device match, sufficient
+reported memory and evidence of full layer offload. Driver support is a
+prerequisite. Vulkan workers use their existing noninteractive sudo grant to
+run the session as the same user with the render group. No group membership
+changes. Linux on Apple Silicon uses Mesa Vulkan when supported. Metal requires
+macOS. A kernel driver alone does not prove acceleration.
+
+Compare prompt and generation rates with the same model, context, threads
+and prompts. Repeat after warmup. Increase context and concurrent requests
+gradually, watch RAM and device headroom, and test the model's function
+calls before declaring `tools`. Record the winning placement in Git.
+There is no automatic engine autotuning. The engine process and its chat
+translation live in `engine.py`, artifact and runtime handling in
+`artifacts.py`. Another engine or artifact format needs a corresponding
+implementation and validation in the configuration schema.
+
+Each active instance reserves `memoryMiB` within `budgetMiB`. Include
+weights, KV caches for all slots and runtime overhead. Keep `reserveMiB`
+available to T3, Actions runners and the OS. The admission check considers
+available RAM, the selected GPU and Linux user slice limits. It counts
+only inactive file cache as reclaimable within a limited slice. Unified memory and GPU-visible memory
+can overlap. Do not add them together. Linux uses a low-weight user scope,
+a CPU quota in cores equal to `threads`, a memory limit and zero swap.
+Driver allocations can escape a cgroup. macOS uses low priority and admission
+control without a hard memory cap. Idle engines exit after `idleSeconds` or
+earlier under memory pressure. Use conservative budgets on shared machines.
+
+## Access
+
+By default Ansible issues separate local random keys in the manager's
+private `~/.local/share/homelab/inference` directory. The client key is
+`inference-token`. Keep `inference-admin` on the manager. All processes
+running as the manager account are in the trust boundary. For reproducible
+credentials set `credentials` to `provider` and provision both purposes
+through the [secrets provider](authentication.md) for the manager only.
+Use independent random strings of 32 to 256 URL-safe characters (letters,
+digits, dot, underscore, tilde or hyphen). Rotate them through the provider
+and converge. Never commit either value or include one in a command line.
+Local keys are replaced after manager recovery.
+
+For remote applications forward the loopback port over an authenticated
+SSH connection to the manager. Use the existing trusted alias and replace
+`MANAGER` below. Give the application the client key through its secret store.
+
+```sh
+ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:11435:127.0.0.1:11435 MANAGER
+```
+
+All requests require a bearer token. This example runs on the manager and
+reads the key without placing it in the process arguments.
+
+```python
+from pathlib import Path
+import json, urllib.request
+
+root = Path.home() / ".local/share/homelab/inference"
+headers = {"Authorization": "Bearer " + (root / "inference-token").read_text().strip(),
+           "Content-Type": "application/json"}
+body = {"model": "small", "messages": [{"role": "user", "content": "Hello"}],
+        "max_tokens": 64}
+req = urllib.request.Request("http://127.0.0.1:11435/v1/chat/completions",
+                             json.dumps(body).encode(), headers)
+with urllib.request.urlopen(req, timeout=180) as response:
+    print(response.headers["X-Homelab-Node"], json.load(response)["choices"])
+```
+
+- GET `/v1/models` lists ready aliases. GET `/health` returns 503 when none are ready.
+- POST `/v1/chat/completions` accepts text chat, function tools and SSE streaming.
+  Set `X-Homelab-Node` to restrict a request to a single node. The response
+  names the selected node. The router checks declared tool support, output
+  limit, live capacity and slot occupancy. Ties favor loaded instances and
+  measured generation speed. Without an output limit the gateway allows
+  up to 2048 generated tokens. The engine validates prompt fit.
+  A 404 means no compatible placement, 503 means unavailable and 429 means
+  saturated. The queue holds eight requests for at most three seconds.
+  Requests must fit in 1 MiB. A partial generation is never retried.
+- Administrator GET `/catalog` lists every approved artifact, including offline ones.
+- Administrator GET `/metrics` returns JSON for hardware and per-instance
+  readiness, loaded state, traffic, errors, latest latency and generation
+  speed when the engine reports it. Counters reset on gateway restart.
+  Missing GPU utilization means the driver did not expose a reading.
+- Administrator POST `/load` and `/unload` require `X-Homelab-Node` and
+  `{"model":"small"}`. Only declared serving models can be loaded. Active
+  requests prevent an unload. The API accepts no download URL or command.
+
+## Recovery
+
+Launchd restarts the manager gateway. Closing its pipes releases the
+engines. The gateway reconnects lost SSH sessions and checks cached files
+again. It excludes stale samples after 45 seconds. An engine that exits is
+recreated on demand. If a worker missed installation, bring it online and
+reapply the manager policy. If downloads fail, check free space, connectivity
+and the pinned metadata. Retries are bounded. Never disable integrity checks
+or switch a missing GPU to CPU implicitly. If an upgrade fails, restore the
+previous pins in the consumer project and converge.
+
+## Field measurements
+
+These are observations on a busy fleet. They are useful for sizing a
+canary, not performance guarantees. Tests ran with normal T3 and Actions
+workloads present. The model servers used the [pinned runtime](../ansible/inference/policy.json).
+No agent provider settings were changed.
+
+### Muse Glimmer 1.5 30B on Ubuntu Asahi
+
+A 2023 M2 Max with 32 GB unified memory reported 31,919 MiB RAM and a
+15,959 MiB Honeykrisp Vulkan heap. The device was visible to the render
+group. The ordinary login could not use it. The text-only model was
+Unsloth's UD-IQ2_M quantization, 12,251,578,656 bytes. Smaller quantization
+left space for two 4,096-token slots and the rest of the machine.
+The test used two CPU threads, temperature zero, 512-token batches, no
+warmup and a 129-token repeated-word prompt with 16 generated tokens.
+
+| Placement               | Prompt tokens/s | Generated tokens/s | Wall time for two concurrent short requests |
+| ----------------------- | --------------: | -----------------: | ------------------------------------------: |
+| CPU                     |            0.93 |               0.87 |                                    145.81 s |
+| Vulkan, 4 of 53 layers  |           11.29 |               0.76 |                                     21.46 s |
+| Vulkan, 53 of 53 layers |           19.58 |               5.99 |                                      7.82 s |
+
+The CPU and partial runs used an 8 GiB scope with memory-mapped weights.
+The full run used a 15 GiB scope without memory mapping. Workload and
+cache pressure changed across runs, so these measurements compare whole
+configurations. The concurrent pair used 65 prompt tokens and three new
+tokens per request. It measures cold latency, not sustained throughput.
+The partial run recorded 238 successful GPU submissions in seven seconds.
+The full run selected Vulkan0 and logged 53 of 53 layers offloaded, with
+10,950 MiB of model buffers on Vulkan and 721 MiB in host buffers. The
+scope reached 15 GiB including page cache. GPU utilization percentage was
+unavailable on Asahi.
+
+Two simultaneous requests used a single `get_stock` function, one required
+string argument, distinct SKUs, automatic tool choice, low reasoning and a
+96-token output limit. Both partial-offload requests timed out at 240 s.
+Both full-offload requests produced exactly one correct call in about 84 s.
+Two more concurrent calls through the deployed gateway returned the exact
+function and arguments in 82.91 and 83.26 s at 4.53 and 4.65 generated
+tokens/s per request. No tool was executed. Four correct Vulkan calls
+are too few to establish agent reliability.
+
+An explicit six-thread CPU replica on a 64 GiB AMD worker served both
+gateway calls correctly in about 102 s each at 20.17 prompt and 1.26
+generated tokens/s per request. It provides capacity during memory
+pressure on the Studio. Clients requiring Vulkan can target the Studio.
+
+A 2,049-token prompt completed at 29.19 prompt tokens/s. A 4,081-token
+attempt reached 3,072 processed tokens before a competing workload's I/O
+pressure stopped the test. A subsequent gateway request completed a
+4,052-token prompt at 27.26 tokens/s and generated three tokens in the
+4,096-token slot. This tests capacity with repetitive input. It does
+not measure long-context recall or the maximum supported window.
+Keep a 5 GiB host reserve in addition to the 15 GiB instance budget. When
+available RAM falls below 20 GiB the router excludes the cold instance.
+
+### Smaller workloads
+
+A Qwen3 0.6B Q4_K_M text chat generating 64 tokens through the gateway
+reached 72 and 79 tokens/s on two Asahi Vulkan workers, 90 and 81 on two
+AMD CPU workers and 190 on the Metal manager. Each machine also returned
+a correctly formed weather tool call. Six concurrent requests completed
+across the five machines. A single two-slot worker accepted two of twelve
+simultaneous long requests and returned 429 to ten. A second Q5_K_M alias
+ran concurrently on that worker, expired and was deleted through policy.
+Killing the test engine caused the next request to reload it.
+
+On one AMD worker, three 256-prompt and 64-generation benchmark trials
+with four threads yielded 558 and 113 tokens/s on CPU versus 677 and 63
+on integrated Vulkan. For generation-heavy use the CPU won. On the
+Apple Silicon manager, three equivalent native benchmark trials averaged
+7,221 and 228 tokens/s using Metal and 7,645 and 246 using MLX with its
+own 4-bit weights. These were different quantizations and benchmark
+drivers. The MLX result did not test the gateway, concurrency or tool
+calls. The deployed Metal adapter retains the tested GGUF artifact and
+private socket contract. CUDA, external docks and multi-GPU placement
+have not been validated on physical devices.

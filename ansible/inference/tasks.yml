@@ -1,0 +1,169 @@
+---
+- name: Inspect the inference LaunchAgent
+  ansible.builtin.stat:
+    path: '{{ inference_plist }}'
+  register: inference_present
+
+- name: Manage the inference workload
+  when: fleet_inference is defined or inference_present.stat.exists
+  block:
+    - name: Read an existing gateway job before changing it
+      ansible.builtin.slurp:
+        src: '{{ inference_plist }}'
+      register: inference_existing
+      no_log: true
+      when: inference_present.stat.exists
+
+    - name: Refuse an unmanaged gateway job
+      ansible.builtin.assert:
+        that:
+          - "'<!-- Managed by homelab: inference -->' in (inference_existing.content | b64decode)"
+        quiet: true
+      when: inference_present.stat.exists
+
+    - name: Determine the manager user domain
+      ansible.builtin.command:
+        argv: [/usr/bin/id, -u]
+      check_mode: false
+      changed_when: false
+      register: inference_uid
+
+    - name: Inspect the loaded inference gateway
+      ansible.builtin.command:
+        argv:
+          [
+            /bin/launchctl,
+            print,
+            '{{ inference_domain }}/{{ inference_label }}',
+          ]
+      check_mode: false
+      failed_when: false
+      changed_when: false
+      register: inference_loaded
+
+    - name: Prepare the inference runtime
+      when: fleet_inference is defined
+      block:
+        - name: Protect inference configuration and credentials
+          ansible.builtin.file:
+            path: '{{ inference_root }}'
+            state: directory
+            mode: '0700'
+
+        - name: Install the inference service and runtime installer
+          ansible.builtin.copy:
+            src: '{{ playbook_dir }}/../inference/{{ item }}'
+            dest: '{{ inference_root }}/{{ item }}'
+            mode: '0600'
+          loop:
+            [
+              node.py,
+              engine.py,
+              artifacts.py,
+              policy.json,
+              deploy.py,
+              session.py,
+              gateway.py,
+            ]
+          register: inference_code
+
+        - name: Declare inference placement and approved downloads
+          ansible.builtin.copy:
+            content: '{{ fleet_inference | to_nice_json }}'
+            dest: '{{ inference_root }}/config.json'
+            mode: '0600'
+          register: inference_config
+
+        - name: Install pinned engines on the manager and workers using fleet SSH
+          ansible.builtin.command:
+            argv:
+              - '{{ inference_home }}/.local/share/mise/shims/python3'
+              - '{{ inference_root }}/deploy.py'
+            chdir: '{{ inference_home }}'
+          register: inference_engines
+          changed_when: inference_engines.stdout == 'changed'
+          when: not ansible_check_mode
+
+        - name: Install independent private gateway credentials
+          ansible.builtin.copy:
+            dest: '{{ inference_root }}/{{ item }}'
+            content: "{{ inference_keys[item] if inference_keys is defined else lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}"
+            mode: '0600'
+            force: '{{ inference_keys is defined }}'
+          loop: [inference-token, inference-admin]
+          no_log: true
+          register: inference_credentials
+
+        - name: Supervise the loopback inference gateway
+          ansible.builtin.copy:
+            dest: '{{ inference_plist }}'
+            mode: '0600'
+            content: |
+              <?xml version="1.0" encoding="UTF-8"?>
+              <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+              <!-- Managed by homelab: inference -->
+              <plist version="1.0"><dict>
+                <key>Label</key><string>{{ inference_label }}</string>
+                <key>ProgramArguments</key><array>
+                  <string>{{ inference_home | e }}/.local/share/mise/shims/python3</string>
+                  <string>{{ inference_root | e }}/gateway.py</string>
+                </array>
+                <key>WorkingDirectory</key><string>{{ inference_home | e }}</string>
+                <key>KeepAlive</key><true/>
+                <key>ThrottleInterval</key><integer>15</integer>
+                <key>Umask</key><integer>63</integer>
+              </dict></plist>
+          register: inference_agent
+
+    - name: Determine whether to replace the gateway
+      ansible.builtin.set_fact:
+        inference_reload: >-
+          {{ fleet_inference is not defined or inference_code.changed or inference_config.changed
+             or inference_engines.changed or inference_agent.changed or inference_credentials.changed }}
+
+    - name: Stop the retired or superseded gateway and its private sessions
+      ansible.builtin.command:
+        argv:
+          [
+            /bin/launchctl,
+            bootout,
+            '{{ inference_domain }}/{{ inference_label }}',
+          ]
+      when: inference_loaded.rc == 0 and inference_reload
+      changed_when: true
+
+    - name: Retire the inference LaunchAgent and revoke its keys
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: absent
+      loop:
+        - '{{ inference_plist }}'
+        - '{{ inference_root }}/inference-token'
+        - '{{ inference_root }}/inference-admin'
+        - '{{ inference_root }}/config.json'
+        - '{{ inference_root }}/metrics.json'
+      when: fleet_inference is not defined
+
+    - name: Start the inference gateway
+      ansible.builtin.command:
+        argv:
+          [
+            /bin/launchctl,
+            bootstrap,
+            '{{ inference_domain }}',
+            '{{ inference_plist }}',
+          ]
+      when: fleet_inference is defined and (inference_loaded.rc != 0 or inference_reload)
+      changed_when: true
+
+    - name: Verify authentication is required before returning any model information
+      ansible.builtin.uri:
+        url: http://127.0.0.1:11435/v1/models
+        status_code: 401
+        use_proxy: false
+        use_netrc: false
+      register: inference_probe
+      retries: 10
+      delay: 2
+      until: inference_probe is successful
+      when: fleet_inference is defined and not ansible_check_mode

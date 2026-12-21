@@ -19,6 +19,7 @@ import {
   type IdeId,
   type T3Definition,
 } from './ide/definition';
+import { parseInference, type Inference } from './inference';
 import { parseNotify, type NotifyConfig } from './notify';
 import { UBUNTU_RELEASES, ubuntuRelease } from './platform/ubuntu-release';
 import { parseGithubPolicy, type GithubPolicy } from './github/policy';
@@ -151,6 +152,7 @@ export interface FleetDefinition {
    */
   canary?: string;
   services: {
+    inference?: Inference;
     monitoring: {
       hubPort: 8443;
       /** Public dashboard origin. */
@@ -812,7 +814,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
     ...(fields['canary'] === undefined
       ? {}
       : { canary: canary(fields['canary'], workers) }),
-    services: services(fields['services']),
+    services: services(fields['services'], seen),
     ubuntu: baseline(fields['ubuntu']),
     ...(fields['worker'] === undefined
       ? {}
@@ -945,11 +947,22 @@ function canary(value: unknown, workers: MachineDefinition[]): string {
     return fail('$.canary', 'the id of a declared worker', value);
   return value;
 }
-/** Singleton services name no host: they always run on the manager. */
-function services(value: unknown): FleetDefinition['services'] {
+function services(
+  value: unknown,
+  ids: ReadonlySet<string>
+): FleetDefinition['services'] {
   const fields = object(value, '$.services');
-  keys(fields, ['monitoring'], '$.services');
-  return { monitoring: monitoringService(fields['monitoring']) };
+  keys(fields, ['monitoring', 'inference'], '$.services');
+  return {
+    monitoring: monitoringService(fields['monitoring']),
+    ...(fields['inference'] === undefined
+      ? {}
+      : {
+          inference: block('$.services.inference', () =>
+            parseInference(fields['inference'], ids)
+          ),
+        }),
+  };
 }
 /** A block parsed elsewhere: its own message says what it expects. */
 function block<T>(path: string, parse: () => T): T {

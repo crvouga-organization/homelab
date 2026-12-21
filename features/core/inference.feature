@@ -1,0 +1,84 @@
+Feature: A fleet can declare immutable models and where to run them
+  Background:
+    Given the example fleet configuration
+    And the fleet configuration sets "services.inference" to:
+      """
+      {
+        "catalog": {
+          "tiny": {
+            "url": "https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/quant/tiny.gguf",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "bytes": 4096
+          }
+        },
+        "nodes": {
+          "worker-one": {
+            "backend": "vulkan", "reserveMiB": 512, "budgetMiB": 4096,
+            "models": [{
+              "model": "tiny", "device": "Vulkan0", "slots": 1, "context": 4096,
+              "threads": 4, "memoryMiB": 2048, "tools": true, "state": "serve", "idleSeconds": 120
+            }]
+          }
+        }
+      }
+      """
+
+  Scenario: A worker can serve a catalog model on an accelerator
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
+  Scenario: The manager can source its credentials from the fleet provider
+    Given the fleet configuration sets "services.inference.credentials" to "provider"
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
+  Scenario: A model can explicitly use the CPU on an accelerated worker
+    Given the fleet configuration sets "services.inference.nodes.worker-one.models.0.device" to "cpu"
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
+  Scenario Outline: Only pinned downloads and bounded, literal settings are accepted
+    Given the fleet configuration sets "services.inference.<field>" to <value>
+    When the fleet configuration is judged by the schema and by the parser
+    Then both refuse it
+
+    Examples:
+      | field                                 | value                                                                                                    |
+      | catalog.tiny.url                      | "https://huggingface.co/example/tiny/resolve/main/tiny.gguf"                                             |
+      | catalog.tiny.url                      | "https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/../tiny.gguf"      |
+      | catalog.tiny.url                      | "https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{{ lookup }}.gguf" |
+      | catalog.tiny.sha256                   | "bad"                                                                                                    |
+      | catalog.tiny.bytes                    | 137438953473                                                                                             |
+      | catalog                               | {"__proto__":{}}                                                                                         |
+      | catalog.{{ lookup }}                  | {}                                                                                                       |
+      | nodes.worker-one.ssh                  | "override"                                                                                               |
+      | nodes.worker-one.backend              | "other"                                                                                                  |
+      | nodes.worker-one.reserveMiB           | -1                                                                                                       |
+      | nodes.worker-one.budgetMiB            | 0                                                                                                        |
+      | nodes.worker-one.models.0.device      | "{{ lookup }}"                                                                                           |
+      | nodes.worker-one.models.0.slots       | 0                                                                                                        |
+      | nodes.worker-one.models.0.context     | 1048577                                                                                                  |
+      | nodes.worker-one.models.0.threads     | 1.5                                                                                                      |
+      | nodes.worker-one.models.0.memoryMiB   | -1                                                                                                       |
+      | nodes.worker-one.models.0.tools       | "true"                                                                                                   |
+      | nodes.worker-one.models.0.state       | "run"                                                                                                    |
+      | nodes.worker-one.models.0.idleSeconds | -1                                                                                                       |
+      | token                                 | "forbidden"                                                                                              |
+
+  Scenario Outline: The fleet must know the node, catalog model and backend device
+    Given the fleet configuration sets "services.inference.nodes.<field>" to <value>
+    When the fleet configuration is read
+    Then it is refused with "DEFINITION_INVALID" at "$.services.inference"
+
+    Examples:
+      | field                      | value                                                           |
+      | unknown                    | {"backend":"cpu","reserveMiB":0,"budgetMiB":1024,"models":[]} |
+      | worker-one.models.0.model  | "unknown"                                                       |
+      | worker-one.budgetMiB       | 1024                                                         |
+      | worker-one.models.0.device | "CUDA0"                                                         |
+
+  Scenario: The manager rejects a catalog download over the node's budget
+    Given the fleet configuration sets "services.inference.nodes.worker-one.cacheMiB" to 32
+    And the fleet configuration sets "services.inference.catalog.tiny.bytes" to 33554433
+    When the fleet configuration is read
+    Then it is refused with "DEFINITION_INVALID" at "$.services.inference"

@@ -19,6 +19,15 @@
   vars_files:
     - policy.json
   tasks:
+    - name: Reconcile inference on the declared machines
+      ansible.builtin.import_tasks: ../inference/tasks.yml
+      tags: [inference]
+      vars:
+        inference_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
+        inference_root: '{{ inference_home }}/.local/share/homelab/inference'
+        inference_label: dev.homelab.inference
+        inference_plist: '{{ inference_home }}/Library/LaunchAgents/{{ inference_label }}.plist'
+        inference_domain: 'gui/{{ inference_uid.stdout }}'
     - name: Manage the advisory worker preference
       ansible.builtin.import_tasks: tasks/placement.yml
       tags: [placement]
