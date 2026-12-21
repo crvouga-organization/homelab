@@ -1,5 +1,59 @@
 # Inference
 
+## Cloudflare Worker gateway
+
+Set `services.inference.gateway` to `cloudflare-worker`. Keep the catalog
+and worker placements in `fleet.json`. This mode rejects the manager ID
+in `nodes` and the settings for the manager's tunnel and API credentials.
+After the public cutover, manager convergence retires its inference
+LaunchAgent, local listener, tunnel connector, and gateway credentials.
+
+Run the packaged `ansible/inference/edge/origins.yml` play from a trusted
+operator's machine against the Ubuntu workers. Use an Ansible inventory
+with an `inference_workers` group. Each entry supplies the fleet ID as
+`edge_id`, its existing account as `edge_user`, and controller-side
+secret file paths as `edge_tunnel_token_file` and
+`edge_origin_token_file`. Supply the consumer fleet configuration's
+absolute path as `edge_fleet_file`. Use a separate random origin bearer
+credential of at least 32 characters for each worker. The playbook installs
+two independently supervised systemd services. Its runtime and artifacts
+use a separate directory so an existing SSH deployment can serve during
+staging. Plan disk space for both caches during the migration.
+
+In the Cloudflare infrastructure project, create one remotely managed
+tunnel and proxied hostname per worker. Point each ingress at
+`http://127.0.0.1:11436` and use a final `http_status:404` rule. Protect
+every origin hostname with an Access Service Auth policy that permits
+the gateway's service token. The origins bind only to loopback and also
+verify their individual bearer credentials.
+
+Deploy the packaged `ansible/inference/edge/worker.mjs` as a Cloudflare
+Worker module. Configure these bindings through the infrastructure project:
+
+| Binding                                       | Value                                                             |
+| --------------------------------------------- | ----------------------------------------------------------------- |
+| `ORIGINS`                                     | JSON map from fleet worker ID to its dedicated HTTPS origin URL   |
+| `ORIGIN_TOKENS`                               | Secret JSON map from worker ID to its origin bearer credential    |
+| `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` | Gateway's Access service credential                               |
+| `CLIENT_TOKEN`                                | Shared API client secret                                          |
+| `ALLOW_ANONYMOUS`                             | Set to the string `true` if public clients may omit the API token |
+
+The gateway compares live readiness from the worker origins. It prefers a
+warm replica with an available slot, then compares occupancy and measured
+generation speed. Each origin reserves capacity before dispatch and loads
+and expires models using the placement's normal budgets. The gateway tries
+another worker only when the origin explicitly refused admission before
+dispatch. It streams successful responses directly and includes the same
+model discovery and selected-node metadata as the manager gateway.
+
+Stage on a temporary Cloudflare hostname. Check discovery, streaming, and
+non-streaming chat against each worker before routing the production hostname
+to the Cloudflare Worker. Once production traffic uses the Cloudflare Worker,
+apply the fleet configuration to retire the old manager gateway. Verify
+production requests with the old listener and connector stopped.
+
+## Manager gateway
+
 The manager exposes OpenAI text chat at `http://127.0.0.1:11435/v1`.
 It forwards requests to private engine sockets over existing fleet SSH
 sessions. Local inference on the manager uses the same protocol on pipes.

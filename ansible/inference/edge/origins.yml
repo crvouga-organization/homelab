@@ -1,0 +1,193 @@
+---
+- name: Install independent Ubuntu inference origins
+  hosts: inference_workers
+  become: true
+  vars:
+    edge_fleet: '{{ lookup("ansible.builtin.file", edge_fleet_file) | from_json }}'
+    edge_inference: '{{ edge_fleet.services.inference }}'
+    edge_node: '{{ edge_inference.nodes[edge_id] }}'
+    edge_origin_port: 11436
+    edge_arch: '{{ {"x86_64": "amd64", "aarch64": "arm64"}[ansible_facts.architecture] }}'
+  vars_files:
+    - ../policy.json
+  tasks:
+    - name: Require a declared Ubuntu worker
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.architecture in ['x86_64', 'aarch64']
+          - edge_id is match('^[a-z][a-z0-9-]{0,62}$')
+          - edge_id != edge_fleet.manager.id
+          - edge_inference.gateway == 'cloudflare-worker'
+          - edge_id in (edge_fleet.workers | map(attribute='id') | list)
+          - edge_id in edge_inference.nodes
+          - edge_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+          - edge_user != 'root'
+    - name: Resolve the existing worker account
+      ansible.builtin.getent:
+        database: passwd
+        key: '{{ edge_user }}'
+      register: edge_user_info
+    - name: Locate the worker runtime
+      ansible.builtin.set_fact:
+        edge_uid: '{{ edge_user_info.ansible_facts.getent_passwd[edge_user][1] }}'
+        edge_home: '{{ edge_user_info.ansible_facts.getent_passwd[edge_user][4] }}'
+        edge_root: '{{ edge_user_info.ansible_facts.getent_passwd[edge_user][4] }}/.local/share/homelab/inference-edge'
+    - name: Require a non-root account and a safe home directory
+      ansible.builtin.assert:
+        that:
+          - edge_uid | int > 0
+          - edge_home is match('^/[a-zA-Z0-9_./-]+$')
+    - name: Inspect existing edge services
+      ansible.builtin.stat:
+        path: '{{ item.path }}'
+      register: edge_existing
+      loop:
+        - path: '{{ edge_home }}/.config/systemd/user/homelab-inference-origin.service'
+          marker: '# Managed by homelab: edge inference origin'
+        - path: /etc/systemd/system/homelab-inference-tunnel.service
+          marker: '# Managed by homelab: edge inference tunnel'
+    - name: Read existing service ownership markers
+      ansible.builtin.slurp:
+        src: '{{ item.stat.path }}'
+      loop: '{{ edge_existing.results | selectattr("stat.exists") | list }}'
+      register: edge_units
+    - name: Refuse unmanaged services
+      ansible.builtin.assert:
+        that:
+          - item.item.item.marker in (item.content | b64decode).splitlines()
+      loop: '{{ edge_units.results }}'
+      no_log: true
+    - name: Prepare the private runtime directory
+      ansible.builtin.file:
+        path: '{{ edge_root }}'
+        owner: '{{ edge_user }}'
+        mode: '0700'
+        state: directory
+    - name: Copy the inference runtime from the installed package
+      ansible.builtin.copy:
+        src: '../{{ item }}'
+        dest: '{{ edge_root }}/{{ item }}'
+        owner: '{{ edge_user }}'
+        mode: '0600'
+      loop:
+        - artifacts.py
+        - deploy.py
+        - engine.py
+        - gateway.py
+        - mlx.lock
+        - mlx_adapter.py
+        - native.py
+        - node.py
+        - onnx.lock
+        - onnx_adapter.py
+        - origin.py
+        - policy.json
+        - selection.py
+        - session.py
+        - variants.py
+      register: edge_runtime
+    - name: Declare the local inference placement
+      ansible.builtin.copy:
+        content: '{{ {"id": edge_id, "node": edge_node, "catalog": edge_inference.catalog, "port": edge_origin_port} | to_nice_json }}'
+        dest: '{{ edge_root }}/edge-origin.json'
+        owner: '{{ edge_user }}'
+        mode: '0600'
+      register: edge_config
+    - name: Install the pinned inference engines
+      become: true
+      become_user: '{{ edge_user }}'
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - '-B'
+          - '-c'
+          - |
+            import json
+            import deploy
+            from pathlib import Path
+            config = json.loads(Path("edge-origin.json").read_text())
+            changed = deploy.deploy(dict(config["node"], ssh=None), config["catalog"], inference_dir="inference-edge")
+            print("changed" if changed else "ok")
+        chdir: '{{ edge_root }}'
+      register: edge_engines
+      changed_when: edge_engines.stdout == 'changed'
+    - name: Prepare private Cloudflare connector credentials
+      ansible.builtin.file:
+        path: /etc/homelab-inference
+        owner: root
+        mode: '0700'
+        state: directory
+    - name: Prepare the root-owned connector binary directory
+      ansible.builtin.file:
+        path: /usr/local/libexec
+        state: directory
+        owner: root
+        mode: '0755'
+    - name: Install the pinned Cloudflare connector
+      ansible.builtin.get_url:
+        url: '{{ cloudflaredLinux[edge_arch].url }}'
+        checksum: 'sha256:{{ cloudflaredLinux[edge_arch].sha256 }}'
+        dest: /usr/local/libexec/homelab-inference-cloudflared
+        owner: root
+        mode: '0755'
+      register: edge_connector
+    - name: Install the worker-specific Cloudflare tunnel credential
+      ansible.builtin.copy:
+        src: '{{ edge_tunnel_token_file }}'
+        dest: /etc/homelab-inference/tunnel-token
+        owner: root
+        mode: '0600'
+      register: edge_tunnel_token
+      no_log: true
+    - name: Install the worker-specific inference origin credential
+      ansible.builtin.copy:
+        src: '{{ edge_origin_token_file }}'
+        dest: '{{ edge_root }}/edge-origin-token'
+        owner: '{{ edge_user }}'
+        mode: '0600'
+      register: edge_origin_token
+      no_log: true
+    - name: Declare the inference origin service
+      become: true
+      become_user: '{{ edge_user }}'
+      ansible.builtin.template:
+        src: origin.service.j2
+        dest: '{{ edge_home }}/.config/systemd/user/homelab-inference-origin.service'
+        mode: '0644'
+      register: edge_origin_unit
+    - name: Declare the independent connector service
+      ansible.builtin.template:
+        src: tunnel.service.j2
+        dest: /etc/systemd/system/homelab-inference-tunnel.service
+        owner: root
+        mode: '0644'
+      register: edge_tunnel_unit
+    - name: Start or update the inference origin
+      become: true
+      become_user: '{{ edge_user }}'
+      environment:
+        XDG_RUNTIME_DIR: '/run/user/{{ edge_uid }}'
+        DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/{{ edge_uid }}/bus'
+      ansible.builtin.systemd_service:
+        name: homelab-inference-origin
+        scope: user
+        enabled: true
+        daemon_reload: '{{ edge_origin_unit.changed }}'
+        state: '{{ (edge_runtime.changed or edge_config.changed or edge_engines.changed or edge_origin_token.changed or edge_origin_unit.changed) | ternary("restarted", "started") }}'
+    - name: Verify the local origin requires authentication
+      ansible.builtin.uri:
+        url: 'http://127.0.0.1:{{ edge_origin_port }}/status'
+        status_code: 401
+        use_proxy: false
+        use_netrc: false
+      register: edge_health
+      until: edge_health is succeeded
+      retries: 10
+      delay: 2
+    - name: Start or update the independent tunnel
+      ansible.builtin.systemd_service:
+        name: homelab-inference-tunnel
+        enabled: true
+        daemon_reload: '{{ edge_tunnel_unit.changed }}'
+        state: '{{ (edge_connector.changed or edge_tunnel_token.changed or edge_tunnel_unit.changed) | ternary("restarted", "started") }}'

@@ -640,3 +640,7 @@ Then(
     expect(playbook(world).variables).toBeUndefined();
   }
 );
+
+Then('the manager was given no inference deployment', (world) => {
+  expect(playbook(world).variables).not.toHaveProperty('fleet_inference');
+});
