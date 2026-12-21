@@ -72,6 +72,9 @@ Feature: The fleet configuration
         | a port is from 1 to 65535          | workers.1.network.sshPort | 70000         | DEFINITION_INVALID | $.workers[1].network.sshPort |
         | a worker has no setting of its own | workers.0.colour          | "red"         | DEFINITION_UNKNOWN | $.workers[0].colour          |
         | the canary is a declared worker    | canary                    | "worker-nine" | DEFINITION_INVALID | $.canary                     |
+        | the anchor is a declared worker    | anchor                    | "worker-nine" | DEFINITION_INVALID | $.anchor                     |
+        | the manager is never the anchor    | anchor                    | "manager-mac" | DEFINITION_INVALID | $.anchor                     |
+        | the dashboard signs in, or not     | services.monitoring.autoLogin | "no"      | DEFINITION_INVALID | $.services.monitoring.autoLogin |
         | the GitHub login is a login        | worker.githubLogin        | "has space"   | DEFINITION_INVALID | $.worker.githubLogin         |
         | persistent T3 is no longer a field | worker.persistentT3       | true          | DEFINITION_UNKNOWN | $.worker.persistentT3        |
 
@@ -106,6 +109,13 @@ Feature: The fleet configuration
       When the fleet configuration is read
       Then it is refused with "DEFINITION_INVALID" at "$.workers[0].os"
 
+    Scenario: Refused: an anchor that runs no containers
+      The singleton services run in containers.
+      Given the fleet configuration sets "worker.features" to {"containers":false}
+      And the fleet configuration sets "anchor" to "worker-one"
+      When the fleet configuration is read
+      Then it is refused with "DEFINITION_INVALID" at "$.anchor"
+
     Scenario: Refused: a worker listed twice
       Given the fleet configuration lists the worker "worker-one" a second time
       When the fleet configuration is read
@@ -131,6 +141,8 @@ Feature: The fleet configuration
         | change                            | verdict | field   | value                                            |
         | nothing is changed                | accept  | version | 3                                                |
         | a canary is named                 | accept  | canary  | "worker-two"                                     |
+        | an anchor is named                | accept  | anchor  | "worker-two"                                     |
+        | the dashboard signs nobody in     | accept  | services.monitoring.autoLogin | false |
         | there are no workers              | accept  | workers | []                                               |
         | the bucket is a directory         | accept  | state   | {"directory":"/mnt/fleet"}                       |
         | another fleet's source is named   | accept  | source  | {"repository":"https://git.example.org/a/b.git"} |
@@ -163,6 +175,8 @@ Feature: The fleet configuration
         | the bucket holds credentials     | refuse  | state                       | {"bucket":"my-fleet-state","accessKeyId":"x"}                  |
         | there is an unknown block        | refuse  | extra                       | {}                                                             |
         | a canary id is malformed         | refuse  | canary                      | "Not An Id"                                                    |
+        | an anchor id is malformed        | refuse  | anchor                      | "Not An Id"                                                    |
+        | auto login is not yes or no      | refuse  | services.monitoring.autoLogin | "no"                                                         |
         | commits are signed with GPG      | refuse  | git                         | {"name":"Example User","email":"example-user@users.noreply.github.com","signing":"gpg"} |
         | a Headscale server has no user   | refuse  | tailnet                     | {"api":"headscale","url":"https://hs.example.org","tag":"tag:w"} |
         | the tailnet tag is not a tag     | refuse  | tailnet                     | {"api":"tailscale","tag":"fleet-worker"}                       |
@@ -185,6 +199,7 @@ Feature: The fleet configuration
         | two workers share an id             | workers.1.id | "worker-one"  |
         | a worker carries the manager's id   | workers.0.id | "manager-mac" |
         | the canary is not a declared worker | canary       | "worker-nine" |
+        | the anchor is not a declared worker | anchor       | "worker-nine" |
         | workers are parked by themselves, never judged idle | parking | {"autoPark":true} |
 
     Scenario: The example worker records conform to their published schema, and the parser reads them

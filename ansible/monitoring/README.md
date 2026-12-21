@@ -13,14 +13,15 @@ upstream installer alongside these services.
 The fleet has exactly two roles (`fleet.json`):
 
 - **Manager** — the human's macOS machine. It runs converge locally and hosts the
-  singleton hub (`src/monitoring/manager-hub.ts`, `convergeManagerHub`).
+  singleton hub (`src/monitoring/manager-hub.ts`, `convergeManagerHub`) only
+  when the fleet names no `anchor`.
   homelab keeps it awake on AC power. Nothing is installed on it over SSH.
 - **Workers** — the stateless Linux boxes. They only run the native agent
-  (`agent.yml`, a hardened systemd unit) and connect to the manager's private hub
-  URL. A worker refuses hub mode (`BESZEL_NOT_HUB`: the hub runs only on the
-  manager) and an agent refuses any other hub URL (`BESZEL_HUB_MISMATCH`).
+  (`agent.yml`, a hardened systemd unit) and connect to the hub's private
+  URL. The worker `anchor` names also hosts the hub (`src/anchor.ts`). A worker
+  is never asked for a hub over SSH (`BESZEL_NOT_HUB`) and an agent refuses any other hub URL (`BESZEL_HUB_MISMATCH`).
 
-The manager is always a monitored system on its own hub. After the hub converges,
+The manager is always a monitored system on the hub. After the hub converges,
 converge enrolls the manager like a worker and installs its agent locally with
 `agent-darwin.yml`: the same pinned binary (`lock.json` carries the darwin
 checksums) as a per-user launchd agent with `KeepAlive`
@@ -30,7 +31,31 @@ converge stays unattended; it is less sandboxed than the Linux unit. It refuses
 to run beside a leftover root LaunchDaemon with the same label
 (`BESZEL_LEGACY_DAEMON`).
 
-## Hub on the manager
+## Hub on the anchor
+
+The anchor applies `hub-anchor.yml` to itself on every pull, with sudo and the
+Docker Engine of the baseline. It is the same pinned `compose.yml`, published
+to the tailnet and through the tunnel the same way. What differs:
+
+- **Data** is in `/var/lib/homelab/anchor/beszel`, the connector's token in
+  `/var/lib/homelab/anchor/beszel-tunnel/token`. The secrets are read with the
+  anchor's own login.
+- **A hub without data restores itself.** It starts with the fleet login, is
+  given the backup storage, restores the newest backup there and only then
+  starts the public connector. The marker `beszel-restore-pending` survives an
+  interrupted run, so an unfinished restore is finished by the next converge.
+  A fleet that never had a backup keeps the new hub.
+- **An upgrade is unattended**: another image is started only after a backup to
+  off-machine storage (`BESZEL_HUB_UPGRADE_PENDING` when there is none).
+- **The container watchdog** is the timer `homelab-container-watchdog`.
+
+`hub-handover-darwin.yml` takes the hub off a manager once a fleet names an
+anchor: a last backup, then the launch agents, the containers and the route
+go. The data stays in the user's home. `hub-retire.yml` does the same on a
+former anchor and sets its data aside. `agent-hub.yml` points a worker's agent
+at the hub's new address; the enrollment moves with the hub's data.
+
+## Hub on a manager without an anchor
 
 `hub-darwin.yml` runs as the signed-in user (no sudo) under Docker Desktop, which
 must be running (`BESZEL_DOCKER_DESKTOP_REQUIRED`); enable _Start Docker Desktop
@@ -190,7 +215,7 @@ and reports `beszel:backup`. It only warns, and never names the storage:
 | Summary                          | Meaning                                                  |
 | -------------------------------- | -------------------------------------------------------- |
 | `BESZEL_BACKUP_UNSCHEDULED`      | No backup schedule is set                                |
-| `BESZEL_BACKUP_OFFHOST_REQUIRED` | Backups stay on the manager's disk                       |
+| `BESZEL_BACKUP_OFFHOST_REQUIRED` | Backups stay on the hub's own disk                       |
 | `BESZEL_BACKUP_STALE`            | A schedule is set but no backup is newer than 48 hours   |
 | `BESZEL_BACKUP_UNVERIFIED`       | The settings could not be read (no fleet login, refused) |
 
@@ -249,20 +274,3 @@ Its [agent configuration](https://beszel.dev/guide/environment-variables)
 has no custom-metric input, so the numeric restart chart remains open. A
 separate exporter would require a collector and dashboard that support its
 metrics.
-
-## Native hub recovery on the manager
-
-For a manager without Docker, apply `hub-native-darwin.yml` against an
-inventory host named `manager` as the signed-in macOS user. Supply
-`beszel_native_app_url` and the absolute path to the Tailscale CLI as
-`beszel_tailscale_cli`. The playbook installs the pinned native hub, starts
-it through launchd and publishes port 8443 privately through Tailscale Serve.
-
-For recovery from `personal-beszel-retired`, set `beszel_restore_retired=true`.
-The playbook copies that directory only when the live data directory is
-absent. To restart the manager agent with its retained credentials, also set
-`beszel_restore_manager_agent=true` and supply the manager's `beszel_node`
-and its private `beszel_hub_url`.
-
-This playbook is an operator entry point outside `homelab converge`. Keep
-Compose monitoring disabled on this fleet while the native hub owns port 8090. The public Cloudflare endpoint requires its own connector and DNS.

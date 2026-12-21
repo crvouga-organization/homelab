@@ -1,6 +1,7 @@
 import pWaitFor from 'p-wait-for';
 import type { FleetNode, Runner, Check } from '../types';
 import type { FleetDefinition } from '../definition';
+import { fleet } from '../fleet-config';
 import { hubUrl, roleOf } from '../topology';
 import { discoverTailnet } from '../tailscale';
 import { fleetIdentity, hubAccess } from '../monitoring/hub-access';
@@ -15,8 +16,7 @@ export interface MonitoringDependencies {
   sampleDeadlineMs?: number;
 }
 
-/** Enrolls one worker's Beszel agent against the manager's hub. Workers never
- * host the hub; it is converged on the manager by convergeManagerHub. Called
+/** Enrolls one worker's Beszel agent against the fleet's hub. Called
  * after source bootstrap, only under approved manager application.
  */
 export function synchronizeMonitoringWith(
@@ -58,7 +58,7 @@ export async function verifyPulledMonitoring(
   }
 }
 
-/** The manager is always a monitored system on its own hub: after the hub
+/** The manager is always a monitored system on the fleet's hub: after the hub
  * converges, converge enrolls the manager like a worker, but installs its
  * agent locally as a per-user launch agent (no SSH, no sudo).
  */
@@ -73,8 +73,14 @@ export async function enrollManagerMonitoring(
   const { manager } = definition;
   try {
     const hub = hubUrl(definition);
-    if (!(await hubReachable(hub, run)))
-      return unavailable('BESZEL_HUB_UNREACHABLE');
+    if (!(await hubReachable(hub, run))) {
+      const checks = unavailable('BESZEL_HUB_UNREACHABLE');
+      // An anchor converges after the manager, from what the manager is about
+      // to publish: its hub being away must not hold that back.
+      return definition.anchor === undefined
+        ? checks
+        : checks.map((check) => ({ ...check, status: 'warn' as const }));
+    }
     const access = await (dependencies.access ?? hubAccess)(hub);
     const enrollment = await enrollBeszel(
       {
@@ -163,9 +169,11 @@ async function hubReachable(hub: string, run: Runner): Promise<boolean> {
 }
 
 const remedies = (): Record<string, string> => ({
-  BESZEL_ACCOUNT_REQUIRED: `The hub rejected the fleet login ${fleetIdentity()}. A new hub on the manager creates it on first start from BESZEL_FLEET_AUTH; an older hub needs it once, by its superuser, as a verified users record with that Vault password. Never paste the password on a command line.`,
+  BESZEL_ACCOUNT_REQUIRED: `The hub rejected the fleet login ${fleetIdentity()}. A new hub creates it on first start from BESZEL_FLEET_AUTH; an older hub needs it once, by its superuser, as a verified users record with that Vault password. Never paste the password on a command line.`,
   BESZEL_HUB_UNREACHABLE:
-    'The hub runs on the manager; keep it awake and Docker Desktop running, then rerun converge from the manager so it converges the hub first.',
+    fleet.anchor === undefined
+      ? 'The hub runs on the manager; keep it awake and Docker Desktop running, then rerun converge from the manager so it converges the hub first.'
+      : `The hub runs on the anchor ${fleet.anchor}, which converges it by itself. Read journalctl -u homelab-worker-pull there, then rerun converge.`,
   BESZEL_NODE_TAILNET_REQUIRED:
     'The worker is not visible on the tailnet. Sign it in to Tailscale and record its tailscaleId in the local roster, then rerun converge.',
   BESZEL_NOT_ENROLLED:
@@ -183,7 +191,7 @@ function unavailable(code: string): Check[] {
       remedy: {
         action:
           remedies()[code] ??
-          "Verify the manager's private hub is running and the manager has BESZEL_FLEET_AUTH through existing Vault authorization. The normal hub account must access these systems. Inspect duplicate registration/host conflicts before retry; no token or raw response is printed.",
+          'Verify the private hub is running and the manager has BESZEL_FLEET_AUTH through existing Vault authorization. The normal hub account must access these systems. Inspect duplicate registration/host conflicts before retry; no token or raw response is printed.',
       },
     },
   ];

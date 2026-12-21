@@ -11,38 +11,42 @@ is missing from it.
 
 ## Ansible
 
-| Playbook                                   | Converges                                                                        |
-| ------------------------------------------ | -------------------------------------------------------------------------------- |
-| `ansible/ubuntu/tests/fixture.yml`         | Disposable VM setup only: marker-gated package timers and package-lock readiness |
-| `ansible/ubuntu/baseline.yml`              | A worker's packages, Docker, services, power, user, SSH, disk and headless OS    |
-| `ansible/ubuntu/quiet.yml`                 | Hardware-specific CPU quiet policy, also imported by baseline                    |
-| `ansible/ubuntu/quiet-rollback.yml`        | Restore pre-quiet CPU policy ownership and governors                             |
-| `ansible/ubuntu/native-ssh.yml`            | Enroll and verify native SSH in both directions                                  |
-| `ansible/ubuntu/t3-mesh.yml`               | Replace or create one declared full-access T3 grant                              |
-| `ansible/ubuntu/retire-screen-sharing.yml` | Retire the desktop sharing a worker once had, before changing the firewall       |
-| `ansible/ubuntu/tailscale.yml`             | Tailscale on a worker                                                            |
-| `ansible/ubuntu/t3-headless.yml`           | The T3 server as a lingering user service, retiring the desktop app              |
-| `ansible/ubuntu/t3-policy.yml`             | T3's administrator policy                                                        |
-| `ansible/ubuntu/t3-route.yml`              | T3's private tailnet route                                                       |
-| `ansible/ubuntu/recovery.yml`              | Recovery of a stopped T3 server                                                  |
-| `ansible/ubuntu/worker-account.yml`        | The declared account on an image that lets only root in, from the manager        |
-| `ansible/ubuntu/account-password.yml`      | The fleet's one password hash for root and the developer account                 |
-| `ansible/ubuntu/reboot.yml`                | One worker's first-converge or maintenance reboot, from the manager              |
-| `ansible/ubuntu/tailscale-upgrade.yml`     | One worker's maintenance upgrade of Tailscale to its pin, from the manager       |
-| `ansible/monitoring/agent.yml`             | The Beszel agent on a worker                                                     |
-| `ansible/monitoring/agent-darwin.yml`      | The Beszel agent on the manager                                                  |
-| `ansible/monitoring/hub-darwin.yml`        | The Beszel hub and its tunnel on the manager                                     |
-| `ansible/monitoring/hub-route-darwin.yml`  | The hub's private tailnet route                                                  |
-| `ansible/inference/tasks.yml`              | Optional inference runtimes and the authenticated manager gateway                |
-| `ansible/inference/edge/origins.yml`       | Independent Ubuntu inference origins, each with its own outbound tunnel          |
-| `ansible/macos/manager.yml`                | The manager's power settings, network time and notify job, unattended            |
-| `ansible/macos/t3-desktop.yml`             | The verified manager desktop, staged alongside earlier releases                  |
-| `ansible/macos/t3-policy.yml`              | T3's administrator policy on the manager                                         |
-| `ansible/macos/manager-privilege.yml`      | The one administrator grant: sudoers, job log rotation and the T3 policy         |
-| `ansible/macos/worker-host-key.yml`        | A worker's pinned SSH host key in the manager's known_hosts                      |
-| `ansible/macos/vault-renew.yml`            | The launch agent that renews the manager's own Vault session                     |
-| `ansible/github/git.yml`                   | The Git identity and GitHub credentials of every node                            |
-| `ansible/github/quota.yml`                 | Cached GitHub status reads, trace summaries and agent guidance                   |
+| Playbook                                     | Converges                                                                        |
+| -------------------------------------------- | -------------------------------------------------------------------------------- |
+| `ansible/ubuntu/tests/fixture.yml`           | Disposable VM setup only: marker-gated package timers and package-lock readiness |
+| `ansible/ubuntu/baseline.yml`                | A worker's packages, Docker, services, power, user, SSH, disk and headless OS    |
+| `ansible/ubuntu/quiet.yml`                   | Hardware-specific CPU quiet policy, also imported by baseline                    |
+| `ansible/ubuntu/quiet-rollback.yml`          | Restore pre-quiet CPU policy ownership and governors                             |
+| `ansible/ubuntu/native-ssh.yml`              | Enroll and verify native SSH in both directions                                  |
+| `ansible/ubuntu/t3-mesh.yml`                 | Replace or create one declared full-access T3 grant                              |
+| `ansible/ubuntu/retire-screen-sharing.yml`   | Retire the desktop sharing a worker once had, before changing the firewall       |
+| `ansible/ubuntu/tailscale.yml`               | Tailscale on a worker                                                            |
+| `ansible/ubuntu/t3-headless.yml`             | The T3 server as a lingering user service, retiring the desktop app              |
+| `ansible/ubuntu/t3-policy.yml`               | T3's administrator policy                                                        |
+| `ansible/ubuntu/t3-route.yml`                | T3's private tailnet route                                                       |
+| `ansible/ubuntu/recovery.yml`                | Recovery of a stopped T3 server                                                  |
+| `ansible/ubuntu/worker-account.yml`          | The declared account on an image that lets only root in, from the manager        |
+| `ansible/ubuntu/account-password.yml`        | The fleet's one password hash for root and the developer account                 |
+| `ansible/ubuntu/reboot.yml`                  | One worker's first-converge or maintenance reboot, from the manager              |
+| `ansible/ubuntu/tailscale-upgrade.yml`       | One worker's maintenance upgrade of Tailscale to its pin, from the manager       |
+| `ansible/monitoring/agent.yml`               | The Beszel agent on a worker                                                     |
+| `ansible/monitoring/agent-darwin.yml`        | The Beszel agent on the manager                                                  |
+| `ansible/monitoring/hub-darwin.yml`          | The Beszel hub and its tunnel on the manager                                     |
+| `ansible/monitoring/hub-anchor.yml`          | The Beszel hub, its tunnel and its route on the anchor, by the anchor itself     |
+| `ansible/monitoring/hub-retire.yml`          | A former anchor's hub, stopped with its data set aside                           |
+| `ansible/monitoring/hub-handover-darwin.yml` | The manager's hub, backed up and stopped once the fleet has an anchor            |
+| `ansible/monitoring/agent-hub.yml`           | The hub address a worker's Beszel agent reports to                               |
+| `ansible/monitoring/hub-route-darwin.yml`    | The hub's private tailnet route                                                  |
+| `ansible/inference/tasks.yml`                | Optional inference runtimes and the authenticated manager gateway                |
+| `ansible/inference/edge/origins.yml`         | Independent Ubuntu inference origins, each with its own outbound tunnel          |
+| `ansible/macos/manager.yml`                  | The manager's power settings, network time and notify job, unattended            |
+| `ansible/macos/t3-desktop.yml`               | The verified manager desktop, staged alongside earlier releases                  |
+| `ansible/macos/t3-policy.yml`                | T3's administrator policy on the manager                                         |
+| `ansible/macos/manager-privilege.yml`        | The one administrator grant: sudoers, job log rotation and the T3 policy         |
+| `ansible/macos/worker-host-key.yml`          | A worker's pinned SSH host key in the manager's known_hosts                      |
+| `ansible/macos/vault-renew.yml`              | The launch agent that renews the manager's own Vault session                     |
+| `ansible/github/git.yml`                     | The Git identity and GitHub credentials of every node                            |
+| `ansible/github/quota.yml`                   | Cached GitHub status reads, trace summaries and agent guidance                   |
 
 Every playbook passes `ansible-lint` in the production profile, every command
 in it says when it changes something and runs, or is skipped, in a dry run

@@ -418,7 +418,8 @@ function registerWatch({ program, defaults, complete }: Registration) {
               entry.id === report.node ||
               entry.network?.tailscaleName === report.node
           );
-          if (!worker) continue;
+          // The anchor is never idle: its services run on it alone.
+          if (!worker || worker.id === fleet.anchor) continue;
           const parked = await fleetNodePark(
             { id: worker.id },
             parkServices(settings.config, () =>

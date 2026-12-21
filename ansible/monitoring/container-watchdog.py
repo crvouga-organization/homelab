@@ -1,8 +1,9 @@
 #!/usr/bin/python3
 """Restart a fleet container that stays unhealthy, a bounded number of times.
 
-Managed by converge (ansible/monitoring/hub-darwin.yml) as the per-user
-launchd agent dev.homelab.container-watchdog on the manager. Docker restarts
+Managed by converge on the host of the singleton services: as the per-user
+launchd agent dev.homelab.container-watchdog on a manager (hub-darwin.yml), as
+homelab-container-watchdog.timer on an anchor (hub-anchor.yml). Docker restarts
 a container that exits, never one that hangs while it still holds its port.
 Every run reads the health of each container labelled
 dev.homelab.watchdog=restart. One that was unhealthy for --unhealthy-checks

@@ -23,7 +23,7 @@ export async function applyAgent(
   const role = roleOf(definition, request.node);
   if (role === null) throw new Error('BESZEL_NOT_ENROLLED');
   if (request.mode === 'hub') {
-    // The hub runs only on the manager; workers only ever run the agent.
+    // Only a manager is asked for its hub; an anchor converges its own.
     if (role !== 'manager') throw new Error('BESZEL_NOT_HUB');
     return convergeManagerHub(root, definition, run);
   }
@@ -32,7 +32,7 @@ export async function applyAgent(
     typeof request.token !== 'string'
   )
     throw new Error('BESZEL_CREDENTIALS_REQUIRED');
-  // Agents connect only to the manager's private hub URL.
+  // Agents connect only to the fleet's own private hub URL.
   if (privateHub(request.hubUrl) !== privateHub(hubUrl(definition)))
     throw new Error('BESZEL_HUB_MISMATCH');
   return installAgent(request, root, run, options.receipts);
@@ -168,14 +168,14 @@ export function refusal(error: unknown): Check[] {
 }
 const REFUSALS: Record<string, string> = {
   BESZEL_NOT_HUB:
-    'The Beszel hub runs only on the manager. Workers run only the agent; converge the hub from the manager with converge.',
+    'This request installs a worker agent. The hub runs on the anchor, which converges it itself, or on the manager of a fleet without one; run converge from the manager.',
   get BESZEL_NOT_ENROLLED() {
     return `Declare this machine (the manager or a worker) in ${fleetJson()} before enrolling monitoring.`;
   },
   BESZEL_SOURCE_MISMATCH:
     'The checkout is not the clean, expected revision. Rerun converge so the reviewed source is installed first.',
   BESZEL_HUB_MISMATCH:
-    "Agents connect only to the manager's private hub URL from fleet.json. Rerun converge from an up-to-date checkout.",
+    'Agents connect only to the private hub URL fleet.json gives. Rerun converge from an up-to-date checkout.',
   BESZEL_CREDENTIALS_REQUIRED:
     'Agent enrollment credentials were not delivered. Rerun converge from the manager.',
 };

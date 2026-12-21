@@ -1,0 +1,57 @@
+---
+# Restores the newest off-machine backup into a hub that has just started
+# empty: its systems, history, settings and the key the agents trust. The hub
+# downloads it, swaps its data and restarts itself. A fleet that never had a
+# hub has no backup, and keeps the new one.
+- name: Sign in to the new hub as its superuser
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/collections/_superusers/auth-with-password
+    method: POST
+    body_format: json
+    body:
+      identity: '{{ beszel_fleet_identity }}'
+      password: '{{ beszel_fleet_password }}'
+    return_content: true
+  check_mode: false
+  no_log: true
+  register: restore_superuser
+- name: List the off-machine backups
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/backups
+    headers:
+      Authorization: '{{ restore_superuser.json.token }}'
+    return_content: true
+    timeout: 60
+  check_mode: false
+  no_log: true
+  register: restore_backups
+- name: Restore the newest one
+  when: restore_backups.json | length > 0
+  block:
+    - name: Ask the hub to restore it
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8090/api/backups/{{ (restore_backups.json | sort(attribute='modified') | last).key | urlencode }}/restore"
+        method: POST
+        headers:
+          Authorization: '{{ restore_superuser.json.token }}'
+        status_code: 204
+        timeout: 240
+      no_log: true
+      changed_when: true
+    # The answer comes before the work. The restored data does not know the
+    # login of the empty hub, so its token is refused once the swap is done.
+    - name: Wait until the restored hub answers (BESZEL_RESTORE_INCOMPLETE)
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8090/api/settings
+        headers:
+          Authorization: '{{ restore_superuser.json.token }}'
+        status_code: [200, 401, 403]
+      no_log: true
+      register: restored
+      retries: 60
+      delay: 2
+      until: restored.status in [401, 403]
+- name: Record that the data is restored
+  ansible.builtin.file:
+    path: '{{ beszel_restore_marker }}'
+    state: absent

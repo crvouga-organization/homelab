@@ -1,3 +1,4 @@
+import { convergeSingletons } from './anchor';
 import { workerVersion } from './t3/version';
 import { workerClientSettings } from './t3/client-settings';
 import { existsSync } from 'node:fs';
@@ -127,6 +128,13 @@ export async function convergeLinux(
       before
     )
   );
+  // The singleton services need the baseline's Docker and nothing after it.
+  if (!baseline.some((check) => check.status === 'fail'))
+    checks.push(
+      ...(await attempt('beszel:hub', () =>
+        convergeSingletons(root, node, fleet, run)
+      ))
+    );
   checks.push(
     ...(await t3AfterBaseline(root, { ...target, baseline, run, restartBusy }))
   );

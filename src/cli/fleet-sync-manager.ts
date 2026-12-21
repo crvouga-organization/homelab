@@ -13,6 +13,8 @@ import { pinnedT3Version, versionCheck } from '../t3/version';
 import { liveServerVersion } from '../platform/t3-service';
 import { loopbackOrigin } from '../t3/local-rpc';
 import { convergeManagerHub } from '../monitoring/manager-hub';
+import { handOver } from '../monitoring/handover';
+import { hostsHub } from '../topology';
 import { enrollManagerMonitoring } from './fleet-sync-monitoring';
 import { installConfig, secretVia } from '../fleet-config';
 import { IDES } from '../ide';
@@ -39,8 +41,9 @@ import {
 import { join } from 'node:path';
 
 /** The manager converges itself locally (never over SSH) before any worker:
- * it must be the declared manager, stay awake on AC power, and host every
- * singleton service (the Beszel hub). Workers only consume them.
+ * it must be the declared manager and stay awake on AC power. Without an
+ * anchor it hosts the singleton services (the Beszel hub); with one it hands
+ * them over.
  */
 export async function convergeManager(
   definition: FleetDefinition,
@@ -81,7 +84,9 @@ export async function convergeManager(
     if (input.apply && definition.services.monitoring.enabled !== false) {
       say('Converging the monitoring hub');
       const hub = await timed(() =>
-        convergeManagerHub(input.workspace, definition, run)
+        hostsHub(definition, id)
+          ? convergeManagerHub(input.workspace, definition, run)
+          : handOver(input.workspace, definition, run)
       );
       checks.push(...hub);
       // The manager is always a monitored system on its own hub.
@@ -149,11 +154,9 @@ async function managerMeasures(
     () => managerPower(run, input.workspace, host),
     () =>
       managerBootRecovery(run, input.workspace, host, {
-        monitoring: definition.services.monitoring.enabled !== false,
+        monitoring: hostsHub(definition, id),
       }),
-    ...(definition.services.monitoring.enabled !== false
-      ? [() => managerDocker(run)]
-      : []),
+    ...(hostsHub(definition, id) ? [() => managerDocker(run)] : []),
     // Each enabled IDE: its settings, pinned version and policy. Orca and
     // Paradev answer nothing here; remoteMeshChecks measures them after the
     // workers, when every machine can register every other machine.
@@ -172,7 +175,7 @@ async function managerMeasures(
         input.workspace,
         run,
         undefined,
-        definition.services.monitoring.enabled !== false
+        hostsHub(definition, id)
       ))
     );
     if (idesOf(definition).includes('t3')) {
@@ -334,7 +337,7 @@ export const MANAGER_RECEIPT = 'macos-manager';
 
 type ManagerPolicy = Pick<
   FleetDefinition,
-  'manager' | 'storage' | 'github' | 'services' | 'workers'
+  'manager' | 'storage' | 'github' | 'services' | 'workers' | 'anchor'
 >;
 
 function inferenceInput({ services, workers, manager }: ManagerPolicy) {
@@ -364,7 +367,7 @@ function managerPlaybookInput(
 ): Record<string, unknown> {
   return {
     fleet_inference: inferenceInput(definition),
-    ...(definition.services.monitoring.enabled === false
+    ...(!hostsHub(definition, definition.manager.id)
       ? { fleet_monitoring_enabled: false }
       : {}),
     fleet_watch_minutes: scheduleIntervals(definition.manager).watchMinutes,
@@ -510,7 +513,7 @@ export async function convergeManagerPolicy(
           run,
           host,
           uid,
-          definition.services.monitoring.enabled !== false
+          hostsHub(definition, definition.manager.id)
         )) &&
         (!definition.services.inference ||
           (definition.services.inference.gateway !== 'cloudflare-worker'

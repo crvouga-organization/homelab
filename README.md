@@ -31,15 +31,19 @@ storage bucket you own. Nothing else has to be kept:
 | Secrets                                                                                 | The provider `fleet.json` names (`vault`, `sops`, `file` or `env`) |
 | The source, checkouts, tools and reports homelab puts on a machine                      | A cache: delete it and `converge` rebuilds it                      |
 
-The monitoring hub on the manager still keeps data of its own;
-[known limits](#known-limits) says what is lost with the manager.
+The monitoring hub still keeps data of its own;
+[known limits](#known-limits) says what is lost with the machine it runs on.
 
 ## What it assumes
 
 homelab is opinionated. These are part of it, not options:
 
-- The **manager** is a macOS machine. You run `converge` on it, and it hosts
-  the shared service (the monitoring hub) in Docker Desktop.
+- The **manager** is a macOS machine. You run `converge` on it.
+- One always-on worker is the **anchor**, named by `anchor` in `fleet.json`.
+  It hosts what must run exactly once and all the time (the monitoring hub),
+  so nothing depends on the manager being awake. A fleet without an anchor
+  runs those services on the manager, in Docker Desktop.
+  [The anchor](docs/topology.md#the-anchor) says how it converges and moves.
 - **Workers** are Ubuntu 26.04 or 24.04 machines reached over SSH. They are stateless:
   everything on them is rebuilt from Git and your secrets.
   [What a worker must offer](docs/worker-requirements.md) is one page: image,
@@ -604,7 +608,9 @@ fleet.json contents.
   secrets are read, but that feature is not available yet.
 - The bucket holds the fleet's own state. The monitoring hub's database is
   not replicated: `converge` recreates its accounts and systems, but metric
-  history is lost with the manager. See
+  history newer than the last off-machine backup is lost with the machine it
+  runs on (all of it without `services.monitoring.backups`, or on a manager,
+  where a person restores it). See
   [what is not in the bucket yet](docs/state.md#what-is-not-in-the-bucket-yet).
 - Caches and units on machines still use the historical `personal` prefix
   (`~/.local/share/personal/fleet`, `/etc/personal-fleet`, unit names). It

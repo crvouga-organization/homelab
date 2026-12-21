@@ -11,8 +11,9 @@ It is a local CLI, not a library, a daemon or a cloud manager. It reuses the
 existing mise/workstation owners rather than introducing another installer.
 
 The fleet is one singleton **manager** (the human's macOS machine, which runs
-`sync` and every singleton service such as the Beszel hub)
-and stateless Linux **workers**. See [topology](topology.md).
+`sync`)
+and stateless Linux **workers**, one of which, the anchor, hosts every
+singleton service such as the Beszel hub. See [topology](topology.md).
 
 See [Ubuntu converge implementation and operator status](ubuntu-sync.md) for
 the manager-driven public command and its outstanding full-machine gates.

@@ -9,10 +9,38 @@ The fleet has exactly two roles, declared in
 your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.schema.json)) and validated by
 [`src/definition.ts`](../src/definition.ts):
 
-| Role        | How many    | Machine                                        | Holds state | Runs                                                                               |
-| ----------- | ----------- | ---------------------------------------------- | ----------- | ---------------------------------------------------------------------------------- |
-| **manager** | exactly one | the human's macOS machine (`manager`)          | yes         | `sync`, the T3 desktop that links to every worker, and **every singleton service** |
-| **workers** | any         | Linux boxes (`workers`, Ubuntu 26.04 or 24.04) | no          | the T3 server (headless, no desktop), agent tools, the Beszel agent; clients only  |
+| Role        | How many    | Machine                                        | Holds state | Runs                                                                                                                      |
+| ----------- | ----------- | ---------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **manager** | exactly one | the human's macOS machine (`manager`)          | yes         | `sync` and the T3 desktop that links to every worker                                                                      |
+| **workers** | any         | Linux boxes (`workers`, Ubuntu 26.04 or 24.04) | no          | the T3 server (headless, no desktop), agent tools, the Beszel agent; one of them, the **anchor**, every singleton service |
+
+## The anchor
+
+- `anchor` in `fleet.json` names the one always-on worker that hosts every
+  **singleton service**: what must run exactly once, and also while the
+  manager sleeps, travels or is replaced. Today that is the Beszel hub with
+  its public tunnel and its private route. Choose a machine that stays on; it
+  needs containers and a `network` block.
+- It is a part a worker has, like the canary, and not a third role: the
+  anchor still runs T3, takes agent work and is rebuilt like any other.
+- It converges its services itself, on every pull, with its own secrets login
+  (`src/anchor.ts`), so they heal while no manager is awake. `converge` on
+  the manager grants its Vault policy the documents of those services, and
+  takes them from a worker that is no longer the anchor.
+- Its services keep their durable data off the machine. A hub that finds no
+  data restores the newest backup of `services.monitoring.backups`, so
+  another worker can take over: change `anchor` and run `converge`. The
+  former anchor stops its services and sets its data aside. What was recorded
+  after the newest backup stays only there.
+- The first `converge` after a fleet names an anchor moves the services off
+  the manager: it backs its hub up, stops the hub, its tunnel and its route,
+  and the anchor restores that backup. Without a declared off-machine backup
+  nothing is stopped (`BESZEL_HUB_HANDOVER_INCOMPLETE`). The dashboard is away
+  until the anchor has taken the revision.
+- It cannot be parked and is never judged idle.
+- A new singleton service is declared under `services` and added to the list
+  in `src/anchor.ts`; it never names a host.
+- A fleet without an `anchor` runs its singleton services on the manager.
 
 ## Manager
 
@@ -28,13 +56,11 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
   previous), so
   fixes in the revision reach the manager without touching the human's
   checkout. The revision must be on the manager or on `origin`.
-- It hosts every singleton service. Today that is the Beszel hub
+- Without an anchor it hosts every singleton service, today the Beszel hub
   (`services.monitoring`,
-  [`ansible/monitoring`](../ansible/monitoring/README.md)).
-  The manager also runs its own Beszel agent, so it is always a system on that
-  hub.
-  A new singleton service is declared under `services` and placed on the
-  manager; it never names a host.
+  [`ansible/monitoring`](../ansible/monitoring/README.md)). With one it hosts
+  none and needs no Docker Desktop. Either way it runs its own Beszel agent,
+  so it is always a system on the hub.
   When `github.runners` is declared, each worker runs that fixed count of
   persistent runners. The manager does not run them. It only unloads the
   old listener.
@@ -44,10 +70,10 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
   administrator has given the one grant `ansible/macos/manager-privilege.yml`;
   the failed check prints the command, and
   [docs/manager-setup.md](manager-setup.md) lists every step only a person
-  takes). While the
-  manager is asleep, closed or offline, workers have no
-  dashboard; nothing fails over, because a singleton never runs twice.
-- Its state (the hub database) is backed up off the
+  takes). In a fleet
+  without an anchor, workers have no dashboard while the manager is asleep,
+  closed or offline; nothing fails over, because a singleton never runs twice.
+- The state of a service it hosts (the hub database) is backed up off the
   machine as each service documents, so a replacement manager restores it
   ([replacing the manager](manager-recovery.md)).
 
@@ -58,8 +84,7 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
   token), and then fully rebuilt by `sync` from Git and Vault. What a
   machine must offer before that is listed in
   [worker requirements](worker-requirements.md).
-- Workers never host a singleton service: the hub refuses to install anywhere
-  but the manager.
+- Only the anchor hosts a singleton service.
 - Anything on a worker is disposable: T3 sessions and worktrees, caches,
   checkouts. Durable work lives in Git remotes; credentials come from Vault.
   Work in progress in agent worktrees is pushed to a recovery ref every 15

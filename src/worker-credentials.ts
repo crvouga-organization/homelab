@@ -1,4 +1,6 @@
 import { fleet } from './fleet-config';
+import type { FleetDefinition } from './definition';
+import { vaultLocation, type SecretName } from './secrets';
 import { resolveVaultConfig, type VaultConfig } from './vault-config';
 import type { Check, Runner } from './types';
 
@@ -28,28 +30,122 @@ export function workerTokenLocation(
 export const workerPolicyName = (node: string): string =>
   `fleet-worker-${node}`;
 
+/** What the anchor reads beyond any other worker: the secrets of the
+ * singleton services it hosts (src/anchor.ts). */
+const ANCHOR_SECRETS: SecretName[] = [
+  'monitoring-account-password',
+  'monitoring-tunnel-token',
+  'monitoring-backup-access-key',
+  'monitoring-backup-secret-key',
+];
+
+function anchorDocuments(
+  node: string,
+  definition: Pick<FleetDefinition, 'anchor' | 'secrets'>
+): string[] {
+  const { anchor, secrets } = definition;
+  if (anchor !== node || secrets.provider !== 'vault') return [];
+  return ANCHOR_SECRETS.flatMap(
+    (name) => vaultLocation(secrets, name)?.path ?? []
+  );
+}
+
+const marker = (node: string): string =>
+  `# homelab: the policy of the worker ${node}. Written by homelab; do not edit.`;
+
 /** The least a worker needs: the fleet's shared document (the GitHub token
- * unless the fleet keeps it elsewhere) and its own token document. Nothing grants a
+ * unless the fleet keeps it elsewhere), its own token document and, on the
+ * anchor, the documents of the services it hosts. Nothing grants a
  * worker the documents of the others, so one worker's token cannot read
  * another's. Token renewal and lookup come from Vault's default policy.
  */
 export function workerVaultPolicy(
   node: string,
   vault: VaultConfig = resolveVaultConfig(),
-  shared: string = sharedDocument()
+  shared: string = sharedDocument(),
+  definition: Pick<FleetDefinition, 'anchor' | 'secrets'> = fleet
 ): string {
   const own = workerTokenLocation(node, vault);
+  const documents = new Set([
+    shared,
+    own.path,
+    ...anchorDocuments(node, definition),
+  ]);
   return [
-    `# homelab: the policy of the worker ${node}. Written by homelab; do not edit.`,
-    `path "${vault.mount}/data/${shared}" {`,
-    '  capabilities = ["read"]',
-    '}',
-    `path "${own.mount}/data/${own.path}" {`,
-    '  capabilities = ["read"]',
-    '}',
+    marker(node),
+    ...[...documents].flatMap((path) => [
+      `path "${vault.mount}/data/${path}" {`,
+      '  capabilities = ["read"]',
+      '}',
+    ]),
     '',
   ].join('\n');
 }
+
+/** Brings the policy of every worker homelab issued a token to what the
+ * worker's role reads now: naming an anchor grants it the secrets of its
+ * services, and naming another takes them back. A policy takes effect on a
+ * token already issued. One homelab did not write is never replaced: an
+ * anchor with such a policy is refused until its owner grants the documents.
+ */
+export async function grantWorkerSecrets(
+  definition: FleetDefinition,
+  run: Runner,
+  vault?: VaultConfig
+): Promise<Check[]> {
+  if (definition.secrets.provider !== 'vault') return [];
+  const config = vault ?? resolveVaultConfig();
+  const shared = definition.secrets.document;
+  const found = await Promise.all(
+    definition.workers.map((worker) =>
+      grant(
+        worker.id,
+        workerVaultPolicy(worker.id, config, shared, definition),
+        {
+          run,
+          address: `-address=${config.addr}`,
+          anchor: definition.anchor === worker.id,
+        }
+      )
+    )
+  );
+  return found.flatMap((check) => check ?? []);
+}
+
+async function grant(
+  node: string,
+  policy: string,
+  context: { run: Runner; address: string; anchor: boolean }
+): Promise<Check | null> {
+  const { run, address, anchor } = context;
+  const name = workerPolicyName(node);
+  const read = await run(['vault', 'policy', 'read', address, name], TIMEOUT);
+  const held = read.ok ? read.stdout.trim() : '';
+  if (held !== policy.trim()) {
+    if (!held.startsWith(marker(node))) return anchor ? ungranted(node) : null;
+    const written = await run(
+      ['vault', 'policy', 'write', address, name, '-'],
+      { ...TIMEOUT, input: policy }
+    );
+    if (!written.ok) return credentialFailure('VAULT_WORKER_POLICY_FAILED');
+  }
+  return anchor
+    ? {
+        id: 'auth:worker-token',
+        status: 'pass',
+        summary: `The anchor ${node} may read the secrets of the services it hosts.`,
+      }
+    : null;
+}
+
+const ungranted = (node: string): Check => ({
+  id: 'auth:worker-token',
+  status: 'fail',
+  summary: 'ANCHOR_SECRETS_NOT_GRANTED',
+  remedy: {
+    action: `The Vault policy ${workerPolicyName(node)} is missing, unreadable or not written by homelab, so it was not changed. Enroll ${node} with a token homelab issues, or have the owner of that policy grant it the documents of the monitoring secrets, then run converge.`,
+  },
+});
 
 function sharedDocument(): string {
   const secrets = fleet.secrets;

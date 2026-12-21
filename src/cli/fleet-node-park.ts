@@ -1,3 +1,4 @@
+import { isAnchor } from '../anchor';
 import type { FleetDefinition, MachineDefinition } from '../definition';
 import { FleetUsageError } from '../errors';
 import { fleet } from '../fleet-config';
@@ -152,6 +153,18 @@ export async function fleetNodePark(
         id: 'worker:parked',
         status: 'pass',
         summary: `${worker.id} is parked since ${parkedAt}.`,
+      },
+    ]);
+  // Its services run nowhere else, so --force does not stop them either.
+  if (isAnchor(definition, worker.id))
+    return outcome('park', worker.id, [
+      {
+        id: 'worker:parked',
+        status: 'fail',
+        summary: 'WORKER_IS_ANCHOR',
+        remedy: {
+          action: `${worker.id} hosts the fleet's singleton services. Name another worker as anchor in fleet.json, run converge, then park this one.`,
+        },
       },
     ]);
   if (!options.force) {

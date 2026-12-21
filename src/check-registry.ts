@@ -181,7 +181,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'beszel:enrollment': 'This machine is enrolled in the monitoring hub.',
   'beszel:freshness':
     'The monitoring hub received a sample from this machine within 180 seconds.',
-  'beszel:hub': 'The monitoring hub runs on the manager.',
+  'beszel:hub':
+    'The monitoring hub runs on the host of the singleton services.',
   'beszel:hub-connection': 'The monitoring agent reaches the hub.',
   'beszel:installation':
     'The monitoring agent is installed at its pinned version.',

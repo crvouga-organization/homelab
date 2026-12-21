@@ -75,6 +75,7 @@ Feature: What a machine becomes is declared, once
         | ansible/monitoring/agent.yml            |
         | ansible/monitoring/agent-darwin.yml     |
         | ansible/monitoring/hub-darwin.yml       |
+        | ansible/monitoring/hub-anchor.yml       |
         | ansible/monitoring/hub-route-darwin.yml |
         | src/monitoring/beszel.ts                |
         | src/monitoring/enroll.ts                |

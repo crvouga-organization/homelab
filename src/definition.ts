@@ -5,7 +5,11 @@ import {
   type WorkerPolicy,
 } from './worker-policy';
 import type { ToolProfile } from '../bootstrap/worker-tools';
-import { featuresFault, type Preset } from '../bootstrap/worker-features';
+import {
+  featuresFault,
+  workerFeatures,
+  type Preset,
+} from '../bootstrap/worker-features';
 import { readFileSync } from 'node:fs';
 import { FleetUsageError } from './errors';
 import { record } from './config';
@@ -115,8 +119,9 @@ export interface FeaturesDefinition {
   containers?: boolean;
   session?: 'headless';
 }
-/** The singleton manager: the human's machine. It runs converge and hosts
- * every singleton service; it is never converged over SSH. */
+/** The singleton manager: the human's machine. It runs converge, and hosts
+ * the singleton services of a fleet without an anchor; it is never converged
+ * over SSH. */
 export interface ManagerDefinition {
   id: string;
   os: 'macOS';
@@ -151,6 +156,10 @@ export interface FleetDefinition {
    * worker in the order above.
    */
   canary?: string;
+  /** The one worker that hosts every singleton service: what must run exactly
+   * once and always. Without one, the manager hosts them (src/topology.ts).
+   */
+  anchor?: string;
   services: {
     inference?: Inference;
     monitoring: {
@@ -162,6 +171,9 @@ export interface FleetDefinition {
       managerAccount: string;
       /** Read-only Beszel account visitors are signed in as. */
       viewerAccount: string;
+      /** Whether visitors are signed in as the viewer without a login.
+       * Absent, they are; false shows them the login page. */
+      autoLogin?: boolean;
       /** Scheduled off-machine backups converge sets on the hub. */
       backups?: HubBackups;
     };
@@ -754,6 +766,40 @@ function retired(value: Record<string, unknown>): void {
     );
 }
 
+/** The workers fleet.json gives a part of their own. */
+function chosenWorkers(
+  fields: Record<string, unknown>,
+  workers: Parameters<typeof anchor>[1]
+): Pick<FleetDefinition, 'canary' | 'anchor'> {
+  return {
+    ...(fields['canary'] === undefined
+      ? {}
+      : { canary: canary(fields['canary'], workers) }),
+    ...(fields['anchor'] === undefined
+      ? {}
+      : { anchor: anchor(fields['anchor'], workers, fields) }),
+  };
+}
+
+/** Every machine's id, none declared twice. */
+function machineIds(
+  lead: { id: string },
+  workers: readonly { id: string }[]
+): Set<string> {
+  const seen = new Set([lead.id]);
+  workers.forEach((entry, index) => {
+    if (seen.has(entry.id))
+      fail(
+        `$.workers[${index}].id`,
+        'an id no other machine has',
+        entry.id,
+        'DEFINITION_DUPLICATE'
+      );
+    seen.add(entry.id);
+  });
+  return seen;
+}
+
 export function parseDefinition(value: unknown): FleetDefinition {
   const fields = object(value, '$');
   retired(fields);
@@ -768,6 +814,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
       'manager',
       'workers',
       'canary',
+      'anchor',
       'services',
       'ubuntu',
       'worker',
@@ -793,17 +840,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
   const workers = list.map((entry, index) =>
     worker(entry, `$.workers[${index}]`)
   );
-  const seen = new Set([lead.id]);
-  workers.forEach((entry, index) => {
-    if (seen.has(entry.id))
-      fail(
-        `$.workers[${index}].id`,
-        'an id no other machine has',
-        entry.id,
-        'DEFINITION_DUPLICATE'
-      );
-    seen.add(entry.id);
-  });
+  const seen = machineIds(lead, workers);
   validatePlacement(lead, workers);
   const definition: FleetDefinition = {
     version: 3,
@@ -812,9 +849,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
     ...(fields['state'] === undefined ? {} : { state: state(fields['state']) }),
     manager: lead,
     workers,
-    ...(fields['canary'] === undefined
-      ? {}
-      : { canary: canary(fields['canary'], workers) }),
+    ...chosenWorkers(fields, workers),
     services: services(fields['services'], seen, lead.id),
     ubuntu: baseline(fields['ubuntu']),
     ...(fields['worker'] === undefined
@@ -948,6 +983,21 @@ function canary(value: unknown, workers: MachineDefinition[]): string {
     return fail('$.canary', 'the id of a declared worker', value);
   return value;
 }
+/** The anchor is a declared worker that can host a service others reach: it
+ * has a tailnet name, and containers to run the service in. */
+function anchor(
+  value: unknown,
+  workers: MachineDefinition[],
+  definition: unknown
+): string {
+  const found = workers.find((entry) => entry.id === value);
+  if (!found) return fail('$.anchor', 'the id of a declared worker', value);
+  if (!found.network)
+    return fail('$.anchor', 'a worker with a network block', value);
+  if (!workerFeatures(definition, found.id).containers)
+    return fail('$.anchor', 'a worker with containers', value);
+  return found.id;
+}
 function services(
   value: unknown,
   ids: ReadonlySet<string>,
@@ -989,6 +1039,7 @@ function monitoringService(
       'publicUrl',
       'managerAccount',
       'viewerAccount',
+      'autoLogin',
       'backups',
     ],
     path
@@ -997,6 +1048,9 @@ function monitoringService(
   const enabled = fields['enabled'];
   if (enabled !== undefined && typeof enabled !== 'boolean')
     return fail(`${path}.enabled`, 'a boolean', enabled);
+  const autoLogin = fields['autoLogin'];
+  if (autoLogin !== undefined && typeof autoLogin !== 'boolean')
+    return fail(`${path}.autoLogin`, 'a boolean', autoLogin);
   return {
     ...(enabled === undefined ? {} : { enabled }),
     hubPort: 8443,
@@ -1018,6 +1072,7 @@ function monitoringService(
       `${path}.viewerAccount`,
       'an email address'
     ),
+    ...(autoLogin === undefined ? {} : { autoLogin }),
     ...(fields['backups'] === undefined
       ? {}
       : { backups: hubBackups(fields['backups'], `${path}.backups`) }),

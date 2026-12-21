@@ -248,7 +248,10 @@ export async function fleetUsage(
       const judged = idleCheck(
         worker.id,
         activity,
-        definition.parking?.idleAfterHours,
+        // The anchor's work is its services, not agent turns.
+        definition.anchor === worker.id
+          ? undefined
+          : definition.parking?.idleAfterHours,
         now
       );
       checks.set(worker.id, judged.check);

@@ -14,12 +14,6 @@
   },
   "source": "https://github.com/henrygd/beszel/releases/tag/v0.21.2",
   "hubArchives": {
-    "linux-amd64": "7d0b8d9547e36aa05230763fed3d9b75fb5a72e37b9d813712ba1c0c21fed045",
-    "darwin-arm64": "4c715c9f3d58c07f9675a7e6619dbf86ea1214e74e162473672f612064dff632",
-    "darwin-amd64": "2ae7f5246ea15af07932bb9ca0bc6cd5b873d893e3c5359a3f7156a939b27fd3"
-  },
-  "tunnelArchives": {
-    "darwin-arm64": "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60",
-    "darwin-amd64": "09d1bf18ac1659e14d008e4111be2e312b0227173ace39f96219c8e1fa3bf5a7"
+    "linux-amd64": "7d0b8d9547e36aa05230763fed3d9b75fb5a72e37b9d813712ba1c0c21fed045"
   }
 }

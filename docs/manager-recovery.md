@@ -61,7 +61,8 @@ changed, change `manager.network.tailscaleName` in `fleet.json` and run
 
 ## What is lost
 
-The monitoring hub's metric history, alerts and settings made by hand. Its
+In a fleet with an anchor, nothing of the monitoring hub. Otherwise the
+hub's metric history, alerts and settings made by hand. Its
 accounts and systems are recreated. With `env` or `file` secrets, whatever
 was only on the old manager.
 

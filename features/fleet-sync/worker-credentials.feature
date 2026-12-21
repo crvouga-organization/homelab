@@ -20,6 +20,23 @@ Feature: Each worker's Vault token is its own
     Then Vault answers it
     And "worker-one" can read the fleet's shared document
 
+  Scenario: Only the anchor reads the secrets of the singleton services, and only while it is the anchor
+    A policy takes effect on a token already issued, so naming another
+    anchor moves the secrets without a new token on either worker.
+    When the fleet names the anchor "worker-one" and the manager grants its secrets
+    Then "worker-one" can read the tunnel's document
+    And "worker-two" cannot read the tunnel's document
+    When the fleet names the anchor "worker-two" and the manager grants its secrets
+    Then "worker-two" can read the tunnel's document
+    And "worker-one" cannot read the tunnel's document
+    And "worker-one" can read the fleet's shared document
+
+  Scenario: A policy homelab did not write is never replaced
+    Given the policy of "worker-one" was replaced by hand
+    When the fleet names the anchor "worker-one" and the manager grants its secrets
+    Then granting fails with "ANCHOR_SECRETS_NOT_GRANTED"
+    And the policy of "worker-one" is still the one written by hand
+
   Scenario: After its token is revoked, a retired worker's token no longer authenticates
     When the manager revokes the token of "worker-one"
     Then the earlier token of "worker-one" no longer authenticates

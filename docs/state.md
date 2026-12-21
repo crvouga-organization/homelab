@@ -247,11 +247,11 @@ report warns, and the next command uploads what is pending.
 The fleet state covers what `converge` itself needs. The manager also holds
 state that is replicated differently or not at all:
 
-| State                            | Where                                                    | If the manager is lost                                                                               |
-| -------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Secrets                          | Your `secrets` provider (`vault`, `sops`, `file`, `env`) | Unaffected for `vault`; `file` and `env` secrets must be supplied again                              |
-| Monitoring hub (Beszel) database | `~/Library/Application Support/personal-beszel`          | `converge` recreates accounts and systems; metric history, alerts and settings made by hand are lost |
-| T3 Code provider accounts        | Each machine running T3 Code                             | Sign in to each provider in T3 Code on the replacement manager                                       |
+| State                            | Where                                                                                                                      | If the manager is lost                                                                                                                     |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Secrets                          | Your `secrets` provider (`vault`, `sops`, `file`, `env`)                                                                   | Unaffected for `vault`; `file` and `env` secrets must be supplied again                                                                    |
+| Monitoring hub (Beszel) database | The anchor's `/var/lib/homelab/anchor/beszel`, or `~/Library/Application Support/personal-beszel` on a manager without one | Unaffected on an anchor. On a manager `converge` recreates accounts and systems; metric history, alerts and settings made by hand are lost |
+| T3 Code provider accounts        | Each machine running T3 Code                                                                                               | Sign in to each provider in T3 Code on the replacement manager                                                                             |
 
 The manager reaches a worker that has no SSH alias against
 `~/.local/share/homelab/ssh/known_hosts` (beside the state directory): a
