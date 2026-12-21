@@ -224,6 +224,8 @@
     content: |
       # Managed by personal converge. A shared provider is not one shell tool.
       [Scope]
+      # This more specific drop-in shadows the same filename under t3code-.scope.d.
+      MemoryHigh={{ worker_agent_memory_high }}
       MemoryMax=infinity
       MemorySwapMax=infinity
       MemoryMin={{ resourceSafety.agentTool.providerReserveMiB }}M
