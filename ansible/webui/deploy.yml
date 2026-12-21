@@ -1,0 +1,92 @@
+---
+- name: Run a guest Open WebUI client on the manager
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    webui_images: "{{ lookup('ansible.builtin.file', 'policy.json') | from_json }}"
+    webui_home: "{{ lookup('ansible.builtin.env', 'HOME') }}/.local/share/homelab"
+    webui_root: '{{ webui_home }}/guest-chat'
+    webui_key: "{{ lookup('ansible.builtin.file', webui_home ~ '/inference/inference-token') }}"
+    webui_fleet: "{{ lookup('ansible.builtin.file', webui_home ~ '/inference/config.json') | from_json }}"
+  tasks:
+    - name: Require a public origin, the manager's client credential and a configured default
+      ansible.builtin.assert:
+        that:
+          - webui_url is match('^https://[a-z0-9.-]+(:[0-9]+)?$')
+          - webui_key is match('^[A-Za-z0-9._~-]{32,256}$')
+          - webui_default in webui_fleet.catalog
+        quiet: true
+      no_log: true
+
+    - name: Offer automatic routing by default
+      ansible.builtin.set_fact:
+        webui_connections:
+          '0': {}
+
+    - name: Require unambiguous picker prefixes and a declared target per connection
+      ansible.builtin.assert:
+        that:
+          - item.key is match('^[A-Za-z0-9][A-Za-z0-9_-]*$')
+          - item.value in webui_fleet.nodes
+          - webui_fleet.nodes[item.value].models | selectattr('state', 'equalto', 'serve') | list | length > 0
+        quiet: true
+      loop: '{{ webui_nodes | default({}) | dict2items }}'
+
+    - name: Add a prefixed OpenAI connection for each selected machine
+      ansible.builtin.set_fact:
+        webui_connections: >-
+          {{ webui_connections | combine({
+            ((webui_index + 1) | string): {
+              'prefix_id': item.key,
+              'headers': {'X-Homelab-Node': item.value},
+              'model_ids': webui_fleet.nodes[item.value].models
+                | selectattr('state', 'equalto', 'serve') | map(attribute='model') | list
+            }
+          }) }}
+      loop: '{{ webui_nodes | default({}) | dict2items }}'
+      loop_control:
+        index_var: webui_index
+
+    - name: Protect the guest deployment directory
+      ansible.builtin.file:
+        path: '{{ webui_root }}'
+        state: directory
+        mode: '0700'
+
+    - name: Configure guest sign-in and streaming
+      ansible.builtin.copy:
+        src: guest.conf
+        dest: '{{ webui_root }}/guest.conf'
+        mode: '0600'
+      register: webui_proxy
+
+    - name: Configure the model picker and isolated guest service
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: '{{ webui_root }}/compose.yml'
+        mode: '0600'
+
+    - name: Start the stock chat client and its guest proxy
+      ansible.builtin.command:
+        argv: [docker, compose, up, --detach, --pull, missing]
+        chdir: '{{ webui_root }}'
+      environment:
+        WEBUI_BOOTSTRAP_PASSWORD: "{{ lookup('ansible.builtin.password', webui_root ~ '/bootstrap', length=48, chars=['ascii_letters', 'digits']) }}"
+        WEBUI_GATEWAY_KEYS: "{{ ([webui_key] * (webui_connections | length)) | join(';') }}"
+      register: webui_start
+      changed_when: webui_start.stderr is search('Started|Created|Recreated')
+      no_log: true
+
+    - name: Wait for the local guest endpoint and automatic sign-in
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3082/api/config
+        use_proxy: false
+        use_netrc: false
+      register: webui_config
+      until: >-
+        webui_config.status == 200 and webui_config.json.features.auth_trusted_header
+        and webui_config.json.features.auth and not webui_config.json.features.enable_signup
+      retries: 45
+      delay: 2
+      when: not ansible_check_mode
