@@ -55,7 +55,7 @@ class Router:
                 pass
             time.sleep(10)
 
-    def ready(self, key):
+    def ready(self, key, *, targeted=False):
         name, model = key
         session = self.sessions[name]
         s = self.routes[key]
@@ -63,27 +63,73 @@ class Router:
         status = session.status
         state = status.get("models", {}).get(model, {})
         hw = status.get("hardware", {})
-        if not state or not state.get("cached") or state.get("failed"):
+        if (not state or not state.get("cached") or state.get("failed")
+                or now - session.sampled >= 45 or self.metrics[key]["retry"] > now
+                or (s["device"] != "cpu" and s["device"] not in hw.get("devices", []))):
+            return False
+        # Two different cold models can be requested between samples. Reserve
+        # their budgets as soon as a request is assigned, even during startup.
+        others = [other for other in session.node["models"] if other["model"] != model]
+        available = session.node["budgetMiB"] - s["memoryMiB"]
+        reserved = sum(other["memoryMiB"] for other in others
+                       if self.metrics[name, other["model"]]["active"])
+        if reserved > available:
             return False
         cold = not state.get("loaded")
+        reclaimable = 0
         if cold:
-            used = sum(other["memoryMiB"] for other in session.node["models"]
-                       if status["models"].get(other["model"], {}).get("loaded"))
-            if used + s["memoryMiB"] > session.node["budgetMiB"]:
-                return False
-            if s["device"] != "cpu" and hw.get("deviceFreeMiB", {}).get(s["device"], 0) < s["memoryMiB"]:
+            idle = [other for other in others
+                    if status["models"].get(other["model"], {}).get("loaded")
+                    and not self.metrics[name, other["model"]]["active"]]
+            used = reserved + sum(other["memoryMiB"] for other in idle)
+            if used > available:
+                if not targeted:
+                    return False
+                # Only an explicit target may displace warm replicas. The node
+                # remeasures actual RAM and device headroom after eviction.
+                reclaimable = sum(other["memoryMiB"] for other in idle
+                                  if not status["models"][other["model"]].get("active"))
+                if used - reclaimable > available:
+                    return False
+            device_free = hw.get("deviceFreeMiB", {}).get(s["device"], 0)
+            if s["device"] != "cpu" and device_free + reclaimable < s["memoryMiB"]:
                 return False
         required = session.node["reserveMiB"] + (s["memoryMiB"] if cold else 0)
         free = hw.get("availableMiB", 0)
-        return (now - session.sampled < 45
-                and free >= required
-                and (not cold or hw.get("admissionMiB", free) >= s["memoryMiB"])
-                and (s["device"] == "cpu" or s["device"] in hw.get("devices", []))
-                and self.metrics[key]["retry"] <= now)
+        return (free + reclaimable >= required
+                and (not cold or hw.get("admissionMiB", free) + reclaimable >= s["memoryMiB"]))
 
-    def models(self):
+    def models(self, target=None):
         with self.lock:
-            return sorted({key[1] for key in self.routes if self.ready(key)})
+            return sorted({key[1] for key in self.routes
+                           if (target is None or key[0] == target) and self.ready(key, targeted=target is not None)})
+
+    def model_list(self, target, management=False):
+        # Open WebUI reads llama.cpp's status.value. Keep server arguments,
+        # file names and device details out of both discovery endpoints.
+        with self.lock:
+            if target is None:
+                names = self.models()
+                states = {}
+            else:
+                session = self.sessions.get(target)
+                if session is None:
+                    raise Failure(404)
+                states = session.status.get("models", {})
+                if management:
+                    if not states or time.monotonic() - session.sampled > 45:
+                        raise Failure(503)
+                    names = sorted(m for m, state in states.items()
+                                   if (target, m) in self.routes and state.get("cached"))
+                else:
+                    names = self.models(target)
+            data = []
+            for name in names:
+                entry = dict(id=name, object="model", created=0, owned_by="homelab")
+                if target is not None:
+                    entry["status"] = {"value": "loaded" if states.get(name, {}).get("loaded") else "unloaded"}
+                data.append(entry)
+            return dict(object="list", data=data)
 
     @contextmanager
     def reserve(self, model, target, body):
@@ -106,7 +152,7 @@ class Router:
         with self.lock:
             until = time.monotonic() + 3
             while True:
-                ready = [k for k in candidates if self.ready(k)]
+                ready = [k for k in candidates if self.ready(k, targeted=target is not None)]
                 if not ready:
                     self.rejected += 1
                     raise Failure(503)
@@ -172,12 +218,16 @@ class Handler(BaseHTTPRequestHandler):
         if not admin and not hmac.compare_digest(auth, self.server.token):
             raise Failure(401)
         router = self.server.router
+        if len(self.headers.get_all("X-Homelab-Node", [])) > 1:
+            raise Failure(400)
+        target = self.headers.get("X-Homelab-Node")
         if self.command == "GET":
             if self.path == "/catalog" and admin:
                 return self.reply(router.catalog)
             if self.path == "/v1/models":
-                return self.reply(dict(object="list", data=[
-                    dict(id=m, object="model", created=0, owned_by="homelab") for m in router.models()]))
+                return self.reply(router.model_list(target))
+            if self.path == "/models" and admin and target:
+                return self.reply(router.model_list(target, management=True))
             if self.path == "/health":
                 ok = bool(router.models())
                 return self.reply({"ready": ok}, 200 if ok else 503)
@@ -190,19 +240,19 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(size))
         if not isinstance(body, dict) or not isinstance(body.get("model"), str):
             raise Failure(400)
-        target = self.headers.get("X-Homelab-Node")
         model = body["model"]
-        if self.path in ("/load", "/unload") and admin:
+        if self.path in ("/load", "/unload", "/models/load", "/models/unload") and admin:
             if (target, model) not in router.routes:
                 raise Failure(404)
+            action = self.path.rsplit("/", 1)[1]
             session = router.sessions[target]
-            list(session.rpc(self.path[1:], model))
+            list(session.rpc(action, model))
             session.refresh()
             with router.lock:
-                if self.path == "/load":
+                if action == "load":
                     router.metrics[target, model]["retry"] = 0
                 router.lock.notify_all()
-            return self.reply({"ok": True})
+            return self.reply({"success": True} if self.path.startswith("/models/") else {"ok": True})
         if self.path != "/v1/chat/completions":
             raise Failure(404)
         stream = body.get("stream", False)
@@ -213,7 +263,8 @@ class Handler(BaseHTTPRequestHandler):
                 context = router.routes[name, model]["context"]
                 native = router.catalog.get(model, {}).get("variants")
                 body["max_tokens"] = min(2048, context // 2 if native else context - 1)
-            chunks = router.sessions[name].rpc("chat", model, body)
+            action = "targeted-chat" if target is not None else "chat"
+            chunks = router.sessions[name].rpc(action, model, body)
             # A failed or interrupted generation is never replayed on another node.
             sample = bytearray()
             for chunk in chunks:

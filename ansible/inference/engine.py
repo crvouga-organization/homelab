@@ -1,5 +1,6 @@
-"""One local llama-server per loaded model. Only text chat crosses the socket."""
+"""Private llama.cpp model management and OpenAI chat within each placement's budget."""
 import atexit
+from functools import cache
 import http.client
 import json
 import os
@@ -17,6 +18,7 @@ import time
 SERVER = Path(__file__).parent / "bin" / "llama-server"
 LINUX = sys.platform == "linux"
 MIB = 1 << 20
+ISOLATE = ["/usr/bin/bwrap", "--unshare-net", "--dev-bind", "/", "/", "--die-with-parent", "--"]
 
 
 def _environment():
@@ -31,6 +33,13 @@ def _read(*command):
                                        timeout=5, text=True)
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return ""
+
+
+@cache
+def _can_isolate():
+    # The router binds a Unix socket, but its child servers use TCP loopback.
+    # Keep single-server mode on machines without private network namespaces.
+    return LINUX and _read(*ISOLATE, "/usr/bin/printf", "ok") == "ok"
 
 
 def scope_headroom(path):
@@ -194,6 +203,7 @@ class Engine:
         self._lock = threading.Lock()
         self._process = self._directory = self._socket = None
         self._active = self._completed = 0
+        self._router = False
 
     def _llama(self):
         s = self.spec
@@ -201,13 +211,25 @@ class Engine:
         cpu = device == "cpu"
         if not cpu and not re.fullmatch(r"(?:Vulkan|CUDA|MTL)[0-9]+", device):
             raise ValueError("expected one device ID")
-        args = [sys.executable, "-I", __file__, SERVER, "--model", self.path,
-                "--alias", s["model"], "--host", self._socket, "--offline", "--verbosity", "4", "--no-ui",
-                "--no-agent", "--no-mmproj", "--fit", "off", "--cache-ram", "0",
-                "--threads", str(s["threads"]), "--parallel", str(s["slots"]),
-                "--ctx-size", str(s["context"] * s["slots"]), "--no-kv-unified",
-                "--poll", "0", "--no-context-shift", "--split-mode", "none", "--device", "none" if cpu else device,
-                "--gpu-layers", "0" if cpu else "all"]
+        args = [sys.executable, "-I", __file__]
+        if self._router:
+            # One preset per scope preserves the per-model CPU and memory caps.
+            # Use a fixed path in the INI, independent of the user's home path.
+            root = Path(self._directory.name)
+            weights = root / "weights.gguf"
+            weights.symlink_to(self.path.resolve())
+            preset = root / "models.ini"
+            preset.write_text(f'version = 1\n[{s["model"]}]\nmodel = {weights}\n')
+            args.extend([*ISOLATE, SERVER, "--models-preset", preset, "--models-max", "1",
+                         "--no-models-autoload"])
+        else:
+            args.extend([SERVER, "--model", self.path, "--alias", s["model"]])
+        args.extend(["--host", self._socket, "--offline", "--verbosity", "4", "--no-ui",
+                     "--no-agent", "--no-mmproj", "--fit", "off", "--cache-ram", "0",
+                     "--threads", str(s["threads"]), "--parallel", str(s["slots"]),
+                     "--ctx-size", str(s["context"] * s["slots"]), "--no-kv-unified",
+                     "--poll", "0", "--no-context-shift", "--split-mode", "none",
+                     "--device", "none" if cpu else device, "--gpu-layers", "0" if cpu else "all"])
         if s.get("simple"):
             # Match the non-thinking Qwen3 template used by both native engines.
             args.extend(["--reasoning", "off", "--chat-template-kwargs", '{"enable_thinking":false}'])
@@ -263,17 +285,28 @@ class Engine:
             self._directory = tempfile.TemporaryDirectory(dir="/tmp")
             self._socket = self._directory.name + "/server.sock"
             try:
+                self._router = self.spec.get("engine", "llama.cpp") == "llama.cpp" and _can_isolate()
+                env = _environment()
+                if self._router:
+                    env["LLAMA_CACHE"] = self._directory.name
                 process = self._process = subprocess.Popen(
                     self._command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, env=_environment(), start_new_session=True)
+                    stderr=subprocess.STDOUT, env=env, start_new_session=True)
                 threading.Thread(target=self._drain, args=(process.stdout, offloaded), daemon=True).start()
                 atexit.register(self.close)
             except BaseException:
                 self._cleanup()
                 raise
         try:
+            requested = False
             while time.monotonic() < deadline and process.poll() is None:
-                if self.healthy() and self._process is process:
+                state = self._state()
+                if state == "unloaded":
+                    if requested:
+                        break
+                    self._manage("load")
+                    requested = True
+                if state == "loaded" and self._process is process:
                     if self.spec["device"] == "cpu" or offloaded.wait(0.5):
                         return
                     raise RuntimeError("full GPU offload unconfirmed")
@@ -304,7 +337,26 @@ class Engine:
 
     def close(self):
         with self._lock:
-            self._cleanup()
+            try:
+                if self._router and self._process and self._process.poll() is None:
+                    self._manage("unload?wait=1")
+            except RuntimeError:
+                pass  # Closing the supervisor pipe also reaps a wedged router.
+            finally:
+                self._cleanup()
+
+    def _manage(self, action):
+        conn = _Connection(self._socket, 5)
+        try:
+            payload = json.dumps({"model": self.spec["model"]})
+            conn.request("POST", "/models/" + action, payload, {"Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                if response.status != 200 or json.load(response) != {"success": True}:
+                    raise RuntimeError("router rejected model operation")
+        except (OSError, http.client.HTTPException, ValueError):
+            raise RuntimeError("router operation failed") from None
+        finally:
+            conn.close()
 
     def healthy(self):
         process, path = self._process, self._socket
@@ -313,13 +365,21 @@ class Engine:
         # A serialized native server services health probes between generations.
         if self._active and self.spec.get("engine") in ("mlx", "onnx"):
             return True
-        conn = _Connection(path, 1)
+        return self._state() == "loaded"
+
+    def _state(self):
+        conn = _Connection(self._socket, 1)
         try:
-            conn.request("GET", "/health")
+            conn.request("GET", "/models" if self._router else "/health")
             with conn.getresponse() as response:
-                return response.status == 200
-        except (OSError, http.client.HTTPException):
-            return False
+                if response.status != 200:
+                    return None
+                if not self._router:
+                    return "loaded"
+                return next((model["status"]["value"] for model in json.load(response)["data"]
+                             if model["id"] == self.spec["model"]), None)
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            return None
         finally:
             conn.close()
 

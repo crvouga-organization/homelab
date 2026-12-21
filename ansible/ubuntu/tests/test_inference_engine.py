@@ -22,26 +22,43 @@ from pathlib import Path
 def arg(key):
     return sys.argv[sys.argv.index(key) + 1]
 
+router = "--models-preset" in sys.argv
+if router:
+    root = Path(os.environ["LLAMA_CACHE"])
+    assert (root / "weights.gguf").is_symlink()
+    assert Path(arg("--models-preset")).read_text() == f"version = 1\n[demo]\nmodel = {root}/weights.gguf\n"
+    assert "--no-models-autoload" in sys.argv and arg("--models-max") == "1"
 assert "LLAMA_ARG_HOST" not in os.environ
 assert arg("--ctx-size") == "1024" and arg("--parallel") == "2"
 assert arg("--threads") == "3" and arg("--fit") == "off"
 assert arg("--split-mode") == "none"
 assert arg("--gpu-layers") == ("0" if arg("--device") == "none" else "all")
-if arg("--model") == "bad":
+if not router and arg("--model") == "bad":
     sys.exit("confidential startup failure")
 print("using device Vulkan0 (GPU)", flush=True)
-print("offloaded " + arg("--model") + "/12 layers to GPU", flush=True)
+print("offloaded " + ("12" if router else arg("--model")) + "/12 layers to GPU", flush=True)
 barrier = threading.Barrier(2, timeout=3)
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        assert self.path == "/health"
+        assert self.path == ("/models" if router else "/health")
         self.send_response(200)
         self.end_headers()
+        if router:
+            self.wfile.write(json.dumps({"data": [{"id": "demo", "status": {"value": self.server.state}}]}).encode())
 
     def do_POST(self):
-        assert self.path == "/v1/chat/completions"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path in ("/models/load", "/models/unload?wait=1"):
+            assert router and body == {"model": "demo"}
+            self.server.state = "loaded" if self.path == "/models/load" else "unloaded"
+            with Path(__file__).with_suffix(".calls").open("a") as log:
+                print(self.path, file=log)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"success":true}')
+            return
+        assert self.path == "/v1/chat/completions"
         if body.get("seed") == 42:
             self.send_error(400, "confidential server error")
             return
@@ -58,6 +75,7 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     pass
 
 with Server(arg("--host"), Handler) as server:
+    server.state = "unloaded"
     Path(arg("--host")).with_suffix(".pid").write_text(str(os.getpid()))
     server.serve_forever()
 '''
@@ -114,6 +132,16 @@ class InferenceEngine(unittest.TestCase):
                 other.start()
             self.assertFalse(other.healthy())
             self.assertIsNone(other._directory)
+
+    def test_isolated_router_waits_for_the_pinned_model_and_unloads_it(self):
+        with patch.object(engine, "_can_isolate", return_value=True), patch.object(engine, "ISOLATE", []):
+            instance = self.instance(device="Vulkan0")
+            instance.start()
+            self.assertTrue(instance.healthy())
+            instance.close()
+            instance.close()
+            self.assertEqual(engine.SERVER.with_suffix(".calls").read_text().splitlines(),
+                             ["/models/load", "/models/unload?wait=1"])
 
     def test_failed_start_is_sanitized(self):
         instance = self.instance("bad")
