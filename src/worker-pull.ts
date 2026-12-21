@@ -5,6 +5,11 @@ import { readBucket } from './state/bucket';
 import { pullStore } from './pull/store';
 import { DEFAULT_DRIFT_CHECK_MS, reconcileWorker } from './pull/reconcile';
 import { hostId } from './topology';
+import { existsSync } from 'node:fs';
+import { anchorJobServices, runAnchorJobs } from './anchor-jobs';
+import { fleet, installedPath } from './fleet-config';
+import type { Bucket } from './state/bucket';
+import type { PullStore } from './pull/store';
 
 /** Worker pull agent entrypoint invoked by homelab-worker-pull.service.
  * Reads ~/.config/homelab/worker-bucket.json (mode 0600), reconciles the
@@ -18,7 +23,7 @@ async function main(): Promise<void> {
     join(home, '.config/homelab/worker-bucket.json');
   const bucket = readBucket(bucketFile);
   const store = pullStore(bucket);
-  if (!store) {
+  if (!bucket || !store) {
     process.stderr.write(
       'homelab-worker-pull: no worker bucket configured at ~/.config/homelab/worker-bucket.json\n'
     );
@@ -30,6 +35,8 @@ async function main(): Promise<void> {
     Number.isFinite(driftMinutes) && driftMinutes > 0
       ? driftMinutes * 60 * 1000
       : DEFAULT_DRIFT_CHECK_MS;
+  // First: the anchor pulls the release it publishes in the same run.
+  await anchorJobs(node, home, bucket, store);
   const force = process.argv.includes('--force');
   const outcome = await reconcileWorker({
     node,
@@ -42,6 +49,29 @@ async function main(): Promise<void> {
   process.stdout.write(JSON.stringify({ version: 1, node, ...outcome }) + '\n');
   if (outcome.action === 'applied' && !outcome.status.ok) {
     process.exitCode = 1;
+  }
+}
+
+/** A job that fails is recorded or, when the bucket does not answer, missed;
+ * it never keeps a worker from converging.
+ */
+async function anchorJobs(
+  node: string,
+  home: string,
+  bucket: Bucket,
+  store: PullStore
+): Promise<void> {
+  // A worker that never converged holds no configuration yet.
+  if (!existsSync(installedPath(home))) return;
+  try {
+    if (fleet.anchor !== node) return;
+    await runAnchorJobs(
+      node,
+      fleet,
+      anchorJobServices(bucket, store, home, runCommand)
+    );
+  } catch {
+    process.stderr.write('homelab-worker-pull: ANCHOR_JOBS_FAILED\n');
   }
 }
 

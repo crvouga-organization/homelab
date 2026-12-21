@@ -135,7 +135,9 @@ export interface ManagerDefinition {
     hotC?: number;
     pressurePercent?: number;
   };
-  /** How often its scheduled jobs run, when not the policy's default. */
+  /** How often its scheduled jobs run, when not the policy's default. The
+   * anchor runs them, as often, in a fleet that has one.
+   */
   schedule?: { syncMinutes?: number; watchMinutes?: number };
 }
 export interface FleetDefinition {

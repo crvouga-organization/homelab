@@ -20,6 +20,9 @@ import { executeTailnet } from './tailnet';
 import { probeSource } from './probe-source';
 import { executeRepairCommand } from './repair';
 import { scheduleCheck } from '../schedule-check';
+import { anchorJobChecks } from '../anchor-jobs/record';
+import { pullStore } from '../pull/store';
+import { connection } from '../state/connection';
 import { readHistory } from '../state/history';
 import { withUsage } from '../worker-activity';
 import { activeNodes, appendUsage } from './worker-usage-report';
@@ -233,7 +236,11 @@ async function diagnose(
   );
   explainMissingCheckout(reports, root);
   if (!options.local && settings.missingRoster) reports.push(missingRoster());
-  reports[0]?.checks.push(scheduleCheck(readHistory(), new Date()));
+  reports[0]?.checks.push(
+    ...(fleet.anchor
+      ? await anchorJobChecks(pullStore(connection().bucket), fleet, new Date())
+      : [scheduleCheck(readHistory(), new Date())])
+  );
   // What each worker is doing, unless only this manager is checked.
   const usage = await usageOf(
     reports,

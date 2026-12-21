@@ -214,6 +214,7 @@
 # converge last applied (fleet/current) with that checkout's locked Bun, on
 # the interval `manager.schedule.watchMinutes` in fleet.json sets
 # (fleet_watch_minutes), or else policy.json's. manager:watch measures it.
+# In a fleet with an anchor, the anchor does this (src/anchor-jobs/).
 - name: Watch the fleet on a schedule
   hosts: localhost
   connection: local
@@ -227,6 +228,8 @@
   vars:
     watch_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
     watch_label: '{{ fleetWatch.label }}'
+    # False once the fleet's anchor does this work: the job is then removed.
+    watch_enabled: '{{ fleet_watch_enabled | default(true) | bool }}'
     watch_minutes: '{{ fleet_watch_minutes | default(fleetWatch.intervalMinutes) | int }}'
     watch_logs: '{{ watch_home }}/{{ jobLogs.directory }}'
     watch_plist: '{{ watch_home }}/Library/LaunchAgents/{{ watch_label }}.plist'
@@ -259,6 +262,7 @@
           - watch_minutes | int >= 5
           - watch_minutes | int <= 1440
         fail_msg: MANAGER_WATCH_INTERVAL_INVALID; manager.schedule.watchMinutes is from 5 to 1440.
+      when: watch_enabled
     - name: Create the directories of the watch job
       ansible.builtin.file:
         path: '{{ item }}'
@@ -302,6 +306,7 @@
             <key>StandardErrorPath</key><string>{{ watch_logs }}/{{ watch_label }}.err.log</string>
           </dict></plist>
       register: watch_agent
+      when: watch_enabled
     - name: Inspect whether the watch job is loaded
       ansible.builtin.command:
         argv: [/bin/launchctl, print, '{{ watch_domain }}/{{ watch_label }}']
@@ -313,15 +318,20 @@
     - name: Unload a stale watch job definition
       ansible.builtin.command:
         argv: [/bin/launchctl, bootout, '{{ watch_domain }}/{{ watch_label }}']
-      when: watch_agent.changed and watch_loaded.rc == 0
+      when: watch_loaded.rc == 0 and (watch_agent.changed or not watch_enabled)
       failed_when: false
       changed_when: true
     - name: Load the watch job
       ansible.builtin.command:
         argv:
           [/bin/launchctl, bootstrap, '{{ watch_domain }}', '{{ watch_plist }}']
-      when: watch_agent.changed or watch_loaded.rc != 0
+      when: watch_enabled and (watch_agent.changed or watch_loaded.rc != 0)
       changed_when: true
+    - name: Remove the notify launch agent of a fleet the anchor watches
+      ansible.builtin.file:
+        path: '{{ watch_plist }}'
+        state: absent
+      when: not watch_enabled
 
 # The manager's disk GC: the collector every worker runs
 # (ansible/ubuntu/disk-gc.py) with the workers' policy (resourceSafety in

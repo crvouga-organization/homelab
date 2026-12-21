@@ -37,6 +37,8 @@ const ANCHOR_SECRETS: SecretName[] = [
   'monitoring-tunnel-token',
   'monitoring-backup-access-key',
   'monitoring-backup-secret-key',
+  'notify-webhook-url',
+  'notify-ntfy-url',
 ];
 
 function anchorDocuments(

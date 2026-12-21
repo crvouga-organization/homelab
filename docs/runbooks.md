@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 518 codes; 116 need a person.
+There are 530 codes; 117 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -664,6 +664,26 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `MANAGER_RESTART_PENDING`: a macOS update of the manager waits for a restart: a warning. Install it at a time no worker depends on the manager. **Needs a person.**
 - `MANAGER_UPDATES_PENDING`: macOS updates are pending on the manager: a warning. Install them at a time no worker depends on the manager. **Needs a person.**
 
+## The anchor's jobs
+
+- **Meaning:** The anchor publishes new releases and watches the fleet from its pull agent, and one of the two did not happen. What the jobs last did is `anchor/jobs.json` in the bucket.
+- **Confirm:** The `anchor:watch` and `anchor:releases` checks of `homelab check`, or `homelab converge --schedule status --json`; on the anchor, `journalctl -u homelab-worker-pull`.
+- **Fix:** Bring the anchor back, or name another worker as `anchor` in `fleet.json` and run `homelab converge`. The jobs start again by themselves.
+- **Escalate:** An anchor that is on and keeps failing the same way is an issue with the code.
+
+- `ANCHOR_WATCH_STALE`: the anchor has not watched the fleet lately, so nobody is notified and no heartbeat is stored. It is off, offline or its pull agent does not run.
+- `ANCHOR_RELEASES_STALE`: the anchor follows releases and has not looked for one lately. The fleet keeps the revision it runs.
+- `ANCHOR_RELEASE_LOOKUP_FAILED`: GitHub did not name the newest release: no network, `gh` is not signed in on the anchor, or the repository has no release. The next look tries again.
+- `ANCHOR_RELEASE_FAILED`: a look for a release ended without a reason of its own, usually because the bucket did not answer. The next look tries again.
+- `ANCHOR_NO_DEPLOYMENT`: the bucket names no deployment yet, so there is no configuration to publish a release with. Run `homelab converge` on the manager once.
+- `ANCHOR_DEPLOYMENT_INVALID`: the deployment the bucket names is missing or failed its digest. Republish with `homelab converge` on the manager.
+- `ANCHOR_DEPLOYMENT_CHANGED`: the manager published a deployment while the anchor prepared one, and the manager's stands. The next look starts from it.
+- `ANCHOR_JOBS_NO_BUCKET`: the fleet names an anchor and no bucket, and the bucket is where the anchor reads its work. Declare `state` in `fleet.json` and run `homelab converge`. **Needs a person.**
+- `ANCHOR_JOBS_UNREADABLE`: the bucket did not answer when the anchor's record was read. Check it with `homelab state`.
+- `ANCHOR_JOBS_FAILED`: in the anchor's pull journal: the jobs of this run were missed, usually because the bucket did not answer. The worker still converges, and the next run tries again.
+- `WORKER_OFFLINE`: the anchor does not see the worker on the tailnet. Check its power and network, or park it when it is to stay off.
+- `MANAGER_SCHEDULE_NOT_REMOVED`: the anchor runs the schedule and the manager's own job could not be removed. Remove it as the remedy says.
+
 ## The manager's own policy and scheduled jobs
 
 - **Meaning:** `ansible/macos/manager.yml` did not pass its check-mode run or its apply, or something it declares (network time, the notify job, the rotation of the scheduled jobs' logs) is not in place.
@@ -721,7 +741,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 - `FLEET_HEARTBEAT_MISSING`: the workflow could not download the heartbeat: the bucket holds none under the prefix, or the inputs or the key the workflow was given do not reach the bucket. Run `homelab notify` on the manager, and compare the workflow's `bucket`, `endpoint` and `prefix` with `state` in `fleet.json`.
 - `FLEET_HEARTBEAT_UNREADABLE`: what the bucket holds is not a heartbeat notify wrote. Run `homelab notify` on the manager, which writes a new one.
-- `FLEET_HEARTBEAT_STALE`: the manager last watched the fleet longer ago than `max-age-minutes`: it is off, asleep, offline or no longer watching. Wake it and read `manager:watch` (`MANAGER_WATCH_NOT_LOADED`, `MANAGER_WATCH_FAILING`).
+- `FLEET_HEARTBEAT_STALE`: the fleet was last watched longer ago than `max-age-minutes`. In a fleet with an anchor, the anchor is off or its pull agent does not run (`anchor:watch`). In any other, the manager is off, asleep, offline or no longer watching. Wake it and read `manager:watch` (`MANAGER_WATCH_NOT_LOADED`, `MANAGER_WATCH_FAILING`).
 
 ## Local command lock
 

@@ -10,7 +10,14 @@ import {
 } from '../fleet-config';
 import { managerFailure } from '../manager-failure';
 import { managerText, stdoutColor } from './fleet-sync-output';
-import { managerSchedule, type ScheduleAction } from './fleet-sync-schedule';
+import {
+  handOverSchedule,
+  managerSchedule,
+  type ScheduleAction,
+} from './fleet-sync-schedule';
+import { pullStore, type PullStore } from '../pull/store';
+import { laterRevision } from '../anchor-jobs/releases';
+import { connection } from '../state/connection';
 import { enrollManager, type EnrollmentResult } from './fleet-sync-enrollment';
 import { authorizeManager } from './fleet-sync-vault';
 import { homedir, hostname } from 'node:os';
@@ -26,6 +33,7 @@ import { legacyHome, stateRoot } from '../state/paths';
 import { stateDefinition } from '../state/operator';
 import {
   appendRun,
+  recordSchedule,
   summarizeRun,
   type SyncRun,
   type Trigger,
@@ -42,7 +50,7 @@ import {
 import { rolledOutBefore, runRecord } from './fleet-sync-state';
 import { planSources, planText, syncPlan } from './fleet-sync-plan';
 import { runCommand } from '../runner';
-import type { Runner } from '../types';
+import type { Check, Runner } from '../types';
 import type { Settings } from './settings';
 import type { CommandOutcome } from './contracts';
 import { FleetUsageError } from '../errors';
@@ -219,7 +227,29 @@ export async function fleetSync(
       data: outcome.data,
       ...(outcome.text ? { text: outcome.text } : {}),
     };
+  await moveSchedule(outcome, run);
   return outcome;
+}
+
+/** The schedule of a manager whose fleet has an anchor moves there. A move
+ * that fails leaves the job in place, and the next converge tries again.
+ */
+async function moveSchedule(
+  outcome: CommandOutcome,
+  run: Runner
+): Promise<void> {
+  if (!canonicalDefinition.anchor || !(await onManager(run))) return;
+  try {
+    const check = await handOverSchedule(pullStore(connection().bucket), {
+      record: async (schedule) => {
+        await mutateState(stateContext(run), () => recordSchedule(schedule));
+      },
+    });
+    const { checks } = outcome.data as { checks?: Check[] };
+    if (check) checks?.push(check);
+  } catch {
+    // The manager's own schedule goes on.
+  }
 }
 
 /** Runs the manager's schedule starts say so in their environment. */
@@ -474,10 +504,8 @@ async function managerRevision(
       'FLEET_ROLLBACK_UNAVAILABLE',
       'Nothing was changed: the fleet state records no revision applied before the approved one. Install the homelab version to go back to and run converge.'
     );
-  const { revision, by } = await selectedRevision(
-    explicit,
-    state?.approvedRevision,
-    settings,
+  const { revision, by } = await forwardOnly(
+    await selectedRevision(explicit, state?.approvedRevision, settings, run),
     run
   );
   if (!isRevision(revision))
@@ -492,6 +520,25 @@ async function managerRevision(
       by: options.rollback ? 'rollback' : by,
     }),
   };
+}
+
+/** In a fleet with an anchor the workers may already run a later release than
+ * the one installed on the manager: a run that asked for no revision by name
+ * takes theirs, and brings the manager to it, instead of taking them back.
+ */
+async function forwardOnly(
+  chosen: { revision: string | undefined; by: Selector },
+  run: Runner
+): Promise<{ revision: string | undefined; by: Selector }> {
+  if (!canonicalDefinition.anchor || !chosen.revision) return chosen;
+  if (chosen.by === 'revision') return chosen;
+  const later = await laterRevision(
+    pullStore(connection().bucket),
+    chosen.revision,
+    machineRoot(),
+    run
+  );
+  return later ? { revision: later, by: 'approved' } : chosen;
 }
 
 /** What selected this run's revision. A run started from the fleet-owned
@@ -857,6 +904,7 @@ function scheduleStatus(
       revision: '',
       config: settings.config,
       authorized: false,
+      ...anchored(),
     },
     run
   );
@@ -1008,6 +1056,12 @@ function packageRevision(): string | undefined {
   return packageInfo().revision ?? undefined;
 }
 
+/** The bucket the schedule of a fleet with an anchor is kept in. */
+const anchored = (): { anchor?: { store: PullStore | null } } =>
+  canonicalDefinition.anchor
+    ? { anchor: { store: pullStore(connection().bucket) } }
+    : {};
+
 async function scheduleRequest(
   options: FleetSyncOptions,
   revision: string,
@@ -1028,6 +1082,7 @@ async function scheduleRequest(
         revision,
         config: settings.config,
         authorized: false,
+        ...anchored(),
       },
       run
     );
@@ -1038,6 +1093,7 @@ async function scheduleRequest(
         revision,
         config: settings.config,
         authorized: Boolean(options.apply && options.yes),
+        ...anchored(),
       },
       run
     )

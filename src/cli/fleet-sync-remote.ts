@@ -15,6 +15,7 @@ import { connection } from '../state/connection';
 import {
   publishDeployment,
   pullStore,
+  readCurrentPointer,
   readWorkerStatus,
   waitForWorkers,
   writeWorkerStatus,
@@ -564,6 +565,21 @@ function shouldPublishDeployment(
   );
 }
 
+/** A revision a person chose by hand stays until a newer release appears,
+ * also when a later run only changes the configuration.
+ */
+async function pinned(
+  store: PullStore,
+  { revision, selection }: FleetSyncOptions
+): Promise<{ pinned?: true }> {
+  if (selection?.by === 'revision' || selection?.by === 'rollback')
+    return { pinned: true };
+  const current = await readCurrentPointer(store).catch(() => null);
+  return current?.pinned && current.revision === revision
+    ? { pinned: true }
+    : {};
+}
+
 async function publishForWorkers(
   store: PullStore | null,
   canonical: FleetDefinition,
@@ -601,6 +617,7 @@ async function publishForWorkers(
       allowMiseDowngrade: payload.allowMiseDowngrade === true,
       parkedWorkers: Object.keys(readParked()),
       ...canary(scoped, options),
+      ...(await pinned(store, options)),
       bundleBytes: Buffer.from(payload.bundle, 'base64'),
       bundleSha256: payload.digest,
     });

@@ -90,6 +90,10 @@ const CurrentPointerSchema = z.object({
   deploymentId: sha256Field,
   revision: revisionField,
   publishedAt: isoTimeField,
+  /** A person chose this revision (`--revision`, `--rollback`): the anchor
+   * leaves it until a newer release appears.
+   */
+  pinned: z.literal(true).optional(),
 });
 
 const DeploymentManifestSchema = z

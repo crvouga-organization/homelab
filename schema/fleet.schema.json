@@ -78,7 +78,7 @@
         "schedule": {
           "type": "object",
           "additionalProperties": false,
-          "description": "How often the manager's scheduled jobs run. Each defaults to the interval in ansible/macos/policy.json.",
+          "description": "How often the manager's scheduled jobs run, or the anchor's in a fleet that has one. Each defaults to the interval in ansible/macos/policy.json.",
           "properties": {
             "syncMinutes": {
               "type": "integer",

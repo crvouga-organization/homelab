@@ -1,8 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { readFile, unlink, stat } from 'node:fs/promises';
-import { join } from 'node:path';
 import { prepareSource } from './machine/source';
 import { isRevision } from './machine/state';
+import { bundleRevision } from './revision-bundle';
 import { sshArgs, shellQuote, sshFailure } from './ssh';
 import type {
   FleetNode,
@@ -78,56 +76,21 @@ export async function prepareBootstrap(
     run
   );
   if (!script || !sudoScript) return null;
-  const payload = await bundleRevision(
-    { root, source, revision },
-    { script, authorizeSudo: sudoScript },
-    run
-  );
-  // The fleet configuration is data, not source: it travels beside the code.
-  return payload && options.definition
-    ? { ...payload, config: installedDefinition(options.definition) }
-    : payload;
-}
-
-/** Workers run one revision and never need history: the bundle holds only the
- * approved commit and its files (about a quarter of the full history), and the
- * receiving checkout is marked shallow at that commit. `git bundle create`
- * cannot cut history, so the v2 bundle is written directly: a header naming
- * the commit, then a pack of exactly its objects.
- */
-const SNAPSHOT_BUNDLE = [
-  'objects=$(git rev-list --objects --no-walk "$1") || exit 1',
-  '{ printf \'# v2 git bundle\\n%s refs/personal-fleet/%s\\n\\n\' "$1" "$1"',
-  'printf \'%s\\n\' "$objects" | git pack-objects --stdout -q; } >"$2"',
-].join('\n');
-
-async function bundleRevision(
-  {
-    root,
-    source,
+  const bundled = await bundleRevision({ root, source, revision }, run);
+  if (!bundled) return null;
+  return {
     revision,
-  }: { root: string; source: string; revision: string },
-  scripts: { script: string; authorizeSudo: string },
-  run: Runner
-): Promise<BootstrapPayload | null> {
-  const path = join(root, `transfer-${randomUUID()}.bundle`);
-  try {
-    const bundled = await run(
-      ['sh', '-c', SNAPSHOT_BUNDLE, 'bundle', revision, path],
-      { cwd: source, timeoutMs: 120_000 }
-    );
-    if (!bundled.ok || (await stat(path)).size > 512 * 1024 * 1024) return null;
-    const bundle = await readFile(path);
-    return {
-      revision,
-      ...scripts,
-      bundle: bundle.toString('base64'),
-      digest: createHash('sha256').update(bundle).digest('hex'),
-    };
-  } finally {
-    await unlink(path).catch(() => undefined);
-  }
+    script,
+    authorizeSudo: sudoScript,
+    bundle: Buffer.from(bundled.bytes).toString('base64'),
+    digest: bundled.digest,
+    // The fleet configuration is data, not source: it travels beside the code.
+    ...(options.definition
+      ? { config: installedDefinition(options.definition) }
+      : {}),
+  };
 }
+
 /** `tailnetKey` is a single-use enrolment key for a worker not on the tailnet
  * yet. It travels on the session's stdin, after the configuration, and only
  * to a bootstrap script that reads it: never as an argument.

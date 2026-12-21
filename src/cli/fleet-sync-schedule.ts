@@ -17,7 +17,16 @@ import {
   scheduleIntervals,
   SCHEDULE_INTERVAL_SECONDS,
 } from '../schedule-check';
-import type { Runner } from '../types';
+import {
+  anchorJobChecks,
+  anchorWatches,
+  readJobs,
+  readSchedule,
+  writeSchedule,
+} from '../anchor-jobs/record';
+import { launchAgentPath } from '../platform/launchd';
+import type { PullStore } from '../pull/store';
+import type { Check, Runner } from '../types';
 import type { CommandOutcome } from './contracts';
 import { machineRoot } from './fleet-sync';
 
@@ -38,6 +47,10 @@ interface ScheduleInput {
   /** The manager's caches; tests name their own. */
   root?: string;
   now?: Date;
+  /** The bucket the anchor reads its work from, in a fleet that has one: it
+   * runs the schedule then, and this machine keeps none.
+   */
+  anchor?: { store: PullStore | null };
   /** How often the schedule runs; `manager.schedule.syncMinutes` otherwise. */
   intervalSeconds?: number;
 }
@@ -120,12 +133,136 @@ export async function managerSchedule(
   run: Runner,
   platform: Platform = currentPlatform()
 ): Promise<CommandOutcome> {
+  if (input.anchor) return anchorSchedule(input, input.anchor.store, platform);
   if (input.action === 'status') return statusReport(platform, input.now);
   if (!input.authorized)
     return required('Manager scheduling changes require --apply --yes.');
   if (input.action === 'pause' || input.action === 'disable')
     return removeSchedule(input, platform);
   return enableSchedule(input, run, platform);
+}
+
+/** The schedule of a fleet with an anchor. Its workers keep to the published
+ * deployment by themselves, so all there is to turn on is publishing each new
+ * release.
+ */
+async function anchorSchedule(
+  input: ScheduleInput,
+  store: PullStore | null,
+  platform: Platform
+): Promise<CommandOutcome> {
+  const now = input.now ?? new Date();
+  if (input.action === 'status') {
+    const checks = await anchorJobChecks(store, fleet, now);
+    return {
+      exitCode: 0,
+      data: {
+        version: 2,
+        command: 'converge',
+        execution: 'anchor',
+        scheduling: scheduleStatus(platform),
+        checks,
+      },
+    };
+  }
+  if (!input.authorized)
+    return required('Schedule changes require --apply --yes.');
+  if (!store)
+    return required(
+      'The anchor reads its work from the fleet’s bucket, and fleet.json names none under "state". Nothing was changed.'
+    );
+  if (input.action === 'enable')
+    return required(
+      'The workers of a fleet with an anchor keep to the revision converge last published, with no schedule. Run converge from the project after changing its homelab pin, or have the anchor publish each new release: homelab converge --schedule follow --apply --yes. Nothing was changed.'
+    );
+  return turnAnchorSchedule(input, store, { platform, now });
+}
+
+async function turnAnchorSchedule(
+  input: ScheduleInput,
+  store: PullStore,
+  { platform, now }: { platform: Platform; now: Date }
+): Promise<CommandOutcome> {
+  const follow = input.action === 'follow' || input.action === 'resume';
+  await writeSchedule(store, follow, now);
+  // Off stops both at once; on leaves this machine's job until the anchor
+  // has taken over (handOverSchedule).
+  const removed = follow || platform.removeScheduledJob(LABEL).ok;
+  if (!follow && removed) remember(input, false);
+  return {
+    exitCode: removed ? 0 : 1,
+    data: {
+      version: 2,
+      command: 'converge',
+      ok: removed,
+      scheduling: follow ? 'enabled' : input.action,
+      summary: follow
+        ? 'The anchor publishes each new release to the fleet, whether or not the manager is awake.'
+        : 'The anchor publishes no release: a new one reaches the fleet when converge runs on the manager.',
+    },
+  };
+}
+
+/** Moves the schedule an earlier release installed on this machine to the
+ * anchor, and only once the anchor is at work: until then the manager's job
+ * goes on. Null when this machine has none. The last act of a converge: the
+ * job may be the very one that runs it, and launchd ends it when it is removed.
+ */
+export async function handOverSchedule(
+  store: PullStore | null,
+  {
+    platform = currentPlatform(),
+    follows = followsReleases,
+    record,
+    now = new Date(),
+  }: {
+    platform?: Platform;
+    /** Whether the installed job follows releases; tests replace it. */
+    follows?: () => boolean;
+    record: (schedule: ScheduleRecord) => Promise<void>;
+    now?: Date;
+  }
+): Promise<Check | null> {
+  if (!store || !platform.scheduledJobStatus(LABEL).installed) return null;
+  if ((await readSchedule(store)) === null)
+    await writeSchedule(store, follows(), now);
+  if (!anchorWatches(await readJobs(store), fleet, now))
+    return {
+      id: 'manager:schedule',
+      status: 'pass',
+      summary:
+        'The schedule stays on the manager until the anchor has taken this revision; the next converge moves it.',
+    };
+  await record({
+    enabled: false,
+    intervalSeconds: SCHEDULE_INTERVAL_SECONDS,
+    changedAt: now.toISOString(),
+  });
+  const removed = platform.removeScheduledJob(LABEL).ok;
+  return {
+    id: 'manager:schedule',
+    status: removed ? 'pass' : 'warn',
+    summary: removed
+      ? 'The schedule moved from the manager to the anchor.'
+      : 'MANAGER_SCHEDULE_NOT_REMOVED',
+    ...(removed
+      ? {}
+      : {
+          remedy: {
+            action: `The anchor runs the schedule and ${LABEL} is still loaded here. Remove it: homelab converge --schedule disable --apply --yes, then --schedule follow to keep the anchor’s.`,
+          },
+        }),
+  };
+}
+
+function followsReleases(): boolean {
+  try {
+    return readFileSync(launchAgentPath(LABEL), 'utf8').includes(
+      'src/scheduled-release.ts'
+    );
+  } catch {
+    return false;
+  }
 }
 
 function statusReport(platform: Platform, now = new Date()): CommandOutcome {

@@ -119,6 +119,7 @@ export async function publishDeployment(
   spec: Omit<DeploymentSpec, 'bundleSha256'> & {
     bundleBytes: Uint8Array;
     bundleSha256?: string;
+    pinned?: boolean;
   },
   now = new Date()
 ): Promise<PublishResult> {
@@ -151,6 +152,7 @@ export async function publishDeployment(
     deploymentId: manifest.id,
     revision: manifest.revision,
     publishedAt: manifest.publishedAt,
+    ...(spec.pinned ? { pinned: true as const } : {}),
   };
   await store.writeText(
     CURRENT_DEPLOYMENT_OBJECT,

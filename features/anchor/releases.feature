@@ -1,0 +1,97 @@
+Feature: The anchor brings each new release to the fleet
+  Workers keep to the deployment the bucket names by themselves. Somebody has
+  to publish the next one, and the manager is a laptop: it sleeps. The anchor
+  does it, from its pull agent, with the configuration the fleet already runs.
+
+  Background:
+    Given the fleet names the anchor "worker-two"
+    And the manager published the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    And the anchor is told to follow releases
+
+  Rule: A new release is published once it is proven
+
+    Background:
+      Given the newest release is "1.4.0", built from the commit "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+    Scenario: The release becomes the fleet's deployment, and the canary takes it first
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then the fleet's deployment is the commit "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      And it carries the configuration the manager published
+      And its canary is "worker-one"
+      And it does not restart a worker's running agent turns
+      And the anchor recorded the release "1.4.0" as "published"
+
+    Scenario: Only the anchor publishes
+      When the pull agent of "worker-one" wakes at "2026-12-20T12:00:00Z"
+      Then the fleet's deployment is the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      And GitHub was not asked
+
+    Scenario: A parked worker is never the canary
+      Given the manager published the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with "worker-one" parked
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then its canary is "worker-two"
+      And "worker-one" is still parked in it
+
+    Scenario Outline: A release that <fault> changes nothing, and is tried again
+      Given the release <fault> with "<code>"
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then the fleet's deployment is the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      And the anchor recorded the failure "<code>"
+
+      Examples:
+        | fault                  | code                       |
+        | does not verify        | RELEASE_ATTESTATION_FAILED |
+        | cannot be bundled      | FLEET_REVISION_UNMERGED    |
+
+    Scenario: GitHub is asked once per interval, not every time the agent wakes
+      Given the pull agent of "worker-two" woke at "2026-12-20T12:00:00Z"
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:02:00Z"
+      Then GitHub was asked 1 time
+
+    Scenario: A release the anchor has verified is not downloaded again
+      Given the pull agent of "worker-two" woke at "2026-12-20T12:00:00Z"
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:31:00Z"
+      Then GitHub was asked 2 times
+      And the release was verified 1 time
+      And the anchor recorded the release "1.4.0" as "current"
+
+    Scenario: A deployment the manager publishes meanwhile is not overwritten
+      Given the manager publishes the commit "cccccccccccccccccccccccccccccccccccccccc" while the release is bundled
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then the fleet's deployment is the commit "cccccccccccccccccccccccccccccccccccccccc"
+      And the anchor recorded the failure "ANCHOR_DEPLOYMENT_CHANGED"
+
+    Scenario: Turned off, it asks nobody
+      Given the anchor is told not to follow releases
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then the fleet's deployment is the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      And GitHub was not asked
+
+  Rule: A revision a person chose stands until the next release
+
+    Background:
+      Given the newest release is "1.4.0", built from the commit "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      And the pull agent of "worker-two" woke at "2026-12-20T12:00:00Z"
+      And the manager rolled the fleet back to the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+    Scenario: A rollback is not undone by the release it left
+      When the pull agent of "worker-two" wakes at "2026-12-20T13:00:00Z"
+      Then the fleet's deployment is the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      And the anchor recorded the release "1.4.0" as "held"
+
+    Scenario: The next release ends it
+      Given the newest release is "1.4.1", built from the commit "cccccccccccccccccccccccccccccccccccccccc"
+      When the pull agent of "worker-two" wakes at "2026-12-20T13:00:00Z"
+      Then the fleet's deployment is the commit "cccccccccccccccccccccccccccccccccccccccc"
+
+  Rule: A manager that slept through a release never takes the fleet back
+
+    Scenario Outline: The published commit <relation> the one installed on the manager
+      Given the source repository's history says the published commit <relation> "dddddddddddddddddddddddddddddddddddddddd"
+      When converge on the manager starts from the commit "dddddddddddddddddddddddddddddddddddddddd"
+      Then it goes to <result>
+
+      Examples:
+        | relation         | result                                         |
+        | comes after      | "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"     |
+        | does not contain | its own commit                                 |
