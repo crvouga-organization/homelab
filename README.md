@@ -168,7 +168,9 @@ Declare models and resource budgets under `services.inference` and run
 `homelab converge`. The manager serves authenticated OpenAI chat completions
 on loopback through existing fleet SSH sessions. A cached model uses no
 inference process until it is requested. The dashboard includes availability,
-resource use and request metrics.
+resource use, engine choice and request metrics. With multiple compatible
+artifacts the first load benchmarks the eligible engines. Choose an explicit
+engine when a particular runtime or quantization is required.
 
 ## Worker monitoring snapshot
 

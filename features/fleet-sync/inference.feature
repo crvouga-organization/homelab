@@ -63,3 +63,17 @@ Feature: The manager configures inference for active nodes
       """
     When an applying sync converges the manager's policy
     Then the inference policy is refused with "INFERENCE_CREDENTIALS_INVALID" before Ansible runs
+
+  Scenario: An offline worker gets another installation attempt on the next scheduled sync
+    Given fleet.json declares inference:
+      """
+      {"catalog":{},"nodes":{"worker-one":{"backend":"cpu","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
+      """
+    And an applying sync converged the manager's policy
+    And an offline worker missed the inference update
+    When an applying sync converges the manager's policy 2 hours later
+    Then manager.yml was run, in this order:
+      | check mode |
+      | applied    |
+      | check mode |
+      | applied    |

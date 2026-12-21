@@ -78,7 +78,7 @@ Feature: A private worker monitoring snapshot on the manager
         {"sampledAt":$TIME,"queue":2,"rejected":3,"nodes":{
           "manager-mac":{
             "hardware":{"ramMiB":8192,"availableMiB":4096,"gpuUtilization":null,"vramMiB":0,"vramFreeMiB":0,"devices":["private"]},
-            "models":{"tiny":{"loaded":true,"cached":true,"failed":false,"active":1,"slots":2,"requests":10,"errors":1,"latencyMs":12.5,"tokensPerSecond":8,"stats":{"memoryMiB":730,"peakMiB":800,"raw":"private"},"prompt":"private"},"private":{}}
+            "models":{"tiny":{"engine":"llama.cpp","benchmark":{"llama.cpp":8.5},"loaded":true,"cached":true,"failed":false,"active":1,"slots":2,"requests":10,"errors":1,"latencyMs":12.5,"tokensPerSecond":8,"stats":{"memoryMiB":730,"peakMiB":800,"raw":"private"},"prompt":"private"},"private":{}}
           },
           "worker-one":{},
           "worker-two":{
@@ -93,13 +93,13 @@ Feature: A private worker monitoring snapshot on the manager
         | Gateway queue: 2 · Rejected: 3                                                              |
         | <h3>manager-mac</h3>                                                                        |
         | Available RAM: 4096 / 8192 MiB · GPU utilization: Unavailable                                |
-        | tiny</th><td>Loaded, Cached</td><td>1 / 2</td><td>730</td><td>10</td><td>1</td><td>12.5</td><td>8</td> |
+        | tiny</th><td>Loaded, Cached</td><td>1 / 2</td><td>730</td><td>10</td><td>1</td><td>12.5</td><td>8</td><td>llama.cpp</td> |
         | <h3>worker-one</h3><p>Unavailable</p>                                                       |
         | GPU utilization: 50% · Free VRAM: 1024 / 4096 MiB                                           |
       And it answers with at least:
         """
         {"inference":{"status":"Available","queue":2,"rejected":3,"nodes":{
-          "manager-mac":{"hardware":{"gpuUtilization":null},"models":{"tiny":{"active":1,"errors":1,"tokensPerSecond":8,"stats":{"memoryMiB":730,"peakMiB":800}}}},
+          "manager-mac":{"hardware":{"gpuUtilization":null},"models":{"tiny":{"engine":"llama.cpp","benchmark":{"llama.cpp":8.5},"active":1,"errors":1,"tokensPerSecond":8,"stats":{"memoryMiB":730,"peakMiB":800}}}},
           "worker-one":{"status":"Unavailable"},
           "worker-two":{"hardware":{"gpuUtilization":50},"models":{"tiny":null}}
         }}}

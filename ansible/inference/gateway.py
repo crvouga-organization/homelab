@@ -202,7 +202,9 @@ class Handler(BaseHTTPRequestHandler):
             raise Failure(400)
         with router.reserve(model, target, body) as ((name, _), stats):
             if "max_tokens" not in body and "max_completion_tokens" not in body:
-                body["max_tokens"] = min(2048, router.routes[name, model]["context"] - 1)
+                context = router.routes[name, model]["context"]
+                native = router.catalog.get(model, {}).get("variants")
+                body["max_tokens"] = min(2048, context // 2 if native else context - 1)
             chunks = router.sessions[name].rpc("chat", model, body)
             # A failed or interrupted generation is never replayed on another node.
             sample = bytearray()

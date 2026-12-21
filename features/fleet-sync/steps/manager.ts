@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import {
   cpSync,
+  mkdirSync,
   writeFileSync,
   mkdtempSync,
   readFileSync,
@@ -174,6 +175,12 @@ Given('fleet.json declares inference:', (world, value: string) => {
   });
 });
 
+Given('an offline worker missed the inference update', (world) => {
+  const dir = join(playbook(world).scratch!, '.local/share/homelab/inference');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'pending'), '');
+});
+
 Given(
   'the inference playbook source reads {string}',
   (world, value: string) => {
@@ -286,6 +293,7 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
         root: kept.root ?? ROOT,
         receipts: kept.receipts,
         scratch: kept.scratch,
+        home: kept.scratch,
         uid: 501,
         now: Date.parse('2026-11-01T08:00:00Z') + hours * 3_600_000,
       }

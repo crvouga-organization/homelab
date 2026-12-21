@@ -7,6 +7,9 @@ import threading
 import time
 
 import artifacts
+import variants
+import selection
+import native
 from engine import Engine, hardware, memory, admission_memory
 
 
@@ -24,19 +27,52 @@ class Node:
         self.active = {m: 0 for m in self.specs}
         self.last = {}
         self.paths = {}
+        self.selected = {}
+        self.scores = {}
+        self.partial = set()
+        self.rejected = set()
         self.failures = set()
         self.unavailable = set()
 
     def reconcile(self):
-        wanted = {self.catalog[m]["sha256"] for m, s in self.specs.items()
-                  if s["state"] != "absent"}
+        wanted = set()
         for model, spec in self.specs.items():
+            if spec["state"] == "absent":
+                continue
+            pin = self.catalog[model]
+            for name in variants.candidates(spec, pin, self.config["backend"]):
+                wanted.add(pin["sha256"] if name == "llama.cpp" else variants.digest(pin["variants"][name]))
+        for model, spec in self.specs.items():
+            if model in self.paths and model not in self.partial:
+                continue
+            pin = self.catalog[model]
+            base = {k: v for k, v in pin.items() if k != "variants"}
             try:
-                artifact = self.catalog[model]
-                if spec["state"] != "absent":
-                    self.paths[model] = artifacts.fetch(artifact)
-                elif artifact["sha256"] not in wanted:
-                    artifacts.remove(artifact)
+                if spec["state"] == "absent":
+                    if base and base["sha256"] not in wanted:
+                        artifacts.remove(base)
+                    for files in pin.get("variants", {}).values():
+                        if variants.digest(files) not in wanted:
+                            variants.remove(files)
+                else:
+                    paths = dict(self.paths.get(model, {}))
+                    eligible = list(variants.candidates(spec, pin, self.config["backend"]))
+                    for name in eligible:
+                        if name in paths:
+                            continue
+                        try:
+                            paths[name] = (artifacts.fetch(base) if name == "llama.cpp"
+                                           else variants.fetch(pin["variants"][name]))
+                        except (OSError, ValueError, RuntimeError):
+                            continue
+                    if not paths:
+                        raise ValueError("no compatible artifacts")
+                    with self.lock:
+                        self.paths[model] = paths
+                        if len(paths) < len(eligible):
+                            self.partial.add(model)
+                        else:
+                            self.partial.discard(model)
                 self.failures.discard(model)
             except Exception:
                 self.failures.add(model)
@@ -60,35 +96,68 @@ class Node:
                 ):
                     self.stop(model)
 
-    def acquire(self, model):
+    def launch(self, spec, paths, name):
+        used = sum(self.specs[m]["memoryMiB"] for m in self.engines)
+        free = memory()[1] - self.config["reserveMiB"]
+        if spec["memoryMiB"] > min(free, admission_memory(), self.config["budgetMiB"] - used):
+            raise Busy()
+        device = spec["device"]
+        if device != "cpu" and hardware()["deviceFreeMiB"].get(device, 0) < spec["memoryMiB"]:
+            raise Busy()
+        simple = bool(self.catalog[spec["model"]].get("variants")) and not spec["tools"]
+        engine = Engine(dict(spec, engine=name, simple=simple), paths[name])
+        try:
+            engine.start()
+            if memory()[1] < self.config["reserveMiB"]:
+                raise Busy()
+            return engine
+        except Exception:
+            engine.close()
+            raise
+
+    def acquire(self, model, body=None):
         with self.lock:
             s = self.specs[model]
             if model not in self.paths or s["state"] != "serve":
                 raise Busy()
             if self.active[model] >= s["slots"]:
                 raise Busy()
-            if model in self.engines and not self.engines[model].healthy():
+            paths = self.paths[model]
+            if body and not native.supports(body):
+                if "llama.cpp" not in paths:
+                    raise ValueError("unsupported native request")
+                paths = {"llama.cpp": paths["llama.cpp"]}
+            if model in self.engines and (self.selected[model] not in paths or not self.engines[model].healthy()):
                 self.stop(model)
             free = memory()[1] - self.config["reserveMiB"]
             if free < 0:
                 raise Busy()
             if model not in self.engines:
-                used = sum(self.specs[m]["memoryMiB"] for m in self.engines)
-                if s["memoryMiB"] > min(free, admission_memory(), self.config["budgetMiB"] - used):
-                    raise Busy()
-                if s["device"] != "cpu" and hardware()["deviceFreeMiB"].get(s["device"], 0) < s["memoryMiB"]:
-                    raise Busy()
-                engine = Engine(s, self.paths[model])
-                try:
-                    engine.start()
-                    if memory()[1] < self.config["reserveMiB"]:
-                        raise Busy()
-                except Exception:
+                def launch(name):
+                    return self.launch(s, paths, name)
+
+                order, scores = selection.rank(s, self.catalog[model], paths,
+                                               hardware() if len(paths) > 1 else {}, launch)
+                if len(paths) > 1:
+                    self.scores[model] = scores
+                    self.rejected.discard(model)
+                    if len(order) != len(paths):
+                        self.rejected.add(model)
+                for name in order:
+                    try:
+                        engine = launch(name)
+                    except (RuntimeError, OSError, ValueError):
+                        self.rejected.add(model)
+                        continue
+                    if len(self.paths[model]) == 1:
+                        self.rejected.discard(model)
+                    self.selected[model] = name
+                    self.unavailable.discard(model)
+                    self.engines[model] = engine
+                    break
+                else:
                     self.unavailable.add(model)
-                    engine.close()
-                    raise
-                self.unavailable.discard(model)
-                self.engines[model] = engine
+                    raise RuntimeError("no healthy engine")
             self.active[model] += 1
             return self.engines[model]
 
@@ -100,6 +169,8 @@ class Node:
                 for m, s in self.specs.items():
                     engine = self.engines.get(m)
                     result["models"][m] = {
+                        "engine": self.selected.get(m), "candidates": list(self.paths.get(m, {})),
+                        "benchmark": self.scores.get(m, {}), "degraded": m in self.partial or m in self.rejected,
                         "state": s["state"], "device": s["device"],
                         "cached": m in self.paths, "failed": m in self.failures, "startFailed": m in self.unavailable,
                         "loaded": bool(engine and engine.healthy()),
@@ -110,7 +181,7 @@ class Node:
         elif action == "unload":
             self.stop(model)
         elif action in ("load", "chat"):
-            engine = self.acquire(model)
+            engine = self.acquire(model, body)
             try:
                 if action == "chat":
                     yield from engine.chat(body)
@@ -156,7 +227,7 @@ def main():
     def downloads():
         for delay in (60, 300, 1800):
             node.reconcile()
-            if not node.failures:
+            if not node.failures and not node.partial:
                 return
             time.sleep(delay)
         node.reconcile()

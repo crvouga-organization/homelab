@@ -23,7 +23,13 @@ const node = z.object({
   }),
   models: entries,
 });
+const engine = z.enum(['llama.cpp', 'mlx', 'onnx']);
 const model = z.object({
+  engine: engine.nullable().optional(),
+  candidates: z.array(engine).optional(),
+  benchmark: z.partialRecord(engine, measurement).optional(),
+  degraded: z.boolean().optional(),
+  startFailed: z.boolean().optional(),
   loaded: z.boolean(),
   cached: z.boolean(),
   failed: z.boolean(),
@@ -100,17 +106,22 @@ export function inferenceHtml(
       h.gpuUtilization === null ? 'Unavailable' : `${h.gpuUtilization}%`;
     const rows = Object.entries(metrics.models).map(([alias, m]) => {
       const name = `<th scope="row">${alias}</th>`;
-      if (!m) return `<tr>${name}<td colspan="7">Unavailable</td></tr>`;
+      if (!m) return `<tr>${name}<td colspan="8">Unavailable</td></tr>`;
       const state =
-        [m.loaded && 'Loaded', m.cached && 'Cached', m.failed && 'Failed']
+        [
+          m.loaded && 'Loaded',
+          m.cached && 'Cached',
+          (m.failed || m.startFailed) && 'Failed',
+          m.degraded && 'Degraded',
+        ]
           .filter(Boolean)
           .join(', ') || 'Idle';
-      return `<tr>${name}<td>${state}</td><td>${m.active} / ${m.slots}</td><td>${m.stats?.memoryMiB ?? 'Unavailable'}</td><td>${m.requests}</td><td>${m.errors}</td><td>${m.latencyMs}</td><td>${m.tokensPerSecond}</td></tr>`;
+      return `<tr>${name}<td>${state}</td><td>${m.active} / ${m.slots}</td><td>${m.stats?.memoryMiB ?? 'Unavailable'}</td><td>${m.requests}</td><td>${m.errors}</td><td>${m.latencyMs}</td><td>${m.tokensPerSecond}</td><td>${m.engine ?? 'Pending'}</td></tr>`;
     });
     return `${title}
 <p>Available RAM: ${h.availableMiB} / ${h.ramMiB} MiB · GPU utilization: ${gpu} · Free VRAM: ${h.vramFreeMiB} / ${h.vramMiB} MiB</p>
 <div class="measurements"><table>
-<thead><tr><th>Model</th><th>Status</th><th>Active / slots</th><th>Memory (MiB)</th><th>Requests</th><th>Errors</th><th>Latency (ms)</th><th>Tokens/s</th></tr></thead>
+<thead><tr><th>Model</th><th>Status</th><th>Active / slots</th><th>Memory (MiB)</th><th>Requests</th><th>Errors</th><th>Latency (ms)</th><th>Tokens/s</th><th>Engine</th></tr></thead>
 <tbody>${rows.join('\n')}</tbody></table></div>`;
   });
   return `${heading}<p>Gateway queue: ${report.queue} · Rejected: ${report.rejected}</p>\n${sections.join('\n')}`;

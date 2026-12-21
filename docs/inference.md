@@ -34,6 +34,7 @@ Use the same version of that file as the installed package.
           "model": "small",
           "state": "serve",
           "device": "cpu",
+          "engine": "auto",
           "memoryMiB": 2048,
           "context": 2048,
           "slots": 2,
@@ -84,7 +85,7 @@ For an external GPU check the IDs again after attaching or disconnecting it.
 
 ## Choose an engine and limits
 
-The current adapter runs the pinned llama.cpp server with GGUF on
+The llama.cpp adapter runs the pinned server with GGUF on
 Ubuntu x86-64 and arm64 or Apple Silicon macOS. Backend choices are
 `cpu` with `cpu`, `vulkan` with `Vulkan0`, `cuda` with `CUDA0`, and
 `metal` with `MTL0`. GPU indices start at zero. Only explicit `cpu`
@@ -95,14 +96,59 @@ run the session as the same user with the render group. No group membership
 changes. Linux on Apple Silicon uses Mesa Vulkan when supported. Metal requires
 macOS. A kernel driver alone does not prove acceleration.
 
-Compare prompt and generation rates with the same model, context, threads
-and prompts. Repeat after warmup. Increase context and concurrent requests
-gradually, watch RAM and device headroom, and test the model's function
-calls before declaring `tools`. Record the winning placement in Git.
-There is no automatic engine autotuning. The engine process and its chat
-translation live in `engine.py`, artifact and runtime handling in
-`artifacts.py`. Another engine or artifact format needs a corresponding
-implementation and validation in the configuration schema.
+### Automatic selection
+
+Each placement accepts `engine` set to `auto` (the default), `llama.cpp`,
+`mlx` or `onnx`. Declare the allowed device, backend and artifacts in Git.
+The selector cannot add new downloads or change the device. A single
+compatible engine starts directly. An explicit choice requires that engine.
+
+| Engine    | Artifact and hardware                                | Supported requests                                 |
+| --------- | ---------------------------------------------------- | -------------------------------------------------- |
+| llama.cpp | GGUF on a declared CPU, Vulkan, CUDA or Metal device | Text, streaming, multiple slots and function tools |
+| mlx       | MLX Qwen3 safetensors on Apple Silicon macOS, MTL0   | Single-slot text and streaming on Metal            |
+| onnx      | ONNX Runtime GenAI Qwen3 on Ubuntu x86-64 CPU        | Single-slot text and streaming on CPU              |
+
+For native engines declare `tools: false` and `slots: 1`. Supply plain
+string messages with system, user or assistant roles, a token limit and
+optionally temperature and seed. The native adapters use non-thinking
+Qwen3 templates. Use equivalent weights for every variant of an alias.
+Requests with unsupported options such as `top_p` use the approved GGUF
+candidate if present. Explicit native placements reject those options.
+For tools or parallel slots the selector requires GGUF.
+
+Each catalog entry may have a `variants` object beside its GGUF pin, or
+only `variants` for native-only use. Each `mlx` or `onnx` array contains the
+complete ordered file list for one repository revision. Each item has
+`name` (flat local filename), `url`, `sha256` and `bytes`. Pin each URL
+to the exact Hugging Face commit as for GGUF. A URL may contain subdirectories.
+Approve only trusted model publishers and inspect the configuration and
+license before adding a bundle. Use the exact files below for the tested
+Qwen3 0.6B variants.
+
+- MLX used `mlx-community/Qwen3-0.6B-4bit` with config.json, model.safetensors,
+  model.safetensors.index.json, tokenizer.json, tokenizer_config.json,
+  special_tokens_map.json, added_tokens.json, vocab.json and merges.txt.
+- ONNX used `onnx-community/Qwen3-0.6B-ONNX` under
+  `onnxruntime/cpu_and_mobile/cpu-int4-kld-block-128/` with model.onnx,
+  genai_config.json, tokenizer.json and tokenizer_config.json.
+
+Each native environment uses the pinned Python interpreter, binary wheels
+and hashed dependency locks. Only eligible environments are installed.
+A node downloads every eligible approved bundle once. Budget for all of
+them. Replacing a bundle requires the same explicit retirement as GGUF.
+
+On the first cold load with multiple candidates, the node starts them one
+at a time inside the placement budget. It sends one synthetic warmup and
+two different short prompts, with at most 24 output tokens each. The
+score is generated tokens per elapsed second including prompt processing
+and excluding startup. A client request is never used as a probe or replayed.
+Use administrator `/load` followed by `/unload` to calibrate before serving
+interactive traffic. A complete comparison is cached locally for seven
+days. Changed artifacts, runtime, placement, OS release or detected hardware
+invalidate it on the next cold load. If startup fails, another eligible
+engine can start on that same device before the request is sent. Incomplete
+comparisons are retried on later cold loads.
 
 Each active instance reserves `memoryMiB` within `budgetMiB`. Include
 weights, KV caches for all slots and runtime overhead. Keep `reserveMiB`
@@ -160,7 +206,8 @@ with urllib.request.urlopen(req, timeout=180) as response:
   names the selected node. The router checks declared tool support, output
   limit, live capacity and slot occupancy. Ties favor loaded instances and
   measured generation speed. Without an output limit the gateway allows
-  up to 2048 generated tokens. The engine validates prompt fit.
+  up to 2048 generated tokens. Variant aliases default to at most half
+  the configured context. The engine validates prompt fit.
   A 404 means no compatible placement, 503 means unavailable and 429 means
   saturated. The queue holds eight requests for at most three seconds.
   Requests must fit in 1 MiB. A partial generation is never retried.
@@ -168,6 +215,9 @@ with urllib.request.urlopen(req, timeout=180) as response:
 - Administrator GET `/metrics` returns JSON for hardware and per-instance
   readiness, loaded state, traffic, errors, latest latency and generation
   speed when the engine reports it. Counters reset on gateway restart.
+  Model fields include `engine` (last choice), `candidates` (cached runtimes),
+  `benchmark` (probe scores), `degraded` and `startFailed`. The dashboard
+  reports the selected engine after a load.
   Missing GPU utilization means the driver did not expose a reading.
 - Administrator POST `/load` and `/unload` require `X-Homelab-Node` and
   `{"model":"small"}`. Only declared serving models can be loaded. Active
@@ -178,8 +228,13 @@ with urllib.request.urlopen(req, timeout=180) as response:
 Launchd restarts the manager gateway. Closing its pipes releases the
 engines. The gateway reconnects lost SSH sessions and checks cached files
 again. It excludes stale samples after 45 seconds. An engine that exits is
-recreated on demand. If a worker missed installation, bring it online and
-reapply the manager policy. If downloads fail, check free space, connectivity
+recreated on demand. A worker that missed an update is excluded until it
+acknowledges the expected runtime and placement. The manager records
+unreachable workers and retries installation on the next scheduled
+convergence even with a fresh playbook receipt. Check worker pull status
+separately from inference availability. After a release, verify the
+scheduled manager job, worker revisions, dashboard and a targeted chat
+on every node. If downloads fail, check free space, connectivity
 and the pinned metadata. Retries are bounded. Never disable integrity checks
 or switch a missing GPU to CPU implicitly. If an upgrade fails, restore the
 previous pins in the consumer project and converge.
@@ -259,6 +314,11 @@ Apple Silicon manager, three equivalent native benchmark trials averaged
 7,221 and 228 tokens/s using Metal and 7,645 and 246 using MLX with its
 own 4-bit weights. These were different quantizations and benchmark
 drivers. The MLX result did not test the gateway, concurrency or tool
-calls. The deployed Metal adapter retains the tested GGUF artifact and
-private socket contract. CUDA, external docks and multi-GPU placement
+calls. On a later comparison through the automatic selector, the manager
+chose MLX at 250.77 effective tokens/s versus 195.80 for llama.cpp.
+The two CPU workers selected llama.cpp at 92.50 and 85.67 versus 72.66
+and 66.70 for ONNX. Both native adapters also passed targeted JSON and
+streaming requests when explicitly selected. These short probes measure
+the entire request with different quantizations. Repeat measurements
+under representative load before changing device placement. CUDA, external docks and multi-GPU placement
 have not been validated on physical devices.

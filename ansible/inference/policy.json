@@ -1,5 +1,6 @@
 {
   "release": "b13559",
+  "python": "3.12.16",
   "archives": {
     "macos-arm64-metal": [
       {
