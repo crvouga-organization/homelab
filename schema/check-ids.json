@@ -1867,6 +1867,14 @@
       }
     },
     {
+      "id": "worker:drive-health",
+      "meaning": "The NVMe drives of a physical worker report no failure, and at their average wear so far their rated endurance lasts at least the year the policy asks for.",
+      "severity": "required",
+      "repair": {
+        "manual": "Wear is not undone: the operator moves what writes most, or replaces the drive."
+      }
+    },
+    {
       "id": "worker:egress",
       "meaning": "Outbound internet HTTPS and DNS resolution work over the worker’s active default route, and no dead lower-metric default route blackholes traffic.",
       "severity": "required",
@@ -2054,6 +2062,14 @@
     },
     {
       "id": "worker:package:python3",
+      "meaning": "The pinned Ubuntu package is installed at or past its pin.",
+      "severity": "required",
+      "repair": {
+        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
+      }
+    },
+    {
+      "id": "worker:package:smartmontools",
       "meaning": "The pinned Ubuntu package is installed at or past its pin.",
       "severity": "required",
       "repair": {
