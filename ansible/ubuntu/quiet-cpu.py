@@ -12,7 +12,7 @@ from pathlib import Path
 # Measured on the MS-A2 (docs/quiet-operation.md, "Measurements and limits").
 AMD_GOVERNOR = 'powersave'
 AMD_EPP = 'balance_power'
-AMD_MAX_KHZ = 3600000
+AMD_MAX_KHZ = 3000000
 
 
 def desired(profile):

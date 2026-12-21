@@ -27,7 +27,8 @@
         "systemd-zram-generator": "1.1.2-3",
         "systemd-oomd": "255.4-1ubuntu8.19",
         "nftables": "1.0.9-1ubuntu0.2",
-        "fwupd": "2.0.20-1ubuntu2~24.04.2"
+        "fwupd": "2.0.20-1ubuntu2~24.04.2",
+        "smartmontools": "7.4-2build1"
       },
       "browserPackages": {
         "fonts-liberation": "1:2.1.5-3",
@@ -73,7 +74,8 @@
     "systemd-zram-generator": "1.2.1-2",
     "systemd-oomd": "259.9-0ubuntu0.1",
     "nftables": "1.1.6-1",
-    "fwupd": "2.1.6-3ubuntu4~26.04.1"
+    "fwupd": "2.1.6-3ubuntu4~26.04.1",
+    "smartmontools": "7.5-2"
   },
   "tailscale": {
     "version": "1.106.4",
@@ -450,6 +452,12 @@
   "clock": {
     "warnOffsetSeconds": 2,
     "failOffsetSeconds": 30
+  },
+  "driveHealth": {
+    "warnUsedPercent": 80,
+    "failUsedPercent": 100,
+    "projectFromUsedPercent": 3,
+    "warnDaysLeft": 365
   },
   "rebootPendingFailDays": 14,
   "updates": {
