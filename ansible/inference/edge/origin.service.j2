@@ -1,0 +1,21 @@
+# Managed by homelab: edge inference origin
+[Unit]
+Description=Homelab inference origin
+After=network-online.target user@{{ edge_uid }}.service
+Wants=network-online.target user@{{ edge_uid }}.service
+
+[Service]
+User={{ edge_user }}
+{% if edge_node.backend == 'vulkan' %}
+SupplementaryGroups=render
+{% endif %}
+WorkingDirectory={{ edge_root }}
+Environment=XDG_RUNTIME_DIR=/run/user/{{ edge_uid }}
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ edge_uid }}/bus
+ExecStart=/usr/bin/python3 -B {{ edge_root }}/origin.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

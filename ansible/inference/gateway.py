@@ -207,6 +207,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_api(self):
         self.started = False
+        self.dispatched = False
         try:
             self.route()
         except (ValueError, TypeError, RecursionError, Failure) as error:
@@ -274,6 +275,7 @@ class Handler(BaseHTTPRequestHandler):
                 native = router.catalog.get(model, {}).get("variants")
                 body["max_tokens"] = min(2048, context // 2 if native else context - 1)
             action = "targeted-chat" if target is not None else "chat"
+            self.dispatched = True
             chunks = router.sessions[name].rpc(action, model, body)
             # A failed or interrupted generation is never replayed on another node.
             sample = bytearray()

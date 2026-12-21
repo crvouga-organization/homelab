@@ -91,6 +91,7 @@ const cloudflare = z.strictObject({
 });
 
 const inference = z.strictObject({
+  gateway: z.literal('cloudflare-worker').optional(),
   cloudflare: cloudflare.optional(),
   credentials: z.enum(['local', 'provider']).optional(),
   catalog: z.record(alias, artifact),
@@ -179,10 +180,19 @@ function checkResources(
 
 export function parseInference(
   value: unknown,
-  ids: ReadonlySet<string>
+  ids: ReadonlySet<string>,
+  managerId: string
 ): Inference {
   const parsed = parseShape(value);
   const { catalog, nodes } = parsed;
+  if (
+    parsed.gateway === 'cloudflare-worker' &&
+    (parsed.cloudflare || parsed.credentials || Object.hasOwn(nodes, managerId))
+  ) {
+    throw new Error(
+      'Cloudflare Worker origins only, with no manager inference settings'
+    );
+  }
   for (const [id, settings] of Object.entries(nodes)) {
     if (!ids.has(id))
       throw new Error('an inference node declared in this fleet');

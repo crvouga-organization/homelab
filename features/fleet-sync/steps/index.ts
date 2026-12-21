@@ -12,6 +12,7 @@ import './unattended';
 import './manifest';
 import './manager';
 import './manager-host';
+import './inference-edge';
 import './monitoring';
 import './project';
 import './report';

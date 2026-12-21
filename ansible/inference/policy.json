@@ -5,6 +5,18 @@
     "bytes": 20120113,
     "executableSha256": "fc141a98e7ea45a691b9c5b72fde614b1e5f17bf4ae3e499084a8da6d6595082"
   },
+  "cloudflaredLinux": {
+    "amd64": {
+      "sha256": "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2",
+      "bytes": 40733367,
+      "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64"
+    },
+    "arm64": {
+      "sha256": "4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947",
+      "bytes": 38129246,
+      "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64"
+    }
+  },
   "release": "b13559",
   "python": "3.12.16",
   "archives": {

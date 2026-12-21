@@ -1,0 +1,16 @@
+# Managed by homelab: edge inference tunnel
+[Unit]
+Description=Cloudflare Tunnel for the Homelab inference origin
+After=network-online.target homelab-inference-origin.service
+Wants=network-online.target homelab-inference-origin.service
+
+[Service]
+DynamicUser=yes
+LoadCredential=tunnel-token:/etc/homelab-inference/tunnel-token
+ExecStart=/usr/local/libexec/homelab-inference-cloudflared tunnel --no-autoupdate run --token-file %d/tunnel-token
+Restart=always
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

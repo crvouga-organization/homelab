@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parents[2] / "inference"))
 import gateway
 import node
+import origin
 sys.path.pop(0)
 
 
@@ -316,5 +317,38 @@ class Routing(unittest.TestCase):
                                 self.assertEqual(response.getheader("X-Homelab-Node"), "first")
                                 self.assertEqual(json.load(response), {"choices": [], "homelab": {"node": "first"}})
                         conn.close()
+                finally:
+                    server.shutdown()
+
+    def test_edge_origin_requires_auth_and_only_marks_pre_dispatch_rejections(self):
+        with gateway.Server(("127.0.0.1", 0), origin.OriginHandler) as server:
+            server.node, server.token, server.admin = "first", b"Bearer origin", None
+            server.router = self.router
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(server.serve_forever, 0.01)
+
+                def request(method, path, auth=True):
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                    try:
+                        headers = {"Authorization": "Bearer origin"} if auth else {}
+                        body = json.dumps({"model": "small"}) if method == "POST" else None
+                        conn.request(method, path, body, headers)
+                        with conn.getresponse() as response:
+                            return response.status, response.getheader("X-Homelab-Admission"), json.load(response)
+                    finally:
+                        conn.close()
+
+                try:
+                    self.assertEqual(request("GET", "/status", auth=False)[0], 401)
+                    self.assertEqual(request("GET", "/metrics")[0], 404)
+                    status, _, discovery = request("GET", "/status")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(discovery["node"], "first")
+                    self.assertEqual(discovery["models"][0]["slots"], 1)
+                    route = "/v1/chat/completions"
+                    with patch.object(self.router, "ready", return_value=False):
+                        self.assertEqual(request("POST", route)[:2], (503, "rejected"))
+                    with patch.object(self.router.sessions["first"], "rpc", side_effect=gateway.Failure(503)):
+                        self.assertEqual(request("POST", route)[:2], (503, None))
                 finally:
                     server.shutdown()
