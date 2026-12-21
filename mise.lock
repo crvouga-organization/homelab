@@ -379,6 +379,7 @@ url_api = "https://api.github.com/repos/aws/aws-sam-cli/releases/assets/85813764
 version = "2.94.1"
 backend = "pypi:azure-cli"
 specifiers = ["2.94.1"]
+uv = { path = ".mise/locks/azure-cli/2.94.1~a837e014", digest = "sha256:bac6d2913b29e975b155a4a139639f96632535eac0925b004f5f1a2879c1b163" }
 
 [tools.azure-cli.options]
 dependency_prereleases = "allow"
@@ -1500,7 +1501,7 @@ specifiers = ["0.92.0"]
 
 [[tools."npm:@modelcontextprotocol/inspector"]]
 version = "2.19.0"
-aube = { path = ".mise/locks/npm-modelcontextprotocol-inspector/2.19.0~4c109bea", digest = "sha256:c0b797a9cbcfd839e2663430834f62deb811c1be9a2ffb543b9a215e3dd37bc1" }
+aube = { path = ".mise/locks/npm-modelcontextprotocol-inspector/2.19.0~4c109bea", digest = "sha256:5af08f936bd2f28de3b282ca97f034ed141c1d39c4b6eaeb4b3dac1f1643faf4" }
 backend = "npm:@modelcontextprotocol/inspector"
 specifiers = ["2.19.0"]
 
@@ -1515,7 +1516,7 @@ specifiers = ["4.19.0"]
 
 [[tools."npm:vercel"]]
 version = "69.1.0"
-aube = { path = ".mise/locks/npm-vercel/69.1.0", digest = "sha256:e8b6b375eeabd98e21f121438f44b7728306659b9428dd226eba5458ac3bab6c" }
+aube = { path = ".mise/locks/npm-vercel/69.1.0", digest = "sha256:e5762cd16428f77cd1ee040fd10f79bd275760baba9f05efd58edbc67552ec29" }
 backend = "npm:vercel"
 specifiers = ["69.1.0"]
 
