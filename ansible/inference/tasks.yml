@@ -239,10 +239,10 @@
       until: inference_probe is successful
       when: fleet_inference is defined and not ansible_check_mode
 
-    - name: Verify the isolated HTTPS endpoint requires authentication
+    - name: Verify the isolated HTTPS endpoint follows the configured access policy
       ansible.builtin.uri:
         url: 'https://{{ fleet_inference.cloudflare.hostname }}/v1/models'
-        status_code: 401
+        status_code: '{{ (fleet_inference.cloudflare.allowAnonymous | default(false)) | ternary(200, 401) }}'
         follow_redirects: none
         use_proxy: false
         use_netrc: false

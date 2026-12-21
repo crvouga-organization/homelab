@@ -285,3 +285,28 @@ class Routing(unittest.TestCase):
                         conn.close()
                 finally:
                     server.shutdown()
+
+    def test_anonymous_tunnel_allows_discovery_and_chat_but_blocks_operator_routes(self):
+        with gateway.PublicServer(("127.0.0.1", 0), gateway.PublicHandler) as server:
+            server.router = self.router
+            server.hostname = "llm.example.org"
+            server.allow_anonymous = True
+            for session in self.router.sessions.values():
+                self.enterContext(patch.object(session, "rpc", return_value=[b'{"choices":[]}']))
+            headers = {"Host": server.hostname, "X-Forwarded-Proto": "https"}
+            chat = json.dumps({"model": "small", "messages": [{"role": "user", "content": "Hello"}]})
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(server.serve_forever, 0.01)
+                try:
+                    for method, path, body, status in (
+                            ("GET", "/v1/models", None, 200),
+                            ("POST", "/v1/chat/completions", chat, 200),
+                            ("GET", "/metrics", None, 404),
+                            ("POST", "/models/load", chat, 404)):
+                        conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                        conn.request(method, path, body=body, headers=headers)
+                        with conn.getresponse() as response:
+                            self.assertEqual(response.status, status)
+                        conn.close()
+                finally:
+                    server.shutdown()

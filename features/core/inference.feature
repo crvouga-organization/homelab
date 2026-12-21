@@ -95,6 +95,14 @@ Feature: A fleet can declare immutable models and where to run them
     When the fleet configuration is judged by the schema and by the parser
     Then both accept it
 
+  Scenario: A fleet can explicitly allow keyless public inference
+    Given the fleet configuration sets "services.inference.cloudflare" to:
+      """
+      {"hostname":"llm.example.org","originPort":1234,"tunnelId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","allowAnonymous":true}
+      """
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
   Scenario Outline: Tunnel settings cannot include credentials or reuse the private gateway
     Given the fleet configuration sets "services.inference.cloudflare" to:
       """

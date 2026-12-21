@@ -77,6 +77,7 @@ const node = z.strictObject({
 });
 
 const cloudflare = z.strictObject({
+  allowAnonymous: z.boolean().optional(),
   hostname: z
     .string()
     .max(253)

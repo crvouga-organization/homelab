@@ -237,9 +237,11 @@ to stop publishing and delete that credential. Manage DNS and the remote
 tunnel separately in the infrastructure project.
 
 Set the application's OpenAI base URL to the HTTPS URL above and its API
-key to the client key. The public listener accepts only `GET /v1/models`
+key to the client key. Set `cloudflare.allowAnonymous` to `true` to let
+anyone call the public API without a key. The private listener still requires
+a key. The public listener accepts only `GET /v1/models`
 and `POST /v1/chat/completions`, including streaming and optional node
-targeting. The operator key is refused. Keep administration on the private
+targeting. The public listener grants no operator privileges. Keep administration on the private
 port. Cloudflare terminates TLS and can see requests and responses. All
 clients share one key and the manager must be online. Prefer streaming for
 long generations. Cloudflare may time out before the first token during
@@ -266,7 +268,7 @@ SSH connection to the manager. Use the existing trusted alias and replace
 ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:11435:127.0.0.1:11435 MANAGER
 ```
 
-All requests require a bearer token. This example runs on the manager and
+The private listener requires a bearer token. This example runs on the manager and
 reads the key without placing it in the process arguments.
 
 ```python
