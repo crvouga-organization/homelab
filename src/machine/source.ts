@@ -148,3 +148,23 @@ export async function defaultBranchHolds(
   if (!fetched.ok || !branch.ok) return 'unverified';
   return (await held()) ? 'merged' : 'unmerged';
 }
+
+/** Whether the history of `revision` holds `earlier`: moving a fleet that
+ * runs `revision` to `earlier` would take it back. False when the manager's
+ * copy of the source repository cannot say.
+ */
+export async function supersedes(
+  root: string,
+  revision: string,
+  earlier: string,
+  run: Runner
+): Promise<boolean> {
+  if (revision === earlier) return false;
+  const source = await prepareRemoteSource(root, revision, run);
+  if (!source) return false;
+  const held = await run(
+    ['git', 'merge-base', '--is-ancestor', earlier, revision],
+    { cwd: source }
+  );
+  return held.ok;
+}

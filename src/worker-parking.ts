@@ -41,6 +41,18 @@ export function withoutParked<
   };
 }
 
+/** Whether a machine of that name is online on the tailnet. */
+export function connectedTo(
+  tailscaleName: string,
+  computers: TailnetComputer[]
+): boolean {
+  const name = tailscaleName.toLowerCase();
+  return computers.some(
+    (computer) =>
+      computer.online && computer.dns.toLowerCase().replace(/\.$/, '') === name
+  );
+}
+
 /** A parked worker that is online on the tailnet anyway: it costs money
  * while nobody uses it, or it was resumed by hand.
  */
@@ -50,14 +62,10 @@ export function parkedOnline(
   computers: TailnetComputer[]
 ): Check | null {
   if (!tailscaleName) return null;
-  const name = tailscaleName.toLowerCase();
-  const online = computers.some(
-    (computer) =>
-      !computer.self &&
-      computer.online &&
-      computer.dns.toLowerCase().replace(/\.$/, '') === name
-  );
-  return online
+  return connectedTo(
+    tailscaleName,
+    computers.filter((computer) => !computer.self)
+  )
     ? {
         id: 'worker:parked-online',
         status: 'warn',

@@ -1,3 +1,6 @@
+import { anchorWatches, readJobs } from '../anchor-jobs/record';
+import { pullStore } from '../pull/store';
+import { connection } from '../state/connection';
 import { blocking, type Check, type Runner } from '../types';
 import { sshArgs } from '../ssh';
 import { readParked } from '../state/workers';
@@ -385,7 +388,7 @@ async function managerPolicyHolds(
   run: Runner,
   host: ManagerHost,
   uid: number,
-  monitoring: boolean
+  { monitoring, watches }: { monitoring: boolean; watches: boolean }
 ): Promise<boolean> {
   if (
     !monitoring &&
@@ -394,7 +397,7 @@ async function managerPolicyHolds(
     return false;
   if ((await host.powerDrift(run)).drifted.length !== 0) return false;
   if ((await launcherCheck(run)).status !== 'pass') return false;
-  if (!(await watchLoaded(run, uid))) return false;
+  if ((await watchLoaded(run, uid)) !== watches) return false;
   if (!(await jobLoaded(run, uid, macos.diskGc.label))) return false;
   if (!(await jobLoaded(run, uid, macos.worktreeReaper.label))) return false;
   if (!(await jobLoaded(run, uid, macos.buildPressure.label))) return false;
@@ -417,8 +420,33 @@ async function tunnelCredentials(run: Runner) {
   return { account, token };
 }
 
-async function managerVariables(run: Runner, definition: ManagerPolicy) {
+/** Whether the notify job belongs on the manager: in a fleet without an
+ * anchor always, and in one with an anchor only while the job an earlier
+ * release installed waits for the anchor to take the work over.
+ */
+async function managerWatches(
+  run: Runner,
+  { anchor }: ManagerPolicy,
+  uid: number,
+  anchorAtWork: () => Promise<boolean>
+): Promise<boolean> {
+  if (!anchor) return true;
+  return (await watchLoaded(run, uid)) && !(await anchorAtWork());
+}
+
+async function anchorIsAtWork(definition: ManagerPolicy): Promise<boolean> {
+  const store = pullStore(connection().bucket);
+  const jobs = store && (await readJobs(store).catch(() => null));
+  return anchorWatches(jobs, definition, new Date());
+}
+
+async function managerVariables(
+  run: Runner,
+  definition: ManagerPolicy,
+  watches: boolean
+) {
   const variables = managerPlaybookInput(definition);
+  if (!watches) variables['fleet_watch_enabled'] = false;
   if (definition.services.inference?.cloudflare) {
     const credentials = await tunnelCredentials(run);
     if (!credentials) return null;
@@ -463,6 +491,7 @@ export async function convergeManagerPolicy(
     receipts,
     uid = userInfo().uid,
     now,
+    anchorAtWork = () => anchorIsAtWork(definition),
   }: {
     root?: string;
     home?: string;
@@ -470,6 +499,8 @@ export async function convergeManagerPolicy(
     receipts?: string;
     uid?: number;
     now?: number;
+    /** Whether the fleet's anchor watches it; tests replace it. */
+    anchorAtWork?: () => Promise<boolean>;
   } = {}
 ): Promise<Check> {
   if (host.platform !== 'macOS')
@@ -478,7 +509,8 @@ export async function convergeManagerPolicy(
       status: 'not-applicable',
       summary: 'The manager playbook is for a macOS manager.',
     };
-  const variables = await managerVariables(run, definition);
+  const watches = await managerWatches(run, definition, uid, anchorAtWork);
+  const variables = await managerVariables(run, definition, watches);
   if (!variables)
     return {
       id: 'manager:playbook',
@@ -509,38 +541,47 @@ export async function convergeManagerPolicy(
       ],
       checkFirst: true,
       verify: async () =>
-        (await managerPolicyHolds(
-          run,
-          host,
-          uid,
-          hostsHub(definition, definition.manager.id)
-        )) &&
-        (!definition.services.inference ||
-          (definition.services.inference.gateway !== 'cloudflare-worker'
-            ? !existsSync(
-                join(
-                  home ?? homedir(),
-                  '.local/share/homelab/inference/pending'
-                )
-              ) && (await jobLoaded(run, uid, 'dev.homelab.inference'))
-            : !(await jobLoaded(run, uid, 'dev.homelab.inference')))),
+        (await managerPolicyHolds(run, host, uid, {
+          monitoring: hostsHub(definition, definition.manager.id),
+          watches,
+        })) && (await inferenceHolds(run, definition, uid, home ?? homedir())),
       ...(receipts ? { directory: receipts } : {}),
       ...(scratch ? { scratch } : {}),
       ...(now === undefined ? {} : { now }),
     }
   );
-  if (result.ok) return playbookPassed(result.cached);
+  return result.ok
+    ? playbookPassed(result.cached)
+    : playbookFailed(result.stage === 'check', root);
+}
+
+function playbookFailed(checking: boolean, root: string): Check {
   return {
     id: 'manager:playbook',
     status: 'fail',
-    summary:
-      result.stage === 'check'
-        ? 'MANAGER_PLAYBOOK_CHECK_FAILED'
-        : 'MANAGER_PLAYBOOK_FAILED',
+    summary: checking
+      ? 'MANAGER_PLAYBOOK_CHECK_FAILED'
+      : 'MANAGER_PLAYBOOK_FAILED',
     remedy: {
       action: `Run the playbook in check mode on the manager and read the failing task: ${ansibleCommand().join(' ')} --check --diff ${join(root, 'ansible/macos/manager.yml')}. Nothing in it needs a password; what needs root comes from the one grant (manager-privilege.yml).`,
     },
   };
+}
+
+async function inferenceHolds(
+  run: Runner,
+  { services: { inference } }: ManagerPolicy,
+  uid: number,
+  home: string
+): Promise<boolean> {
+  if (!inference) return true;
+  const served = inference.gateway !== 'cloudflare-worker';
+  if (
+    served &&
+    existsSync(join(home, '.local/share/homelab/inference/pending'))
+  )
+    return false;
+  return (await jobLoaded(run, uid, 'dev.homelab.inference')) === served;
 }
 
 /** Whether launchd holds the notify job manager.yml installs. Reads only. */

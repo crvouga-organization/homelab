@@ -314,6 +314,14 @@ GitHub notifies you, when the heartbeat is older than `max-age-minutes`
 (the age limit plus one interval of the workflow's schedule; GitHub may delay
 a scheduled run). Keep `max-age-minutes` well above `watchMinutes`.
 
+In a fleet with an anchor, the anchor watches instead, from its pull agent and
+at the same interval, and the manager has no such job. It reads what each
+worker's last pull reported and asks the tailnet which workers are online; it
+logs in to none, and leaves out the manager, which may sleep. `homelab notify`
+on the manager then reports the same. The heartbeat is the anchor's, so the
+workflow fails when the anchor is off, and `check` says so as `anchor:watch`.
+The secrets of the targets are granted to the anchor by `converge`.
+
 ### The logs of the manager's scheduled jobs
 
 `converge --schedule` and the watch job write to

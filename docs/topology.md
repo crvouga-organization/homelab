@@ -19,7 +19,8 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
 - `anchor` in `fleet.json` names the one always-on worker that hosts every
   **singleton service**: what must run exactly once, and also while the
   manager sleeps, travels or is replaced. Today that is the Beszel hub with
-  its public tunnel and its private route. Choose a machine that stays on; it
+  its public tunnel and its private route, and two jobs: publishing new
+  releases and watching the fleet (`src/anchor-jobs/`). Choose a machine that stays on; it
   needs containers and a `network` block.
 - It is a part a worker has, like the canary, and not a third role: the
   anchor still runs T3, takes agent work and is rebuilt like any other.
@@ -41,6 +42,26 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
 - A new singleton service is declared under `services` and added to the list
   in `src/anchor.ts`; it never names a host.
 - A fleet without an `anchor` runs its singleton services on the manager.
+
+### Following releases
+
+- `homelab converge --schedule follow --apply --yes` tells the anchor to follow
+  releases (`anchor/schedule.json` in the bucket); `pause` stops it. Every
+  `manager.schedule.syncMinutes` its pull agent asks GitHub for the newest
+  release, proves its digest and attestation, and publishes that commit with
+  the configuration, parked workers and T3 settings of the deployment the
+  fleet already has. The canary takes it first, as always.
+- A revision you chose with `--revision` or `--rollback` stays until a release
+  appears that is newer than the one the anchor last offered.
+- The manager is not part of this and does not update itself. The next
+  `converge` you run there takes the revision the fleet runs when that is
+  later than the homelab you started, and brings the manager to it.
+- The first `converge` after a fleet names an anchor writes down whether the
+  manager's schedule followed releases, and removes that schedule and the
+  notify job once the anchor has recorded that it is at work.
+- `check` reports both jobs as `anchor:releases` and `anchor:watch`.
+- `parking.autoPark` parks nothing in a fleet with an anchor: parking changes
+  the fleet state, which only the manager writes.
 
 ## Manager
 

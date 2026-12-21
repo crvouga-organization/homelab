@@ -40,7 +40,8 @@ homelab is opinionated. These are part of it, not options:
 
 - The **manager** is a macOS machine. You run `converge` on it.
 - One always-on worker is the **anchor**, named by `anchor` in `fleet.json`.
-  It hosts what must run exactly once and all the time (the monitoring hub),
+  It hosts what must run exactly once and all the time (the monitoring hub,
+  publishing new releases, watching the fleet and notifying),
   so nothing depends on the manager being awake. A fleet without an anchor
   runs those services on the manager, in Docker Desktop.
   [The anchor](docs/topology.md#the-anchor) says how it converges and moves.
@@ -616,6 +617,7 @@ fleet.json contents.
   (`~/.local/share/personal/fleet`, `/etc/personal-fleet`, unit names). It
   works, and renaming it needs a migration.
 - The manager is a Mac host. There is no container image of the manager.
+- In a fleet with an anchor, `homelab converge --schedule follow --apply --yes` has the anchor publish each new release to the fleet, also while the manager sleeps; `pause` stops it. The manager keeps no schedule: it takes the fleet's revision when you run `converge`. [Following releases](docs/topology.md#following-releases) says how. The next two points are about a fleet without an anchor.
 - On the manager, `homelab converge --schedule follow --apply --yes` opts into the latest published release. Each tick stages the package separately, validates its published commit and runs converge from the fleet project. Workers pull the verified manager deployment when online. Each tick uses `--no-restart-busy` to preserve active T3 turns. To update a previously installed follower, rerun the follow command from the updated package. An installation failure leaves the published pointer and scheduler intact. Inspect the schedule log for the failure code. To return to the project's pinned release, run `homelab converge --schedule enable --apply --yes` there.
 - `converge --schedule enable --apply --yes` is installed by that command
   on the manager, not yet by the manager's playbook. Run it from the

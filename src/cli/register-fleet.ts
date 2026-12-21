@@ -8,6 +8,10 @@ import { fleetSync, type FleetSyncOptions } from './fleet-sync';
 import { fleetState, type FleetStateOptions } from './fleet-state';
 import { fleetReport, type FleetReportOptions } from './fleet-report';
 import { fleetWatch, watchServices } from './fleet-watch';
+import { reportedWatchServices } from '../anchor-jobs/watch';
+import { pullStore } from '../pull/store';
+import { connection } from '../state/connection';
+import { runCommand } from '../runner';
 import type { Check, NodeReport } from '../types';
 import { fleet } from '../fleet-config';
 import { registerGithubVerify } from './github-verify';
@@ -284,7 +288,7 @@ function registerSync({ program, defaults, complete }: Registration) {
     )
     .option(
       '--schedule <action>',
-      'Manager-only schedule: enable (pinned), follow (latest published release), pause, resume, disable, status'
+      'Schedule, kept by the anchor of a fleet that has one: enable (pinned; without an anchor), follow (latest published release), pause, resume, disable, status'
     )
     .option(
       '--only <scope>',
@@ -444,12 +448,19 @@ function registerWatch({ program, defaults, complete }: Registration) {
         }
         return checks;
       };
+      // The anchor watches from what the workers report; so does a person
+      // who runs notify in such a fleet, or the two would undo each other.
+      const { bucket } = connection();
+      const store = fleet.anchor ? pullStore(bucket) : null;
+      const reported = store
+        ? reportedWatchServices(bucket, store, runCommand)
+        : null;
       complete(
         await fleetWatch(
           { ...(options.test ? { test: true } : {}) },
           {
-            ...watchServices(status),
-            ...(fleet.parking?.autoPark ? { autoPark } : {}),
+            ...(reported ?? watchServices(status)),
+            ...(fleet.parking?.autoPark && !reported ? { autoPark } : {}),
           }
         )
       );

@@ -4,6 +4,13 @@ import { readHistory, type History } from '../state/history';
 import type { Enrollment } from '../machine/state';
 import type { Check } from '../types';
 import { fleet } from '../fleet-config';
+import { pullStore, type PullStore } from '../pull/store';
+import {
+  inspectPullFleet,
+  type FleetPullOverview,
+  type WorkerPullOverview,
+} from '../pull/watch';
+import { connection } from '../state/connection';
 import { readParked } from '../state/workers';
 import type { TailnetComputer } from '../tailscale';
 import type { FleetNode, NodeReport, Runner } from '../types';
@@ -91,6 +98,57 @@ export function convergenceCheck(
   };
 }
 
+const pullDetails = (
+  pull: WorkerPullOverview | undefined,
+  { revision, publishedAt }: FleetPullOverview
+): string =>
+  `Runs ${pull?.revision ?? 'unknown'}, verified at ${pull?.verifiedAt ?? 'unknown'}. Published ${revision} at ${publishedAt}.`;
+
+/** The same, from the worker's own report: the anchor of a fleet that has
+ * one publishes releases the manager's records know nothing of.
+ */
+export function pulledConvergenceCheck(
+  id: string,
+  overview: FleetPullOverview,
+  now: Date
+): Check {
+  const pull = overview.workers[id];
+  const details = pullDetails(pull, overview);
+  const hours = (now.getTime() - Date.parse(overview.publishedAt)) / 3_600_000;
+  const waiting =
+    pull?.state === 'pending' &&
+    hours < managerPolicy.fleetSync.convergenceWarnHours;
+  if (pull?.state === 'converged' || waiting)
+    return {
+      id: 'worker:convergence',
+      status: waiting ? 'skip' : 'pass',
+      summary: details,
+    };
+  return {
+    id: 'worker:convergence',
+    status: 'warn',
+    summary: `WORKER_NOT_CONVERGED: ${details}${pull?.failureCode ? ` ${pull.failureCode}.` : ''}`,
+    remedy: {
+      action: `Read journalctl -u homelab-worker-pull on ${id}, or run homelab converge --node ${id} and inspect the failed check.`,
+    },
+  };
+}
+
+async function convergence(
+  pull: PullStore | null,
+  now: Date
+): Promise<[string, Check][]> {
+  const ids = fleet.workers.map((worker) => worker.id);
+  const overview =
+    pull && (await inspectPullFleet(pull, ids, now).catch(() => null));
+  if (overview)
+    return ids.map((id) => [id, pulledConvergenceCheck(id, overview, now)]);
+  const enrollment = await loadEnrollment(null);
+  if (!enrollment) return [];
+  const history = readHistory();
+  return ids.map((id) => [id, convergenceCheck(id, enrollment, history, now)]);
+}
+
 /** Adds to check what it says about each worker beyond its health:
  * parked workers as parked (and a warning when one is online anyway), and
  * for every active worker it reaches its uptime, agent turns, last agent
@@ -104,7 +162,14 @@ export async function appendUsage(
     run,
     computers = [],
     now = new Date(),
-  }: { run: Runner; computers?: TailnetComputer[]; now?: Date }
+    pull = fleet.anchor ? pullStore(connection().bucket) : null,
+  }: {
+    run: Runner;
+    computers?: TailnetComputer[];
+    now?: Date;
+    /** Where the workers of a fleet with an anchor report. */
+    pull?: PullStore | null;
+  }
 ): Promise<{ workers: WorkerUsage[]; usage: ReturnType<typeof usageSummary> }> {
   const parked = readParked();
   for (const worker of fleet.workers) {
@@ -119,15 +184,8 @@ export async function appendUsage(
     );
     if (online) report.checks.push(online);
   }
-  const enrollment = await loadEnrollment(null);
-  if (enrollment) {
-    const history = readHistory();
-    for (const worker of fleet.workers)
-      if (!parked[worker.id])
-        reportOf(reports, worker.id).checks.push(
-          convergenceCheck(worker.id, enrollment, history, now)
-        );
-  }
+  for (const [id, check] of await convergence(pull, now))
+    if (!parked[id]) reportOf(reports, id).checks.push(check);
   const { workers, checks } = await fleetUsage(fleet, {
     nodes: nodes.filter((node) => !parked[node.id]),
     parked,

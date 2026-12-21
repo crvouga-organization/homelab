@@ -27,7 +27,8 @@ export async function managerHealth(
     await managerDisk(run),
     await containerWatchdog(run, home),
     await managerClock(run),
-    await managerWatch(run, uid),
+    // The anchor watches a fleet that has one (anchor:watch).
+    ...(fleet.anchor ? [] : [await managerWatch(run, uid)]),
     await managerDiskGc(run, uid, home),
     await managerWorktreeReaper(run, uid),
     await managerBuildPressure(run, uid, home),

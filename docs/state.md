@@ -26,6 +26,12 @@ history and `watch` (`revision`) repeat it.
 database: the health of each worker when it last looked, the approved
 revision it saw (`revision`) and when that was (the manager's heartbeat). Losing it costs at most one repeated notification.
 
+In a fleet with an anchor two more objects stand beside it, under `anchor/`:
+`schedule.json`, whether new releases are followed (written by
+`converge --schedule`), and `jobs.json`, what the anchor's jobs last did
+(written by the anchor). Losing `schedule.json` turns following releases off;
+losing `jobs.json` costs one more look.
+
 The three documents live in one SQLite database, and [Litestream](https://litestream.io)
 replicates that database to a storage bucket you own. The bucket is the source
 of truth. The copy on the manager is disposable: delete it, or replace the

@@ -377,7 +377,9 @@ worker's network. Both are not applicable without an address outside the
 tailnet. Closing the public path on a machine with two interfaces still needs
 the disposable VM or a real machine to prove.
 
-The manager is the only configuration coordinator. No per-node pull timer is
+The manager is the only configuration coordinator. In a fleet with an anchor
+the schedule is the anchor's and `enable` is refused: see
+[following releases](topology.md#following-releases). No per-node pull timer is
 installed. Manager schedule controls use the existing platform adapter:
 
 ```sh
