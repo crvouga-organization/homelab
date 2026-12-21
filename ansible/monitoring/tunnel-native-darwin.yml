@@ -1,0 +1,108 @@
+---
+- name: Publish the native Beszel hub through Cloudflare
+  hosts: manager
+  gather_facts: true
+  become: false
+  vars:
+    lock: "{{ lookup('ansible.builtin.file', 'lock.json') | from_json }}"
+    arch: "{{ 'arm64' if ansible_facts.architecture == 'arm64' else 'amd64' }}"
+    version: "{{ lock.tunnelImage.split(':')[1].split('@')[0] }}"
+    root: '{{ ansible_facts.env.HOME }}/Library/Application Support/personal-beszel-tunnel'
+    runtime: '{{ root }}/{{ version }}'
+    label: dev.homelab.beszel-tunnel
+    plist: '{{ ansible_facts.env.HOME }}/Library/LaunchAgents/{{ label }}.plist'
+    domain: 'gui/{{ ansible_facts.user_uid }}'
+  tasks:
+    - name: Check the manager and credential source
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.system == 'Darwin'
+          - ansible_facts.architecture in ['arm64', 'x86_64']
+          - beszel_vault_addr is match('^https://[a-zA-Z0-9.-]+(:[0-9]+)?$')
+          - beszel_vault_cli is match('^/[a-zA-Z0-9_./-]+$')
+
+    - name: Create private connector directories
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: directory
+        mode: '0700'
+      loop:
+        - '{{ root }}'
+        - '{{ runtime }}'
+
+    - name: Download the verified Cloudflare connector
+      ansible.builtin.get_url:
+        url: 'https://github.com/cloudflare/cloudflared/releases/download/{{ version }}/cloudflared-darwin-{{ arch }}.tgz'
+        dest: '{{ runtime }}/cloudflared.tgz'
+        checksum: "sha256:{{ lock.tunnelArchives['darwin-' ~ arch] }}"
+        mode: '0600'
+      register: archive
+
+    - name: Extract the connector
+      ansible.builtin.command:
+        argv:
+          [
+            /usr/bin/tar,
+            -xzf,
+            '{{ archive.dest }}',
+            -C,
+            '{{ runtime }}',
+            cloudflared,
+          ]
+        creates: '{{ runtime }}/cloudflared'
+
+    - name: Install the token-loading launcher
+      ansible.builtin.copy:
+        dest: '{{ runtime }}/run'
+        mode: '0700'
+        content: |
+          #!/bin/sh
+          set -eu
+          umask 077
+          export VAULT_ADDR={{ beszel_vault_addr | quote }}
+          token={{ (root ~ '/token') | quote }}
+          staged=$(/usr/bin/mktemp "${token}.XXXXXX")
+          trap '/bin/rm -f "$staged"' EXIT
+          if {{ beszel_vault_cli | quote }} kv get -field=TUNNEL_TOKEN secret/beszel/tunnel >"$staged" 2>/dev/null && [ -s "$staged" ]; then
+            /bin/mv -f "$staged" "$token"
+          fi
+          /bin/rm -f "$staged"
+          trap - EXIT
+          [ -s "$token" ] || exit 1
+          exec {{ (runtime ~ '/cloudflared') | quote }} tunnel --no-autoupdate run --token-file "$token"
+      register: launcher
+
+    - name: Declare the connector as a user launch agent
+      ansible.builtin.copy:
+        dest: '{{ plist }}'
+        mode: '0600'
+        validate: /usr/bin/plutil -lint %s
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>Label</key><string>{{ label }}</string>
+            <key>ProgramArguments</key><array><string>{{ runtime | e }}/run</string></array>
+            <key>KeepAlive</key><true/>
+            <key>ThrottleInterval</key><integer>30</integer>
+          </dict>
+          </plist>
+      register: launch_agent
+
+    - name: Inspect the connector launch agent
+      ansible.builtin.command:
+        argv: [/bin/launchctl, print, '{{ domain }}/{{ label }}']
+      register: loaded
+      changed_when: false
+      failed_when: false
+
+    - name: Unload an updated connector
+      ansible.builtin.command:
+        argv: [/bin/launchctl, bootout, '{{ domain }}/{{ label }}']
+      when: loaded.rc == 0 and (launch_agent.changed or launcher.changed)
+
+    - name: Start the connector launch agent
+      ansible.builtin.command:
+        argv: [/bin/launchctl, bootstrap, '{{ domain }}', '{{ plist }}']
+      when: loaded.rc != 0 or launch_agent.changed or launcher.changed

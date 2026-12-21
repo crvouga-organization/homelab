@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{{ label }}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{{ runtime | e }}/beszel</string>
+    <string>serve</string>
+    <string>--http=127.0.0.1:8090</string>
+    <string>--dir={{ data_dir | e }}</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>APP_URL</key><string>{{ beszel_native_app_url | e }}</string>
+    <key>DISABLE_SSH</key><string>true</string>
+    <key>CHECK_UPDATES</key><string>false</string>
+  </dict>
+  <key>KeepAlive</key><true/>
+  <key>Umask</key><integer>63</integer>
+</dict>
+</plist>
