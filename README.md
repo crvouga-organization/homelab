@@ -173,6 +173,8 @@ inference process until it is requested. The dashboard includes availability,
 resource use, engine choice and request metrics. With multiple compatible
 artifacts the first load benchmarks the eligible engines. Choose an explicit
 engine when a particular runtime or quantization is required.
+The optional [Open WebUI guest client](docs/inference.md#open-webui) on
+the manager offers streaming chat and a model picker with per-machine choices.
 
 ## Worker monitoring snapshot
 

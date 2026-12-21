@@ -3,8 +3,8 @@
 The manager exposes OpenAI text chat at `http://127.0.0.1:11435/v1`.
 It forwards requests to private engine sockets over existing fleet SSH
 sessions. Local inference on the manager uses the same protocol on pipes.
-No worker opens a TCP listener. No model is downloaded until the fleet
-declares its exact artifact and placement.
+The fleet declares each artifact and placement before download. Workers
+expose no network port to the host or the fleet.
 
 ## Declare a workload
 
@@ -161,6 +161,55 @@ Driver allocations can escape a cgroup. macOS uses low priority and admission
 control without a hard memory cap. Idle engines exit after `idleSeconds` or
 earlier under memory pressure. Use conservative budgets on shared machines.
 
+On Ubuntu with working Bubblewrap network isolation, each llama.cpp
+placement runs the built-in model router inside its resource scope. The
+router gets a single preset for the verified GGUF. Its child listens on a
+private loopback interface inside that namespace. The manager and workers
+without that isolation use the single-model server on a Unix socket.
+An explicit node choice or administrator load can reclaim budget by
+unloading the least recently used idle models on that machine. Active
+generations keep their reservations. Automatic routing uses available
+capacity and leaves warm instances in place.
+
+## Open WebUI
+
+For password-free guest chat, run the optional Open WebUI playbook on
+the manager after converging inference. It uses Docker Desktop and the
+manager's local client credential. Pick a dedicated HTTPS origin and save
+these settings in the consumer project, replacing the examples with your
+own origin, model alias and node IDs.
+
+```yaml
+webui_url: https://chat.example.org
+webui_default: small
+webui_nodes:
+  Lab: worker-one
+```
+
+From that project, with the settings in `guest.yml`, run
+
+```sh
+package=node_modules/@crvouga/homelab
+uv run --project "$package/ansible" --locked --isolated ansible-playbook \
+  -i localhost, "$package/ansible/webui/deploy.yml" -e @guest.yml
+```
+
+Route the HTTPS origin to `http://127.0.0.1:3082` on the manager with
+WebSocket upgrades enabled. Anyone who can reach that origin can use the
+models. Nginx assigns a new guest identity on sign-in and forwards requests
+to a private Open WebUI listener. Guests have temporary chats. The guest
+service uses a separate Docker volume and has no inference administrator
+credential. Keep the manager and Docker Desktop running.
+
+Choose `small` for automatic routing or `Lab.small` to target the worker.
+Each prefix in `webui_nodes` adds a connection with an
+`X-Homelab-Node` header and the serving aliases declared for that machine.
+These choices remain visible while a worker is offline. Omit `webui_nodes`
+for automatic routing alone. Rerun the playbook after changing the
+placements, the client key or the guest settings. The playbook configures
+plain text chat with streaming and a 512-token output limit. Use a context
+larger than that limit with room for the conversation.
+
 ## Publish through Cloudflare Tunnel
 
 For a stable OpenAI base URL such as `https://llm.example.org/v1`, declare
@@ -235,7 +284,9 @@ with urllib.request.urlopen(req, timeout=180) as response:
     print(response.headers["X-Homelab-Node"], json.load(response)["choices"])
 ```
 
-- GET `/v1/models` lists ready aliases. GET `/health` returns 503 when none are ready.
+- GET `/v1/models` lists ready aliases. Include `X-Homelab-Node` to scope
+  discovery and see each alias's load status on a specific machine.
+  GET `/health` returns 503 when no models are ready.
 - POST `/v1/chat/completions` accepts text chat, function tools and SSE streaming.
   Set `X-Homelab-Node` to restrict a request to a single node. The response
   names the selected node. The router checks declared tool support, output
@@ -257,6 +308,12 @@ with urllib.request.urlopen(req, timeout=180) as response:
 - Administrator POST `/load` and `/unload` require `X-Homelab-Node` and
   `{"model":"small"}`. Only declared serving models can be loaded. Active
   requests prevent an unload. The API accepts no download URL or command.
+- For a private Open WebUI administrator connection, the manager also
+  supports llama.cpp's GET `/models`, POST `/models/load` and POST
+  `/models/unload`. Set the provider to llama.cpp, use the manager's local
+  base URL and administrator key, and set `X-Homelab-Node` for that connection.
+  The list shows cached serving aliases and load state. Downloads and
+  deletions go through the fleet configuration.
 
 ## Recovery
 

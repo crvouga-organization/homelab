@@ -71,6 +71,21 @@ class Nodes(unittest.TestCase):
         with self.assertRaises(node.Busy):
             self.node.acquire("large")
 
+    def test_only_explicit_switch_can_replace_an_idle_model(self):
+        self.hardware.return_value = {"deviceFreeMiB": {"Vulkan0": 4096}}
+        self.engine.chat.return_value = [b"ok"]
+        stream = self.node.run("chat", "small", {})
+        self.assertEqual(next(stream), b"ok")
+        with self.assertRaises(node.Busy):
+            list(self.node.run("targeted-chat", "large", {}))
+        stream.close()
+        with self.assertRaises(node.Busy):
+            list(self.node.run("chat", "large", {}))
+        self.engine.close.assert_not_called()
+        self.assertEqual(list(self.node.run("targeted-chat", "large", {})), [b"ok"])
+        self.engine.close.assert_called_once()
+        self.assertEqual(list(self.node.engines), ["large"])
+
 
 class Routing(unittest.TestCase):
     def setUp(self):
@@ -128,6 +143,18 @@ class Routing(unittest.TestCase):
         stats = self.router.snapshot()["nodes"]["first"]["models"]["small"]
         self.assertEqual((stats["requests"], stats["errors"], stats["active"]), (1, 1, 0))
 
+    def test_a_cold_start_reserves_memory_before_the_next_sample(self):
+        session = self.router.sessions["first"]
+        large = dict(session.node["models"][0], model="large")
+        session.node["models"].append(large)
+        self.router.routes["first", "large"] = large
+        session.status["models"]["large"] = {"cached": True, "loaded": False}
+        with self.router.reserve("large", "first", {}):
+            with self.router.reserve("small", None, {}) as (selected, _):
+                self.assertEqual(selected[0], "second")
+            self.assertFalse(self.router.ready(("first", "small"), targeted=True))
+        self.assertTrue(self.router.ready(("first", "small")))
+
     def test_unload_releases_budget_before_the_next_request(self):
         session = self.router.sessions["first"]
         large = dict(session.node["models"][0], model="large")
@@ -135,6 +162,10 @@ class Routing(unittest.TestCase):
         self.router.routes["first", "large"] = large
         session.status["models"]["large"] = {"cached": True, "loaded": True}
         self.assertFalse(self.router.ready(("first", "small")))
+        self.assertEqual(self.router.models("first"), ["large", "small"])
+        self.router.metrics["first", "large"]["active"] = 1
+        self.assertEqual(self.router.models("first"), ["large"])
+        self.router.metrics["first", "large"]["active"] = 0
         fresh = json.loads(json.dumps(session.status))
         fresh["models"]["large"]["loaded"] = False
         with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
@@ -161,6 +192,47 @@ class Routing(unittest.TestCase):
             with self.assertRaises(gateway.Failure):
                 session.refresh()
         self.assertFalse(self.router.ready(("first", "small")))
+
+    def test_llama_cpp_provider_scopes_discovery_and_private_controls(self):
+        session = self.router.sessions["first"]
+        state = session.status["models"]["small"]
+        state.update(loaded=True, args=["private"], stats={"private": 1})
+        self.router.sessions["second"].status["models"] = {}
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+            server.router = self.router
+            server.token, server.admin = b"Bearer client", b"Bearer operator"
+
+            def request(path, target="first", token="operator", expected=200):
+                headers = {"Authorization": "Bearer " + token, "X-Homelab-Node": target}
+                conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                try:
+                    if path in ("/models", "/v1/models"):
+                        conn.request("GET", path, headers=headers)
+                    else:
+                        conn.request("POST", path, json.dumps({"model": "small"}), headers)
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, expected)
+                        return json.load(response)
+                finally:
+                    conn.close()
+
+            with ThreadPoolExecutor(1) as pool, patch.object(session, "rpc", return_value=[]) as rpc, \
+                    patch.object(session, "refresh") as refresh:
+                pool.submit(server.serve_forever, 0.01)
+                try:
+                    self.assertEqual(request("/v1/models", "second")["data"], [])
+                    request("/v1/models", "missing", expected=404)
+                    self.assertEqual(request("/models"), request("/v1/models", token="client"))
+                    self.assertEqual(request("/models")["data"][0]["status"], {"value": "loaded"})
+                    for path in ("/models", "/models/load", "/models/unload"):
+                        request(path, token="client", expected=404)
+                    rpc.assert_not_called()
+                    for action in ("unload", "load"):
+                        self.assertEqual(request("/models/" + action), {"success": True})
+                        rpc.assert_called_with(action, "small")
+                    self.assertEqual(refresh.call_count, 2)
+                finally:
+                    server.shutdown()
 
     def test_http_authorization_and_discovery(self):
         with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
@@ -200,6 +272,9 @@ class Routing(unittest.TestCase):
                             ("GET", "/metrics", "client", server.hostname, "https", 404),
                             ("GET", "/health", "client", server.hostname, "https", 404),
                             ("POST", "/load", "client", server.hostname, "https", 404),
+                            ("GET", "/models", "client", server.hostname, "https", 404),
+                            ("POST", "/models/load", "client", server.hostname, "https", 404),
+                            ("POST", "/models/unload", "client", server.hostname, "https", 404),
                             ("POST", "/v1/chat/completions", "operator", server.hostname, "https", 401)):
                         conn = http.client.HTTPConnection(*server.server_address, timeout=3)
                         conn.request(method, path, headers={"Authorization": "Bearer " + token,

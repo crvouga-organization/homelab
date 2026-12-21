@@ -96,10 +96,26 @@ class Node:
                 ):
                     self.stop(model)
 
+    def make_room(self, needed, *, targeted):
+        # Plan the whole eviction before stopping anything. With an active
+        # generation the remaining budget may be too small even after eviction.
+        spare = self.config["budgetMiB"] - sum(self.specs[m]["memoryMiB"] for m in self.engines)
+        if spare >= needed:
+            return
+        if not targeted:
+            raise Busy()
+        idle = sorted((m for m in self.engines if not self.active[m]), key=self.last.get)
+        for count, model in enumerate(idle, 1):
+            spare += self.specs[model]["memoryMiB"]
+            if spare >= needed:
+                for victim in idle[:count]:
+                    self.stop(victim)
+                return
+        raise Busy()
+
     def launch(self, spec, paths, name):
-        used = sum(self.specs[m]["memoryMiB"] for m in self.engines)
         free = memory()[1] - self.config["reserveMiB"]
-        if spec["memoryMiB"] > min(free, admission_memory(), self.config["budgetMiB"] - used):
+        if spec["memoryMiB"] > min(free, admission_memory()):
             raise Busy()
         device = spec["device"]
         if device != "cpu" and hardware()["deviceFreeMiB"].get(device, 0) < spec["memoryMiB"]:
@@ -115,7 +131,7 @@ class Node:
             engine.close()
             raise
 
-    def acquire(self, model, body=None):
+    def acquire(self, model, body=None, *, targeted=False):
         with self.lock:
             s = self.specs[model]
             if model not in self.paths or s["state"] != "serve":
@@ -133,6 +149,8 @@ class Node:
             if free < 0:
                 raise Busy()
             if model not in self.engines:
+                self.make_room(s["memoryMiB"], targeted=targeted)
+
                 def launch(name):
                     return self.launch(s, paths, name)
 
@@ -180,10 +198,10 @@ class Node:
             yield json.dumps(result).encode()
         elif action == "unload":
             self.stop(model)
-        elif action in ("load", "chat"):
-            engine = self.acquire(model, body)
+        elif action in ("load", "chat", "targeted-chat"):
+            engine = self.acquire(model, body, targeted=action != "chat")
             try:
-                if action == "chat":
+                if action != "load":
                     yield from engine.chat(body)
             finally:
                 with self.lock:
