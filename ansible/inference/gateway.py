@@ -210,13 +210,17 @@ class Handler(BaseHTTPRequestHandler):
 
     do_GET = do_POST = handle_api
 
-    def route(self):
+    def authorize(self):
         if len(self.headers.get_all("Authorization", [])) != 1:
             raise Failure(401)
         auth = self.headers.get("Authorization", "").encode()
         admin = self.server.admin is not None and hmac.compare_digest(auth, self.server.admin)
         if not admin and not hmac.compare_digest(auth, self.server.token):
             raise Failure(401)
+        return admin
+
+    def route(self):
+        admin = self.authorize()
         router = self.server.router
         if len(self.headers.get_all("X-Homelab-Node", [])) > 1:
             raise Failure(400)
@@ -312,6 +316,11 @@ class Server(ThreadingHTTPServer):
 
 
 class PublicHandler(Handler):
+    def authorize(self):
+        if self.server.allow_anonymous:
+            return False
+        return super().authorize()
+
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, no-transform")
         super().end_headers()
@@ -328,6 +337,7 @@ class PublicHandler(Handler):
 
 
 class PublicServer(Server):
+    allow_anonymous = False
     slots = threading.BoundedSemaphore(16)
     admin = None
 
@@ -342,6 +352,7 @@ def publish(private, config):
         except OSError:
             time.sleep(15)
     with public:
+        public.allow_anonymous = config.get("allowAnonymous", False)
         public.hostname = config["hostname"]
         public.router, public.token = private.router, private.token
         threading.Thread(target=connector.run, daemon=True).start()

@@ -380,6 +380,9 @@
               "additionalProperties": false,
               "required": ["hostname", "tunnelId", "originPort"],
               "properties": {
+                "allowAnonymous": {
+                  "type": "boolean"
+                },
                 "hostname": {
                   "type": "string",
                   "maxLength": 253,
