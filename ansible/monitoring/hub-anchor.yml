@@ -1,0 +1,236 @@
+---
+# The anchor's Beszel hub, its public tunnel and its private route. The anchor
+# applies this to itself on every pull: the manager may be asleep or gone.
+# Runtime variables arrive through a private 0600 variables file, never argv.
+#
+# The anchor is as replaceable as any worker: a hub without a database restores
+# the newest off-machine backup before the public connector starts.
+- name: Converge the Beszel hub on the anchor
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+  vars:
+    beszel_lock: "{{ lookup('ansible.builtin.file', 'lock.json') | from_json }}"
+    beszel_root: /var/lib/homelab/anchor
+    beszel_data_dir: '{{ beszel_root }}/beszel'
+    beszel_token_file: '{{ beszel_root }}/beszel-tunnel/token'
+    # Present from before a new hub's first start until its data is restored,
+    # so an interrupted restore is finished and never taken for a new hub.
+    beszel_restore_marker: '{{ beszel_root }}/beszel-restore-pending'
+    beszel_api: http://127.0.0.1:8090
+    beszel_compose: [docker, compose, '-f', '{{ playbook_dir }}/compose.yml']
+    watchdog_policy: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../macos/policy.json') | from_json).containerWatchdog }}"
+    beszel_environment:
+      BESZEL_HUB_URL: '{{ beszel_hub_url }}'
+      BESZEL_APP_URL: '{{ beszel_public_url }}'
+      BESZEL_DATA_DIR: '{{ beszel_data_dir }}'
+      BESZEL_AUTO_LOGIN: '{{ beszel_auto_login | default("") }}'
+      BESZEL_TUNNEL_TOKEN_FILE: '{{ beszel_token_file }}'
+  tasks:
+    - name: Require an Ubuntu worker and the private dashboard policy
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - beszel_hub_url is match('^https://[a-z0-9.-]+\.ts\.net:8443$')
+    - name: Create the hub's data and connector directories without replacing data
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop:
+        - '{{ beszel_root }}'
+        - '{{ beszel_data_dir }}'
+        - '{{ beszel_token_file | dirname }}'
+    - name: Detect a hub that has never started (no database yet)
+      ansible.builtin.stat:
+        path: '{{ beszel_data_dir }}/data.db'
+      register: hub_database
+    - name: Require the fleet login before a new hub starts
+      ansible.builtin.assert:
+        that: hub_database.stat.exists or beszel_fleet_password | default('') | length > 0
+        fail_msg: BESZEL_ACCOUNT_REQUIRED; a new hub creates its account and restores its data with the fleet login.
+    - name: Remember that a new hub has data to restore
+      ansible.builtin.copy:
+        dest: '{{ beszel_restore_marker }}'
+        content: "Managed by homelab: this hub has not restored its backup yet.\n"
+        owner: root
+        group: root
+        mode: '0600'
+      when:
+        - not hub_database.stat.exists
+        - beszel_backup_schedule is defined
+    - name: Detect a restore that is still to be done
+      ansible.builtin.stat:
+        path: '{{ beszel_restore_marker }}'
+      register: hub_restore
+    # The connector runs as user 1000 of its image and reads only this file.
+    - name: Write the public dashboard connector token
+      ansible.builtin.copy:
+        dest: '{{ beszel_token_file }}'
+        content: '{{ beszel_tunnel_token }}'
+        owner: '1000'
+        group: root
+        mode: '0600'
+      when: beszel_tunnel_token | default('') | length > 0
+      no_log: true
+      register: tunnel_token
+    - name: Detect a connector token that is already in place
+      ansible.builtin.stat:
+        path: '{{ beszel_token_file }}'
+      register: tunnel_token_file
+
+    # An upgrade is unattended here: it takes an off-machine backup first.
+    - name: Inspect an existing hub image before any upgrade
+      ansible.builtin.command:
+        argv:
+          [
+            docker,
+            inspect,
+            '--format',
+            '{{ "{{.Config.Image}}" }}',
+            personal-beszel-hub-1,
+          ]
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: existing_hub
+    - name: Back the hub up before another image replaces it
+      when:
+        - hub_database.stat.exists
+        - existing_hub.rc == 0
+        - existing_hub.stdout != beszel_lock.image
+      block:
+        - name: Require what an unattended upgrade needs
+          ansible.builtin.assert:
+            that:
+              - beszel_backup_schedule is defined
+              - beszel_fleet_password | default('') | length > 0
+            fail_msg: BESZEL_HUB_UPGRADE_PENDING; an upgrade needs declared off-machine backups and the fleet login.
+        - name: Take the backup
+          ansible.builtin.include_tasks: tasks/hub-backup-now.yml
+
+    - name: Start the pinned hub
+      ansible.builtin.command:
+        argv: "{{ beszel_compose + ['up', '-d', '--pull', 'missing', 'hub'] }}"
+      # A new hub creates the fleet login itself. The next start leaves the
+      # password out of the container's environment again.
+      environment: >-
+        {{ beszel_environment | combine({
+             'BESZEL_BOOTSTRAP_EMAIL': beszel_fleet_identity,
+             'BESZEL_BOOTSTRAP_PASSWORD': beszel_fleet_password
+           } if not hub_database.stat.exists else {}) }}
+      no_log: true
+      register: hub_apply
+      changed_when: "'Started' in hub_apply.stderr or 'Created' in hub_apply.stderr or 'Recreated' in hub_apply.stderr"
+    - name: Wait for the hub to answer
+      ansible.builtin.uri:
+        url: '{{ beszel_api }}/api/health'
+      retries: 30
+      delay: 2
+      register: hub_health
+      until: hub_health.status == 200
+    - name: Converge the hub's scheduled off-machine backups
+      ansible.builtin.include_tasks: tasks/hub-backups.yml
+    - name: Restore the newest off-machine backup into a new hub
+      ansible.builtin.include_tasks: tasks/hub-restore.yml
+      when:
+        - hub_restore.stat.exists
+        - beszel_backup_schedule is defined
+        - beszel_fleet_password | default('') | length > 0
+    - name: Keep the hub and its public connector running
+      ansible.builtin.command:
+        argv: >-
+          {{ beszel_compose
+             + (['--profile', 'public-endpoint']
+                if tunnel_token_file.stat.exists | default(false) else [])
+             + ['up', '-d', '--pull', 'missing'] }}
+      environment: '{{ beszel_environment }}'
+      register: stack_apply
+      changed_when: "'Started' in stack_apply.stderr or 'Created' in stack_apply.stderr or 'Recreated' in stack_apply.stderr"
+    - name: Restart a connector whose token was replaced
+      ansible.builtin.command:
+        argv: [docker, restart, personal-beszel-cloudflared-1]
+      when: tunnel_token.changed | default(false)
+      changed_when: true
+    - name: Independently verify the local hub health endpoint
+      ansible.builtin.uri:
+        url: '{{ beszel_api }}/api/health'
+      retries: 30
+      delay: 2
+      register: hub_ready
+      until: hub_ready.status == 200
+
+    # Tailnet only, never Funnel. A port that already has any owner is left
+    # alone: converge refuses a conflict before this and reads the route back.
+    - name: Read this node's Serve configuration
+      ansible.builtin.command:
+        argv: [tailscale, serve, status, --json]
+      register: hub_serve
+      changed_when: false
+      check_mode: false
+    - name: Publish the hub on its tailnet HTTPS port
+      ansible.builtin.command:
+        argv: [tailscale, serve, --bg, --https=8443, '{{ beszel_api }}']
+      vars:
+        serve: "{{ hub_serve.stdout | default('{}', true) | from_json }}"
+      when:
+        - "'8443' not in (serve.TCP | default({}))"
+        - "(serve.Web | default({})) | select('search', ':8443$') | list | length == 0"
+      changed_when: true
+
+    # Docker restarts a container that exits, never one that hangs while it
+    # holds its port (container-watchdog.py).
+    - name: Create the watchdog's directory
+      ansible.builtin.file:
+        path: /usr/local/lib/homelab-anchor
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+    - name: Install the container watchdog
+      ansible.builtin.copy:
+        src: container-watchdog.py
+        dest: /usr/local/lib/homelab-anchor/container-watchdog.py
+        owner: root
+        group: root
+        mode: '0755'
+    - name: Declare the container watchdog's service and timer
+      ansible.builtin.copy:
+        dest: '/etc/systemd/system/homelab-container-watchdog.{{ item.kind }}'
+        content: '{{ item.content }}'
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - kind: service
+          content: |
+            # Managed by homelab: container watchdog
+            [Unit]
+            Description=Restart a singleton container that stays unhealthy
+            After=docker.service
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-anchor/container-watchdog.py --state {{ beszel_root }}/container-watchdog.json --unhealthy-checks {{ watchdog_policy.unhealthyChecks }} --max-restarts-per-hour {{ watchdog_policy.maxRestartsPerHour }}
+            TimeoutStartSec=180s
+        - kind: timer
+          content: |
+            # Managed by homelab: container watchdog
+            [Unit]
+            Description=Watch the singleton containers
+            [Timer]
+            OnBootSec=120s
+            OnUnitActiveSec={{ watchdog_policy.intervalSeconds }}s
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: '{{ item.kind }}'
+      register: watchdog_units
+    - name: Enable the container watchdog
+      ansible.builtin.systemd_service:
+        name: homelab-container-watchdog.timer
+        daemon_reload: '{{ watchdog_units.changed }}'
+        enabled: true
+        state: started

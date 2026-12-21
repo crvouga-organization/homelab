@@ -297,6 +297,11 @@
       "pattern": "^[a-z][a-z0-9-]{0,62}$",
       "description": "The id of the worker that proves a revision new to the fleet first. When it is unreachable, the next reachable worker proves it instead. Default: the first reachable worker."
     },
+    "anchor": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$",
+      "description": "The id of the one always-on worker that hosts every singleton service (the monitoring hub and its public tunnel), so the manager may sleep. It needs a network block and containers. Default: the manager hosts them."
+    },
     "workerRecords": {
       "type": "array",
       "maxItems": 8,
@@ -606,6 +611,10 @@
               "type": "string",
               "format": "email",
               "description": "Read-only Beszel account visitors are signed in as."
+            },
+            "autoLogin": {
+              "type": "boolean",
+              "description": "Whether visitors of the dashboard are signed in as the viewer account without a login. Defaults to true; false shows them the login page."
             },
             "backups": {
               "type": "object",

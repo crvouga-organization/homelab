@@ -39,6 +39,7 @@ interface Monitoring {
   scope: ReturnType<typeof managedHealthScope> | undefined;
   /** Bundles the source for a probe of another machine. */
   source: (() => Promise<string>) | undefined;
+  anchor?: string;
 }
 const states = new WeakMap<FleetSyncWorld, Monitoring>();
 
@@ -111,6 +112,13 @@ Given('the tailnet left out {int} mobile device', (world, count: number) => {
 });
 
 // ── The hub ──────────────────────────────────────────────────────────────
+
+Given(
+  "the fleet's hub runs on the anchor {string}",
+  (world, anchor: string) => {
+    state(world).anchor = anchor;
+  }
+);
 
 Given('the hub on the manager answers its health check', (world) => {
   world.commands.answer((command) => command[0] === 'curl', succeeded());
@@ -251,8 +259,9 @@ When(
   async (world, checkout: string) => {
     const install =
       state(world).install ?? forbid(world, "install the manager's own agent");
+    const { anchor } = state(world);
     world.checks = await enrollManagerMonitoring(
-      definition,
+      anchor ? { ...definition, anchor } : definition,
       checkout,
       world.commands.run,
       {

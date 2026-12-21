@@ -7,7 +7,10 @@ import { createServer } from 'node:net';
 import { runCommand } from '../../../src/runner';
 import type { CommandResult, Runner } from '../../../src/types';
 import type { VaultConfig } from '../../../src/vault-config';
+import { fleet } from '../../../src/fleet-config';
+import type { Check } from '../../../src/types';
 import {
+  grantWorkerSecrets,
   issueWorkerToken,
   revokeWorkerToken,
   workerTokenLocation,
@@ -25,6 +28,7 @@ interface DevVault {
   root: string;
   tokens: Map<string, string>;
   answer?: CommandResult;
+  granted?: Check[];
 }
 const servers = new WeakMap<FleetSyncWorld, DevVault>();
 
@@ -191,6 +195,88 @@ Then(
       'fleet/prd',
     ]);
     expect(read.stdout.trim()).toBe('shared-value');
+  }
+);
+
+// ── The anchor's secrets ─────────────────────────────────────────────────
+
+const HAND_WRITTEN = 'path "secret/data/fleet/prd" { capabilities = ["read"] }';
+
+const TUNNEL = ['-mount=secret', 'beszel/tunnel'];
+
+async function nameAnchor(
+  world: FleetSyncWorld,
+  anchor: string
+): Promise<void> {
+  const vault = server(world);
+  const run = as(vault, vault.root);
+  const put = await run([
+    'vault',
+    'kv',
+    'put',
+    ...TUNNEL,
+    'TUNNEL_TOKEN=tunnel-value',
+  ]);
+  expect(put.ok).toBe(true);
+  vault.granted = await grantWorkerSecrets(
+    { ...fleet, anchor },
+    run,
+    vault.config
+  );
+}
+
+const readTunnel = (world: FleetSyncWorld, id: string) => {
+  const vault = server(world);
+  return as(vault, vault.tokens.get(id)!)(['vault', 'kv', 'get', ...TUNNEL]);
+};
+
+Given(
+  "the anchor was {string}, which can read the tunnel's document",
+  async (world, anchor: string) => {
+    await nameAnchor(world, anchor);
+    expect((await readTunnel(world, anchor)).ok).toBe(true);
+  }
+);
+
+When(
+  'the fleet names the anchor {string} and the manager grants its secrets',
+  nameAnchor
+);
+
+Then(
+  /^"([^"]+)" (can|cannot) read the tunnel's document$/,
+  async (world, id: string, may: string) => {
+    const read = await readTunnel(world, id);
+    expect(read.ok).toBe(may === 'can');
+    if (may === 'cannot') expect(read.stderr).toContain('permission denied');
+  }
+);
+
+Given('the policy of {string} was replaced by hand', async (world, id) => {
+  const vault = server(world);
+  const written = await as(vault, vault.root)(
+    ['vault', 'policy', 'write', `fleet-worker-${String(id)}`, '-'],
+    { input: HAND_WRITTEN }
+  );
+  expect(written.ok).toBe(true);
+});
+
+Then('granting fails with {string}', (world, code: string) => {
+  const failed = server(world).granted!.filter(
+    (check) => check.status === 'fail'
+  );
+  expect(failed.map((check) => check.summary)).toEqual([code]);
+});
+
+Then(
+  'the policy of {string} is still the one written by hand',
+  async (world, id: string) => {
+    const vault = server(world);
+    const read = await as(
+      vault,
+      vault.root
+    )(['vault', 'policy', 'read', `fleet-worker-${id}`]);
+    expect(read.stdout.trim()).toBe(HAND_WRITTEN);
   }
 );
 

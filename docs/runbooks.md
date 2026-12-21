@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 504 codes; 110 need a person.
+There are 511 codes; 112 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -462,8 +462,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 ## Monitoring (Beszel)
 
-- **Meaning:** The hub on the manager, an agent on a machine, an enrollment or the hub backups do not match what the fleet declares.
-- **Confirm:** The `beszel:*` checks of `homelab check --workers`; on the manager `docker compose ls` and the hub at `/_/`.
+- **Meaning:** The hub on the anchor (or on the manager of a fleet without one), an agent on a machine, an enrollment or the hub backups do not match what the fleet declares.
+- **Confirm:** The `beszel:*` checks of `homelab check --workers`; on the hub's host `docker compose ls` and the hub at `/_/`.
 - **Fix:** Run `homelab converge`, which converges the hub, its accounts, its backups and every agent. Hub data is never deleted.
 - **Escalate:** BESZEL_HUB_UPGRADE_PENDING needs a verified backup and a planned upgrade by a person.
 
@@ -471,6 +471,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `BESZEL_ACCOUNT_REQUIRED`: beszel account required. **Needs a person.**
 - `BESZEL_AGENT_CONNECTION_PENDING`: beszel agent connection pending.
 - `BESZEL_AGENT_DISCONNECTED`: beszel agent disconnected.
+- `BESZEL_AGENT_HUB_UNCHANGED`: a worker's agent still reports to the address of an earlier hub, and rewriting it failed. On that worker read `journalctl -u beszel-agent` and `/etc/personal-beszel/agent.env`, then run `homelab converge`.
 - `BESZEL_AGENT_KEY_REJECTED`: beszel agent key rejected.
 - `BESZEL_AGENT_LOG_UNAVAILABLE`: beszel agent log unavailable.
 - `BESZEL_AGENT_TOKEN_REJECTED`: beszel agent token rejected.
@@ -491,7 +492,9 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `BESZEL_ENROLLMENT_INCOMPLETE`: beszel enrollment incomplete.
 - `BESZEL_HOST_CONFLICT`: beszel host conflict.
 - `BESZEL_HUB_INSTALLATION_INCOMPLETE`: beszel hub installation incomplete.
+- `BESZEL_HUB_HANDOVER_INCOMPLETE`: the fleet names an anchor and the hub on the manager was not backed up off the machine, so it was not stopped and nothing was lost. Declare `services.monitoring.backups` with its two secrets, log the manager in to the secrets provider, connect Tailscale, then run `homelab converge`.
 - `BESZEL_HUB_MISMATCH`: beszel hub mismatch.
+- `BESZEL_HUB_RETIREMENT_FAILED`: a worker that is no longer the anchor still runs a hub, and two hubs split the public tunnel between them. On that worker run the `docker rm` the remedy prints, then `homelab converge`.
 - `BESZEL_HUB_SELECTION_REQUIRED`: beszel hub selection required.
 - `BESZEL_HUB_UNHEALTHY`: beszel hub unhealthy.
 - `BESZEL_HUB_UNREACHABLE`: beszel hub unreachable.
@@ -515,6 +518,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `BESZEL_PROTOCOL`: beszel protocol.
 - `BESZEL_PUBLIC_ENDPOINT_OFFLINE`: beszel public endpoint offline.
 - `BESZEL_REMOTE_EVIDENCE_INVALID`: beszel remote evidence invalid.
+- `BESZEL_RESTORE_INCOMPLETE`: the anchor's new hub did not finish restoring the newest off-machine backup, so the public dashboard was not started. The next converge tries again; when it repeats, read `docker logs personal-beszel-hub-1` on the anchor and check the backups bucket.
 - `BESZEL_RESPONSE_LIMIT`: beszel response limit.
 - `BESZEL_SERVICE_STOPPED`: beszel service stopped.
 - `BESZEL_SOURCE_MISMATCH`: beszel source mismatch.
@@ -562,6 +566,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `VAULT_RENEWAL_NOT_MANAGER`: vault renewal not manager.
 - `VAULT_UNREACHABLE`: vault unreachable: the Vault session of the manager, or of a worker (`worker:vault-renewal` there, `auth:vault` in the sync that would have delivered its token), does not answer and neither does Vault's own status, which needs no login. Logging in again does not help, and neither does a new token for a worker: none is delivered. `vault status -address=ADDRESS` on that machine says which it is: no answer is the network between them (the tailnet, DNS, the address under `secrets` in the fleet configuration) or a Vault that is not running; `Sealed true` is a Vault to unseal. A login that was held is still held if Vault returns before it lapses. **Needs a person.**
 - `VAULT_WORKER_POLICY_FAILED`: vault worker policy failed.
+- `ANCHOR_SECRETS_NOT_GRANTED`: the anchor's Vault policy is missing, unreadable or was not written by homelab, so it may not read the secrets of the services it hosts and the policy was not changed. Enroll the anchor with a token homelab issues, or have the owner of that policy grant it the documents of the monitoring secrets, then run `homelab converge`. **Needs a person.**
 - `VAULT_WORKER_TOKEN_NOT_ISSUED`: Vault did not create the worker's own token (`auth:worker-token`), or its answer held none. Log the manager in to Vault with a token that may write policies, issue tokens and write the fleet mount, then run the command again. **Needs a person.**
 - `VAULT_WORKER_TOKEN_NOT_STORED`: the worker's token was issued and could not be written to the worker's own document. The same login is missing: log the manager in with a token that may write the fleet mount, then run the command again, which issues and stores a new one. **Needs a person.**
 - `VAULT_WORKER_TOKEN_NOT_REVOKED`: a retirement or replacement could not revoke the worker's token: the accessor kept beside it is not one, or Vault refused the revocation. The token still works. Log the manager in with a token that may revoke it, then run the command again. **Needs a person.**
@@ -575,6 +580,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - **Escalate:** An inventory the pinned Ansible rejects for a valid definition is an issue.
 
 - `DEFINITION_INVALID`: definition invalid.
+- `ANCHOR_NOT_DECLARED`: the address of the singleton services was asked for and `anchor` names no declared worker with a `network` block. `homelab check-config` refuses such a file; correct `anchor` in `fleet.json`.
 - `DEFINITION_INVENTORY_REJECTED`: definition inventory rejected.
 - `DEFINITION_MISSING`: definition missing.
 - `DEFINITION_UNREADABLE`: definition unreadable.
@@ -596,6 +602,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `WORKER_ACTIVITY_UNREADABLE`: worker activity unreadable. **Needs a person.**
 - `WORKER_AUTO_PARK_REFUSED`: worker auto park refused.
 - `WORKER_BUSY`: worker busy. **Needs a person.**
+- `WORKER_IS_ANCHOR`: the anchor hosts the fleet's singleton services, so it is not parked, not even with `--force`. Name another worker as `anchor` in `fleet.json`, run `homelab converge`, then park this one. **Needs a person.**
 - `WORKER_RECORD_RETIREMENT_FAILED`: worker record retirement failed.
 - `WORKER_RESUME_FAILED`: worker resume failed.
 - `WORKER_START_HOOK_FAILED`: worker start hook failed.

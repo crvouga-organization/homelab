@@ -1,0 +1,65 @@
+---
+# The manager of a fleet that now has an anchor gives the hub up: one last
+# off-machine backup, which the anchor restores, then the hub, its connector
+# and its route stop. The data stays in the user's home.
+- name: Hand the monitoring hub over to the anchor
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: true
+  vars:
+    hub_agents:
+      - dev.homelab.beszel-tunnel
+      - dev.homelab.container-watchdog
+      - dev.homelab.beszel-hub
+    launch_agents: '{{ ansible_facts.env.HOME }}/Library/LaunchAgents'
+    launchd_domain: 'gui/{{ ansible_facts.user_uid }}'
+  tasks:
+    - name: Back the hub up for the anchor to restore
+      ansible.builtin.include_tasks: tasks/hub-backup-now.yml
+    - name: Look for the hub's launch agents
+      ansible.builtin.command:
+        argv: [/bin/launchctl, print, '{{ launchd_domain }}/{{ item }}']
+      loop: '{{ hub_agents }}'
+      register: hub_loaded
+      changed_when: false
+      check_mode: false
+      failed_when: false
+    - name: Unload the hub's launch agents, its connector first
+      ansible.builtin.command:
+        argv: [/bin/launchctl, bootout, '{{ launchd_domain }}/{{ item.item }}']
+      loop: '{{ hub_loaded.results | selectattr("rc", "equalto", 0) | list }}'
+      loop_control:
+        label: '{{ item.item }}'
+      changed_when: true
+    - name: Remove the hub's launch agents
+      ansible.builtin.file:
+        path: '{{ launch_agents }}/{{ item }}.plist'
+        state: absent
+      loop: '{{ hub_agents }}'
+    # A manager without Docker has no containers to remove.
+    - name: Look for the hub's containers
+      ansible.builtin.command:
+        argv: [docker, ps, --all, --quiet, --filter, name=personal-beszel-]
+      register: hub_containers
+      changed_when: false
+      check_mode: false
+      failed_when: false
+    - name: Remove the hub's containers
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'rm', '--force'] + hub_containers.stdout_lines }}"
+      when:
+        - hub_containers.rc == 0
+        - hub_containers.stdout_lines | length > 0
+      changed_when: true
+    - name: Read the manager's Serve configuration
+      ansible.builtin.command:
+        argv: ['{{ beszel_tailscale_cli }}', serve, status, --json]
+      register: hub_serve
+      changed_when: false
+      check_mode: false
+    - name: Withdraw the hub's private route
+      ansible.builtin.command:
+        argv: ['{{ beszel_tailscale_cli }}', serve, --https=8443, 'off']
+      when: "'8443' in ((hub_serve.stdout | default('{}', true) | from_json).TCP | default({}))"
+      changed_when: true

@@ -1,8 +1,10 @@
 import type { FleetDefinition } from './definition';
 
 /** Fleet topology: one singleton manager (the human's machine) and stateless
- * Linux workers. Every singleton service runs on the manager; workers only
- * consume them and can be turned off, replaced or re-imaged at will. */
+ * Linux workers. The singleton services, what must run exactly once and
+ * always, have one host: the worker `anchor` names, or the manager of a fleet
+ * without one. Every other worker only consumes them and can be turned off,
+ * replaced or re-imaged at will. */
 export type Role = 'manager' | 'worker';
 
 export function roleOf(definition: FleetDefinition, id: string): Role | null {
@@ -10,9 +12,34 @@ export function roleOf(definition: FleetDefinition, id: string): Role | null {
   return definition.workers.some((entry) => entry.id === id) ? 'worker' : null;
 }
 
-/** Private Beszel hub URL on the manager; agents never use the public name. */
+/** The machine every singleton service runs on. */
+export function singletonHost(definition: FleetDefinition): {
+  id: string;
+  tailscaleName: string;
+} {
+  const { anchor, manager, workers } = definition;
+  if (anchor === undefined)
+    return { id: manager.id, tailscaleName: manager.network.tailscaleName };
+  const network = workers.find((entry) => entry.id === anchor)?.network;
+  if (!network) throw new Error('ANCHOR_NOT_DECLARED');
+  return { id: anchor, tailscaleName: network.tailscaleName };
+}
+
+/** Whether this fleet's monitoring hub runs on the machine `id`. */
+export function hostsHub(
+  definition: Pick<FleetDefinition, 'anchor' | 'manager' | 'services'>,
+  id: string
+): boolean {
+  return (
+    definition.services.monitoring.enabled !== false &&
+    (definition.anchor ?? definition.manager.id) === id
+  );
+}
+
+/** Private Beszel hub URL on the host of the singleton services; agents never
+ * use the public name. */
 export function hubUrl(definition: FleetDefinition): string {
-  return `https://${definition.manager.network.tailscaleName}:${definition.services.monitoring.hubPort}`;
+  return `https://${singletonHost(definition).tailscaleName}:${definition.services.monitoring.hubPort}`;
 }
 
 /** Normalizes a macOS LocalHostName / hostname to a fleet ID for identity checks. */

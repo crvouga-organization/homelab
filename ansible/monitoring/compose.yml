@@ -1,11 +1,12 @@
-# Run on the manager only, through hub-darwin.yml from the verified checkout.
-# Never copy the hub data to a worker or run a second copy of its identity.
+# Run on the one host of the singleton services, from the verified checkout:
+# the anchor (hub-anchor.yml), or the manager of a fleet without one
+# (hub-darwin.yml). Never run a second copy of its identity.
 name: personal-beszel
 services:
   hub:
     image: henrygd/beszel:0.21.2@sha256:b0be90bd4aee2993fde763032a5098ce4386fba43cfe5031ec017b8d9e8c97a2
     restart: unless-stopped
-    # Docker restarts a hub that exits; the container watchdog on the manager
+    # Docker restarts a hub that exits; the container watchdog on its host
     # restarts one that stays unhealthy (container-watchdog.py).
     labels:
       dev.homelab.watchdog: restart
@@ -47,8 +48,8 @@ services:
     pids_limit: 128
     stop_grace_period: 30s
   # Outbound-only Cloudflare Tunnel for the public dashboard hostname. The
-  # connector token is delivered from the manager's Vault session to a 0600
-  # per-user file by hub-darwin.yml.
+  # connector token is delivered from the host's own Vault session to a 0600
+  # file by the hub's playbook.
   cloudflared:
     profiles: [public-endpoint]
     image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254

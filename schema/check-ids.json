@@ -127,7 +127,7 @@
       "meaning": "The monitoring dashboard answers privately.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -135,7 +135,7 @@
       "meaning": "The hub observes the pinned release on the connected agent.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -143,7 +143,7 @@
       "meaning": "The monitoring hub's API answers this account for this machine.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -151,7 +151,7 @@
       "meaning": "The monitoring hub's data is backed up.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -159,7 +159,7 @@
       "meaning": "The monitoring hub reports this machine connected.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -167,7 +167,7 @@
       "meaning": "The monitoring hub's disk use could be verified.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -175,7 +175,7 @@
       "meaning": "This machine is enrolled in the monitoring hub.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -183,15 +183,15 @@
       "meaning": "The monitoring hub received a sample from this machine within 180 seconds.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
       "id": "beszel:hub",
-      "meaning": "The monitoring hub runs on the manager.",
+      "meaning": "The monitoring hub runs on the host of the singleton services.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -199,7 +199,7 @@
       "meaning": "The monitoring agent reaches the hub.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -215,7 +215,7 @@
       "meaning": "The monitoring hub watches no system that matches no declared worker.",
       "severity": "advisory",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -223,7 +223,7 @@
       "meaning": "Monitoring changes could take the machine's operation lock.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -231,7 +231,7 @@
       "meaning": "The monitoring operation completed.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -247,7 +247,7 @@
       "meaning": "The public monitoring dashboard answers.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -255,7 +255,7 @@
       "meaning": "The public read-only viewer account works.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -263,7 +263,7 @@
       "meaning": "The monitoring hub holds exactly one system record for this machine.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -279,7 +279,7 @@
       "meaning": "The monitoring hub's system for a replaced worker watches the new machine, or a retired worker's system is gone.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {
@@ -287,7 +287,7 @@
       "meaning": "The monitoring hub runs the pinned Beszel release.",
       "severity": "required",
       "repair": {
-        "manual": "The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge."
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }
     },
     {

@@ -34,7 +34,7 @@ Feature: A machine installs monitoring only from the reviewed revision, and only
       | with uncommitted changes    | git status --porcelain        | prints  M ansible/monitoring/agent.yml          |
       | whose status cannot be read | git status --porcelain        | fails                                           |
 
-  Scenario: A worker refuses to run the hub: the hub runs only on the manager
+  Scenario: A worker is never asked to run the hub: an anchor converges its own
     When the machine is asked, in the checkout "/fleet/checkout", to apply:
       """
       {
@@ -46,7 +46,7 @@ Feature: A machine installs monitoring only from the reviewed revision, and only
       """
     Then it is refused with exactly "BESZEL_NOT_HUB"
     And the refusal is reported with the summary "BESZEL_NOT_HUB"
-    And the remedy of the refusal contains "runs only on the manager"
+    And the remedy of the refusal contains "The hub runs on the anchor"
 
   Scenario: An agent accepts only the manager's hub address
     When the machine is asked, in the checkout "/fleet/checkout", to apply:

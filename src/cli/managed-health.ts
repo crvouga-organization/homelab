@@ -15,7 +15,7 @@ import {
   type BeszelRequest,
 } from '../monitoring/beszel';
 import { hubAccess } from '../monitoring/hub-access';
-import { hubUrl } from '../topology';
+import { hubUrl, singletonHost } from '../topology';
 import { leftoverSystems, listSystems } from '../monitoring/systems';
 import { blockedBySecretsLogin, blockedCode } from '../secrets-blocked';
 
@@ -23,14 +23,14 @@ export interface DashboardAccess {
   (hub: string): Promise<{ request: BeszelRequest }>;
 }
 
-/** The hub always runs on the manager, reached by its MagicDNS name. */
+/** The hub runs on the host of the singleton services, reached by its
+ * MagicDNS name. */
 export function dashboardUrl(tailnet: Tailnet): string | null {
   const canonical = definition;
   if (canonical.services.monitoring.enabled === false) return null;
   const visible = tailnet.computers.some(
     (computer) =>
-      computer.dns.replace(/\.$/, '') ===
-      canonical.manager.network.tailscaleName
+      computer.dns.replace(/\.$/, '') === singletonHost(canonical).tailscaleName
   );
   return visible ? hubUrl(canonical) : null;
 }
@@ -53,7 +53,7 @@ export async function appendDashboardEvidence(
       fail(
         'beszel:hub',
         'BESZEL_HUB_SELECTION_REQUIRED',
-        'The hub runs on the manager, which is not visible in Tailscale. Wake the manager and reconnect it to the tailnet.'
+        `The hub runs on ${singletonHost(definition).id}, which is not visible in Tailscale. Start it and reconnect it to the tailnet.`
       )
     );
     return null;
@@ -152,7 +152,7 @@ async function hubReachable(
   return fail(
     'beszel:hub',
     'BESZEL_HUB_UNREACHABLE',
-    `The private dashboard did not answer at ${hub}/api/health. The hub runs on the manager: keep it awake with Docker Desktop running, then run homelab converge there.`
+    `The private dashboard did not answer at ${hub}/api/health. ${definition.anchor === undefined ? 'The hub runs on the manager: keep it awake with Docker Desktop running, then run homelab converge there.' : `The hub runs on the anchor ${definition.anchor}: check that it is on, then run homelab converge --node ${definition.anchor}.`}`
   );
 }
 
@@ -179,7 +179,7 @@ async function publicEndpoint(fetcher: typeof fetch): Promise<Check> {
     status: 'warn',
     summary: 'BESZEL_PUBLIC_ENDPOINT_OFFLINE',
     remedy: {
-      action: `${publicHubUrl()} did not answer. Create the Cloudflare tunnel and store its token in the fleet's secrets, then run converge on the manager so the hub starts its Cloudflare connector. The private dashboard is unaffected.`,
+      action: `${publicHubUrl()} did not answer. Create the Cloudflare tunnel and store its token in the fleet's secrets, then run converge so the hub starts its Cloudflare connector. The private dashboard is unaffected.`,
     },
   };
 }

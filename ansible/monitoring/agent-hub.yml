@@ -1,0 +1,24 @@
+---
+# Points an enrolled worker's agent at the hub's current address. Its system
+# and token are the hub's own data and move with it, so nothing is enrolled
+# again and no credential is needed.
+- name: Follow the monitoring hub to its host
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Require a private hub address
+      ansible.builtin.assert:
+        that: beszel_hub_url is match('^https://[a-z0-9.-]+\.ts\.net:8443$')
+    - name: Point the agent at the hub
+      ansible.builtin.lineinfile:
+        path: /etc/personal-beszel/agent.env
+        regexp: '^HUB_URL='
+        line: 'HUB_URL={{ beszel_hub_url }}'
+      register: agent_hub
+    - name: Reconnect the agent
+      ansible.builtin.systemd_service:
+        name: beszel-agent.service
+        state: restarted
+      when: agent_hub is changed

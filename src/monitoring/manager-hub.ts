@@ -5,19 +5,18 @@ import { runAnsible } from '../platform/ansible';
 import { runAnsibleWithReceipt } from '../platform/ansible-receipt';
 import { failure, inspectRoute, publicEndpointCheck, tunnelToken } from './hub';
 import { publicViewerIdentity, fleetAccount } from './hub-access';
-import { ensurePublicViewer, type HubLogin } from './hub-viewer';
+import { LOCAL_HUB, ensurePublicViewer, type HubLogin } from './hub-viewer';
 import { verifyHubBackups } from './hub-backup';
 import type { FleetDefinition } from '../definition';
 import { secretVia } from '../fleet-config';
 import { blockedBySecretsLogin, secretsFault } from '../secrets-blocked';
-import { hostId, hubUrl } from '../topology';
+import { hostId, hostsHub, hubUrl } from '../topology';
 import { publicHubUrl, privateHub } from './beszel';
 import type { Check, Runner } from '../types';
 
 /** Bundled CLI of the Tailscale macOS app when no `tailscale` is on PATH. */
 export const TAILSCALE_APP_CLI =
   '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
-const LOCAL_HUB = 'http://127.0.0.1:8090';
 /** The one place the route is declared; `hub-route-darwin.yml` receives it. */
 export const HUB_ROUTE = { port: '8443', proxy: LOCAL_HUB };
 
@@ -99,6 +98,7 @@ export async function convergeManagerHub(
       cwd: monitoring,
       input: JSON.stringify({
         ...hubVariables(hub, paths, tunnel, account),
+        beszel_auto_login: autoLogin(definition),
         ...backups,
       }),
       timeoutMs: 300_000,
@@ -162,10 +162,13 @@ export async function convergeManagerHub(
  * then each names that login (`blockedBySecretsLogin`) instead of asking for
  * a tunnel, an account or a viewer.
  */
-async function credentialChecks(
+export async function credentialChecks(
   definition: FleetDefinition,
   run: Runner,
-  options: ManagerHubOptions,
+  options: Pick<
+    ManagerHubOptions,
+    'viewer' | 'backups' | 'scheduled' | 'pause'
+  > & { loginOwner?: string },
   {
     tunnel,
     account,
@@ -190,15 +193,35 @@ async function credentialChecks(
         scheduled:
           options.scheduled ?? process.env['HOMELAB_TRIGGER'] === 'schedule',
         fault: tunnel === null ? fault : null,
+        ...(options.loginOwner ? { loginOwner: options.loginOwner } : {}),
       },
       options.pause
     ),
     ...(fault && account === null
       ? [
-          blockedBySecretsLogin('beszel:public-viewer', 'warn', fault),
-          blockedBySecretsLogin('beszel:backup', 'skip', fault),
+          ...(signsVisitorsIn(definition)
+            ? [
+                blockedBySecretsLogin(
+                  'beszel:public-viewer',
+                  'warn',
+                  fault,
+                  options.loginOwner
+                ),
+              ]
+            : []),
+          blockedBySecretsLogin(
+            'beszel:backup',
+            'skip',
+            fault,
+            options.loginOwner
+          ),
         ]
-      : [await ensureViewer(options, account), await backups(account)]),
+      : [
+          ...(signsVisitorsIn(definition)
+            ? [await (options.viewer ?? ensurePublicViewer)(account)]
+            : []),
+          await backups(account),
+        ]),
   ];
 }
 
@@ -224,7 +247,6 @@ function hubVariables(
   return {
     beszel_hub_url: hub,
     beszel_public_url: publicHubUrl(),
-    beszel_auto_login: publicViewerIdentity(),
     beszel_data_dir: paths.data,
     beszel_tunnel_dir: paths.tunnel,
     ...(tunnel ? { beszel_tunnel_token: tunnel } : {}),
@@ -263,18 +285,25 @@ export async function backupVariables(
   };
 }
 
-function ensureViewer(
-  options: ManagerHubOptions,
-  account: HubLogin | null
-): Promise<Check> {
-  return (options.viewer ?? ensurePublicViewer)(account);
-}
+/** Visitors are signed in as the read-only viewer unless the fleet
+ * configuration turns it off. */
+const signsVisitorsIn = (definition: FleetDefinition): boolean =>
+  definition.services.monitoring.autoLogin !== false;
+
+/** The account visitors are signed in as; empty shows them the login page. */
+export const autoLogin = (definition: FleetDefinition): string =>
+  signsVisitorsIn(definition) ? publicViewerIdentity() : '';
 
 /** Runs only on the manager, and only with Docker Desktop's engine up. */
 async function preconditions(
   definition: FleetDefinition,
   run: Runner
 ): Promise<Check[] | null> {
+  if (!hostsHub(definition, definition.manager.id))
+    return failure(
+      'BESZEL_NOT_HUB',
+      `The Beszel hub of this fleet runs on its anchor (${definition.anchor ?? 'none: monitoring is off'}), which converges it itself.`
+    );
   const local = await run(['/usr/sbin/scutil', '--get', 'LocalHostName']);
   if (!local.ok || hostId(local.stdout.trim()) !== definition.manager.id)
     return failure(
@@ -339,7 +368,10 @@ async function servePrivateRoute(
   return null;
 }
 
-async function verifyHealth(hub: string, run: Runner): Promise<Check[] | null> {
+export async function verifyHealth(
+  hub: string,
+  run: Runner
+): Promise<Check[] | null> {
   const probe = (url: string) =>
     run(['curl', '-fsS', '--max-time', '10', '-o', '/dev/null', url], {
       timeoutMs: 15_000,
@@ -347,12 +379,12 @@ async function verifyHealth(hub: string, run: Runner): Promise<Check[] | null> {
   if (!(await probe(`${LOCAL_HUB}/api/health`)).ok)
     return failure(
       'BESZEL_HUB_UNHEALTHY',
-      'The hub container did not answer /api/health locally. Inspect Docker Desktop and the personal-beszel Compose project; preserve its data.'
+      'The hub container did not answer /api/health locally. Inspect Docker and the personal-beszel Compose project; preserve its data.'
     );
   if (!(await probe(`${hub}/api/health`)).ok)
     return failure(
       'BESZEL_HUB_UNREACHABLE',
-      `The hub is healthy locally but not at ${hub}. Inspect Tailscale on the manager and its Serve route.`
+      `The hub is healthy locally but not at ${hub}. Inspect Tailscale on the machine that hosts it and its Serve route.`
     );
   return null;
 }

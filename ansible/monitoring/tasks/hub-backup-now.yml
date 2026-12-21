@@ -1,0 +1,42 @@
+---
+# One off-machine backup through the hub's own superuser API, taken before the
+# hub is replaced or moved. It reaches storage before the hub answers.
+- name: Sign in to the hub as its superuser
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/collections/_superusers/auth-with-password
+    method: POST
+    body_format: json
+    body:
+      identity: '{{ beszel_fleet_identity }}'
+      password: '{{ beszel_fleet_password }}'
+    return_content: true
+  check_mode: false
+  no_log: true
+  register: backup_superuser
+- name: Read where the hub keeps its backups
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/settings
+    headers:
+      Authorization: '{{ backup_superuser.json.token }}'
+    return_content: true
+  check_mode: false
+  no_log: true
+  register: backup_settings
+- name: Require off-machine storage
+  ansible.builtin.assert:
+    that: ((backup_settings.json.backups | default({})).s3 | default({})).enabled | default(false)
+    fail_msg: BESZEL_BACKUP_OFFHOST_REQUIRED; the hub keeps its backups on its own disk.
+  no_log: true
+- name: Back the hub up to its off-machine storage
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/backups
+    method: POST
+    headers:
+      Authorization: '{{ backup_superuser.json.token }}'
+    body_format: json
+    body:
+      name: "homelab_{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}.zip"
+    status_code: 204
+    timeout: 240
+  no_log: true
+  changed_when: true

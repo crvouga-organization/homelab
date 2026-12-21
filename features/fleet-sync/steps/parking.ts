@@ -66,6 +66,13 @@ Given(
   }
 );
 
+Given('fleet.json names the anchor {string}', (world, anchor: string) => {
+  declareFleet(world, (fleet) => {
+    fleet['anchor'] = anchor;
+    fleet['parking'] = { stop: ['infra/machine', 'stop'] };
+  });
+});
+
 Given('the stop command fails', (world) => {
   world.commands.answer(
     (argv) => argv[0] !== 'ssh' && argv[0] !== 'vault',

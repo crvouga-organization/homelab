@@ -62,7 +62,7 @@ export const CHECK_OWNERS: CheckOwner[] = [
   {
     pattern: 'beszel:*',
     manual:
-      'The monitoring hub and its accounts are converged by converge on the manager; follow the remedy, then run converge.',
+      'The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge.',
   },
   {
     pattern: 'tailscale:*',

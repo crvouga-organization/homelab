@@ -1,0 +1,52 @@
+---
+# A worker that is no longer the anchor stops the singletons it hosted: two
+# hubs would split the public tunnel between them. The data stays on its disk,
+# set aside: named the anchor again, it restores the newest backup instead.
+- name: Stop the singleton services of a former anchor
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Stop the container watchdog
+      ansible.builtin.systemd_service:
+        name: homelab-container-watchdog.timer
+        enabled: false
+        state: stopped
+      failed_when: false
+    - name: Remove the hub and its connector
+      ansible.builtin.command:
+        argv: [docker, rm, '--force', '{{ item }}']
+      loop: [personal-beszel-cloudflared-1, personal-beszel-hub-1]
+      register: removed
+      changed_when: removed.stdout | length > 0
+      failed_when: removed.rc != 0 and 'No such container' not in removed.stderr
+    - name: Look for the hub's data
+      ansible.builtin.stat:
+        path: /var/lib/homelab/anchor/beszel
+      register: hub_data
+    - name: Set the hub's data aside
+      ansible.builtin.command:
+        argv:
+          - mv
+          - --no-target-directory
+          - /var/lib/homelab/anchor/beszel
+          - "/var/lib/homelab/anchor/beszel-retired-{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}"
+      when: hub_data.stat.exists
+      changed_when: true
+    - name: Read this node's Serve configuration
+      ansible.builtin.command:
+        argv: [tailscale, serve, status, --json]
+      register: hub_serve
+      changed_when: false
+      check_mode: false
+    - name: Withdraw the hub's private route
+      ansible.builtin.command:
+        argv: [tailscale, serve, --https=8443, 'off']
+      when: "'8443' in ((hub_serve.stdout | default('{}', true) | from_json).TCP | default({}))"
+      changed_when: true
+    - name: Remove the watchdog's units
+      ansible.builtin.file:
+        path: '/etc/systemd/system/homelab-container-watchdog.{{ item }}'
+        state: absent
+      loop: [timer, service]

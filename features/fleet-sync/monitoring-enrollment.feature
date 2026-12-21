@@ -84,6 +84,18 @@ Feature: converge enrolls every machine on the manager's monitoring hub
       Then the summaries of the checks are exactly:
         | BESZEL_INSTALLATION_INCOMPLETE |
 
+    Scenario: With a hub on the anchor that does not answer yet, the manager only warns
+      The anchor converges after the manager, from what the manager is about
+      to publish. Failing here would hold back the revision that brings the
+      hub up.
+      Given the fleet's hub runs on the anchor "worker-one"
+      And the hub on the manager does not answer its health check
+      And logging in to the hub would fail the scenario
+      When the monitoring of the manager is enrolled from the checkout "/checkout"
+      Then the first check's summary is "BESZEL_HUB_UNREACHABLE"
+      And the first check's status is "warn"
+      And the first command run has the argument "https://worker-one.tail0a1b2c.ts.net:8443/api/health"
+
     Scenario: With an unreachable hub the manager's monitoring keeps its code
       Given the hub on the manager does not answer its health check
       And logging in to the hub would fail the scenario

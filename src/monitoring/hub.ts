@@ -4,8 +4,9 @@ import { publicHubUrl } from './beszel';
 import { secretVia } from '../fleet-config';
 import { blockedBySecretsLogin, type SecretsFault } from '../secrets-blocked';
 
-/** Shared Beszel hub helpers. The hub runs only on the manager; see
- * manager-hub.ts. Workers never host it.
+/** Shared Beszel hub helpers. The hub runs on the one host of the singleton
+ * services: the anchor (anchor-hub.ts), or the manager of a fleet without one
+ * (manager-hub.ts).
  */
 /** The Compose container of the dashboard's Cloudflare connector. */
 export const CONNECTOR_CONTAINER = 'personal-beszel-cloudflared-1';
@@ -19,9 +20,12 @@ export interface PublicEndpointSituation {
   scheduled: boolean;
   /** Why no token could be read, when the secrets provider is the cause. */
   fault?: SecretsFault | null;
+  /** The check that owns the login of the machine the hub runs on; the
+   * manager's unless named. */
+  loginOwner?: string;
 }
 
-const CONNECTOR_REMEDY = `Inspect the cloudflared service of the personal-beszel Compose project on the manager (docker compose -p personal-beszel --profile public-endpoint ps and logs cloudflared) and the tunnel's connector in Cloudflare, then run converge. The private dashboard is unaffected.`;
+const CONNECTOR_REMEDY = `Inspect the cloudflared service of the personal-beszel Compose project on the machine that hosts the hub (docker compose -p personal-beszel --profile public-endpoint ps and logs cloudflared) and the tunnel's connector in Cloudflare, then run converge. The private dashboard is unaffected.`;
 
 /** beszel:public-endpoint, from the manager. It measures the result and
  * never the credential: the connector container runs, and the public URL
@@ -51,7 +55,12 @@ export async function publicEndpointCheck(
 function noConnector(situation: PublicEndpointSituation): Check {
   const status = situation.scheduled ? 'fail' : 'warn';
   if (situation.fault)
-    return blockedBySecretsLogin(ENDPOINT, status, situation.fault);
+    return blockedBySecretsLogin(
+      ENDPOINT,
+      status,
+      situation.fault,
+      situation.loginOwner
+    );
   return {
     id: ENDPOINT,
     status,

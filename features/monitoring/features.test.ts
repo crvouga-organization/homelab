@@ -4,6 +4,7 @@ import { MonitoringWorld, monitoring } from './steps/world';
 import { discardAgentBox } from './steps/agent-box';
 import './steps/agents';
 import './steps/session-box';
+import './steps/anchor';
 import './steps/hub';
 import './steps/backups';
 import './steps/watchdog';
