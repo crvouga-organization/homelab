@@ -301,6 +301,50 @@ Then(
   }
 );
 
+/** The graph mise keeps for each registry, and the lock file it holds. */
+const REGISTRIES = {
+  npm: { key: 'aube', file: 'aube-lock.yaml' },
+  pypi: { key: 'uv', file: 'uv.lock' },
+} as const;
+const packages = part(() => ({
+  found: [] as {
+    name: string;
+    registry: keyof typeof REGISTRIES;
+    row: Record<string, unknown>;
+  }[],
+}));
+
+When(
+  'the tools mise.lock installs from {string} or {string} are listed',
+  (world, first: string, second: string) => {
+    const { tools } = Bun.TOML.parse(tracked('mise.lock')) as {
+      tools: Record<string, Record<string, unknown>[]>;
+    };
+    packages(world).found = Object.entries(tools).flatMap(([name, rows]) =>
+      rows.flatMap((row) => {
+        const registry = String(row['backend']).split(':')[0]!;
+        return registry === first || registry === second
+          ? [{ name, registry: registry as keyof typeof REGISTRIES, row }]
+          : [];
+      })
+    );
+  }
+);
+
+Then(
+  'each has a dependency graph with a {string} digest, and its files are tracked',
+  (world, prefix: string) => {
+    const { found } = packages(world);
+    expect(new Set(found.map((tool) => tool.registry)).size).toBe(2);
+    for (const { name, registry, row } of found) {
+      const { key, file } = REGISTRIES[registry];
+      const graph = row[key] as { path: string; digest: string } | undefined;
+      expect(graph?.digest, name).toStartWith(prefix);
+      expect(tracked(join(graph!.path, file)), name).not.toBe('');
+    }
+  }
+);
+
 // ── The doctor ───────────────────────────────────────────────────────────
 
 const doctor = part(() => ({
