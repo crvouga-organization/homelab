@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -81,6 +83,27 @@ with Server(arg("--host"), Handler) as server:
 '''
 
 
+class RouterLifetime(unittest.TestCase):
+    def test_supervisor_eof_reaps_the_isolated_server(self):
+        if not engine._can_isolate():
+            self.skipTest("requires Bubblewrap with private namespaces")
+        # The server holds stdout open. Losing the monitor alone cannot
+        # produce EOF while an orphaned server survives in the scope.
+        cmd = [sys.executable, "-I", engine.__file__, *engine.ISOLATE, sys.executable, "-I", "-c",
+               "import time; print('ready', flush=True); time.sleep(15)"]
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              start_new_session=True) as supervisor:
+            try:
+                self.assertEqual(supervisor.stdout.readline(), b"ready\n")
+                supervisor.communicate(timeout=4)
+                self.assertEqual(supervisor.returncode, 0)
+            finally:
+                try:
+                    os.killpg(supervisor.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
 class InferenceEngine(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
@@ -90,6 +113,7 @@ class InferenceEngine(unittest.TestCase):
         self.enterContext(patch.object(engine, "SERVER", binary))
         self.enterContext(patch.dict(os.environ, LLAMA_ARG_HOST="unsafe"))
         self.enterContext(patch.object(engine, "LINUX", False))
+        self.enterContext(patch.object(engine, "_can_isolate", return_value=False))
 
     def instance(self, layers="12", device="cpu"):
         instance = engine.Engine(dict(MODEL, device=device), Path(layers))

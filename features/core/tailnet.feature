@@ -14,7 +14,7 @@ Feature: The manager finds the fleet's computers on its tailnet
       | peer         | android | android  | android.tailnet.ts.net. | android | true   | 100.64.0.1   |
     And Tailscale reports no health problem
 
-  Rule: Every computer is listed, this one and the offline ones too; only phones are left out
+  Rule: Discovery lists every computer and leaves out mobile devices and Funnel relays
 
     Scenario: Discovery lists the manager and an offline computer, and leaves out two phones
       When the manager reads the status of Tailscale
@@ -30,6 +30,22 @@ Feature: The manager finds the fleet's computers on its tailnet
       Given Tailscale reports the "OS" of the peer "offline" as "new-unknown-os"
       When the manager reads the status of Tailscale
       Then 2 computers are found
+
+    Scenario: Publishing chat through Funnel keeps the other machines discoverable
+      Given Tailscale is running and lists these machines:
+        | machine      | ID      | HostName            | DNSName                 | OS    | Online | TailscaleIPs |
+        | this machine | manager | manager             | manager.tailnet.ts.net. | macOS | true   | 100.64.0.1   |
+        | peer         | worker  | worker              | worker.tailnet.ts.net.  | linux | true   | 100.64.0.2   |
+        | peer         | relay   | funnel-ingress-node |                         |       | true   | 2001:db8::1  |
+      And Tailscale reports the "Tags" of the peer "relay" as ["tag:ingress"]
+      And Tailscale reports the "Tags" of the peer "worker" as ["tag:ingress"]
+      When the manager asks Tailscale for its status
+      Then these computers are found, in this order:
+        | id      | online |
+        | manager | true   |
+        | worker  | true   |
+      And 0 mobile devices are left out
+      And the check "tailscale:discovery" passes
 
   Rule: A discovery that may be incomplete never passes, and repeats nothing Tailscale printed
 
@@ -76,6 +92,18 @@ Feature: The manager finds the fleet's computers on its tailnet
       Given Tailscale reports the "ID" of the peer "offline" as "manager"
       When the manager reads the status of Tailscale
       Then it is refused
+
+    Scenario Outline: An incomplete peer cannot be identified as a Funnel relay by <field> alone
+      Given Tailscale reports the "OS" of the peer "offline" as ""
+      And Tailscale reports the "DNSName" of the peer "offline" as ""
+      And Tailscale reports the "<field>" of the peer "offline" as <value>
+      When the manager reads the status of Tailscale
+      Then it is refused
+
+      Examples:
+        | field    | value                 |
+        | HostName | "funnel-ingress-node" |
+        | Tags     | ["tag:ingress"]       |
 
     Scenario: More than 1024 peers are refused
       Given Tailscale lists 1025 peers numbered from 0, where # is the number:

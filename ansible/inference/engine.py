@@ -18,7 +18,10 @@ import time
 SERVER = Path(__file__).parent / "bin" / "llama-server"
 LINUX = sys.platform == "linux"
 MIB = 1 << 20
-ISOLATE = ["/usr/bin/bwrap", "--unshare-net", "--dev-bind", "/", "/", "--die-with-parent", "--"]
+# A private PID namespace makes the kernel reap the router and its children
+# when the Bubblewrap monitor exits, including on supervisor pipe EOF.
+ISOLATE = ["/usr/bin/bwrap", "--unshare-net", "--unshare-pid", "--dev-bind", "/", "/",
+           "--proc", "/proc", "--die-with-parent", "--"]
 
 
 def _environment():

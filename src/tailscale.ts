@@ -57,10 +57,22 @@ const PeerSchema = z.object({
   KeyExpiry: z.unknown().optional(),
 });
 
+// Funnel adds tagged relays with no OS or DNS name to the peer map.
+// Keep normal machine validation for Self and every other peer.
+const FUNNEL_INGRESS_TAG = 'tag:ingress';
+const FunnelRelaySchema = PeerSchema.extend({
+  HostName: z.literal('funnel-ingress-node'),
+  DNSName: z.literal(''),
+  OS: z.literal(''),
+  Tags: z.tuple([z.literal(FUNNEL_INGRESS_TAG)]),
+});
+
 const TailscaleStatusSchema = z.object({
   BackendState: z.literal('Running'),
   Self: PeerSchema,
-  Peer: z.record(z.string(), PeerSchema).nullish(),
+  Peer: z
+    .record(z.string(), z.union([PeerSchema, FunnelRelaySchema]))
+    .nullish(),
   Health: z.array(z.unknown()).nullish(),
 });
 
@@ -73,6 +85,8 @@ export function parseTailnet(data: unknown): Tailnet {
   if (!parsed.success) throw new Error('Unsupported Tailscale status');
   const peers = Object.values(parsed.data.Peer ?? {});
   if (peers.length > 1024) throw new Error('Too many peers');
+  const ids = new Set([parsed.data.Self.ID, ...peers.map((peer) => peer.ID)]);
+  if (ids.size !== peers.length + 1) throw new Error('Duplicate peer');
   const toComputer = (
     peer: z.infer<typeof PeerSchema>,
     self: boolean
@@ -88,10 +102,10 @@ export function parseTailnet(data: unknown): Tailnet {
   });
   const all = [
     toComputer(parsed.data.Self, true),
-    ...peers.map((peer) => toComputer(peer, false)),
+    ...peers
+      .filter((peer) => peer.OS !== '')
+      .map((peer) => toComputer(peer, false)),
   ];
-  if (new Set(all.map((peer) => peer.id)).size !== all.length)
-    throw new Error('Duplicate peer');
   const mobile = (peer: TailnetComputer) =>
     ['ios', 'android', 'tvos'].includes(peer.os.toLowerCase());
   const computers = all
