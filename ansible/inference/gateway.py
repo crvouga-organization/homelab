@@ -226,12 +226,15 @@ class Handler(BaseHTTPRequestHandler):
             raise Failure(401)
         return admin
 
+    def target(self):
+        if len(self.headers.get_all("X-Homelab-Node", [])) > 1:
+            raise Failure(400)
+        return self.headers.get("X-Homelab-Node")
+
     def route(self):
         admin = self.authorize()
         router = self.server.router
-        if len(self.headers.get_all("X-Homelab-Node", [])) > 1:
-            raise Failure(400)
-        target = self.headers.get("X-Homelab-Node")
+        target = self.target()
         if self.command == "GET":
             if self.path == "/catalog" and admin:
                 return self.reply(router.catalog)

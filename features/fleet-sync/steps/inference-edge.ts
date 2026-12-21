@@ -5,6 +5,7 @@ import { fleetSync, type FleetSyncWorld } from '../support/world';
 
 interface Edge {
   attempts: string[];
+  reclaims: string[];
   options: Record<string, string>;
   fetchOrigin: typeof fetch;
   failures: Map<string, { status: number; admission: string }>;
@@ -41,7 +42,12 @@ Given(
     );
     const failures: Edge['failures'] = new Map();
     const attempts: string[] = [];
-    const fetchOrigin = async function (this: void, target: URL | RequestInfo) {
+    const reclaims: string[] = [];
+    const fetchOrigin = async function (
+      this: void,
+      target: URL | RequestInfo,
+      init?: RequestInit
+    ) {
       expect(this).toBeUndefined();
       const url = new URL(String(target));
       const worker = url.hostname.split('.')[0]!;
@@ -53,6 +59,7 @@ Given(
             .map((row) => ({
               id: row['model'],
               loaded: row['loaded'] === 'true',
+              ...(row['reclaim'] && { reclaim: row['reclaim'] === 'true' }),
               active: Number(row['active']),
               slots: Number(row['slots']),
               context: 1024,
@@ -63,6 +70,8 @@ Given(
       }
       expect(url.pathname).toBe('/v1/chat/completions');
       attempts.push(worker);
+      if (new Headers(init?.headers).get('X-Homelab-Reclaim') === 'true')
+        reclaims.push(worker);
       const outcome = failures.get(worker);
       if (outcome && outcome.status !== 200) {
         return new Response(null, {
@@ -76,6 +85,7 @@ Given(
     } as typeof fetch;
     edges.set(world, {
       attempts,
+      reclaims,
       failures,
       fetchOrigin,
       options: {
@@ -147,6 +157,15 @@ Then(
   'the gateway sent generation requests in this order to {string}',
   (world, workers: string) => {
     expect(edges.get(world)!.attempts).toEqual(workers.split(','));
+  }
+);
+
+Then(
+  'the gateway let only {string} unload idle models',
+  (world, workers: string) => {
+    expect(edges.get(world)!.reclaims).toEqual(
+      workers === '' ? [] : workers.split(',')
+    );
   }
 );
 

@@ -1,4 +1,5 @@
 import { convergeSingletons } from './anchor';
+import { convergeInferenceOrigin } from './inference-origin';
 import { workerVersion } from './t3/version';
 import { workerClientSettings } from './t3/client-settings';
 import { existsSync } from 'node:fs';
@@ -128,11 +129,15 @@ export async function convergeLinux(
       before
     )
   );
-  // The singleton services need the baseline's Docker and nothing after it.
+  // The singleton services need the baseline's Docker and nothing after it;
+  // an inference origin needs only the baseline.
   if (!baseline.some((check) => check.status === 'fail'))
     checks.push(
       ...(await attempt('beszel:hub', () =>
         convergeSingletons(root, node, fleet, run)
+      )),
+      ...(await attempt('inference:origin', () =>
+        convergeInferenceOrigin(root, node, fleet, { run })
       ))
     );
   checks.push(

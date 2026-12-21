@@ -38,7 +38,8 @@ is missing from it.
 | `ansible/monitoring/agent-hub.yml`           | The hub address a worker's Beszel agent reports to                               |
 | `ansible/monitoring/hub-route-darwin.yml`    | The hub's private tailnet route                                                  |
 | `ansible/inference/tasks.yml`                | Optional inference runtimes and the authenticated manager gateway                |
-| `ansible/inference/edge/origins.yml`         | Independent Ubuntu inference origins, each with its own outbound tunnel          |
+| `ansible/inference/edge/origins.yml`         | A worker's inference origin and its outbound tunnel, by the worker itself        |
+| `ansible/inference/edge/origins-retire.yml`  | The origin and tunnel of a worker without a placement, stopped                   |
 | `ansible/macos/manager.yml`                  | The manager's power settings, network time and notify job, unattended            |
 | `ansible/macos/t3-desktop.yml`               | The verified manager desktop, staged alongside earlier releases                  |
 | `ansible/macos/t3-policy.yml`                | T3's administrator policy on the manager                                         |

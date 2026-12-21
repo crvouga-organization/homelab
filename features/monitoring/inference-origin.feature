@@ -1,0 +1,85 @@
+Feature: A worker converges its own inference origin
+  The gateway runs on Cloudflare and reaches each worker through that worker's
+  own tunnel. The worker installs both itself, on every pull, so a release
+  reaches every origin and nobody has to apply a playbook by hand.
+
+  Background:
+    Given the example fleet, whose manager "manager-mac" is reached at "manager-mac-1.tail0a1b2c.ts.net" and serves the hub on port 8443
+    And the fleet places inference on "worker-one" behind the gateway "cloudflare-worker"
+    And the fleet keeps each worker's inference credentials in a document of its own
+    And no apply leaves a receipt
+
+  Rule: A worker with a placement runs its origin and tunnel
+
+    Background:
+      Given these commands answer:
+        | command                                                                                                               | answer                         |
+        | vault token lookup -address=https://vault.example.com -format=json                                                    | succeeds                       |
+        | vault kv get -address=https://vault.example.com -mount=secret -field=ORIGIN_TOKEN inference/origins/worker-one        | prints never-output-origin     |
+        | vault kv get -address=https://vault.example.com -mount=secret -field=TUNNEL_TOKEN inference/tunnels/worker-one        | prints never-output-tunnel     |
+        | systemctl is-active --quiet homelab-inference-tunnel.service                                                          | succeeds                       |
+        | systemctl --user is-active --quiet homelab-inference-origin.service                                                   | succeeds                       |
+      And the playbook "origins.yml" succeeds
+
+    Scenario: The origin converges with the worker's own credentials
+      When the worker "worker-one" converges its inference origin
+      Then these checks are reported:
+        | check            | status |
+        | inference:origin | pass   |
+      And the first playbook run, "origins.yml", was given these variables among others:
+        | edge_id           | worker-one          |
+        | edge_origin_token | never-output-origin |
+        | edge_tunnel_token | never-output-tunnel |
+      And no command contains "never-output"
+      And the checks do not contain "never-output"
+
+    Scenario: A worker that may not read its credentials keeps the installed ones
+      Given the command "vault kv get …" fails
+      And the command "test -s …" succeeds
+      And the command "sudo -n test -s /etc/homelab-inference/tunnel-token" succeeds
+      When the worker "worker-one" converges its inference origin
+      Then these checks are reported:
+        | check            | status |
+        | inference:origin | pass   |
+      And the first playbook run, "origins.yml", was not given the variable "edge_origin_token"
+      And the first playbook run, "origins.yml", was not given the variable "edge_tunnel_token"
+
+    Scenario: A new origin without credentials is not installed
+      Given the command "vault kv get …" fails
+      And the command "test -s …" fails
+      When the worker "worker-one" converges its inference origin
+      Then the summary of the check is "INFERENCE_ORIGIN_CREDENTIALS_REQUIRED"
+      And the playbook "origins.yml" was not run
+
+    Scenario: A service that does not stay up fails
+      Given the command "systemctl --user is-active --quiet homelab-inference-origin.service" fails
+      When the worker "worker-one" converges its inference origin
+      Then the summary of the check is "INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE"
+
+  Rule: A worker without a placement runs neither
+
+    Scenario: A worker that never had an origin has nothing to do
+      Given the command "test -e /etc/systemd/system/homelab-inference-tunnel.service" fails
+      When the worker "worker-two" converges its inference origin
+      Then there are no checks
+
+    Scenario Outline: A worker that lost its placement stops its origin, or fails
+      Given the command "test -e /etc/systemd/system/homelab-inference-tunnel.service" succeeds
+      And the command "… origins-retire.yml …" <outcome>
+      When the worker "worker-two" converges its inference origin
+      Then these checks are reported:
+        | check            | status   |
+        | inference:origin | <status> |
+
+      Examples:
+        | outcome  | status |
+        | succeeds | pass   |
+        | fails    | fail   |
+
+  Rule: A worker may read only its own inference credentials
+
+    Scenario: The policy of a worker names its own documents
+      Then the Vault policy of "worker-one" grants "inference/origins/worker-one"
+      And the Vault policy of "worker-one" grants "inference/tunnels/worker-one"
+      And the Vault policy of "worker-one" does not grant "inference/origins/worker-two"
+      And the Vault policy of "worker-two" does not grant "inference/origins/worker-two"

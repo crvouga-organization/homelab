@@ -65,6 +65,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
       'The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge.',
   },
   {
+    pattern: 'inference:*',
+    manual:
+      'Each worker converges its own inference origin; follow the remedy, then run converge.',
+  },
+  {
     pattern: 'tailscale:*',
     manual:
       'Signing a machine in to the tailnet and approving it is a person’s; the daemon itself is repaired by the network recipe.',

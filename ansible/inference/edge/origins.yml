@@ -1,11 +1,14 @@
 ---
-- name: Install independent Ubuntu inference origins
-  hosts: inference_workers
+# A worker's inference origin and its outbound tunnel. Each worker applies this
+# to itself on every pull (src/inference-origin.ts). Runtime variables arrive
+# through a private 0600 variables file, never argv. A credential the worker
+# may not read is left as it was installed.
+- name: Converge this worker's inference origin
+  hosts: localhost
+  connection: local
   become: true
+  gather_facts: true
   vars:
-    edge_fleet: '{{ lookup("ansible.builtin.file", edge_fleet_file) | from_json }}'
-    edge_inference: '{{ edge_fleet.services.inference }}'
-    edge_node: '{{ edge_inference.nodes[edge_id] }}'
     edge_origin_port: 11436
     edge_arch: '{{ {"x86_64": "amd64", "aarch64": "arm64"}[ansible_facts.architecture] }}'
   vars_files:
@@ -17,10 +20,6 @@
           - ansible_facts.distribution == 'Ubuntu'
           - ansible_facts.architecture in ['x86_64', 'aarch64']
           - edge_id is match('^[a-z][a-z0-9-]{0,62}$')
-          - edge_id != edge_fleet.manager.id
-          - edge_inference.gateway == 'cloudflare-worker'
-          - edge_id in (edge_fleet.workers | map(attribute='id') | list)
-          - edge_id in edge_inference.nodes
           - edge_user is match('^[a-z_][a-z0-9_-]{0,31}$')
           - edge_user != 'root'
     - name: Resolve the existing worker account
@@ -89,7 +88,7 @@
       register: edge_runtime
     - name: Declare the local inference placement
       ansible.builtin.copy:
-        content: '{{ {"id": edge_id, "node": edge_node, "catalog": edge_inference.catalog, "port": edge_origin_port} | to_nice_json }}'
+        content: '{{ {"id": edge_id, "node": edge_node, "catalog": edge_catalog, "port": edge_origin_port} | to_nice_json }}'
         dest: '{{ edge_root }}/edge-origin.json'
         owner: '{{ edge_user }}'
         mode: '0600'
@@ -134,19 +133,21 @@
       register: edge_connector
     - name: Install the worker-specific Cloudflare tunnel credential
       ansible.builtin.copy:
-        src: '{{ edge_tunnel_token_file }}'
+        content: '{{ edge_tunnel_token }}'
         dest: /etc/homelab-inference/tunnel-token
         owner: root
         mode: '0600'
-      register: edge_tunnel_token
+      when: edge_tunnel_token | default('') | length > 0
+      register: edge_tunnel_credential
       no_log: true
     - name: Install the worker-specific inference origin credential
       ansible.builtin.copy:
-        src: '{{ edge_origin_token_file }}'
+        content: '{{ edge_origin_token }}'
         dest: '{{ edge_root }}/edge-origin-token'
         owner: '{{ edge_user }}'
         mode: '0600'
-      register: edge_origin_token
+      when: edge_origin_token | default('') | length > 0
+      register: edge_origin_credential
       no_log: true
     - name: Declare the inference origin service
       become: true
@@ -174,7 +175,7 @@
         scope: user
         enabled: true
         daemon_reload: '{{ edge_origin_unit.changed }}'
-        state: '{{ (edge_runtime.changed or edge_config.changed or edge_engines.changed or edge_origin_token.changed or edge_origin_unit.changed) | ternary("restarted", "started") }}'
+        state: '{{ (edge_runtime.changed or edge_config.changed or edge_engines.changed or edge_origin_credential.changed or edge_origin_unit.changed) | ternary("restarted", "started") }}'
     - name: Verify the local origin requires authentication
       ansible.builtin.uri:
         url: 'http://127.0.0.1:{{ edge_origin_port }}/status'
@@ -190,4 +191,4 @@
         name: homelab-inference-tunnel
         enabled: true
         daemon_reload: '{{ edge_tunnel_unit.changed }}'
-        state: '{{ (edge_connector.changed or edge_tunnel_token.changed or edge_tunnel_unit.changed) | ternary("restarted", "started") }}'
+        state: '{{ (edge_connector.changed or edge_tunnel_credential.changed or edge_tunnel_unit.changed) | ternary("restarted", "started") }}'

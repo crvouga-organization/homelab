@@ -1211,6 +1211,38 @@
                   },
                   "description": "Manager-only Cloudflare API credential for reading the tunnel configuration and connector token."
                 },
+                "inference-origin-token": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/{}-]+$"
+                    },
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
+                  },
+                  "description": "Bearer credential of each worker's inference origin. {node} in the path is the worker's ID, so each worker has a document of its own."
+                },
+                "inference-tunnel-token": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/{}-]+$"
+                    },
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
+                  },
+                  "description": "Cloudflare Tunnel credential of each worker's inference origin. {node} in the path is the worker's ID, so each worker has a document of its own."
+                },
                 "tailnet-auth-key": {
                   "type": "object",
                   "additionalProperties": false,
