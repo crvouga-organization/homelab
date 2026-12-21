@@ -161,6 +161,41 @@ Driver allocations can escape a cgroup. macOS uses low priority and admission
 control without a hard memory cap. Idle engines exit after `idleSeconds` or
 earlier under memory pressure. Use conservative budgets on shared machines.
 
+## Publish through Cloudflare Tunnel
+
+For a stable OpenAI base URL such as `https://llm.example.org/v1`, declare
+a remotely managed tunnel and proxied DNS record in your infrastructure
+project. Give it exactly one hostname pointing to `http://127.0.0.1:1234`
+and a final `http_status:404` rule. Reserve the origin port for this gateway.
+Add this object under `services.inference` in the consumer project.
+
+```json
+{
+  "cloudflare": {
+    "hostname": "llm.example.org",
+    "tunnelId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    "originPort": 1234
+  }
+}
+```
+
+Provide the account ID as `inference-cloudflare-account` and an API token
+with Cloudflare Tunnel Read on that account as `inference-cloudflare-token`
+through the manager secrets provider. Converge verifies ingress, fetches the
+connector credential and installs the pinned connector. Only the tunnel
+credential is saved locally for the connector. Remove the object and converge
+to stop publishing and delete that credential. Manage DNS and the remote
+tunnel separately in the infrastructure project.
+
+Set the application's OpenAI base URL to the HTTPS URL above and its API
+key to the client key. The public listener accepts only `GET /v1/models`
+and `POST /v1/chat/completions`, including streaming and optional node
+targeting. The operator key is refused. Keep administration on the private
+port. Cloudflare terminates TLS and can see requests and responses. All
+clients share one key and the manager must be online. Prefer streaming for
+long generations. Cloudflare may time out before the first token during
+slow loads or long prompts.
+
 ## Access
 
 By default Ansible issues separate local random keys in the manager's

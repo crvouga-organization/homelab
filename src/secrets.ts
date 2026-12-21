@@ -20,6 +20,8 @@ export const OPTIONAL_SECRET_NAMES = [
   'github-token',
   'inference-token',
   'inference-admin',
+  'inference-cloudflare-account',
+  'inference-cloudflare-token',
   // The GitHub App private key the manager uses to register actions runners.
   // It stays on the manager: workers never receive it, so a Vault fleet
   // names a location workers are not granted instead of the shared document.

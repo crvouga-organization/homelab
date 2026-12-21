@@ -1,4 +1,10 @@
 {
+  "cloudflared": {
+    "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-darwin-arm64.tgz",
+    "sha256": "9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3",
+    "bytes": 20120113,
+    "executableSha256": "fc141a98e7ea45a691b9c5b72fde614b1e5f17bf4ae3e499084a8da6d6595082"
+  },
   "release": "b13559",
   "python": "3.12.16",
   "archives": {

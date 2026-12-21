@@ -77,3 +77,11 @@ Feature: The manager configures inference for active nodes
       | applied    |
       | check mode |
       | applied    |
+
+  Scenario: Publishing requires manager credentials before contacting the tunnel
+    Given fleet.json declares inference:
+      """
+      {"catalog":{},"nodes":{},"cloudflare":{"hostname":"llm.example.org","originPort":1234,"tunnelId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}}
+      """
+    When an applying sync converges the manager's policy
+    Then the inference policy is refused with "INFERENCE_CREDENTIALS_INVALID" before Ansible runs
