@@ -6,7 +6,7 @@ The adapter validates all required CPU interfaces before any writes.
 
 | Tested hardware                       | Policy                                                                             | Owner                       |
 | ------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------- |
-| MS-A2, Ryzen 9 9955HX, amd-pstate-epp | powersave governor, balance_power EPP, hardware minimum, boost on, 3.6 GHz ceiling | homelab-quiet-amd.service   |
+| MS-A2, Ryzen 9 9955HX, amd-pstate-epp | powersave governor, balance_power EPP, hardware minimum, boost on, 3.0 GHz ceiling | homelab-quiet-amd.service   |
 | Mac14,13, M2 Max, apple-cpufreq       | schedutil governor; boost and fans left to the kernel and SMC firmware             | homelab-quiet-apple.service |
 
 These are boot-time oneshot services without polling. Hardware and the kernel
@@ -22,7 +22,7 @@ ordering cycle that dropped the service at boot).
 
 The policy is chosen for a long hardware life, not peak speed: a worker that
 runs agents around the clock should hold steady temperatures well below the
-CPU's thermal limit. On the MS-A2 the `scaling_max_freq` ceiling (3.6 GHz,
+CPU's thermal limit. On the MS-A2 the `scaling_max_freq` ceiling (3.0 GHz,
 `AMD_MAX_KHZ` in `quiet-cpu.py`) is what does it; boost stays on below the
 ceiling. Without it a short build burst reaches 94–95°C Tctl and sustained
 all-core work settles at the chip's own limit around 88°C. Idle states, PCIe
@@ -47,7 +47,7 @@ baseline across every non-container Ubuntu worker:
   `fs.file-max`, `vm.max_map_count`), cache-friendly VFS retention
   (`vm.vfs_cache_pressure=50`), tighter background dirty writeback thresholds
   (`vm.dirty_background_ratio=5`, `vm.dirty_ratio=15`,
-  `vm.dirty_writeback_centisecs=1500`, `vm.dirty_expire_centisecs=3000`) to
+  `vm.dirty_writeback_centisecs=1500`, `vm.dirty_expire_centisecs=12000`) to
   avoid large stall spikes, `-kernel.sched_autogroup_enabled=0` for predictable
   multi-process build scheduling, and enlarged socket buffers and connection
   queues (`net.core.rmem_max`, `net.core.wmem_max`, `net.core.somaxconn`,
@@ -140,9 +140,35 @@ three runs per ceiling.
 
 EPP alone changes nothing under load. Between 4.0 and 3.8 GHz the sustained
 temperature does not move, because the chip already settles there at its
-thermal limit; 3.6 GHz is the highest ceiling that keeps sustained work below
-80°C and bursts below 85°C. The heavy-tool thermal gate (`heavyTools.hotC` /
+thermal limit; 3.6 GHz held sustained work below 80°C in that run, on an
+otherwise light worker. It did not hold on a busy one: see below. The heavy-tool thermal gate (`heavyTools.hotC` /
 `coolC`) now holds new heavy tools at 84°C and releases them at 78°C.
+
+### Ceiling under a real agent load (December 2026)
+
+3.6 GHz was then measured with the workers' own agents and builds running
+beside the load: `stress-ng --cpu 16 --cpu-method matrixprod` at nice 10 for
+55 s per ceiling, Tctl and RAPL package power averaged over the last 23 s.
+MS-A2 B was measured twice, in opposite orders, because the background load
+moves (load average 24–56) and heat carries over between steps.
+
+| Ceiling     | MS-A2 B Tctl avg | MS-A2 B package | MS-A2 A Tctl avg | MS-A2 A package |
+| ----------- | ---------------- | --------------- | ---------------- | --------------- |
+| 3.6 GHz     | 88.8–89.8°C      | 69–76 W         | 79.7°C           | 45 W            |
+| 3.2 GHz     | 82.4–84.5°C      | 56–62 W         | 76.3°C           | 39 W            |
+| **3.0 GHz** | **80.0–82.5°C**  | **54–57 W**     | **78.4°C**       | **40 W**        |
+| 2.6 GHz     | 78.0°C           | 44 W            | 76.2°C           | 35 W            |
+
+A busy worker therefore ran at the chip's thermal limit under the 3.6 GHz
+ceiling. 3.0 GHz takes 7–9°C and 15–22 W off MS-A2 B. MS-A2 A was cooler and
+its differences are within the noise of its background load. The cost on
+MS-A2 B was 15–25% less `stress-ng` work per CPU-second; the ratio of the
+ceilings is 17%, and the rest moves with the background load. 2.6 GHz gives up another
+13% for about 2–4°C.
+
+MS-A2 A reached the same temperature at about 40 W that MS-A2 B reached at
+54 W: its cooler moves less heat. Clean it, check its airflow and fan mode, and
+repaste it if that changes nothing.
 
 ## Manual firmware and physical work
 
@@ -158,7 +184,7 @@ record the previous settings:
    Core Performance Boost on **Auto**.
 3. Power limit: if the board offers a power mode or cTDP (or AMD CBS → NBIO /
    SMU Common Options → PPT, TDC, EDC), set the package power to about 55 W,
-   which is what the 3.6 GHz ceiling draws under sustained load. A firmware
+   which is what the 3.0 GHz ceiling draws under sustained load. A firmware
    limit also covers work the OS ceiling does not, such as the integrated GPU.
 4. Optional: AMD CBS → SMU Common Options → **TjMAX** 85°C as a hard backstop.
    Measure build time and temperature before and after, one setting at a time.

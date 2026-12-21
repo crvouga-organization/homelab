@@ -89,6 +89,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
   { pattern: 'worker:wifi-powersave', repair: 'power' },
   { pattern: 'worker:performance', repair: 'power' },
   {
+    pattern: 'worker:drive-health',
+    manual:
+      'Wear is not undone: the operator moves what writes most, or replaces the drive.',
+  },
+  {
     pattern: 'worker:egress',
     manual:
       'Outbound internet routing and DNS depend on the worker’s local network interfaces and upstream gateway; raise the offending route metric, disable the dead interface, or restore upstream connectivity on the worker.',

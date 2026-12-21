@@ -518,6 +518,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'NetworkManager disables Wi-Fi power saving and runtime power_save is off on active Wi-Fi interfaces.',
   'worker:performance':
     'Kernel performance limits, TCP BBR, system and user open-file limits, daily SSD TRIM and tested hardware CPU policy (fans and power limits stay with firmware) are active.',
+  'worker:drive-health':
+    'The NVMe drives of a physical worker report no failure, and at their average wear so far their rated endurance lasts at least the year the policy asks for.',
   'worker:egress':
     'Outbound internet HTTPS and DNS resolution work over the worker’s active default route, and no dead lower-metric default route blackholes traffic.',
   'worker:public-reachability':
