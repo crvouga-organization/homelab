@@ -374,6 +374,7 @@
         "inference": {
           "type": "object",
           "properties": {
+            "gateway": { "const": "cloudflare-worker" },
             "credentials": { "enum": ["local", "provider"] },
             "cloudflare": {
               "type": "object",

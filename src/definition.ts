@@ -815,7 +815,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
     ...(fields['canary'] === undefined
       ? {}
       : { canary: canary(fields['canary'], workers) }),
-    services: services(fields['services'], seen),
+    services: services(fields['services'], seen, lead.id),
     ubuntu: baseline(fields['ubuntu']),
     ...(fields['worker'] === undefined
       ? {}
@@ -950,7 +950,8 @@ function canary(value: unknown, workers: MachineDefinition[]): string {
 }
 function services(
   value: unknown,
-  ids: ReadonlySet<string>
+  ids: ReadonlySet<string>,
+  managerId: string
 ): FleetDefinition['services'] {
   const fields = object(value, '$.services');
   keys(fields, ['monitoring', 'inference'], '$.services');
@@ -960,7 +961,7 @@ function services(
       ? {}
       : {
           inference: block('$.services.inference', () =>
-            parseInference(fields['inference'], ids)
+            parseInference(fields['inference'], ids, managerId)
           ),
         }),
   };

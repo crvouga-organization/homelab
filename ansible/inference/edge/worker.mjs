@@ -1,0 +1,235 @@
+/* global AbortSignal, Response, TextDecoder, URL, fetch */
+const MAX_BODY = 1024 * 1024;
+const NODE_ID = /^[a-z][a-z0-9-]{0,62}$/;
+const responseHeaders = { 'Cache-Control': 'no-store, no-transform' };
+
+function json(data, status = 200) {
+  return Response.json(data, { status, headers: responseHeaders });
+}
+
+function error(status, message) {
+  return json({ error: { message, code: status } }, status);
+}
+
+async function readRequest(request) {
+  if (!request.body) throw new Error('Missing body');
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let size = 0;
+  let text = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return JSON.parse(text + decoder.decode());
+    size += value.byteLength;
+    if (size > MAX_BODY) {
+      await reader.cancel();
+      throw new RangeError('Request is too large');
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+function origins(env, fetchOrigin) {
+  const settings = JSON.parse(env.ORIGINS);
+  const tokens = JSON.parse(env.ORIGIN_TOKENS);
+  if (!env.ACCESS_CLIENT_ID || !env.ACCESS_CLIENT_SECRET) {
+    throw new Error('Missing Access credential');
+  }
+  return Object.entries(settings).map(([id, endpoint]) => {
+    const url = new URL(endpoint);
+    const token = tokens[id];
+    if (
+      !NODE_ID.test(id) ||
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.port ||
+      url.pathname !== '/' ||
+      url.search ||
+      url.hash ||
+      typeof token !== 'string' ||
+      token.length < 32
+    ) {
+      throw new Error('Invalid origin configuration');
+    }
+    return {
+      id,
+      fetchOrigin,
+      url: url.origin,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'CF-Access-Client-Id': env.ACCESS_CLIENT_ID,
+        'CF-Access-Client-Secret': env.ACCESS_CLIENT_SECRET,
+      },
+    };
+  });
+}
+
+async function status(origin) {
+  try {
+    const reply = await origin.fetchOrigin(origin.url + '/status', {
+      headers: origin.headers,
+      redirect: 'error',
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!reply.ok) return [];
+    const data = await reply.json();
+    if (data.node !== origin.id || !Array.isArray(data.models)) return [];
+    return data.models.map((model) => ({ ...model, origin }));
+  } catch {
+    return [];
+  }
+}
+
+async function parseChat(request) {
+  let body;
+
+  try {
+    body = await readRequest(request);
+  } catch (failure) {
+    return failure instanceof RangeError
+      ? error(413, 'Request is too large')
+      : error(400, 'Invalid JSON');
+  }
+  if (typeof body?.model !== 'string')
+    return error(400, 'Invalid chat request');
+  const limits = [body.max_completion_tokens, body.max_tokens].filter(
+    (value) => value !== undefined
+  );
+  const [limit = 1] = limits;
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limits.length > 1 ||
+    (Object.hasOwn(body, 'stream') && typeof body.stream !== 'boolean')
+  ) {
+    return error(400, 'Invalid chat request');
+  }
+  return { body, limit };
+}
+
+function discoveryReply(models) {
+  const aliases = new Map();
+  for (const model of models) {
+    if (!aliases.has(model.id)) aliases.set(model.id, []);
+    aliases.get(model.id).push(model.origin.id);
+  }
+  return json({
+    object: 'list',
+    data: [...aliases]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, nodes]) => ({
+        id,
+        object: 'model',
+        created: 0,
+        owned_by: 'homelab',
+        homelab: { ready_nodes: nodes.sort() },
+      })),
+  });
+}
+
+async function chat(request, models, { body, limit }) {
+  const compatible = models.filter(
+    (model) =>
+      model.id === body.model &&
+      (!body.tools?.length || model.tools) &&
+      limit < model.context
+  );
+  if (!compatible.length) return error(503, 'No ready placement');
+  const candidates = compatible
+    .filter((model) => model.active < model.slots)
+    .map((model) => ({ ...model, tie: Math.random() }))
+    .sort(
+      (a, b) =>
+        Number(b.loaded) - Number(a.loaded) ||
+        a.active / a.slots - b.active / b.slots ||
+        b.tokensPerSecond - a.tokensPerSecond ||
+        a.tie - b.tie
+    );
+  for (const { origin } of candidates) {
+    const reply = await dispatch(request, origin, body);
+    if (reply) return reply;
+  }
+  return error(429, 'All eligible placements are busy');
+}
+
+async function dispatch(request, origin, body) {
+  let reply;
+  try {
+    reply = await origin.fetchOrigin(origin.url + '/v1/chat/completions', {
+      method: 'POST',
+      redirect: 'error',
+      headers: { ...origin.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: request.signal,
+    });
+  } catch {
+    return error(502, 'Origin connection interrupted');
+  }
+  if (
+    [429, 503].includes(reply.status) &&
+    reply.headers.get('X-Homelab-Admission') === 'rejected'
+  ) {
+    await reply.body?.cancel();
+    return null;
+  }
+  if (!reply.ok) {
+    await reply.body?.cancel();
+    return error(
+      [400, 413, 429, 503].includes(reply.status) ? reply.status : 502,
+      'Origin rejected the request'
+    );
+  }
+  if (reply.headers.get('X-Homelab-Node') !== origin.id) {
+    await reply.body?.cancel();
+    return error(502, 'Unexpected origin response');
+  }
+  return new Response(reply.body, {
+    headers: {
+      ...responseHeaders,
+      'Content-Type': body.stream ? 'text/event-stream' : 'application/json',
+      'X-Homelab-Node': origin.id,
+    },
+  });
+}
+
+async function route(request, env, fetchOrigin) {
+  const path = new URL(request.url).pathname;
+  const operation = request.method + ' ' + path;
+  const discovery = operation === 'GET /v1/models';
+  if (!discovery && operation !== 'POST /v1/chat/completions') {
+    return error(404, 'Not Found');
+  }
+  if (
+    env.ALLOW_ANONYMOUS !== 'true' &&
+    (!env.CLIENT_TOKEN ||
+      request.headers.get('Authorization') !== `Bearer ${env.CLIENT_TOKEN}`)
+  ) {
+    return error(401, 'Unauthorized');
+  }
+  let available = origins(env, fetchOrigin);
+  const target = request.headers.get('X-Homelab-Node');
+  if (target !== null) {
+    available = available.filter((origin) => origin.id === target);
+    if (!available.length) return error(404, 'Unknown node');
+  }
+
+  const input = discovery ? null : await parseChat(request);
+  if (input instanceof Response) return input;
+  const models = (await Promise.all(available.map(status))).flat();
+  return discovery ? discoveryReply(models) : chat(request, models, input);
+}
+
+export function createGateway(fetchOrigin = fetch) {
+  return {
+    async fetch(request, env) {
+      try {
+        return await route(request, env, fetchOrigin);
+      } catch {
+        return error(503, 'Gateway unavailable');
+      }
+    },
+  };
+}
+
+export default createGateway();

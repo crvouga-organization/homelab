@@ -338,7 +338,8 @@ type ManagerPolicy = Pick<
 >;
 
 function inferenceInput({ services, workers, manager }: ManagerPolicy) {
-  if (!services.inference) return undefined;
+  if (!services.inference || services.inference.gateway === 'cloudflare-worker')
+    return undefined;
   const { catalog, nodes, cloudflare } = services.inference;
   const parked = readParked();
   const active = Object.entries(nodes).filter(
@@ -512,10 +513,14 @@ export async function convergeManagerPolicy(
           definition.services.monitoring.enabled !== false
         )) &&
         (!definition.services.inference ||
-          (!existsSync(
-            join(home ?? homedir(), '.local/share/homelab/inference/pending')
-          ) &&
-            (await jobLoaded(run, uid, 'dev.homelab.inference')))),
+          (definition.services.inference.gateway !== 'cloudflare-worker'
+            ? !existsSync(
+                join(
+                  home ?? homedir(),
+                  '.local/share/homelab/inference/pending'
+                )
+              ) && (await jobLoaded(run, uid, 'dev.homelab.inference'))
+            : !(await jobLoaded(run, uid, 'dev.homelab.inference')))),
       ...(receipts ? { directory: receipts } : {}),
       ...(scratch ? { scratch } : {}),
       ...(now === undefined ? {} : { now }),

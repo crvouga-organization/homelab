@@ -27,7 +27,7 @@ INSTALL = """
 import os, sys, tempfile
 from pathlib import Path
 os.umask(0o077)
-root = Path.home() / ".local/share/homelab/inference"
+root = Path.home() / ".local/share/homelab" / inference_dir
 root.mkdir(mode=0o700, parents=True, exist_ok=True)
 if root.is_symlink() or root.stat().st_uid != os.getuid():
     raise ValueError()
@@ -64,12 +64,13 @@ print("changed" if changed else "ok")
 """
 
 
-def deploy(node, catalog):
+def deploy(node, catalog, *, inference_dir="inference"):
     files = {name: (ROOT / name).read_bytes() for name in FILES}
     prefix = node["ssh"]
     command = [*prefix, "/usr/bin/python3 -I -"] if prefix else [sys.executable, "-I", "-"]
     policy = {**node, "ssh": None}
-    source = f"node={policy!r}\ncatalog={catalog!r}\nfiles={files!r}\nsignature={version(node, catalog)!r}\n" + INSTALL
+    source = (f"node={policy!r}\ncatalog={catalog!r}\nfiles={files!r}\n"
+              f"signature={version(node, catalog)!r}\ninference_dir={inference_dir!r}\n") + INSTALL
     result = subprocess.run(command, input=source.encode(), stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=210)
     if prefix and result.returncode == 255:

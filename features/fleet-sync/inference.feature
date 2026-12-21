@@ -85,3 +85,53 @@ Feature: The manager configures inference for active nodes
       """
     When an applying sync converges the manager's policy
     Then the inference policy is refused with "INFERENCE_CREDENTIALS_INVALID" before Ansible runs
+
+  Scenario: Moving the gateway to Cloudflare retires the manager's inference service
+    Given fleet.json declares inference:
+      """
+      {"catalog":{},"nodes":{"worker-one":{"backend":"cpu","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
+      """
+    And an applying sync converged the manager's policy
+    And fleet.json declares inference:
+      """
+      {"gateway":"cloudflare-worker","catalog":{},"nodes":{"worker-one":{"backend":"cpu","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
+      """
+    When an applying sync converges the manager's policy 2 hours later
+    Then manager.yml was run, in this order:
+      | check mode |
+      | applied    |
+      | check mode |
+      | applied    |
+    And the manager was given no inference deployment
+
+  Scenario: Cloudflare inference cannot assign a model origin to the manager
+    Given fleet.json declares inference:
+      """
+      {"gateway":"cloudflare-worker","catalog":{},"nodes":{"manager-mac":{"backend":"metal","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
+      """
+    When the fleet inference configuration is validated
+    Then the inference configuration is refused with "Cloudflare Worker origins only"
+
+  Scenario Outline: Edge routing prefers a warm worker and retries only a refused reservation
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active | slots |
+      | worker-one | small | true   | 1      | 2     |
+      | worker-two | small | false  | 0      | 2     |
+    And "worker-one" responds to generation with <first-status> and admission "<admission>"
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is <status> and reports worker "<worker>"
+    And the gateway sent generation requests in this order to "<attempts>"
+
+    Examples:
+      | first-status | admission | status | worker     | attempts              |
+      | 200          |           | 200    | worker-one | worker-one            |
+      | 503          | rejected  | 200    | worker-two | worker-one,worker-two |
+      | 503          |           | 503    |            | worker-one            |
+
+  Scenario: Edge model discovery shows each ready replica
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active | slots |
+      | worker-one | small | true   | 1      | 2     |
+      | worker-two | small | false  | 0      | 2     |
+    When the Cloudflare gateway receives a model discovery request
+    Then the Cloudflare model "small" lists ready workers "worker-one,worker-two"
