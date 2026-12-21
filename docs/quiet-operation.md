@@ -47,7 +47,7 @@ baseline across every non-container Ubuntu worker:
   `fs.file-max`, `vm.max_map_count`), cache-friendly VFS retention
   (`vm.vfs_cache_pressure=50`), tighter background dirty writeback thresholds
   (`vm.dirty_background_ratio=5`, `vm.dirty_ratio=15`,
-  `vm.dirty_writeback_centisecs=1500`, `vm.dirty_expire_centisecs=12000`) to
+  `vm.dirty_writeback_centisecs=1500`, `vm.dirty_expire_centisecs=3000`) to
   avoid large stall spikes, `-kernel.sched_autogroup_enabled=0` for predictable
   multi-process build scheduling, and enlarged socket buffers and connection
   queues (`net.core.rmem_max`, `net.core.wmem_max`, `net.core.somaxconn`,
@@ -68,6 +68,12 @@ baseline across every non-container Ubuntu worker:
 - **Daily SSD TRIM (`/etc/systemd/system/fstrim.timer.d/60-personal-fleet.conf`):**
   runs `fstrim.timer` daily with randomized delay for SSD wear-leveling and
   sustained write performance.
+- **Drive wear (`worker:drive-health`):** reads each NVMe drive's own counters
+  with the pinned `smartmontools` and holds them to `driveHealth` in the
+  policy. It warns when the drive's average wear so far would use up its rated
+  endurance within `warnDaysLeft` powered-on days, and fails on a critical
+  warning, media errors, no spare or a worn-out drive. It is a check only: the
+  writers are the agents' own builds.
 
 `homelab check --workers` measures live kernel sysctls, TCP BBR, system and
 user open-file drop-ins, `fstrim.timer`, and tested AMD/Apple CPU policy and
@@ -169,6 +175,16 @@ ceilings is 17%, and the rest moves with the background load. 2.6 GHz gives up a
 MS-A2 A reached the same temperature at about 40 W that MS-A2 B reached at
 54 W: its cooler moves less heat. Clean it, check its airflow and fan mode, and
 repaste it if that changes nothing.
+
+### Rejected: holding writes back longer (December 2026)
+
+Raising `vm.dirty_expire_centisecs` from 3000 to 12000 was meant to keep
+build output that is deleted within two minutes off the SSD. It does not:
+200 MB of files deleted after 60 s reached the drive in full at both
+settings. On one MS-A2 memory reclaim flushed them within 5 s, and on the other
+the periodic flusher wrote them after about 30 s. It is not deployed, since it
+would only widen what a power loss takes. Output that need not survive belongs
+in the RAM-backed `/tmp`.
 
 ## Manual firmware and physical work
 

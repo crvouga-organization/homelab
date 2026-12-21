@@ -559,7 +559,7 @@
       "vm.dirty_background_ratio": 5,
       "vm.dirty_ratio": 15,
       "vm.dirty_writeback_centisecs": 1500,
-      "vm.dirty_expire_centisecs": 12000,
+      "vm.dirty_expire_centisecs": 3000,
       "kernel.sched_autogroup_enabled": 0,
       "net.core.rmem_max": 16777216,
       "net.core.wmem_max": 16777216,
