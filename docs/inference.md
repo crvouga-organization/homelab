@@ -222,10 +222,22 @@ Two simultaneous requests used a single `get_stock` function, one required
 string argument, distinct SKUs, automatic tool choice, low reasoning and a
 96-token output limit. Both partial-offload requests timed out at 240 s.
 Both full-offload requests produced exactly one correct call in about 84 s.
-No tool was executed. This small sample does not establish agent reliability.
+Two more concurrent calls through the deployed gateway returned the exact
+function and arguments in 82.91 and 83.26 s at 4.53 and 4.65 generated
+tokens/s per request. No tool was executed. Four correct Vulkan calls
+are too few to establish agent reliability.
+
+An explicit six-thread CPU replica on a 64 GiB AMD worker served both
+gateway calls correctly in about 102 s each at 20.17 prompt and 1.26
+generated tokens/s per request. It provides capacity during memory
+pressure on the Studio. Clients requiring Vulkan can target the Studio.
+
 A 2,049-token prompt completed at 29.19 prompt tokens/s. A 4,081-token
 attempt reached 3,072 processed tokens before a competing workload's I/O
-pressure stopped the test. The configured window is not a verified maximum.
+pressure stopped the test. A subsequent gateway request completed a
+4,052-token prompt at 27.26 tokens/s and generated three tokens in the
+4,096-token slot. This tests capacity with repetitive input. It does
+not measure long-context recall or the maximum supported window.
 Keep a 5 GiB host reserve in addition to the 15 GiB instance budget. When
 available RAM falls below 20 GiB the router excludes the cold instance.
 
