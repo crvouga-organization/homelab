@@ -66,8 +66,9 @@ function origins(env, fetchOrigin) {
 }
 
 async function status(origin) {
+  const { fetchOrigin } = origin;
   try {
-    const reply = await origin.fetchOrigin(origin.url + '/status', {
+    const reply = await fetchOrigin(origin.url + '/status', {
       headers: origin.headers,
       redirect: 'error',
       signal: AbortSignal.timeout(2000),
@@ -154,9 +155,10 @@ async function chat(request, models, { body, limit }) {
 }
 
 async function dispatch(request, origin, body) {
+  const { fetchOrigin } = origin;
   let reply;
   try {
-    reply = await origin.fetchOrigin(origin.url + '/v1/chat/completions', {
+    reply = await fetchOrigin(origin.url + '/v1/chat/completions', {
       method: 'POST',
       redirect: 'error',
       headers: { ...origin.headers, 'Content-Type': 'application/json' },

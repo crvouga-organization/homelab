@@ -41,7 +41,8 @@ Given(
     );
     const failures: Edge['failures'] = new Map();
     const attempts: string[] = [];
-    const fetchOrigin = (async (target: URL | RequestInfo) => {
+    const fetchOrigin = async function (this: void, target: URL | RequestInfo) {
+      expect(this).toBeUndefined();
       const url = new URL(String(target));
       const worker = url.hostname.split('.')[0]!;
       if (url.pathname === '/status') {
@@ -72,7 +73,7 @@ Given(
       return new Response('data: [DONE]\n\n', {
         headers: { 'X-Homelab-Node': worker },
       });
-    }) as typeof fetch;
+    } as typeof fetch;
     edges.set(world, {
       attempts,
       failures,
