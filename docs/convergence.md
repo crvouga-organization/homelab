@@ -33,6 +33,7 @@ is missing from it.
 | `ansible/monitoring/agent-darwin.yml`      | The Beszel agent on the manager                                                  |
 | `ansible/monitoring/hub-darwin.yml`        | The Beszel hub and its tunnel on the manager                                     |
 | `ansible/monitoring/hub-route-darwin.yml`  | The hub's private tailnet route                                                  |
+| `ansible/inference/tasks.yml`              | Optional inference runtimes and the authenticated manager gateway                |
 | `ansible/macos/manager.yml`                | The manager's power settings, network time and notify job, unattended            |
 | `ansible/macos/t3-desktop.yml`             | The verified manager desktop, staged alongside earlier releases                  |
 | `ansible/macos/t3-policy.yml`              | T3's administrator policy on the manager                                         |

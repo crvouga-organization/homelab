@@ -33,6 +33,8 @@ const { Given, Then } = cli;
  * here and kept, so a step can say what was and was not run.
  */
 class Machine {
+  inferenceSnapshot?: string;
+  inferenceReads = 0;
   readonly commands = new Commands();
   /** What bundling the probe for workers gives; refused when not described. */
   probe: string | undefined;
@@ -93,6 +95,12 @@ async function dispatch(
   // A repeatable flag that was not given is no selection at all.
   if (!options.node?.length) delete options.node;
   const services: FleetServices = {
+    readInferenceMetrics: async () => {
+      described.inferenceReads++;
+      if (described.inferenceSnapshot === undefined)
+        throw new Error('No snapshot');
+      return described.inferenceSnapshot;
+    },
     run: described.commands.run,
     source: async () => {
       described.bundled += 1;

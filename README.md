@@ -161,6 +161,15 @@ where they are. No new access, agent or data transfer is authorized.
 See [worker admission and manual maintenance](docs/ubuntu-sync.md#manual-worker-maintenance)
 for the preview and recovery procedure.
 
+## Inference
+
+The manager and workers can also host [inference](docs/inference.md).
+Declare models and resource budgets under `services.inference` and run
+`homelab converge`. The manager serves authenticated OpenAI chat completions
+on loopback through existing fleet SSH sessions. A cached model uses no
+inference process until it is requested. The dashboard includes availability,
+resource use and request metrics.
+
 ## Worker monitoring snapshot
 
 From the manager, generate and open a private local dashboard. It shows CPU

@@ -1,0 +1,69 @@
+{
+  "release": "b13559",
+  "archives": {
+    "macos-arm64-metal": [
+      {
+        "file": "llama-b13559-bin-macos-arm64.tar.gz",
+        "sha256": "59fdff6b7407771bbeb3cfe7122fcb908193905ff8b2046467a87391c9f19d44",
+        "bytes": 17874912
+      }
+    ],
+    "ubuntu-x64-cpu": [
+      {
+        "file": "llama-b13559-bin-ubuntu-x64.tar.gz",
+        "sha256": "d631ae492143ce7c059d2625c33a729a91aa22a75b2c14392dee2ccea6b79ecb",
+        "bytes": 24812690
+      }
+    ],
+    "ubuntu-arm64-cpu": [
+      {
+        "file": "llama-b13559-bin-ubuntu-arm64.tar.gz",
+        "sha256": "26f4b72cd67496696aa20777aa7920829bc33f42b44e5841a2d013d00f2e9500",
+        "bytes": 20214011
+      }
+    ],
+    "ubuntu-x64-vulkan": [
+      {
+        "file": "llama-b13559-bin-ubuntu-vulkan-x64.tar.gz",
+        "sha256": "54c47b58beee834979eab8ea12c7aa6a79c899b93dce2e9dc19c5991dd9c5a6f",
+        "bytes": 29481739
+      }
+    ],
+    "ubuntu-arm64-vulkan": [
+      {
+        "file": "llama-b13559-bin-ubuntu-vulkan-arm64.tar.gz",
+        "sha256": "d00a8a2e973d733b40f2b4e2ba34c97f7bd3474ec2e0ba822d226b2f6d6c0a16",
+        "bytes": 24879371
+      }
+    ],
+    "ubuntu-x64-cuda": [
+      {
+        "file": "cudart-llama-b13559-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "sha256": "c2d27656c0d9b921807b20088f88a215d557a26c3359cb093dc3aa476ba91559",
+        "bytes": 594373734
+      },
+      {
+        "file": "llama-b13559-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "sha256": "5b23cabc5acf5f92f1846396770c2b266179f369254a864a975f648bdb150610",
+        "bytes": 253956276
+      }
+    ],
+    "ubuntu-arm64-cuda": [
+      {
+        "file": "cudart-llama-b13559-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+        "sha256": "d14bf6cc2bca8feb8ab03ba12963fbdd9b4bc179cdfe149a7ff0dd85eccc5f6a",
+        "bytes": 559873937
+      },
+      {
+        "file": "llama-b13559-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+        "sha256": "e6bf42853c2cde00bd61173fbf0f0161eee200f0b1d9970c8fa6bb529af5f62c",
+        "bytes": 232851984
+      }
+    ]
+  },
+  "smokeModel": {
+    "url": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf",
+    "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+    "bytes": 396705472
+  }
+}

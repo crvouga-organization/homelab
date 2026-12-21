@@ -1,8 +1,16 @@
 import { expect } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  cpSync,
+  writeFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import policy from '../../../ansible/macos/policy.json';
+import { declareFleet } from '../../support/fleet';
+import { sshArgs } from '../../../src/ssh';
 import { fleet } from '../../../src/fleet-config';
 import {
   managerDocker,
@@ -109,6 +117,7 @@ interface Playbook {
   /** Whether fleet.json says storage is disposable. */
   disposable?: boolean;
   /** Where the receipts and variables of the scenario are kept. */
+  root?: string;
   receipts?: string;
   scratch?: string;
   /** The variables the playbook was last given. */
@@ -158,6 +167,54 @@ Given('fleet.json says storage is disposable', (world) => {
   playbook(world).disposable = true;
 });
 
+Given('fleet.json declares inference:', (world, value: string) => {
+  declareFleet(world, (definition) => {
+    (definition['services'] as Record<string, unknown>)['inference'] =
+      JSON.parse(value);
+  });
+});
+
+Given(
+  'the inference playbook source reads {string}',
+  (world, value: string) => {
+    const kept = playbook(world);
+    if (!kept.root) {
+      kept.root = temporary(world, 'manager-policy-');
+      for (const name of ['macos', 'ubuntu', 'inference']) {
+        cpSync(join(ROOT, 'ansible', name), join(kept.root, 'ansible', name), {
+          recursive: true,
+        });
+      }
+    }
+    writeFileSync(join(kept.root, 'ansible/inference/tasks.yml'), value);
+  }
+);
+
+Then(
+  'manager.yml was given this inference policy using fleet SSH for each alias:',
+  (world, value: string) => {
+    const expected = JSON.parse(value) as {
+      nodes: Record<string, { ssh: string | null }>;
+    };
+    const nodes = Object.fromEntries(
+      Object.entries(expected.nodes).map(([id, node]) => [
+        id,
+        {
+          ...node,
+          ssh:
+            node.ssh === null
+              ? null
+              : sshArgs({ id, ssh: node.ssh }, { readOnly: true }),
+        },
+      ])
+    );
+    expect(playbook(world).variables?.['fleet_inference']).toEqual({
+      ...expected,
+      nodes,
+    });
+  }
+);
+
 /** One applying sync of the manager's policy, `hours` after the first. */
 async function convergePolicy(world: FleetSyncWorld, hours: number) {
   const kept = playbook(world);
@@ -200,6 +257,8 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
       world.commands.run,
       {
         manager: { ...fleet.manager },
+        services: fleet.services,
+        workers: fleet.workers,
         ...(kept.disposable ? { storage: { disposable: true } } : {}),
         ...(kept.runners
           ? {
@@ -224,7 +283,7 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
       },
       MACOS_MANAGER,
       {
-        root: ROOT,
+        root: kept.root ?? ROOT,
         receipts: kept.receipts,
         scratch: kept.scratch,
         uid: 501,
@@ -561,5 +620,15 @@ Then(
     });
     expect(command).not.toContain(' -K');
     expect(command).not.toContain('--ask-become-pass');
+  }
+);
+
+Then(
+  'the inference policy is refused with {string} before Ansible runs',
+  (world, code: string) => {
+    expect(world.checks).toContainEqual(
+      expect.objectContaining({ status: 'fail', summary: code })
+    );
+    expect(playbook(world).variables).toBeUndefined();
   }
 );

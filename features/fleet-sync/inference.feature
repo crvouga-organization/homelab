@@ -1,0 +1,65 @@
+Feature: The manager configures inference for active nodes
+  Scenario: Parking a worker changes the inference policy while a receipt is fresh
+    Given the manager has enrolled "worker-one" and "worker-two" from the example fleet, bound to the devices "old-one" and "old-two"
+    And the fleet state records that revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" was applied
+    And fleet.json declares inference:
+      """
+      {
+        "catalog": {},
+        "nodes": {
+          "manager-mac": {"backend":"metal","reserveMiB":1024,"budgetMiB":8192,"models":[]},
+          "worker-one": {"backend":"cpu","reserveMiB":512,"budgetMiB":4096,"models":[]},
+          "worker-two": {"backend":"cuda","reserveMiB":512,"budgetMiB":4096,"models":[]}
+        }
+      }
+      """
+    And an applying sync converged the manager's policy
+    And the operator has parked "worker-two"
+    When an applying sync converges the manager's policy 2 hours later
+    Then manager.yml was run, in this order:
+      | check mode |
+      | applied    |
+      | check mode |
+      | applied    |
+    And manager.yml was given this inference policy using fleet SSH for each alias:
+      """
+      {
+        "catalog": {},
+        "nodes": {
+          "manager-mac": {"backend":"metal","reserveMiB":1024,"budgetMiB":8192,"models":[],"ssh":null},
+          "worker-one": {"backend":"cpu","reserveMiB":512,"budgetMiB":4096,"models":[],"ssh":"worker-one"}
+        }
+      }
+      """
+
+  Scenario: Adding inference changes the manager's policy while a receipt is fresh
+    Given an applying sync converged the manager's policy
+    And fleet.json declares inference:
+      """
+      {"catalog":{},"nodes":{"worker-one":{"backend":"cpu","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
+      """
+    When an applying sync converges the manager's policy 2 hours later
+    Then manager.yml was run, in this order:
+      | check mode |
+      | applied    |
+      | check mode |
+      | applied    |
+
+  Scenario: A change in the inference tasks invalidates the manager's receipt
+    Given the inference playbook source reads "# first"
+    And an applying sync converged the manager's policy
+    And the inference playbook source reads "# second"
+    When an applying sync converges the manager's policy 2 hours later
+    Then manager.yml was run, in this order:
+      | check mode |
+      | applied    |
+      | check mode |
+      | applied    |
+
+  Scenario: Missing provider keys cannot silently become newly generated credentials
+    Given fleet.json declares inference:
+      """
+      {"credentials":"provider","catalog":{},"nodes":{}}
+      """
+    When an applying sync converges the manager's policy
+    Then the inference policy is refused with "INFERENCE_CREDENTIALS_INVALID" before Ansible runs

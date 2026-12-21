@@ -1,0 +1,356 @@
+"""One local llama-server per loaded model. Only text chat crosses the socket."""
+import atexit
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+SERVER = Path(__file__).parent / "bin" / "llama-server"
+LINUX = sys.platform == "linux"
+MIB = 1 << 20
+
+
+def _environment():
+    # In particular, never inherit LLAMA_ARG_*, provider credentials or proxies.
+    return {k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+            if k in os.environ}
+
+
+def _read(*command):
+    try:
+        return subprocess.check_output(command, stderr=subprocess.DEVNULL, env=_environment(),
+                                       timeout=5, text=True)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return ""
+
+
+def scope_headroom(path):
+    """Count only readily reclaimable file cache against a shared slice's usage."""
+    try:
+        caps = [(path / name).read_text().strip() for name in ("memory.high", "memory.max")]
+        maximum = min(int(n) for n in caps if n != "max")
+        current = int((path / "memory.current").read_text())
+        values = dict(row.split() for row in (path / "memory.stat").read_text().splitlines())
+        return max(0, maximum - current + int(values.get("inactive_file", 0))) // MIB
+    except (OSError, ValueError):
+        return None
+
+
+def admission_memory():
+    # systemd-run creates scopes below app.slice, outside the SSH login scope.
+    free = memory()[1]
+    if LINUX:
+        uid = os.getuid()
+        user = Path(f"/sys/fs/cgroup/user.slice/user-{uid}.slice")
+        manager = user / f"user@{uid}.service"
+        for path in (user, manager, manager / "app.slice"):
+            headroom = scope_headroom(path)
+            if headroom is not None:
+                free = min(free, headroom)
+    return free
+
+
+def memory():
+    if LINUX:
+        memory = dict(re.findall(r"^(MemTotal|MemAvailable):\s+(\d+)", Path("/proc/meminfo").read_text(), re.M))
+        total = int(memory["MemTotal"]) // 1024
+        available = int(memory["MemAvailable"]) // 1024
+    else:
+        total = int(_read("/usr/sbin/sysctl", "-n", "hw.memsize") or 0) // MIB
+        vm = _read("/usr/bin/vm_stat")
+        page = re.search(r"page size of (\d+)", vm)
+        pages = re.findall(r"Pages (?:free|inactive|speculative):\s+(\d+)", vm)
+        available = sum(map(int, pages)) * int(page[1]) // MIB if page else 0
+
+    return total, available
+
+
+def hardware():
+    total, available = memory()
+    devices = re.findall(r"^\s*([\w.-]+): (.+) \((\d+) MiB, (\d+) MiB free\)",
+                         _read(SERVER, "--list-devices"), re.M)
+    devices = [d for d in devices if re.fullmatch(r"(?:MTL|Vulkan|CUDA)[0-9]+", d[0])
+               and not re.search(r"llvmpipe|lavapipe|swiftshader|software rasterizer", d[1], re.I)]
+    busy = []
+    adapters = []
+    if LINUX:
+        for device in sorted(Path("/sys/class/drm").glob("renderD*/device")):
+            try:
+                driver = (device / "driver").resolve(strict=True).name
+                info = dict(line.split("=", 1) for line in (device / "uevent").read_text().splitlines() if "=" in line)
+                adapter = dict(driver=driver, id=info.get("PCI_ID", info.get("OF_COMPATIBLE_0")))
+                if (device / "mem_info_vram_total").exists():
+                    adapter["total"] = int((device / "mem_info_vram_total").read_text()) // MIB
+                    adapter["used"] = int((device / "mem_info_vram_used").read_text()) // MIB
+                adapters.append(adapter)
+            except (OSError, ValueError):
+                continue
+        for file in Path("/sys/class/drm").glob("card*/device/gpu_busy_percent"):
+            try:
+                busy.append(int(file.read_text()))
+            except (OSError, ValueError):
+                pass
+        if any(name.startswith("CUDA") for name, *_ in devices):
+            values = _read("nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits")
+            busy.extend(int(v) for v in values.split() if v.isdigit())
+    else:
+        data = _read("/usr/sbin/ioreg", "-r", "-c", "IOAccelerator", "-l")
+        busy.extend(int(n) for n in re.findall(r'"Device Utilization %"=(\d+)', data))
+    capacity = {d[0]: int(d[3]) for d in devices}
+    return dict(admissionMiB=admission_memory(), adapters=adapters, deviceFreeMiB=capacity, architecture=os.uname().machine, os=sys.platform, cpu=os.cpu_count(), load1=os.getloadavg()[0], ramMiB=total,
+                availableMiB=available, devices=[d[0] for d in devices],
+                gpu=[d[1] for d in devices], vramMiB=sum(int(d[2]) for d in devices) or sum(a.get("total", 0) for a in adapters),
+                vramFreeMiB=sum(capacity.values()) if devices else sum(a.get("total", 0) - a.get("used", 0) for a in adapters), gpuUtilization=max(busy, default=None))
+
+
+def _supervise():
+    # A pipe survives systemd-run --scope's exec. EOF also covers a killed
+    # gateway, even though the server lives in a separate scope on Linux.
+    os.nice(10)
+    with subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL) as server:
+        while server.poll() is None:
+            if select.select([0], [], [], 0.25)[0]:
+                server.terminate()
+                try:
+                    server.wait(3)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                return
+
+
+class _Connection(http.client.HTTPConnection):
+    def __init__(self, path, timeout):
+        super().__init__("localhost", timeout=timeout)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
+FIELDS = set("""model messages stream stream_options max_tokens max_completion_tokens temperature
+                top_p stop seed presence_penalty frequency_penalty logprobs top_logprobs
+                user n tools tool_choice parallel_tool_calls response_format reasoning_effort""".split())
+
+
+def _check_refs(value):
+    # llama.cpp converts schemas to grammars. Only local references are safe.
+    if isinstance(value, dict):
+        ref = value.get("$ref", "#")
+        if not isinstance(ref, str) or not ref.startswith("#"):
+            raise ValueError("external schema references are unsupported")
+        for child in value.values():
+            _check_refs(child)
+    elif isinstance(value, list):
+        for child in value:
+            _check_refs(child)
+
+
+def _payload(body, model):
+    if not isinstance(body, dict):
+        raise ValueError("invalid chat request")
+    messages = body.get("messages")
+    if (body.keys() - FIELDS or body.get("model", model) != model or
+            not isinstance(messages, list) or not messages or body.get("n", 1) != 1):
+        raise ValueError("unsupported chat request")
+    if "response_format" in body:
+        fmt = body["response_format"]
+        if not isinstance(fmt, dict) or fmt.get("type") not in ("text", "json_object", "json_schema"):
+            raise ValueError("unsupported response format")
+    tools = body.get("tools", [])
+    if not isinstance(tools, list) or not all(
+            isinstance(tool, dict) and tool.get("type") == "function" and
+            isinstance(tool.get("function"), dict) for tool in tools):
+        raise ValueError("only function tools are supported")
+    for message in messages:
+        if (not isinstance(message, dict) or message.keys() - {
+                "role", "content", "name", "tool_calls", "tool_call_id", "reasoning_content"}):
+            raise ValueError("unsupported message")
+        content = message.get("content")
+        if isinstance(content, str) or (content is None and message.get("tool_calls")):
+            continue
+        if not isinstance(content, list) or not all(
+                isinstance(p, dict) and p.keys() == {"type", "text"} and
+                p["type"] == "text" and isinstance(p["text"], str) for p in content):
+            raise ValueError("only text content is supported")
+    _check_refs(body)
+    return json.dumps({**body, "model": model}, allow_nan=False).encode()
+
+
+class Engine:
+    def __init__(self, spec, path):
+        self.spec = dict(spec)
+        self.path = path
+        self._lock = threading.Lock()
+        self._process = self._directory = self._socket = None
+        self._active = self._completed = 0
+
+    def _command(self):
+        s = self.spec
+        device = s["device"]
+        cpu = device == "cpu"
+        if not cpu and not re.fullmatch(r"(?:Vulkan|CUDA|MTL)[0-9]+", device):
+            raise ValueError("expected one device ID")
+        args = [sys.executable, "-I", __file__, SERVER, "--model", self.path,
+                "--alias", s["model"], "--host", self._socket, "--offline", "--verbosity", "4", "--no-ui",
+                "--no-agent", "--no-mmproj", "--fit", "off", "--cache-ram", "0",
+                "--threads", str(s["threads"]), "--parallel", str(s["slots"]),
+                "--ctx-size", str(s["context"] * s["slots"]), "--no-kv-unified",
+                "--poll", "0", "--no-context-shift", "--split-mode", "none", "--device", "none" if cpu else device,
+                "--gpu-layers", "0" if cpu else "all"]
+        if cpu:
+            args.extend(["--no-op-offload", "--no-kv-offload"])
+        if device.startswith("Vulkan"):
+            # Avoid paging weights into an already full shared-memory GPU budget.
+            args.extend(["--load-mode", "none", "--lazy-mode", "off", "--no-repack",
+                         "--no-warmup", "--batch-size", "512", "--ubatch-size", "512"])
+        if LINUX:
+            # The worker's run-.scope drop-in overrides MemoryMax on unnamed scopes.
+            args = ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect",
+                    "--expand-environment=no", "--unit=homelab-inference-" + os.urandom(12).hex() + ".scope",
+                    "--property=CPUWeight=10", "--property=IOWeight=10",
+                    f'--property=CPUQuota={100 * s["threads"]}%',
+                    f'--property=MemoryMax={s["memoryMiB"]}M', "--property=MemorySwapMax=0", "--", *args]
+        return args
+
+    def _drain(self, stream, offloaded):
+        with stream:
+            selected = False
+            for line in iter(lambda: stream.readline(8192), b""):
+                if b"using device " + self.spec["device"].encode() + b" (" in line:
+                    selected = True
+                match = re.search(rb"offloaded (\d+)/(\d+) layers to GPU", line)
+                if match and selected and match[1] == match[2] and int(match[1]):
+                    offloaded.set()
+
+    def start(self):
+        # Leave time to reap a hung process before the 150-second startup limit.
+        deadline = time.monotonic() + 143
+        offloaded = threading.Event()
+        with self._lock:
+            if self._process:
+                raise RuntimeError("engine already started")
+            self._directory = tempfile.TemporaryDirectory(dir="/tmp")
+            self._socket = self._directory.name + "/server.sock"
+            try:
+                process = self._process = subprocess.Popen(
+                    self._command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, env=_environment(), start_new_session=True)
+                threading.Thread(target=self._drain, args=(process.stdout, offloaded), daemon=True).start()
+                atexit.register(self.close)
+            except BaseException:
+                self._cleanup()
+                raise
+        try:
+            while time.monotonic() < deadline and process.poll() is None:
+                if self.healthy() and self._process is process:
+                    if self.spec["device"] == "cpu" or offloaded.wait(0.5):
+                        return
+                    raise RuntimeError("full GPU offload unconfirmed")
+                time.sleep(0.1)
+            raise RuntimeError("engine failed to start")
+        except BaseException:
+            with self._lock:
+                if self._process is process:
+                    self._cleanup()
+            raise
+
+    def _cleanup(self):
+        atexit.unregister(self.close)
+        process = self._process
+        if process:
+            process.stdin.close()
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+        if self._directory:
+            self._directory.cleanup()
+        self._process = self._directory = self._socket = None
+
+    def close(self):
+        with self._lock:
+            self._cleanup()
+
+    def healthy(self):
+        process, path = self._process, self._socket
+        if not process or not path or process.poll() is not None:
+            return False
+        conn = _Connection(path, 1)
+        try:
+            conn.request("GET", "/health")
+            with conn.getresponse() as response:
+                return response.status == 200
+        except (OSError, http.client.HTTPException):
+            return False
+        finally:
+            conn.close()
+
+    def chat(self, body):
+        payload = _payload(body, self.spec["model"])
+        with self._lock:
+            if not self._process or self._process.poll() is not None:
+                raise RuntimeError("engine unavailable")
+            conn = _Connection(self._socket, 600)
+            self._active += 1
+        try:
+            conn.request("POST", "/v1/chat/completions", payload, {"Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                if 400 <= response.status < 500:
+                    raise ValueError("chat rejected")
+                if response.status != 200:
+                    raise RuntimeError("chat failed")
+                while chunk := response.read1(65536):
+                    yield chunk
+            with self._lock:
+                self._completed += 1
+        except (OSError, http.client.HTTPException):
+            raise RuntimeError("chat interrupted") from None
+        finally:
+            conn.close()
+            with self._lock:
+                self._active -= 1
+
+    def memory_usage(self):
+        process = self._process
+        if not process or process.poll() is not None:
+            return {}
+        try:
+            if LINUX:
+                group = Path(f"/proc/{process.pid}/cgroup").read_text().strip().split("::", 1)[1]
+                path = Path("/sys/fs/cgroup") / group.lstrip("/")
+                if path.name.startswith("homelab-inference-"):
+                    return {"memoryMiB": int((path / "memory.current").read_text()) // MIB,
+                            "peakMiB": int((path / "memory.peak").read_text()) // MIB}
+            else:
+                rows = _read("/bin/ps", "-axo", "ppid=,rss=")
+                rss = next((r.split()[1] for r in rows.splitlines()
+                            if len(r.split()) == 2 and r.split()[0] == str(process.pid)), "")
+                if rss.strip().isdigit():
+                    return {"memoryMiB": int(rss) // 1024}
+        except (OSError, ValueError, IndexError):
+            pass
+        return {}
+
+    def stats(self):
+        with self._lock:
+            return dict(**self.memory_usage(), active=self._active, completed=self._completed, device=self.spec["device"],
+                        slots=self.spec["slots"])
+
+
+if __name__ == "__main__":
+    _supervise()
