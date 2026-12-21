@@ -165,8 +165,10 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = handle_api
 
     def route(self):
+        if len(self.headers.get_all("Authorization", [])) != 1:
+            raise Failure(401)
         auth = self.headers.get("Authorization", "").encode()
-        admin = hmac.compare_digest(auth, self.server.admin)
+        admin = self.server.admin is not None and hmac.compare_digest(auth, self.server.admin)
         if not admin and not hmac.compare_digest(auth, self.server.token):
             raise Failure(401)
         router = self.server.router
@@ -258,13 +260,53 @@ class Server(ThreadingHTTPServer):
         pass  # Never log request bodies, credentials or engine diagnostics.
 
 
+class PublicHandler(Handler):
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store, no-transform")
+        super().end_headers()
+
+    def route(self):
+        host = self.server.hostname
+        if (self.headers.get_all("X-Forwarded-Proto") != ["https"]
+                or len(self.headers.get_all("Host", [])) != 1
+                or self.headers["Host"].lower() not in (host, host + ":443")
+                or (self.command, self.path) not in {
+                    ("GET", "/v1/models"), ("POST", "/v1/chat/completions")}):
+            raise Failure(404)
+        super().route()
+
+
+class PublicServer(Server):
+    slots = threading.BoundedSemaphore(16)
+    admin = None
+
+
+def publish(private, config):
+    import connector
+
+    while True:
+        try:
+            public = PublicServer(("127.0.0.1", config["originPort"]), PublicHandler)
+            break
+        except OSError:
+            time.sleep(15)
+    with public:
+        public.hostname = config["hostname"]
+        public.router, public.token = private.router, private.token
+        threading.Thread(target=connector.run, daemon=True).start()
+        public.serve_forever()
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     with Server(("127.0.0.1", 11435), Handler) as server:
-        server.router = Router(json.loads((ROOT / "config.json").read_text()))
+        config = json.loads((ROOT / "config.json").read_text())
+        server.router = Router(config)
         server.token, server.admin = [b"Bearer " + (ROOT / purpose).read_bytes().strip()
                                        for purpose in ("inference-token", "inference-admin")]
         if min(len(server.token), len(server.admin)) < 39 or server.token == server.admin:
             raise ValueError("invalid credentials")
         threading.Thread(target=server.router.monitor, daemon=True).start()
+        if "cloudflare" in config:
+            threading.Thread(target=publish, args=(server, config["cloudflare"]), daemon=True).start()
         server.serve_forever()

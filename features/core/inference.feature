@@ -86,3 +86,27 @@ Feature: A fleet can declare immutable models and where to run them
     And the fleet configuration sets "services.inference.catalog.tiny.bytes" to 33554433
     When the fleet configuration is read
     Then it is refused with "DEFINITION_INVALID" at "$.services.inference"
+
+  Scenario: An existing tunnel can publish inference
+    Given the fleet configuration sets "services.inference.cloudflare" to:
+      """
+      {"hostname":"llm.example.org","originPort":1234,"tunnelId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
+      """
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
+  Scenario Outline: Tunnel settings cannot include credentials or reuse the private gateway
+    Given the fleet configuration sets "services.inference.cloudflare" to:
+      """
+      {"hostname":"llm.example.org","originPort":1234,"tunnelId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
+      """
+    And the fleet configuration sets "services.inference.cloudflare.<field>" to <value>
+    When the fleet configuration is judged by the schema and by the parser
+    Then both refuse it
+
+    Examples:
+      | field      | value                     |
+      | hostname   | "https://llm.example.org" |
+      | originPort | 11435                     |
+      | tunnelId   | "invalid"                 |
+      | token      | "secret"                  |

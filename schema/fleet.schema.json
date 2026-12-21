@@ -375,6 +375,29 @@
           "type": "object",
           "properties": {
             "credentials": { "enum": ["local", "provider"] },
+            "cloudflare": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["hostname", "tunnelId", "originPort"],
+              "properties": {
+                "hostname": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+                },
+                "tunnelId": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+                },
+                "originPort": {
+                  "type": "integer",
+                  "oneOf": [
+                    { "minimum": 1024, "maximum": 11434 },
+                    { "minimum": 11436, "maximum": 65535 }
+                  ]
+                }
+              }
+            },
             "catalog": {
               "type": "object",
               "propertyNames": {
@@ -1138,6 +1161,38 @@
                     }
                   },
                   "description": "Manager-only bearer credential for the inference gateway."
+                },
+                "inference-cloudflare-account": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]+$"
+                    },
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
+                  },
+                  "description": "Cloudflare account identifier for the managed inference tunnel."
+                },
+                "inference-cloudflare-token": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]+$"
+                    },
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
+                  },
+                  "description": "Manager-only Cloudflare API credential for reading the tunnel configuration and connector token."
                 },
                 "tailnet-auth-key": {
                   "type": "object",

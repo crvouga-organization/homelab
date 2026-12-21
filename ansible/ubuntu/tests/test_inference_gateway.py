@@ -182,3 +182,31 @@ class Routing(unittest.TestCase):
                         conn.close()
                 finally:
                     server.shutdown()
+
+    def test_tunnel_only_accepts_the_https_client_api(self):
+        with gateway.PublicServer(("127.0.0.1", 0), gateway.PublicHandler) as server:
+            server.router = self.router
+            server.hostname = "llm.example.org"
+            server.token = b"Bearer client"
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(server.serve_forever, 0.01)
+                try:
+                    for method, path, token, host, proto, status in (
+                            ("GET", "/v1/models", "client", server.hostname, "https", 200),
+                            ("GET", "/v1/models", "operator", server.hostname, "https", 401),
+                            ("GET", "/v1/models", "", server.hostname, "https", 401),
+                            ("GET", "/v1/models", "client", "other.example.org", "https", 404),
+                            ("GET", "/v1/models", "client", server.hostname, "http", 404),
+                            ("GET", "/metrics", "client", server.hostname, "https", 404),
+                            ("GET", "/health", "client", server.hostname, "https", 404),
+                            ("POST", "/load", "client", server.hostname, "https", 404),
+                            ("POST", "/v1/chat/completions", "operator", server.hostname, "https", 401)):
+                        conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                        conn.request(method, path, headers={"Authorization": "Bearer " + token,
+                                     "Host": host, "X-Forwarded-Proto": proto})
+                        with conn.getresponse() as response:
+                            self.assertEqual(response.status, status)
+                            self.assertIn("no-store", response.getheader("Cache-Control"))
+                        conn.close()
+                finally:
+                    server.shutdown()

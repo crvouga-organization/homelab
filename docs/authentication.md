@@ -96,6 +96,8 @@ Every failure code is in [the runbooks](runbooks.md).
 | `github-token`                 | when its feature is declared | `HOMELAB_SECRET_GITHUB_TOKEN`                 | `~/.config/homelab/secrets/github-token`                 |
 | `inference-token`              | when its feature is declared | `HOMELAB_SECRET_INFERENCE_TOKEN`              | `~/.config/homelab/secrets/inference-token`              |
 | `inference-admin`              | when its feature is declared | `HOMELAB_SECRET_INFERENCE_ADMIN`              | `~/.config/homelab/secrets/inference-admin`              |
+| `inference-cloudflare-account` | when its feature is declared | `HOMELAB_SECRET_INFERENCE_CLOUDFLARE_ACCOUNT` | `~/.config/homelab/secrets/inference-cloudflare-account` |
+| `inference-cloudflare-token`   | when its feature is declared | `HOMELAB_SECRET_INFERENCE_CLOUDFLARE_TOKEN`   | `~/.config/homelab/secrets/inference-cloudflare-token`   |
 | `github-runners-app-key`       | when its feature is declared | `HOMELAB_SECRET_GITHUB_RUNNERS_APP_KEY`       | `~/.config/homelab/secrets/github-runners-app-key`       |
 | `monitoring-backup-access-key` | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_ACCESS_KEY` | `~/.config/homelab/secrets/monitoring-backup-access-key` |
 | `monitoring-backup-secret-key` | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_SECRET_KEY` | `~/.config/homelab/secrets/monitoring-backup-secret-key` |
