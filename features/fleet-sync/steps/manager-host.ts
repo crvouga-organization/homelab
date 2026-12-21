@@ -268,12 +268,21 @@ When(
   phrase('the boot recovery of the ', HOST, ' manager is measured'),
   async (world, host: string) => {
     world.checks = [
-      await managerBootRecovery(
-        world.commands.run,
-        '.',
-        hostOf(host),
-        home(world)
-      ),
+      await managerBootRecovery(world.commands.run, '.', hostOf(host), {
+        home: home(world),
+      }),
+    ];
+  }
+);
+
+When(
+  'boot recovery is measured for a macOS manager with monitoring disabled',
+  async (world) => {
+    world.checks = [
+      await managerBootRecovery(world.commands.run, '.', hostOf('macOS'), {
+        home: home(world),
+        monitoring: false,
+      }),
     ];
   }
 );

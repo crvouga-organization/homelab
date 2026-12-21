@@ -63,7 +63,9 @@ export async function syncTools(
   ) as { tools: Record<string, unknown>; vars: Record<string, unknown> };
   const selected = worker
     ? Object.keys(workerToolset(config.tools, config.vars, selection))
-    : [];
+    : process.platform === 'darwin'
+      ? Object.keys(config.tools).filter((tool) => tool !== 'docker-cli')
+      : [];
   run(['mise', 'install', '--locked', ...selected], RETRY_PAUSES_SECONDS);
   observe('aws');
   observe('t3');

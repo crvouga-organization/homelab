@@ -78,7 +78,7 @@ export async function convergeManager(
       say('Converging Git and GitHub');
       checks.push(...(await managerGit(definition, input.workspace, run)));
     }
-    if (input.apply) {
+    if (input.apply && definition.services.monitoring.enabled !== false) {
       say('Converging the monitoring hub');
       const hub = await timed(() =>
         convergeManagerHub(input.workspace, definition, run)
@@ -147,8 +147,13 @@ async function managerMeasures(
       : [];
   const rest = await together([
     () => managerPower(run, input.workspace, host),
-    () => managerBootRecovery(run, input.workspace, host),
-    () => managerDocker(run),
+    () =>
+      managerBootRecovery(run, input.workspace, host, {
+        monitoring: definition.services.monitoring.enabled !== false,
+      }),
+    ...(definition.services.monitoring.enabled !== false
+      ? [() => managerDocker(run)]
+      : []),
     // Each enabled IDE: its settings, pinned version and policy. Orca and
     // Paradev answer nothing here; remoteMeshChecks measures them after the
     // workers, when every machine can register every other machine.
@@ -162,7 +167,14 @@ async function managerMeasures(
     () => managerHealth(run),
   ]);
   if (definition.softwarePolicy) {
-    rest.push(...(await toolchainChecks(input.workspace, run)));
+    rest.push(
+      ...(await toolchainChecks(
+        input.workspace,
+        run,
+        undefined,
+        definition.services.monitoring.enabled !== false
+      ))
+    );
     if (idesOf(definition).includes('t3')) {
       const origin = await loopbackOrigin();
       rest.push({
@@ -292,9 +304,9 @@ export async function managerBootRecovery(
   run: Runner,
   workspace = '.',
   host: ManagerHost = MACOS_MANAGER,
-  home = homedir()
+  { home = homedir(), monitoring = true } = {}
 ): Promise<Check> {
-  const items = await host.bootRecovery(run, home);
+  const items = await host.bootRecovery(run, home, monitoring);
   const failing = items.filter((entry) => entry.status === 'fail');
   const warning = items.filter((entry) => entry.status === 'warn');
   if (!failing.length && !warning.length)
@@ -351,6 +363,9 @@ function managerPlaybookInput(
 ): Record<string, unknown> {
   return {
     fleet_inference: inferenceInput(definition),
+    ...(definition.services.monitoring.enabled === false
+      ? { fleet_monitoring_enabled: false }
+      : {}),
     fleet_watch_minutes: scheduleIntervals(definition.manager).watchMinutes,
     fleet_placement: definition.manager.placement,
     // The disk GC's policy (storage.disposable in fleet.json).
@@ -365,8 +380,14 @@ function managerPlaybookInput(
 async function managerPolicyHolds(
   run: Runner,
   host: ManagerHost,
-  uid: number
+  uid: number,
+  monitoring: boolean
 ): Promise<boolean> {
+  if (
+    !monitoring &&
+    (await jobLoaded(run, uid, macos.dockerDesktop.loginAgent))
+  )
+    return false;
   if ((await host.powerDrift(run)).drifted.length !== 0) return false;
   if ((await launcherCheck(run)).status !== 'pass') return false;
   if (!(await watchLoaded(run, uid))) return false;
@@ -484,7 +505,12 @@ export async function convergeManagerPolicy(
       ],
       checkFirst: true,
       verify: async () =>
-        (await managerPolicyHolds(run, host, uid)) &&
+        (await managerPolicyHolds(
+          run,
+          host,
+          uid,
+          definition.services.monitoring.enabled !== false
+        )) &&
         (!definition.services.inference ||
           (!existsSync(
             join(home ?? homedir(), '.local/share/homelab/inference/pending')

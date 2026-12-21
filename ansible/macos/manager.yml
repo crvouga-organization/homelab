@@ -83,7 +83,7 @@
         - observed not in ['', item.value]
       changed_when: true
 
-# Docker Desktop hosts the CLI proxy and the monitoring hub, so it starts at
+# Docker Desktop hosts the optional monitoring hub, so it starts at
 # login: after a power cut the manager comes back without a person. The
 # setting is the `dockerDesktop` object in policy.json; converge measures it
 # as part of manager:boot-recovery. Only that key of the user's settings file
@@ -102,6 +102,7 @@
     # Defer an unavailable read to manager:boot-recovery, which can also use
     # the manager user's read-only shortcut. Writes still require direct access.
     - name: Find the Docker Desktop settings
+      when: fleet_monitoring_enabled | default(true) | bool
       ansible.builtin.stat:
         path: '{{ docker_settings }}'
         get_checksum: false
@@ -138,11 +139,13 @@
       changed_when: false
       register: docker_uid
     - name: Create the LaunchAgents directory
+      when: fleet_monitoring_enabled | default(true) | bool
       ansible.builtin.file:
         path: "{{ lookup('ansible.builtin.env', 'HOME') }}/Library/LaunchAgents"
         state: directory
         mode: '0700'
     - name: Install the agent that opens Docker Desktop at login
+      when: fleet_monitoring_enabled | default(true) | bool
       ansible.builtin.copy:
         dest: "{{ lookup('ansible.builtin.env', 'HOME') }}/Library/LaunchAgents/{{ dockerDesktop.loginAgent }}.plist"
         mode: '0644'
@@ -183,7 +186,7 @@
             bootout,
             'gui/{{ docker_uid.stdout }}/{{ dockerDesktop.loginAgent }}',
           ]
-      when: docker_agent.changed and docker_agent_loaded.rc == 0
+      when: (docker_agent.changed or not (fleet_monitoring_enabled | default(true) | bool)) and docker_agent_loaded.rc == 0
       failed_when: false
       changed_when: true
     - name: Load the Docker Desktop agent
@@ -195,8 +198,15 @@
             'gui/{{ docker_uid.stdout }}',
             "{{ lookup('ansible.builtin.env', 'HOME') }}/Library/LaunchAgents/{{ dockerDesktop.loginAgent }}.plist",
           ]
-      when: docker_agent.changed or docker_agent_loaded.rc != 0
+      when:
+        - fleet_monitoring_enabled | default(true) | bool
+        - docker_agent.changed or docker_agent_loaded.rc != 0
       changed_when: true
+    - name: Remove the monitoring hub login agent when monitoring is disabled
+      ansible.builtin.file:
+        path: "{{ lookup('ansible.builtin.env', 'HOME') }}/Library/LaunchAgents/{{ dockerDesktop.loginAgent }}.plist"
+        state: absent
+      when: not (fleet_monitoring_enabled | default(true) | bool)
 
 # notify compares the fleet's health with its last run, notifies on a
 # change and stores the heartbeat the off-machine workflow

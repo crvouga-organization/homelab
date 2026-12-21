@@ -584,6 +584,10 @@
             "viewerAccount"
           ],
           "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether to run fleet monitoring. Defaults to true."
+            },
             "hubPort": {
               "const": 8443
             },

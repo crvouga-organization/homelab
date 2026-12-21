@@ -12,9 +12,10 @@ export async function toolchainChecks(
   root: string,
   run: Runner,
   /** A worker's own tool selection; absent on the manager. */
-  worker?: ToolSelection
+  worker?: ToolSelection,
+  managerContainers?: boolean
 ): Promise<Check[]> {
-  const result = await run(doctorArguments(root, worker), {
+  const result = await run(doctorArguments(root, worker, managerContainers), {
     cwd: root,
     timeoutMs: 90_000,
   });
@@ -174,13 +175,18 @@ function toolCheck(value: unknown): Check | null {
   };
 }
 
-function doctorArguments(root: string, worker?: ToolSelection): string[] {
+function doctorArguments(
+  root: string,
+  worker?: ToolSelection,
+  managerContainers = true
+): string[] {
   return [
     'bun',
     join(root, 'bootstrap/doctor.ts'),
     '--json',
     // A worker without containers has no Docker engine to require.
-    ...(worker?.containers === false ? [] : ['--docker']),
+    ...(worker?.containers === false || !managerContainers ? [] : ['--docker']),
+    ...(!managerContainers ? ['--no-containers'] : []),
     ...(worker ? ['--worker', ...selectionArguments(worker)] : []),
   ];
 }
