@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, scrypt } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, basename, join, relative, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { runAnsible } from './ansible';
 import type { CommandOptions, CommandResult, Runner } from '../types';
 
@@ -110,6 +111,11 @@ async function fresh(path: string, key: string, now: number) {
   }
 }
 
+/** The variables may hold a password and the receipt stays on disk, so they
+ * enter the key through a slow derivation: guessing one from a receipt costs
+ * as much as it does from a password file. */
+const derive = promisify<string, string, number, Buffer>(scrypt);
+
 /** Null when any source is unreadable: then the playbook always runs. */
 export async function inputKey(
   playbook: string,
@@ -117,7 +123,10 @@ export async function inputKey(
   sources: string[]
 ): Promise<string | null> {
   const hash = createHash('sha256');
-  hash.update(`playbook\0${basename(playbook)}\0input\0${input}\0`);
+  const name = basename(playbook);
+  hash.update(`playbook\0${name}\0input\0`);
+  hash.update(await derive(input, `homelab receipt ${name}`, 32));
+  hash.update('\0');
   try {
     for (const source of [...sources].sort())
       for (const file of await files(source)) {
