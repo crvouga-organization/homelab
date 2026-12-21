@@ -128,6 +128,12 @@ class Router:
                 entry = dict(id=name, object="model", created=0, owned_by="homelab")
                 if target is not None:
                     entry["status"] = {"value": "loaded" if states.get(name, {}).get("loaded") else "unloaded"}
+                if not management:
+                    entry["homelab"] = {"ready_nodes": sorted(
+                        node for node, model in self.routes
+                        if model == name and (target is None or node == target)
+                        and self.ready((node, model), targeted=target is not None)
+                    )}
                 data.append(entry)
             return dict(object="list", data=data)
 
@@ -271,11 +277,22 @@ class Handler(BaseHTTPRequestHandler):
             chunks = router.sessions[name].rpc(action, model, body)
             # A failed or interrupted generation is never replayed on another node.
             sample = bytearray()
+            if not stream:
+                try:
+                    result = json.loads(b"".join(chunks))
+                except ValueError:
+                    raise Failure(502) from None
+                if not isinstance(result, dict):
+                    raise Failure(502)
+                result["homelab"] = {"node": name}
+                chunks = (json.dumps(result).encode(),)
             for chunk in chunks:
                 if not self.started:
                     self.send_response(200)
                     self.send_header("X-Homelab-Node", name)
                     self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+                    if not stream:
+                        self.send_header("Content-Length", str(len(chunk)))
                     self.end_headers()
                     self.started = True
                 self.wfile.write(chunk)

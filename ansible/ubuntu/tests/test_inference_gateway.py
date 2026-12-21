@@ -222,7 +222,9 @@ class Routing(unittest.TestCase):
                 try:
                     self.assertEqual(request("/v1/models", "second")["data"], [])
                     request("/v1/models", "missing", expected=404)
-                    self.assertEqual(request("/models"), request("/v1/models", token="client"))
+                    discovery = request("/v1/models", token="client")
+                    self.assertEqual(discovery["data"][0].pop("homelab"), {"ready_nodes": ["first"]})
+                    self.assertEqual(request("/models"), discovery)
                     self.assertEqual(request("/models")["data"][0]["status"], {"value": "loaded"})
                     for path in ("/models", "/models/load", "/models/unload"):
                         request(path, token="client", expected=404)
@@ -292,7 +294,7 @@ class Routing(unittest.TestCase):
             server.hostname = "llm.example.org"
             server.allow_anonymous = True
             for session in self.router.sessions.values():
-                self.enterContext(patch.object(session, "rpc", return_value=[b'{"choices":[]}']))
+                self.enterContext(patch.object(session, "rpc", return_value=[b'{"cho', b'ices":[]}']))
             headers = {"Host": server.hostname, "X-Forwarded-Proto": "https"}
             chat = json.dumps({"model": "small", "messages": [{"role": "user", "content": "Hello"}]})
             with ThreadPoolExecutor(1) as pool:
@@ -307,6 +309,12 @@ class Routing(unittest.TestCase):
                         conn.request(method, path, body=body, headers=headers)
                         with conn.getresponse() as response:
                             self.assertEqual(response.status, status)
+                            if path == "/v1/models":
+                                model = json.load(response)["data"][0]
+                                self.assertEqual(model["homelab"]["ready_nodes"], ["first", "second"])
+                            if path == "/v1/chat/completions":
+                                self.assertEqual(response.getheader("X-Homelab-Node"), "first")
+                                self.assertEqual(json.load(response), {"choices": [], "homelab": {"node": "first"}})
                         conn.close()
                 finally:
                     server.shutdown()
