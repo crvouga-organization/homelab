@@ -163,6 +163,11 @@ export function reportedCheckIds(
 /** What a passing check means. A `*` entry is the meaning of every ID filled
  * in from it that has none of its own. */
 export const CHECK_MEANINGS: Record<string, string> = {
+  'anchor:watch':
+    'The anchor watched the fleet lately, so the heartbeat reaches the bucket.',
+  'anchor:releases':
+    'The anchor looks for new releases, and its last look did not fail.',
+  'worker:online': 'The tailnet sees the worker.',
   'auth:*': 'A required login or capability works in this process context.',
   'auth:github': 'gh answers auth status in this context.',
   'auth:toolchain':

@@ -74,6 +74,8 @@ export interface InstallInput {
    * `<prefix>/node_modules/<name>`.
    */
   place?: (unpacked: string, version: string) => string | null;
+  /** False leaves out the release's dependencies: it is only read. */
+  dependencies?: boolean;
   /** Runs one command; true when it exits 0. */
   run?: (command: string[], cwd: string) => boolean;
 }
@@ -162,12 +164,14 @@ function verify(
   return attested ? null : 'RELEASE_ATTESTATION_FAILED';
 }
 
-/** Unpack the verified tarball and install its locked dependencies. */
+/** Unpack the verified tarball and, unless left out, install its locked
+ * dependencies.
+ */
 function unpack(
   run: Run,
   staging: string,
-  tarball: string,
-  version: string
+  { tarball, version }: { tarball: string; version: string },
+  dependencies: boolean
 ): { root: string } | { code: string } {
   if (!run(['tar', '-xzf', tarball, '-C', staging], staging))
     return { code: 'RELEASE_UNPACK_FAILED' };
@@ -183,7 +187,7 @@ function unpack(
     '--production',
     '--ignore-scripts',
   ];
-  if (existsSync(join(root, 'bun.lock')) && !run(install, root))
+  if (dependencies && existsSync(join(root, 'bun.lock')) && !run(install, root))
     return { code: 'RELEASE_DEPENDENCIES_FAILED' };
   return { root };
 }
@@ -217,7 +221,12 @@ export function installRelease(input: InstallInput): Outcome {
     const refused = verify(input, run, directory, assets.tarball);
     if (refused) return { ok: false, code: refused };
     const tarball = join(directory, assets.tarball);
-    const unpacked = unpack(run, staging, tarball, assets.version);
+    const unpacked = unpack(
+      run,
+      staging,
+      { tarball, version: assets.version },
+      input.dependencies !== false
+    );
     if ('code' in unpacked) return { ok: false, code: unpacked.code };
     const target = input.place
       ? input.place(unpacked.root, assets.version)

@@ -288,6 +288,16 @@ export const CHECK_OWNERS: CheckOwner[] = [
       'Deployments are published to the fleet bucket by converge on the manager; verify the bucket and credentials, then rerun converge.',
   },
   {
+    pattern: 'anchor:*',
+    manual:
+      'The anchor does this work by itself each time its pull agent wakes: bring the machine back, or name another anchor and converge.',
+  },
+  {
+    pattern: 'worker:online',
+    manual:
+      'The machine is off or has no network: only someone near it, or whoever runs its host, can bring it back.',
+  },
+  {
     pattern: 'worker:pull-sync',
     manual:
       'Workers pull the published deployment from the bucket on a timer (homelab-worker-pull.timer). Inspect journalctl -u homelab-worker-pull on the worker; it retries automatically on its next tick.',

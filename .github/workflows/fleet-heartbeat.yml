@@ -1,9 +1,9 @@
 name: Fleet heartbeat
-# A check that runs off the manager. Every `homelab notify` on the
-# manager stores the time it ran, and the health of each worker, as
+# A check that runs off the fleet. Every `homelab notify`, on the anchor or,
+# without one, on the manager, stores the time it ran, and the health of each worker, as
 # <prefix>/watch.json in the fleet's bucket. This workflow fails, and GitHub
 # notifies whoever watches the repository, when that heartbeat is older than
-# the threshold: the manager is off, asleep, offline or no longer watching.
+# the threshold: that machine is off, asleep, offline or no longer watching.
 #
 # Call it from the repository that holds your fleet.json, on a schedule:
 #

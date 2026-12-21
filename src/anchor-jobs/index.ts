@@ -1,0 +1,99 @@
+import { join } from 'node:path';
+import { fleetWatch, type FleetWatchServices } from '../cli/fleet-watch';
+import type { FleetDefinition } from '../definition';
+import type { PullStore } from '../pull/store';
+import { scheduleIntervals } from '../schedule-check';
+import type { Bucket } from '../state/bucket';
+import type { Runner } from '../types';
+import {
+  due,
+  readJobs,
+  readSchedule,
+  writeJobs,
+  type AnchorJobs,
+  type ReleaseRecord,
+} from './record';
+import { followReleases, githubReleases, type ReleaseSource } from './releases';
+import { reportedWatchServices } from './watch';
+
+/** The fleet's jobs that must run while the manager sleeps: publishing a new
+ * release, and watching the fleet. The anchor's pull agent asks for them
+ * every time it wakes, before it pulls, and each runs at its own interval
+ * (`manager.schedule` in fleet.json). They have no unit of their own: a
+ * worker that becomes the anchor starts them, and one that no longer is
+ * stops, with nothing to install or remove.
+ */
+export interface AnchorJobServices {
+  store: PullStore;
+  releases: ReleaseSource;
+  watch: FleetWatchServices;
+  now: () => Date;
+}
+
+export function anchorJobServices(
+  bucket: Bucket,
+  store: PullStore,
+  home: string,
+  run: Runner
+): AnchorJobServices {
+  return {
+    store,
+    releases: githubReleases(
+      join(home, '.local/share/personal/fleet/anchor'),
+      run
+    ),
+    watch: reportedWatchServices(bucket, store, run),
+    now: () => new Date(),
+  };
+}
+
+/** Runs the jobs that are due on the worker `node`; null on any worker that
+ * is not the anchor. One job that fails never keeps the other from running.
+ */
+export async function runAnchorJobs(
+  node: string,
+  definition: Pick<FleetDefinition, 'anchor' | 'manager'>,
+  services: AnchorJobServices
+): Promise<AnchorJobs | null> {
+  if (definition.anchor !== node) return null;
+  const { store } = services;
+  const now = services.now();
+  const { syncSeconds, watchMinutes } = scheduleIntervals(definition.manager);
+  const before = await readJobs(store);
+  // Another anchor's record says nothing about this one's jobs.
+  let jobs: AnchorJobs =
+    before?.node === node
+      ? before
+      : {
+          version: 1,
+          node,
+          ...(before?.releases ? { releases: before.releases } : {}),
+        };
+  const keep = async (next: Partial<AnchorJobs>): Promise<void> => {
+    jobs = { ...jobs, ...next };
+    await writeJobs(store, jobs);
+  };
+  const schedule = await readSchedule(store);
+  if (
+    schedule?.followReleases &&
+    due(jobs.releases?.checkedAt, syncSeconds, now)
+  )
+    await keep({ releases: await look(services, jobs.releases, now) });
+  if (due(jobs.watchedAt, watchMinutes * 60, now)) {
+    await fleetWatch({}, services.watch);
+    await keep({ watchedAt: now.toISOString() });
+  }
+  return jobs;
+}
+
+const look = (
+  { store, releases }: AnchorJobServices,
+  last: ReleaseRecord | undefined,
+  now: Date
+): Promise<ReleaseRecord> =>
+  followReleases(store, last, releases, now).catch(() => ({
+    ...last,
+    checkedAt: now.toISOString(),
+    outcome: 'failed' as const,
+    code: 'ANCHOR_RELEASE_FAILED',
+  }));

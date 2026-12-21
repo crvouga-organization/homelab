@@ -3,6 +3,22 @@
   "version": 1,
   "checks": [
     {
+      "id": "anchor:releases",
+      "meaning": "The anchor looks for new releases, and its last look did not fail.",
+      "severity": "required",
+      "repair": {
+        "manual": "The anchor does this work by itself each time its pull agent wakes: bring the machine back, or name another anchor and converge."
+      }
+    },
+    {
+      "id": "anchor:watch",
+      "meaning": "The anchor watched the fleet lately, so the heartbeat reaches the bucket.",
+      "severity": "required",
+      "repair": {
+        "manual": "The anchor does this work by itself each time its pull agent wakes: bring the machine back, or name another anchor and converge."
+      }
+    },
+    {
       "id": "auth:aws",
       "meaning": "A required login or capability works in this process context.",
       "severity": "required",
@@ -1962,6 +1978,14 @@
       "severity": "required",
       "repair": {
         "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
+      }
+    },
+    {
+      "id": "worker:online",
+      "meaning": "The tailnet sees the worker.",
+      "severity": "required",
+      "repair": {
+        "manual": "The machine is off or has no network: only someone near it, or whoever runs its host, can bring it back."
       }
     },
     {
