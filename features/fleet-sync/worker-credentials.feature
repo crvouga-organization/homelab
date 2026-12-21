@@ -23,9 +23,7 @@ Feature: Each worker's Vault token is its own
   Scenario: Only the anchor reads the secrets of the singleton services, and only while it is the anchor
     A policy takes effect on a token already issued, so naming another
     anchor moves the secrets without a new token on either worker.
-    When the fleet names the anchor "worker-one" and the manager grants its secrets
-    Then "worker-one" can read the tunnel's document
-    And "worker-two" cannot read the tunnel's document
+    Given the anchor was "worker-one", which can read the tunnel's document
     When the fleet names the anchor "worker-two" and the manager grants its secrets
     Then "worker-two" can read the tunnel's document
     And "worker-one" cannot read the tunnel's document

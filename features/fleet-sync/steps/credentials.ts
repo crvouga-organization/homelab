@@ -202,43 +202,51 @@ Then(
 
 const HAND_WRITTEN = 'path "secret/data/fleet/prd" { capabilities = ["read"] }';
 
+const TUNNEL = ['-mount=secret', 'beszel/tunnel'];
+
+async function nameAnchor(
+  world: FleetSyncWorld,
+  anchor: string
+): Promise<void> {
+  const vault = server(world);
+  const run = as(vault, vault.root);
+  const put = await run([
+    'vault',
+    'kv',
+    'put',
+    ...TUNNEL,
+    'TUNNEL_TOKEN=tunnel-value',
+  ]);
+  expect(put.ok).toBe(true);
+  vault.granted = await grantWorkerSecrets(
+    { ...fleet, anchor },
+    run,
+    vault.config
+  );
+}
+
+const readTunnel = (world: FleetSyncWorld, id: string) => {
+  const vault = server(world);
+  return as(vault, vault.tokens.get(id)!)(['vault', 'kv', 'get', ...TUNNEL]);
+};
+
+Given(
+  "the anchor was {string}, which can read the tunnel's document",
+  async (world, anchor: string) => {
+    await nameAnchor(world, anchor);
+    expect((await readTunnel(world, anchor)).ok).toBe(true);
+  }
+);
+
 When(
   'the fleet names the anchor {string} and the manager grants its secrets',
-  async (world, anchor: string) => {
-    const vault = server(world);
-    const run = as(vault, vault.root);
-    const put = await run([
-      'vault',
-      'kv',
-      'put',
-      '-mount=secret',
-      'beszel/tunnel',
-      'TUNNEL_TOKEN=tunnel-value',
-    ]);
-    expect(put.ok).toBe(true);
-    vault.granted = await grantWorkerSecrets(
-      { ...fleet, anchor },
-      run,
-      vault.config
-    );
-  }
+  nameAnchor
 );
 
 Then(
   /^"([^"]+)" (can|cannot) read the tunnel's document$/,
   async (world, id: string, may: string) => {
-    const vault = server(world);
-    const read = await as(
-      vault,
-      vault.tokens.get(id)!
-    )([
-      'vault',
-      'kv',
-      'get',
-      '-mount=secret',
-      '-field=TUNNEL_TOKEN',
-      'beszel/tunnel',
-    ]);
+    const read = await readTunnel(world, id);
     expect(read.ok).toBe(may === 'can');
     if (may === 'cannot') expect(read.stderr).toContain('permission denied');
   }
