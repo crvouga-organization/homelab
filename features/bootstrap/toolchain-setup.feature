@@ -248,3 +248,10 @@ Feature: The shared toolchain is published as the global mise configuration
       And the lock of every such graph records "integrity:"
       And "rust" is locked by the backend "core:rust", at a release number
       And every other tool carries a "sha256:" checksum for each platform it is installed on
+
+    Scenario: The lock holds the dependencies of every tool from a package registry
+      The manager installs the lazy tools as well, and mise refuses to
+      install one from the lock without its dependency graph: that stops the
+      whole toolchain.
+      When the tools mise.lock installs from "npm" or "pypi" are listed
+      Then each has a dependency graph with a "sha256:" digest, and its files are tracked
