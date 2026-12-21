@@ -193,7 +193,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in ("/load", "/unload") and admin:
             if (target, model) not in router.routes:
                 raise Failure(404)
-            list(router.sessions[target].rpc(self.path[1:], model))
+            session = router.sessions[target]
+            list(session.rpc(self.path[1:], model))
+            session.refresh()
+            with router.lock:
+                if self.path == "/load":
+                    router.metrics[target, model]["retry"] = 0
+                router.lock.notify_all()
             return self.reply({"ok": True})
         if self.path != "/v1/chat/completions":
             raise Failure(404)
