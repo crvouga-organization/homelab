@@ -166,7 +166,7 @@ with tempfile.TemporaryFile() as f:
     subprocess.run(ssh + ['cat > pressure-fixture.py'], input=script.encode(),
                    capture_output=True, check=True)
     settled_slice_policy(ssh)
-    archive = subprocess.run(['tar', '-C', '/workspace', '-cf', '-', 'ansible/ubuntu/tests/pin_examples.py', 'ansible/ubuntu/tests/test_pin_examples.py'],
+    archive = subprocess.run(['tar', '-C', '/workspace', '-cf', '-', 'ansible/ubuntu/tests/pin_examples.py', 'ansible/ubuntu/tests/snapshot-pins.py', 'ansible/ubuntu/tests/test_pin_examples.py'],
                              capture_output=True, check=True)
     subprocess.run(ssh + ['tar -xf -'], input=archive.stdout, check=True)
     ready = memory_fixture_ready(ssh, run, SERVER, answers(SERVER))
