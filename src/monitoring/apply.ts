@@ -18,6 +18,7 @@ export async function applyAgent(
 ): Promise<Check[]> {
   const request = validateRequest(value);
   const definition = fleet;
+  if (definition.services.monitoring.enabled === false) return [];
   await validateSource(request, root, run);
   const role = roleOf(definition, request.node);
   if (role === null) throw new Error('BESZEL_NOT_ENROLLED');

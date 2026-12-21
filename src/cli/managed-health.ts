@@ -26,6 +26,7 @@ export interface DashboardAccess {
 /** The hub always runs on the manager, reached by its MagicDNS name. */
 export function dashboardUrl(tailnet: Tailnet): string | null {
   const canonical = definition;
+  if (canonical.services.monitoring.enabled === false) return null;
   const visible = tailnet.computers.some(
     (computer) =>
       computer.dns.replace(/\.$/, '') ===
@@ -43,6 +44,7 @@ export async function appendDashboardEvidence(
   tailnet: Tailnet,
   options: { access?: DashboardAccess; fetcher?: typeof fetch } = {}
 ): Promise<string | null> {
+  if (definition.services.monitoring.enabled === false) return null;
   const hub = dashboardUrl(tailnet);
   const dashboard: NodeReport = { node: 'dashboard', checks: [] };
   reports.push(dashboard);

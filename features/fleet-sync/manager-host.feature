@@ -65,6 +65,12 @@ Feature: The manager runs on a host behind one interface, and comes back by itse
         | macOS |
         | Linux |
 
+    Scenario: An API-only macOS manager can recover without Docker Desktop or Beszel
+      Given the macOS manager has everything that brings it back after a power cut, except "launch-agents"
+      And the Docker Desktop settings file is missing
+      When boot recovery is measured for a macOS manager with monitoring disabled
+      Then the check's status is "pass"
+
     Scenario Outline: A <host> manager without <missing> fails with a remedy
       Given the <host> manager has everything that brings it back after a power cut, except "<missing>"
       When the boot recovery of the <host> manager is measured

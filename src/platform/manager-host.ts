@@ -41,7 +41,11 @@ export interface ManagerHost {
    * this machine does not have at all. */
   powerDrift(run: Runner): Promise<PowerDrift>;
   /** What brings the manager's services back after a power cut, unattended. */
-  bootRecovery(run: Runner, home: string): Promise<BootItem[]>;
+  bootRecovery(
+    run: Runner,
+    home: string,
+    monitoring?: boolean
+  ): Promise<BootItem[]>;
   /** How a person applies what bootRecovery measures. */
   bootRemedy(workspace: string): string;
 }
@@ -148,9 +152,9 @@ export const MACOS_MANAGER: ManagerHost = {
       notApplicable: Object.keys(macos.pmset).filter(absent),
     };
   },
-  async bootRecovery(run, home) {
+  async bootRecovery(run, home, monitoring = true) {
     const observed = await acPower(run);
-    const docker = await dockerAutostart(run, home);
+    const docker = monitoring ? await dockerAutostart(run, home) : undefined;
     const vault = await run(['fdesetup', 'status']);
     const filevault = vault.ok && /FileVault is On/.test(vault.stdout);
     const login = await run([
@@ -159,11 +163,13 @@ export const MACOS_MANAGER: ManagerHost = {
       '/Library/Preferences/com.apple.loginwindow',
       'autoLoginUser',
     ]);
-    const agent = await run([
-      'launchctl',
-      'print',
-      `gui/${userInfo().uid}/${macos.beszelDaemon}`,
-    ]);
+    const agent = monitoring
+      ? await run([
+          'launchctl',
+          'print',
+          `gui/${userInfo().uid}/${macos.beszelDaemon}`,
+        ])
+      : null;
     return [
       observed.absent('autorestart')
         ? item('autorestart', true, [
@@ -178,17 +184,21 @@ export const MACOS_MANAGER: ManagerHost = {
               'The Mac stays off after a power cut (pmset autorestart is not 1).',
             ]
           ),
-      docker === undefined
-        ? item('docker-autostart-unverified', false, [
-            '',
-            process.env['HOMELAB_TRIGGER'] === 'schedule'
-              ? `The scheduled manager could not verify Start at Login: the LaunchAgent ${macos.dockerDesktop.loginAgent} that opens Docker Desktop at login is not loaded, and Docker Desktop’s settings could not be read. Converge loads that agent; otherwise Configure the read-only Docker settings shortcut in docs/manager-recovery.md, “Docker Desktop settings from a scheduled run”. Run the installed LaunchAgent again to verify.`
-              : `Could not verify Docker Desktop autostart: the LaunchAgent ${macos.dockerDesktop.loginAgent} is not loaded and Docker Desktop’s settings could not be read. Converge loads that agent. Otherwise open Docker Desktop as the manager’s user and confirm Start at Login in Settings. If macOS denies access to the settings file, rerun converge from a signed-in session for that user with access to both Docker Desktop’s settings and GitHub authentication.`,
-          ])
-        : item('docker-autostart', docker, [
-            'Docker Desktop starts at login, and with it the hub.',
-            `Docker Desktop does not start at login: the monitoring hub stays down after a restart. Run converge to load the LaunchAgent ${macos.dockerDesktop.loginAgent}, or Enable Start at Login in Docker Desktop Settings.`,
-          ]),
+      ...(monitoring
+        ? [
+            docker === undefined
+              ? item('docker-autostart-unverified', false, [
+                  '',
+                  process.env['HOMELAB_TRIGGER'] === 'schedule'
+                    ? `The scheduled manager could not verify Start at Login: the LaunchAgent ${macos.dockerDesktop.loginAgent} that opens Docker Desktop at login is not loaded, and Docker Desktop’s settings could not be read. Converge loads that agent; otherwise Configure the read-only Docker settings shortcut in docs/manager-recovery.md, “Docker Desktop settings from a scheduled run”. Run the installed LaunchAgent again to verify.`
+                    : `Could not verify Docker Desktop autostart: the LaunchAgent ${macos.dockerDesktop.loginAgent} is not loaded and Docker Desktop’s settings could not be read. Converge loads that agent. Otherwise open Docker Desktop as the manager’s user and confirm Start at Login in Settings. If macOS denies access to the settings file, rerun converge from a signed-in session for that user with access to both Docker Desktop’s settings and GitHub authentication.`,
+                ])
+              : item('docker-autostart', docker, [
+                  'Docker Desktop starts at login, and with it the hub.',
+                  `Docker Desktop does not start at login: the monitoring hub stays down after a restart. Run converge to load the LaunchAgent ${macos.dockerDesktop.loginAgent}, or Enable Start at Login in Docker Desktop Settings.`,
+                ]),
+          ]
+        : []),
       filevault
         ? item('login', false, [
             '',
@@ -200,10 +210,14 @@ export const MACOS_MANAGER: ManagerHost = {
             'No user signs in automatically after a restart, so no LaunchAgent starts. Turn on automatic login for the manager’s user in System Settings (it asks for that user’s password).',
             'warn',
           ]),
-      item('launch-agents', agent.ok, [
-        'The fleet’s LaunchAgents are loaded.',
-        `The LaunchAgent ${macos.beszelDaemon} is not loaded.`,
-      ]),
+      ...(agent
+        ? [
+            item('launch-agents', agent.ok, [
+              'The fleet’s LaunchAgents are loaded.',
+              `The LaunchAgent ${macos.beszelDaemon} is not loaded.`,
+            ]),
+          ]
+        : []),
     ];
   },
   bootRemedy: (workspace) =>
@@ -236,7 +250,7 @@ export const LINUX_MANAGER: ManagerHost = {
     }
     return { drifted, notApplicable: [] };
   },
-  async bootRecovery(run) {
+  async bootRecovery(run, _home, monitoring = true) {
     const user = userInfo().username;
     const linger = await run([
       'loginctl',
@@ -244,16 +258,22 @@ export const LINUX_MANAGER: ManagerHost = {
       user,
       '--property=Linger',
     ]);
-    const docker = await run(['systemctl', 'is-enabled', 'docker.service']);
+    const docker = monitoring
+      ? await run(['systemctl', 'is-enabled', 'docker.service'])
+      : null;
     return [
       item('linger', linger.stdout.trim() === 'Linger=yes', [
         'The manager’s user services start at boot, without a login.',
         'The manager’s user services wait for a login (loginctl linger is off).',
       ]),
-      item('docker-autostart', docker.stdout.trim() === 'enabled', [
-        'Docker Engine starts at boot, and with it the hub.',
-        'Docker Engine does not start at boot: the monitoring hub stays down after a restart.',
-      ]),
+      ...(docker
+        ? [
+            item('docker-autostart', docker.stdout.trim() === 'enabled', [
+              'Docker Engine starts at boot, and with it the hub.',
+              'Docker Engine does not start at boot: the monitoring hub stays down after a restart.',
+            ]),
+          ]
+        : []),
     ];
   },
   bootRemedy: () =>

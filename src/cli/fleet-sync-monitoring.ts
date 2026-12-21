@@ -28,6 +28,7 @@ export function synchronizeMonitoringWith(
     revision: string,
     run: Runner
   ): Promise<Check[]> {
+    if (definition.services.monitoring.enabled === false) return [];
     try {
       return await enrollWorker(node, definition, {
         revision,
@@ -47,6 +48,7 @@ export async function verifyPulledMonitoring(
   definition: FleetDefinition,
   run: Runner
 ): Promise<Check[]> {
+  if (definition.services.monitoring.enabled === false) return [];
   try {
     const hub = hubUrl(definition);
     const access = await hubAccess(hub, run);

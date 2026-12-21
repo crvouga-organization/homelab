@@ -311,9 +311,16 @@ export function checkMachine(
     ...toolChecks(
       worker
         ? installed(workerToolset(config.tools, config.vars ?? {}, selection))
-        : config.tools
+        : Object.fromEntries(
+            Object.entries(config.tools).filter(
+              ([tool]) =>
+                tool !== 'docker-cli' ||
+                (process.platform !== 'darwin' &&
+                  selection.containers !== false)
+            )
+          )
     ),
-    ...dockerChecks(requireDocker),
+    ...(selection.containers === false ? [] : dockerChecks(requireDocker)),
     miseCheck(config.min_version),
     worktreeTrustCheck(),
     globalConfigCheck(),

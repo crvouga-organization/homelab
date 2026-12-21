@@ -154,6 +154,7 @@ export interface FleetDefinition {
   services: {
     inference?: Inference;
     monitoring: {
+      enabled?: boolean;
       hubPort: 8443;
       /** Public dashboard origin. */
       publicUrl: string;
@@ -981,11 +982,22 @@ function monitoringService(
   const fields = object(value, path);
   keys(
     fields,
-    ['hubPort', 'publicUrl', 'managerAccount', 'viewerAccount', 'backups'],
+    [
+      'enabled',
+      'hubPort',
+      'publicUrl',
+      'managerAccount',
+      'viewerAccount',
+      'backups',
+    ],
     path
   );
   constant(fields['hubPort'], 8443, `${path}.hubPort`);
+  const enabled = fields['enabled'];
+  if (enabled !== undefined && typeof enabled !== 'boolean')
+    return fail(`${path}.enabled`, 'a boolean', enabled);
   return {
+    ...(enabled === undefined ? {} : { enabled }),
     hubPort: 8443,
     publicUrl: text(
       fields['publicUrl'],

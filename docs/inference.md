@@ -171,45 +171,6 @@ unloading the least recently used idle models on that machine. Active
 generations keep their reservations. Automatic routing uses available
 capacity and leaves warm instances in place.
 
-## Open WebUI
-
-For password-free guest chat, run the optional Open WebUI playbook on
-the manager after converging inference. It uses Docker Desktop and the
-manager's local client credential. Pick a dedicated HTTPS origin and save
-these settings in the consumer project, replacing the examples with your
-own origin, model alias and node IDs.
-
-```yaml
-webui_url: https://chat.example.org
-webui_default: small
-webui_nodes:
-  Lab: worker-one
-```
-
-From that project, with the settings in `guest.yml`, run
-
-```sh
-package=node_modules/@crvouga/homelab
-uv run --project "$package/ansible" --locked --isolated ansible-playbook \
-  -i localhost, "$package/ansible/webui/deploy.yml" -e @guest.yml
-```
-
-Route the HTTPS origin to `http://127.0.0.1:3082` on the manager with
-WebSocket upgrades enabled. Anyone who can reach that origin can use the
-models. Nginx assigns a new guest identity on sign-in and forwards requests
-to a private Open WebUI listener. Guests have temporary chats. The guest
-service uses a separate Docker volume and has no inference administrator
-credential. Keep the manager and Docker Desktop running.
-
-Choose `small` for automatic routing or `Lab.small` to target the worker.
-Each prefix in `webui_nodes` adds a connection with an
-`X-Homelab-Node` header and the serving aliases declared for that machine.
-These choices remain visible while a worker is offline. Omit `webui_nodes`
-for automatic routing alone. Rerun the playbook after changing the
-placements, the client key or the guest settings. The playbook configures
-plain text chat with streaming and a 512-token output limit. Use a context
-larger than that limit with room for the conversation.
-
 ## Publish through Cloudflare Tunnel
 
 For a stable OpenAI base URL such as `https://llm.example.org/v1`, declare
