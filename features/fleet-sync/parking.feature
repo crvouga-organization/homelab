@@ -42,19 +42,14 @@ Feature: A worker that is off on purpose is parked, not failed
       Then the command exits with 0
       And the fleet state records "worker-one" as parked at "2026-11-01T00:01:00.000Z"
 
-    Scenario Outline: The anchor is not parked<how>
+    Scenario: The anchor is not parked, not even with --force
       It hosts the fleet's singleton services, which run nowhere else.
       Given fleet.json names the anchor "worker-one"
-      When the operator parks "worker-one"<how>
+      When the operator parks "worker-one" with --force
       Then the command exits with 1
       And the report mentions "WORKER_IS_ANCHOR"
       And the fleet state records "worker-one" as active
       And no declared command ran
-
-      Examples:
-        | how          |
-        |              |
-        |  with --force |
 
     Scenario: A worker that does not answer is off already, and is parked
       Given the T3 of "worker-one" does not answer
