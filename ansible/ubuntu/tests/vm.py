@@ -111,6 +111,16 @@ def check_slice_policy(ssh, *, check_io=True):
         io = run(ssh + [f'cat /sys/fs/cgroup{group}/io.max']).stdout.splitlines()
         assert any({f'rbps={read_rate}', f'riops={read_iops}'} <= set(row.split()) for row in io), io
 
+    # The provider drop-in shadows the general scope policy by filename.
+    unit = 't3code-codex-fixture.scope'
+    values = run(ssh + [f'systemd-run --user --quiet --scope --unit={unit} '
+                        f'systemctl --user show {unit} -p MemoryHigh -p MemoryMax']).stdout
+    fields = dict(line.split('=', 1) for line in values.splitlines())
+    tier = next(t for t in reversed(policy['agentMemoryHighTiers']) if memory_mib >= t['fromMemoryMiB'])
+    expected = memory_mib * 1024 * 1024 * tier['percent'] // 100
+    assert abs(int(fields['MemoryHigh']) - expected) < 1024 * 1024, fields
+    assert fields['MemoryMax'] == 'infinity', fields
+
     for mode in ('--pipe --wait', '--scope'):
         actual = run(ssh + [f'systemd-run --user --quiet {mode} cat /proc/self/cgroup']).stdout.strip()
         assert f'/{AGENTS}.slice/run-' in actual, actual
