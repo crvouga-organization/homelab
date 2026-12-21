@@ -327,13 +327,14 @@ type ManagerPolicy = Pick<
 
 function inferenceInput({ services, workers, manager }: ManagerPolicy) {
   if (!services.inference) return undefined;
-  const { catalog, nodes } = services.inference;
+  const { catalog, nodes, cloudflare } = services.inference;
   const parked = readParked();
   const active = Object.entries(nodes).filter(
     ([id]) => id === manager.id || !Object.hasOwn(parked, id)
   );
   return {
     catalog,
+    ...(cloudflare ? { cloudflare } : {}),
     nodes: Object.fromEntries(
       active.map(([id, node]) => {
         if (id === manager.id) return [id, { ...node, ssh: null }];
@@ -379,6 +380,19 @@ async function managerPolicyHolds(
 
 async function managerVariables(run: Runner, definition: ManagerPolicy) {
   const variables = managerPlaybookInput(definition);
+  if (definition.services.inference?.cloudflare) {
+    const read = secretVia(run);
+    const account = await read('inference-cloudflare-account');
+    const token = await read('inference-cloudflare-token');
+    if (
+      !account ||
+      !/^[a-f0-9]{32}$/.test(account) ||
+      !token ||
+      !/^[A-Za-z0-9._~-]{20,512}$/.test(token)
+    )
+      return null;
+    variables['inference_cloudflare'] = { account, token };
+  }
   if (definition.services.inference?.credentials === 'provider') {
     const read = secretVia(run);
     const token = await read('inference-token');
@@ -441,7 +455,7 @@ export async function convergeManagerPolicy(
       summary: 'INFERENCE_CREDENTIALS_INVALID',
       remedy: {
         action:
-          'Provide distinct inference-token and inference-admin credentials in the manager secrets provider.',
+          'Check the configured inference credentials and, when publishing, the Cloudflare account ID and tunnel read token in the manager secrets provider.',
       },
     };
   const result = await runAnsibleWithReceipt(

@@ -71,8 +71,63 @@
               deploy.py,
               session.py,
               gateway.py,
+              connector.py,
             ]
           register: inference_code
+
+        - name: Configure the outbound inference tunnel
+          when: fleet_inference.cloudflare is defined
+          vars:
+            inference_tunnel_url: 'https://api.cloudflare.com/client/v4/accounts/{{ inference_cloudflare.account }}/cfd_tunnel/{{ fleet_inference.cloudflare.tunnelId }}'
+          block:
+            - name: Verify the managed tunnel routes only the declared hostname to the isolated origin
+              ansible.builtin.uri:
+                url: '{{ inference_tunnel_url }}/configurations'
+                headers:
+                  Authorization: 'Bearer {{ inference_cloudflare.token }}'
+                use_netrc: false
+                use_proxy: false
+                follow_redirects: none
+              register: inference_ingress
+              check_mode: false
+              no_log: true
+              failed_when: >-
+                not inference_ingress.json.success or
+                inference_ingress.json.result.config.ingress | length != 2 or
+                inference_ingress.json.result.config.ingress[0].hostname != fleet_inference.cloudflare.hostname or
+                inference_ingress.json.result.config.ingress[0].service != 'http://127.0.0.1:' ~ fleet_inference.cloudflare.originPort or
+                inference_ingress.json.result.config.ingress[0].path | default('') or
+                inference_ingress.json.result.config.ingress[1].service != 'http_status:404'
+
+            - name: Read the tunnel-specific connector credential
+              ansible.builtin.uri:
+                url: '{{ inference_tunnel_url }}/token'
+                headers:
+                  Authorization: 'Bearer {{ inference_cloudflare.token }}'
+                use_netrc: false
+                use_proxy: false
+                follow_redirects: none
+              register: inference_tunnel
+              check_mode: false
+              no_log: true
+              failed_when: not inference_tunnel.json.success or inference_tunnel.json.result is not string or inference_tunnel.json.result | length < 32
+
+            - name: Install the verified tunnel connector
+              ansible.builtin.command:
+                argv:
+                  - '{{ inference_home }}/.local/share/mise/shims/python3'
+                  - '{{ inference_root }}/connector.py'
+              register: inference_binary
+              changed_when: inference_binary.stdout == 'changed'
+              when: not ansible_check_mode
+
+            - name: Protect the tunnel-specific credential
+              ansible.builtin.copy:
+                dest: '{{ inference_root }}/tunnel-token'
+                content: '{{ inference_tunnel.json.result }}'
+                mode: '0600'
+              register: inference_token_file
+              no_log: true
 
         - name: Declare inference placement and approved downloads
           ansible.builtin.copy:
@@ -126,6 +181,7 @@
       ansible.builtin.set_fact:
         inference_reload: >-
           {{ fleet_inference is not defined or inference_code.changed or inference_config.changed
+             or inference_binary is changed or inference_token_file is changed
              or inference_engines.changed or inference_agent.changed or inference_credentials.changed }}
 
     - name: Stop the retired or superseded gateway and its private sessions
@@ -138,6 +194,13 @@
           ]
       when: inference_loaded.rc == 0 and inference_reload
       changed_when: true
+
+    - name: Remove the retired tunnel connector and credential
+      ansible.builtin.file:
+        path: '{{ inference_root }}/{{ item }}'
+        state: absent
+      loop: [cloudflared, tunnel-token]
+      when: fleet_inference.cloudflare is not defined
 
     - name: Retire the inference LaunchAgent and revoke its keys
       ansible.builtin.file:
@@ -175,3 +238,17 @@
       delay: 2
       until: inference_probe is successful
       when: fleet_inference is defined and not ansible_check_mode
+
+    - name: Verify the isolated HTTPS endpoint requires authentication
+      ansible.builtin.uri:
+        url: 'https://{{ fleet_inference.cloudflare.hostname }}/v1/models'
+        status_code: 401
+        follow_redirects: none
+        use_proxy: false
+        use_netrc: false
+        timeout: 5
+      register: inference_public_probe
+      retries: 8
+      delay: 3
+      until: inference_public_probe is successful
+      when: fleet_inference.cloudflare is defined and not ansible_check_mode

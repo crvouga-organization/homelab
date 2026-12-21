@@ -166,7 +166,9 @@ for the preview and recovery procedure.
 The manager and workers can also host [inference](docs/inference.md).
 Declare models and resource budgets under `services.inference` and run
 `homelab converge`. The manager serves authenticated OpenAI chat completions
-on loopback through existing fleet SSH sessions. A cached model uses no
+on loopback through existing fleet SSH sessions. Optionally publish chat and
+model discovery through [Cloudflare Tunnel](docs/inference.md#publish-through-cloudflare-tunnel).
+A cached model uses no
 inference process until it is requested. The dashboard includes availability,
 resource use, engine choice and request metrics. With multiple compatible
 artifacts the first load benchmarks the eligible engines. Choose an explicit

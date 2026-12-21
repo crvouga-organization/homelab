@@ -76,7 +76,21 @@ const node = z.strictObject({
   models: z.array(model).max(128),
 });
 
+const cloudflare = z.strictObject({
+  hostname: z
+    .string()
+    .max(253)
+    .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/),
+  tunnelId: z.string().regex(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/),
+  originPort: z
+    .int()
+    .min(1024)
+    .max(65535)
+    .refine((port) => port !== 11435),
+});
+
 const inference = z.strictObject({
+  cloudflare: cloudflare.optional(),
   credentials: z.enum(['local', 'provider']).optional(),
   catalog: z.record(alias, artifact),
   nodes: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,62}$/), node),
