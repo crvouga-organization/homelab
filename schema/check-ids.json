@@ -3,6 +3,22 @@
   "version": 1,
   "checks": [
     {
+      "id": "anchor:releases",
+      "meaning": "The anchor looks for new releases, and its last look did not fail.",
+      "severity": "required",
+      "repair": {
+        "manual": "No repair recipe is registered for this check: follow its remedy."
+      }
+    },
+    {
+      "id": "anchor:watch",
+      "meaning": "The anchor watched the fleet lately, so the heartbeat reaches the bucket.",
+      "severity": "required",
+      "repair": {
+        "manual": "No repair recipe is registered for this check: follow its remedy."
+      }
+    },
+    {
       "id": "auth:aws",
       "meaning": "A required login or capability works in this process context.",
       "severity": "required",
@@ -1959,6 +1975,14 @@
     {
       "id": "worker:manifest",
       "meaning": "A worker is made of what the declared pins and a fresh build of the same revision are made of.",
+      "severity": "required",
+      "repair": {
+        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
+      }
+    },
+    {
+      "id": "worker:online",
+      "meaning": "The tailnet sees the worker.",
       "severity": "required",
       "repair": {
         "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
