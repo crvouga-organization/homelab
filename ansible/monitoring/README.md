@@ -249,3 +249,20 @@ Its [agent configuration](https://beszel.dev/guide/environment-variables)
 has no custom-metric input, so the numeric restart chart remains open. A
 separate exporter would require a collector and dashboard that support its
 metrics.
+
+## Native hub recovery on the manager
+
+For a manager without Docker, apply `hub-native-darwin.yml` against an
+inventory host named `manager` as the signed-in macOS user. Supply
+`beszel_native_app_url` and the absolute path to the Tailscale CLI as
+`beszel_tailscale_cli`. The playbook installs the pinned native hub, starts
+it through launchd and publishes port 8443 privately through Tailscale Serve.
+
+For recovery from `personal-beszel-retired`, set `beszel_restore_retired=true`.
+The playbook copies that directory only when the live data directory is
+absent. To restart the manager agent with its retained credentials, also set
+`beszel_restore_manager_agent=true` and supply the manager's `beszel_node`
+and its private `beszel_hub_url`.
+
+This playbook is an operator entry point outside `homelab converge`. Keep
+Compose monitoring disabled on this fleet while the native hub owns port 8090. The public Cloudflare endpoint requires its own connector and DNS.

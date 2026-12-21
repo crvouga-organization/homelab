@@ -4,8 +4,8 @@
 # Funnel. A port that already has any owner is left alone: converge refuses
 # a conflicting owner before this runs and reads the route back afterwards.
 - name: Serve the manager hub privately over the tailnet
-  hosts: localhost
-  connection: local
+  hosts: "{{ beszel_route_hosts | default('localhost') }}"
+  connection: "{{ beszel_route_connection | default('local') }}"
   gather_facts: false
   vars:
     beszel_serve:

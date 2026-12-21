@@ -5,8 +5,8 @@
 # needs the manager's sudo password. Credentials arrive through private
 # variables, never argv.
 - name: Converge the manager's native Beszel agent as a per-user launchd agent
-  hosts: localhost
-  connection: local
+  hosts: "{{ beszel_agent_hosts | default('localhost') }}"
+  connection: "{{ beszel_agent_connection | default('local') }}"
   become: false
   gather_facts: true
   vars_files:
@@ -66,14 +66,22 @@
         - '{{ beszel_home }}/Library/LaunchAgents'
     - name: Deliver node-specific credentials through private variables, never command arguments
       ansible.builtin.copy:
-        dest: '{{ beszel_secrets }}/{{ item.name }}'
-        content: '{{ item.value }}'
+        dest: '{{ beszel_secrets }}/{{ item }}'
+        content: '{{ credential }}'
         mode: '0600'
-      loop:
-        - { name: hub-key, value: '{{ beszel_public_key }}' }
-        - { name: agent-token, value: '{{ beszel_agent_token }}' }
+      loop: [hub-key, agent-token]
+      vars:
+        credential: "{{ beszel_public_key if item == 'hub-key' else beszel_agent_token }}"
       no_log: true
+      when: not (beszel_reuse_agent_credentials | default(false) | bool)
       notify: Restart agent
+    - name: Require the retained agent credentials
+      ansible.builtin.stat:
+        path: '{{ beszel_secrets }}/{{ item }}'
+      loop: [hub-key, agent-token]
+      register: retained_credential
+      failed_when: not retained_credential.stat.exists or retained_credential.stat.size == 0
+      when: beszel_reuse_agent_credentials | default(false) | bool
     - name: Download pinned native artifact with checksum verification
       ansible.builtin.get_url:
         url: 'https://github.com/henrygd/beszel/releases/download/v{{ beszel_lock.version }}/beszel-agent_{{ beszel_arch | replace("-", "_") }}.tar.gz'
