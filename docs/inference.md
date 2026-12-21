@@ -28,7 +28,9 @@ the gateway's service token. The origins bind only to loopback and also
 verify their individual bearer credentials.
 
 Deploy the packaged `ansible/inference/edge/worker.mjs` as a Cloudflare
-Worker module. Configure these bindings through the infrastructure project:
+Worker module with the `fetch_redirect_error` compatibility flag. This lets
+origin requests reject redirects before sending credentials to another URL.
+Configure these bindings through the infrastructure project:
 
 | Binding                                       | Value                                                             |
 | --------------------------------------------- | ----------------------------------------------------------------- |
