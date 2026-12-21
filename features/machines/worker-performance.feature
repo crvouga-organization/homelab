@@ -17,7 +17,7 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
     Background:
       Given these commands answer:
         | command                                                                | answer                                                                                                                           |
-        | /usr/sbin/sysctl -n fs.inotify.max_user_watches …                      | prints 1048576\n8192\n2097152\n1048576\n50\n5\n15\n1500\n3000\n16777216\n16777216\n8192\n16384\n4096\t131072\t16777216\n4096\t131072\t16777216\n0\n1\n3 |
+        | /usr/sbin/sysctl -n fs.inotify.max_user_watches …                      | prints 1048576\n8192\n2097152\n1048576\n50\n5\n15\n1500\n12000\n16777216\n16777216\n8192\n16384\n4096\t131072\t16777216\n4096\t131072\t16777216\n0\n1\n3 |
         | test -f /proc/sys/kernel/sched_autogroup_enabled                       | succeeds                                                                                                                         |
         | cat /proc/sys/kernel/sched_autogroup_enabled                           | prints 0                                                                                                                         |
         | cat /proc/sys/net/ipv4/tcp_available_congestion_control                | prints reno cubic bbr                                                                                                            |
@@ -56,8 +56,8 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
 
       Examples:
         | fault                             | command                                                      | answer                                                                                                                           | finding                    |
-        | Higher-priority sysctl override   | /usr/sbin/sysctl -n fs.inotify.max_user_watches …            | prints 524288\n8192\n2097152\n1048576\n50\n5\n15\n1500\n3000\n16777216\n16777216\n8192\n16384\n4096\t131072\t16777216\n4096\t131072\t16777216\n0\n1\n3 | sysctl-fs.inotify.max_user_watches |
-        | Wrong vfs_cache_pressure          | /usr/sbin/sysctl -n fs.inotify.max_user_watches …            | prints 1048576\n8192\n2097152\n1048576\n100\n5\n15\n1500\n3000\n16777216\n16777216\n8192\n16384\n4096\t131072\t16777216\n4096\t131072\t16777216\n0\n1\n3 | sysctl-vm.vfs_cache_pressure |
+        | Higher-priority sysctl override   | /usr/sbin/sysctl -n fs.inotify.max_user_watches …            | prints 524288\n8192\n2097152\n1048576\n50\n5\n15\n1500\n12000\n16777216\n16777216\n8192\n16384\n4096\t131072\t16777216\n4096\t131072\t16777216\n0\n1\n3 | sysctl-fs.inotify.max_user_watches |
+        | Wrong vfs_cache_pressure          | /usr/sbin/sysctl -n fs.inotify.max_user_watches …            | prints 1048576\n8192\n2097152\n1048576\n100\n5\n15\n1500\n12000\n16777216\n16777216\n8192\n16384\n4096\t131072\t16777216\n4096\t131072\t16777216\n0\n1\n3 | sysctl-vm.vfs_cache_pressure |
         | TCP BBR not active                | cat /proc/sys/net/ipv4/tcp_congestion_control                | prints cubic                                                                                                                     | tcp-bbr                    |
         | Missing user nofile drop-in       | cat /etc/systemd/user.conf.d/61-personal-fleet-nofile.conf   | fails                                                                                                                            | nofile-user                |
         | Inactive SSD TRIM timer           | systemctl is-active fstrim.timer                             | fails printing inactive                                                                                                          | fstrim-timer               |
