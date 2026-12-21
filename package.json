@@ -40,7 +40,7 @@
     "test:vm-setup": "node ansible/ubuntu/tests/github-guard.mjs && python3 -B -m unittest discover -s ansible/ubuntu/tests -p 'test_*.py' && python3 -B -m unittest discover -s ansible/macos/tests -p 'test_*.py'"
   },
   "dependencies": {
-    "@inquirer/prompts": "9.0.0",
+    "@inquirer/prompts": "10.0.2",
     "boxen": "9.0.0",
     "bun": "1.4.5",
     "chalk": "6.0.1",
