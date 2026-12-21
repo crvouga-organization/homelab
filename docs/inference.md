@@ -6,6 +6,9 @@ sessions. Local inference on the manager uses the same protocol on pipes.
 The fleet declares each artifact and placement before download. Workers
 expose no network port to the host or the fleet.
 
+For a manager that only routes requests, omit its ID from
+`services.inference.nodes`. Declare serving placements on workers.
+
 ## Declare a workload
 
 In the consumer project, add `inference` beside `monitoring` in
@@ -249,10 +252,13 @@ with urllib.request.urlopen(req, timeout=180) as response:
 
 - GET `/v1/models` lists ready aliases. Include `X-Homelab-Node` to scope
   discovery and see each alias's load status on a specific machine.
+  Each alias includes `homelab.ready_nodes` with the IDs of machines where
+  that alias is currently ready.
   GET `/health` returns 503 when no models are ready.
 - POST `/v1/chat/completions` accepts text chat, function tools and SSE streaming.
   Set `X-Homelab-Node` to restrict a request to a single node. The response
-  names the selected node. The router checks declared tool support, output
+  names the selected node in the `X-Homelab-Node` header and, for non-streaming
+  responses, in the JSON field `homelab.node`. The router checks declared tool support, output
   limit, live capacity and slot occupancy. Ties favor loaded instances and
   measured generation speed. Without an output limit the gateway allows
   up to 2048 generated tokens. Variant aliases default to at most half
