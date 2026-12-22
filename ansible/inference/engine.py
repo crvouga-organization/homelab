@@ -261,6 +261,10 @@ class Engine:
             args.extend(["--load-mode", "mmap", "--lazy-mode", "auto"] if shards else
                         ["--load-mode", "none", "--lazy-mode", "off"])
             args.extend(["--no-repack", "--no-warmup"])
+        if s.get("draft") == "mtp":
+            # The model's own extra layers guess the next tokens, and it keeps
+            # those it would have written itself.
+            args.extend(["--spec-type", "draft-mtp"])
         # How much of a prompt is read at once: more is faster on a GPU, takes
         # more memory, and is how long an abandoned prompt still runs.
         batch = s.get("batch", 512 if device.startswith("Vulkan") else None)

@@ -79,6 +79,8 @@ const model = z.strictObject({
   state: z.enum(['cached', 'serve', 'absent']),
   idleSeconds: z.int().min(0).max(86400),
   batch: z.int().min(32).max(4096).optional(),
+  // Speculative decoding with the extra layers the model brings itself.
+  draft: z.literal('mtp').optional(),
 });
 
 const node = z.strictObject({

@@ -44,11 +44,11 @@ class Refused(Exception):
 
 def place(spec, node):
     """Judge one placement by the rules fleet.json is held to."""
-    if (not isinstance(spec, dict) or spec.keys() - {"batch"} != {
+    if (not isinstance(spec, dict) or spec.keys() - {"batch", "draft"} != {
             "model", "engine", "device", "tools", "state", *RANGES} - {"batch"}
             or not isinstance(spec["model"], str) or not ALIAS.fullmatch(spec["model"])
             or not isinstance(spec["device"], str) or not DEVICE.fullmatch(spec["device"])
-            or spec["engine"] != "llama.cpp" or spec["state"] != "serve" or type(spec["tools"]) is not bool
+            or spec.get("draft", "mtp") != "mtp" or spec["engine"] != "llama.cpp" or spec["state"] != "serve" or type(spec["tools"]) is not bool
             or any(type(spec[k]) is not int or not low <= spec[k] <= high
                    for k, (low, high) in RANGES.items() if k in spec)):
         raise Refused("INVALID_PLACEMENT")
@@ -107,10 +107,11 @@ def cache_bytes(fields):
 
 
 def measure(pin, opener=None):
-    """The bytes of a remote model that stay in memory, and those one token of
-    context adds: None when the header of the file does not say."""
+    """The bytes of a remote model that stay in memory, those one token of
+    context adds, and whether it has layers to draft with. The last two are
+    None and False when the header of the file does not say."""
     opener = opener or urllib.request.build_opener(artifacts._Redirects())
-    resident, cache = 0, None
+    resident, cache, drafts = 0, None, False
     for index, file in enumerate(artifacts.pieces(pin)):
         try:
             request = urllib.request.Request(file["url"], headers={"Range": "bytes=0-1048575"})
@@ -122,11 +123,12 @@ def measure(pin, opener=None):
         if only != artifacts.LAZY:
             resident += file["bytes"]
         if not index:
+            drafts = any(k.endswith(".nextn_predict_layers") and v for k, v in fields.items())
             try:
                 cache = cache_bytes(fields)
             except (KeyError, TypeError, ValueError, AttributeError, ZeroDivisionError):
                 pass
-    return resident, cache
+    return resident, cache, drafts
 
 
 def resolve(source, opener=None):
@@ -165,7 +167,7 @@ def resolve(source, opener=None):
     return pin
 
 
-def placement(request, pin, node, hardware, resident, kv=None):
+def placement(request, pin, node, hardware, resident, kv=None, drafts=False):
     """Fill in what the request leaves open from the file and the machine."""
     chosen = {k: request[k] for k in ("device", *RANGES) if request.get(k) is not None}
     devices = hardware.get("devices") or []
@@ -179,6 +181,8 @@ def placement(request, pin, node, hardware, resident, kv=None):
                 memoryMiB=1)
     if device != "cpu":
         spec["batch"] = 1024
+    if drafts:
+        spec["draft"] = "mtp"
     spec = place({**spec, **chosen}, node)
     if "memoryMiB" not in chosen:
         least = (resident >> 20) + OVERHEAD

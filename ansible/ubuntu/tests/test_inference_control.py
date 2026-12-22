@@ -105,15 +105,18 @@ class Resolving(unittest.TestCase):
                              (dict(shape, x__attention__recurrent_layers=[True, False]), 2 * 32 * 4),
                              (dict(shape, x__attention__key_length=8, x__attention__value_length=4), 2 * 12 * 4 * 3)):
             opener = Opener(gguf(**fields))
-            self.assertEqual(control.measure(PIN, opener), (PIN["bytes"], size))
+            self.assertEqual(control.measure(PIN, opener), (PIN["bytes"], size, False))
         self.assertEqual(opener.url.get_header("Range"), "bytes=0-1048575")
         for data in (b"", b"GGUF", b"<html>", gguf(general__architecture="x"), gguf(**shape)[:60]):
-            self.assertEqual(control.measure(PIN, Opener(data)), (PIN["bytes"], None))
+            self.assertEqual(control.measure(PIN, Opener(data)), (PIN["bytes"], None, False))
+        layers = gguf(general__architecture="x", x__nextn_predict_layers=1)
+        self.assertTrue(control.measure(PIN, Opener(layers))[2])
+        self.assertEqual(control.placement({}, PIN, settings(), dict(devices=["Vulkan0"]), 0, 1, True)["draft"], "mtp")
 
     def test_a_table_read_from_disk_takes_no_memory(self):
         name = artifacts.LAZY.encode()
         table = b"GGUF" + struct.pack("<IQQQ", 3, 1, 0, len(name)) + name
-        self.assertEqual(control.measure(PIN, Opener(table)), (0, None))
+        self.assertEqual(control.measure(PIN, Opener(table)), (0, None, False))
 
     def test_a_placement_defaults_to_the_device_and_the_size_of_the_file(self):
         config = settings()
@@ -151,7 +154,7 @@ class Controlling(unittest.TestCase):
         self.enterContext(patch.object(nodes, "memory", return_value=(32000, 20000)))
         self.enterContext(patch.object(nodes, "admission_memory", return_value=20000))
         self.enterContext(patch.object(control, "resolve", return_value=dict(PIN)))
-        self.enterContext(patch.object(control, "measure", return_value=(PIN["bytes"], None)))
+        self.enterContext(patch.object(control, "measure", return_value=(PIN["bytes"], None, False)))
         disk = self.enterContext(patch.object(control.shutil, "disk_usage"))
         disk.return_value.free = 1 << 40
         self.disk = disk

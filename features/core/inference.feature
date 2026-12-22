@@ -46,6 +46,11 @@ Feature: A fleet can declare immutable models and where to run them
     When the fleet configuration is judged by the schema and by the parser
     Then both accept it
 
+  Scenario: A placement may draft with the layers its model brings
+    Given the fleet configuration sets "services.inference.nodes.worker-one.models.0.draft" to "mtp"
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
   Scenario: A model published in several files names each of them
     Given the fleet configuration sets "services.inference.catalog.tiny.shards" to [{"url": "https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/quant/tiny-2.gguf", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "bytes": 4096}]
     When the fleet configuration is judged by the schema and by the parser

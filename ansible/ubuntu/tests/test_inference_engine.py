@@ -193,6 +193,11 @@ class InferenceEngine(unittest.TestCase):
             for flag in ("--batch-size", "--ubatch-size"):
                 self.assertEqual(args[args.index(flag) + 1] if flag in args else None, expected)
 
+    def test_only_a_placement_that_asks_drafts(self):
+        args = engine.Engine(dict(MODEL, draft="mtp"), Path("12"))._llama()
+        self.assertEqual(args[args.index("--spec-type") + 1], "draft-mtp")
+        self.assertNotIn("--spec-type", engine.Engine(MODEL, Path("12"))._llama())
+
     def test_shards_are_named_and_mapped_so_a_table_can_stay_on_disk(self):
         for device, mode in (("Vulkan0", "mmap"), ("cpu", None)):
             args = engine.Engine(dict(MODEL, device=device, shards=[Path("34"), Path("56")]), Path("12"))._llama()
