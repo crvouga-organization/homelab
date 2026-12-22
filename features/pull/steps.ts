@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -61,6 +62,7 @@ export class PullWorld extends World {
   serializedWorkerBucket?: string;
   cleanRevisions = new Set<string>();
   installFails = false;
+  convergeFails = false;
 
   ensureBucket(): PullStore {
     if (!this.store) {
@@ -137,6 +139,7 @@ export class PullWorld extends World {
         return ok();
       }
       if (command[0] === 'mise' && command.includes('src/node-converge.ts')) {
+        if (this.convergeFails) return { ...ok(), ok: false };
         // Without its dependencies the revision cannot start.
         if (existsSync(modules) && !existsSync(join(modules, 'installed')))
           return { ...ok(), ok: false };
@@ -325,6 +328,78 @@ Given(
       now: () => new Date(iso),
     });
     expect(outcome).toMatchObject({ status: { status: 'failed' } });
+  }
+);
+
+Given('worker {string} cannot converge', (world, id: string) => {
+  world.ensureWorker(id);
+  world.convergeFails = true;
+});
+
+Given('worker {string} can converge again', (world, id: string) => {
+  world.ensureWorker(id);
+  world.convergeFails = false;
+});
+
+Given(
+  'worker {string} failed to converge {int} time(s) in a row, the last at {string}',
+  async (world, id: string, failures: number, iso: string) => {
+    for (let attempt = 0; attempt < failures; attempt += 1) {
+      const outcome = await reconcileWorker({
+        node: id,
+        home: world.ensureWorker(id),
+        store: world.ensureBucket(),
+        run: world.fakeRunner(),
+        now: () => new Date(iso),
+        // Each failure is a real attempt, whatever wait the one before set.
+        force: true,
+      });
+      expect(outcome).toMatchObject({ status: { status: 'failed' } });
+    }
+    world.commands = [];
+  }
+);
+
+Given(
+  'a pull of revision {string} by worker {string} lost power while it was unpacked',
+  (world, revision: string, id: string) => {
+    const root = join(world.ensureWorker(id), '.local/share/personal/fleet');
+    const run = '0b1c2d3e-4f50-4617-8899-aabbccddeeff';
+    mkdirSync(join(root, 'revisions', `.unpack-${revision}-${run}`, '.git'), {
+      recursive: true,
+    });
+    writeFileSync(join(root, `pull-${run}.bundle`), 'half a bundle');
+  }
+);
+
+When(
+  'worker {string} is forced to reconcile at {string}',
+  async (world, id: string, iso: string) => {
+    world.commands = [];
+    world.outcome = await reconcileWorker({
+      node: id,
+      home: world.ensureWorker(id),
+      store: world.ensureBucket(),
+      run: world.fakeRunner(),
+      now: () => new Date(iso),
+      force: true,
+    });
+  }
+);
+
+Then('the next attempt is due at {string}', (world, iso: string) => {
+  expect(world.outcome).toMatchObject({ retryAt: iso });
+});
+
+Then(
+  'worker {string} holds nothing of the interrupted pull',
+  (world, id: string) => {
+    const root = join(world.ensureWorker(id), '.local/share/personal/fleet');
+    const left = [
+      ...readdirSync(root),
+      ...readdirSync(join(root, 'revisions')),
+    ].filter((name) => name.endsWith('.bundle') || name.startsWith('.unpack-'));
+    expect(left).toEqual([]);
   }
 );
 

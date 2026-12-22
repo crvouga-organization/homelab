@@ -101,6 +101,19 @@ Feature: The disk GC removes only what a node can rebuild
         | 40   | an untracked file        | kept    |
         | 40   | a process running in it  | kept    |
 
+    Scenario: A worktree someone locked is kept, and Git is not asked to remove it
+      "git worktree lock" says the worktree is to stay. Git refuses to remove
+      one, so asking again on every run only costs examining the whole
+      worktree first.
+      Given the checkout has a remote that holds its commits
+      And an agent worktree "fix-login" of the checkout under ".t3/worktrees/project" with nothing unsaved, locked with git worktree lock
+      And the worktree was last used 40 days ago
+      When the disk GC runs with these limits:
+        | --worktree-root      | .t3/worktrees |
+        | --worktree-idle-days | 30            |
+      Then the worktree is kept
+      And the run says the worktree is kept as "locked"
+
     Scenario: A cache past its cap loses its oldest files until it fits
       Given the cache ".bun/install/cache" holds 6 files of 1 MiB, written an hour apart
       When the disk GC runs with these limits:

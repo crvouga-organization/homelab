@@ -670,6 +670,9 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - **Confirm:** The `anchor:watch` and `anchor:releases` checks of `homelab check`, or `homelab converge --schedule status --json`; on the anchor, `journalctl -u homelab-worker-pull`.
 - **Fix:** Bring the anchor back, or name another worker as `anchor` in `fleet.json` and run `homelab converge`. The jobs start again by themselves.
 - **Escalate:** An anchor that is on and keeps failing the same way is an issue with the code.
+- **A look that fails** warns, with one of the codes below or a `RELEASE_*` code, and is tried again at the next look. Once looks have failed for two intervals and an hour, `anchor:releases` fails and the watch reports the anchor as degraded: the fleet has stopped taking releases. `homelab converge` on the manager publishes a release meanwhile.
+- The anchor never follows GitHub back to a release earlier than the newest one it has dealt with (a release deleted, or an earlier one published again). Take the fleet back with `homelab converge --rollback`.
+- The canary of a release the anchor publishes is the declared canary, else the first worker, that has reported within two drift checks; a worker that is switched off and not parked is passed over.
 
 - `ANCHOR_WATCH_STALE`: the anchor has not watched the fleet lately, so nobody is notified and no heartbeat is stored. It is off, offline or its pull agent does not run.
 - `ANCHOR_RELEASES_STALE`: the anchor follows releases and has not looked for one lately. The fleet keeps the revision it runs.
@@ -800,6 +803,7 @@ To authorize every enrolled environment's agents to work with full access on eve
 - **Meaning:** The manager publishes an immutable deployment manifest, revision bundle and current pointer to the fleet bucket. Each enrolled worker polls the bucket via `homelab-worker-pull.timer`, verifies digests, converges locally and reports structured status to `workers/<node>/status.json`.
 - **Confirm:** Run `homelab converge --json` or `homelab notify --json` on the manager, or inspect `journalctl -u homelab-worker-pull` on the worker.
 - **Fix:** Ensure the fleet bucket is configured in `fleet.json` and reachable with valid credentials. On the worker, verify `~/.config/homelab/worker-bucket.json` (mode `0600`) and `homelab-worker-pull.timer`.
+- **Retry:** A worker tries a deployment that failed again by itself: one poll later, then twice as long after each failure in a row, one drift check (an hour) at most. Another deployment is tried at once. To try the same one now, run `/usr/local/lib/personal-fleet/worker-pull.sh --force` on the worker, as its account.
 - **Escalate:** If a worker repeatedly fails pull convergence after network and bucket access are restored, file an issue with the failure code and check IDs (never credentials or raw logs).
 
 - `PULL_DEPLOYMENT_READ_FAILED`: verify bucket access and the current deployment document. Republish with manager converge if the pointer is corrupt.

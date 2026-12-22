@@ -32,6 +32,24 @@ Feature: The anchor brings each new release to the fleet
       Then its canary is "worker-two"
       And "worker-one" is still parked in it
 
+    Scenario Outline: A canary that <case> is passed over for a worker that reports
+      A canary that is switched off would hold every other worker back for
+      good: nobody else takes the release before it has.
+      Given "worker-one" reported the deployment converged at "<canary>"
+      And "worker-two" reported the deployment converged at "2026-12-20T11:55:00Z"
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then its canary is "<chosen>"
+
+      Examples:
+        | case                         | canary               | chosen     |
+        | reported five minutes ago    | 2026-12-20T11:55:00Z | worker-one |
+        | has been silent for two days | 2026-12-18T11:55:00Z | worker-two |
+
+    Scenario: A canary that never reported is passed over too
+      Given "worker-two" reported the deployment converged at "2026-12-20T11:55:00Z"
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then its canary is "worker-two"
+
     Scenario Outline: A release that <fault> changes nothing, and is tried again
       Given the release <fault> with "<code>"
       When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
@@ -83,6 +101,36 @@ Feature: The anchor brings each new release to the fleet
       Given the newest release is "1.4.1", built from the commit "cccccccccccccccccccccccccccccccccccccccc"
       When the pull agent of "worker-two" wakes at "2026-12-20T13:00:00Z"
       Then the fleet's deployment is the commit "cccccccccccccccccccccccccccccccccccccccc"
+
+  Rule: The fleet never follows GitHub back to an earlier release
+    What GitHub calls the newest release moves back when a release is
+    deleted, or when the run of an earlier one is finished after a later one.
+    Only a person takes the fleet back, with a rollback.
+
+    Background:
+      Given the newest release is "1.10.0", built from the commit "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      And the pull agent of "worker-two" woke at "2026-12-20T12:00:00Z"
+
+    Scenario Outline: The newest release moving from 1.10.0 to <version> <effect>
+      Given the newest release is "<version>", built from the commit "cccccccccccccccccccccccccccccccccccccccc"
+      When the pull agent of "worker-two" wakes at "2026-12-20T13:00:00Z"
+      Then the fleet's deployment is the commit "<commit>"
+      And the anchor recorded the release "<recorded>" as "<outcome>"
+      And the release was verified <verified> times
+
+      Examples:
+        | version | effect                | commit                                   | recorded | outcome   | verified |
+        | 1.9.0   | changes nothing       | bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb | 1.10.0   | current   | 1        |
+        | 0.99.99 | changes nothing       | bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb | 1.10.0   | current   | 1        |
+        | 1.10.1  | is published          | cccccccccccccccccccccccccccccccccccccccc | 1.10.1   | published | 2        |
+        | 2.0.0   | is published          | cccccccccccccccccccccccccccccccccccccccc | 2.0.0    | published | 2        |
+
+    Scenario: An earlier release does not end a rollback either
+      Given the manager rolled the fleet back to the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      And the newest release is "1.9.0", built from the commit "cccccccccccccccccccccccccccccccccccccccc"
+      When the pull agent of "worker-two" wakes at "2026-12-20T13:00:00Z"
+      Then the fleet's deployment is the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      And the anchor recorded the release "1.10.0" as "held"
 
   Rule: A manager that slept through a release never takes the fleet back
 

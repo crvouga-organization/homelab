@@ -175,6 +175,82 @@ Feature: Workers automatically pull the approved deployment from the bucket
       And worker "worker-one" reported failure "PULL_BUNDLE_DIGEST_MISMATCH"
       And no local commands ran during the reconcile
 
+  Rule: A deployment that failed is tried again later and later
+    A failure costs a whole convergence. Polled every two minutes, a worker
+    that cannot converge would run nothing else, so it waits one poll after
+    the first failure and twice as long after each one that follows, up to one
+    drift check. That keeps its failed report fresh for whoever watches.
+
+    Background:
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
+      And worker "worker-one" cannot converge
+
+    Scenario: A failed deployment is left alone until its next attempt is due
+      Given worker "worker-one" failed to converge 1 time in a row, the last at "2026-12-01T10:00:00.000Z"
+      When worker "worker-one" reconciles at "2026-12-01T10:01:00.000Z"
+      Then the reconcile outcome is "backing-off"
+      And the next attempt is due at "2026-12-01T10:02:00.000Z"
+      And no local commands ran during the reconcile
+
+    Scenario Outline: After <failures> failures in a row the next attempt waits until <due>
+      Given worker "worker-one" failed to converge <failures> times in a row, the last at "2026-12-01T10:00:00.000Z"
+      When worker "worker-one" reconciles at "2026-12-01T10:00:30.000Z"
+      Then the next attempt is due at "<due>"
+
+      Examples:
+        | failures | due                      |
+        | 2        | 2026-12-01T10:04:00.000Z |
+        | 3        | 2026-12-01T10:08:00.000Z |
+        | 5        | 2026-12-01T10:32:00.000Z |
+        | 6        | 2026-12-01T11:00:00.000Z |
+        | 40       | 2026-12-01T11:00:00.000Z |
+
+    Scenario: The attempt that is due runs and reports the failure again
+      Given worker "worker-one" failed to converge 3 times in a row, the last at "2026-12-01T10:00:00.000Z"
+      When worker "worker-one" reconciles at "2026-12-01T10:08:00.000Z"
+      Then the reconcile outcome is "applied"
+      And worker "worker-one" reported status "failed" for the current deployment
+
+    Scenario: Another deployment is tried at once
+      Given worker "worker-one" failed to converge 6 times in a row, the last at "2026-12-01T10:00:00.000Z"
+      And the manager published revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" with config '{"version":3,"mark":"v1"}'
+      And worker "worker-one" can converge again
+      When worker "worker-one" reconciles at "2026-12-01T10:00:30.000Z"
+      Then worker "worker-one" reported status "converged" for the current deployment
+
+    Scenario: A forced pull does not wait
+      Given worker "worker-one" failed to converge 6 times in a row, the last at "2026-12-01T10:00:00.000Z"
+      And worker "worker-one" can converge again
+      When worker "worker-one" is forced to reconcile at "2026-12-01T10:00:30.000Z"
+      Then worker "worker-one" reported status "converged" for the current deployment
+
+    Scenario: A failure dated after now does not hold the deployment back
+      The clock was wrong when it failed and has been set back since.
+      Given worker "worker-one" failed to converge 6 times in a row, the last at "2026-12-02T10:00:00.000Z"
+      And worker "worker-one" can converge again
+      When worker "worker-one" reconciles at "2026-12-01T10:00:00.000Z"
+      Then worker "worker-one" reported status "converged" for the current deployment
+
+    Scenario: A deployment that converged counts its failures from one again
+      Given worker "worker-one" failed to converge 3 times in a row, the last at "2026-12-01T10:00:00.000Z"
+      And worker "worker-one" can converge again
+      And worker "worker-one" has already reconciled at "2026-12-01T10:08:00.000Z"
+      And worker "worker-one" cannot converge
+      And worker "worker-one" failed to converge 1 time in a row, the last at "2026-12-01T11:10:00.000Z"
+      When worker "worker-one" reconciles at "2026-12-01T11:11:00.000Z"
+      Then the next attempt is due at "2026-12-01T11:12:00.000Z"
+
+  Rule: A pull that was interrupted leaves nothing behind
+
+    Scenario: The next download removes a half-unpacked revision and its bundle
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
+      And a pull of revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" by worker "worker-one" lost power while it was unpacked
+      When worker "worker-one" reconciles
+      Then worker "worker-one" reported status "converged" for the current deployment
+      And worker "worker-one" holds nothing of the interrupted pull
+
   Rule: Manager visibility and worker-scoped credentials
 
     Scenario: A fresh worker verification satisfies a waiting manager on the first read

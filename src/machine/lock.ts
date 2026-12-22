@@ -30,14 +30,22 @@ function processAlive(pid: number): boolean {
 
 /** True only when the lock is provably abandoned: its recorded owner process
  * no longer exists (killed, crashed, closed terminal, reboot), or it never
- * recorded one and is older than the grace period. Anything uncertain is held. */
-async function lockAbandoned(lock: string): Promise<boolean> {
+ * recorded one and is older than the grace period. Anything uncertain is held.
+ *
+ * `guarded` is said by the holder of the kernel lock. An owner that records
+ * having held it (`guard`) keeps it for as long as it runs, so it is gone,
+ * whatever process has its number since: after a reboot that is often a
+ * daemon, which would keep the lock for good. */
+async function lockAbandoned(lock: string, guarded = false): Promise<boolean> {
   try {
     const owner: unknown = JSON.parse(
       await readFile(join(lock, 'owner.json'), 'utf8')
     );
     if (record(owner) && Number.isInteger(owner['pid']))
-      return !processAlive(owner['pid'] as number);
+      return (
+        (guarded && owner['guard'] === true) ||
+        !processAlive(owner['pid'] as number)
+      );
   } catch {
     // Missing or unreadable owner: fall through to the age check.
   }
@@ -91,7 +99,7 @@ export async function withMachineLock<T>(
     }
     // Keep the historical directory for compatibility with running releases.
     // Only the kernel lock holder may judge, remove or create this directory.
-    if (await lockAbandoned(lock)) {
+    if (await lockAbandoned(lock, true)) {
       await rm(lock, { recursive: true, force: true });
       await reclaimed();
     }
@@ -112,6 +120,7 @@ export async function withMachineLock<T>(
         pid: process.pid,
         startedAt: new Date().toISOString(),
         run: randomUUID(),
+        guard: true,
       }) + '\n';
     try {
       await writeFile(join(lock, 'owner.json'), owner, {

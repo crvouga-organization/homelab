@@ -155,10 +155,19 @@ const LocalPullStateSchema = z.object({
   convergedAt: isoTimeField.optional(),
 });
 
+/** The deployment that last failed on this worker, and how often in a row. */
+const LocalPullFailureSchema = z.object({
+  version: z.literal(1),
+  deploymentId: sha256Field,
+  attempts: z.number().int().positive(),
+  failedAt: isoTimeField,
+});
+
 export type CurrentDeploymentPointer = z.infer<typeof CurrentPointerSchema>;
 export type WorkerDeploymentManifest = z.infer<typeof DeploymentManifestSchema>;
 export type WorkerPullStatus = z.infer<typeof WorkerStatusSchema>;
 export type LocalPullState = z.infer<typeof LocalPullStateSchema>;
+export type LocalPullFailure = z.infer<typeof LocalPullFailureSchema>;
 
 export function buildDeploymentManifest(
   spec: DeploymentSpec,
@@ -218,3 +227,20 @@ export function parseWorkerStatus(
 export const parseLocalPullState = (
   text: string | null
 ): LocalPullState | null => parseJson(LocalPullStateSchema, text);
+
+export const parseLocalPullFailure = (
+  text: string | null
+): LocalPullFailure | null => parseJson(LocalPullFailureSchema, text);
+
+/** How long a worker leaves a deployment alone after it failed `attempts`
+ * times in a row: one poll, then twice as long after each failure, never
+ * longer than a drift check. A failed report is therefore renewed long
+ * before `staleVerification` would call it stale.
+ */
+export function retryDelayMs(
+  attempts: number,
+  maxMs = policy.pullAgent.driftCheckMinutes * 60_000,
+  baseMs = policy.pullAgent.intervalSeconds * 1000
+): number {
+  return Math.min(maxMs, baseMs * 2 ** Math.min(attempts - 1, 30));
+}

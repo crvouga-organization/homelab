@@ -187,6 +187,17 @@ Given(
   }
 );
 
+Given(
+  'a lock whose owner is recorded as a sync with the number of the process running these scenarios',
+  async (world) => {
+    await mkdir(lock(world));
+    await writeFile(
+      join(lock(world), 'owner.json'),
+      JSON.stringify({ version: 1, pid: process.pid, guard: true })
+    );
+  }
+);
+
 Given('a lock that records no owner', async (world) => {
   await mkdir(lock(world));
 });

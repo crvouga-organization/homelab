@@ -414,15 +414,22 @@ Given(
     writeJobs(world.store, { version: 1, node, watchedAt: at })
 );
 Given(
-  /^it last looked for a release at "([^"]+)", (published|failed)$/,
-  async (world, at: string, outcome: 'published' | 'failed') => {
+  /^it last looked for a release at "([^"]+)", (published|failed)(?: as every look since "([^"]+)")?$/,
+  async (
+    world,
+    at: string,
+    outcome: 'published' | 'failed',
+    since: string | undefined
+  ) => {
     await writeJobs(world.store, {
       ...(await readJobs(world.store))!,
       releases: {
         checkedAt: at,
         outcome,
         release: '1.4.0',
-        ...(outcome === 'failed' ? { code: 'RELEASE_ATTESTATION_FAILED' } : {}),
+        ...(outcome === 'failed'
+          ? { code: 'RELEASE_ATTESTATION_FAILED', failingSince: since ?? at }
+          : {}),
       },
     });
   }

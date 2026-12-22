@@ -14,6 +14,7 @@ import {
 import type { Bucket } from '../state/bucket';
 import { discoverTailnet } from '../tailscale';
 import type { Check, NodeReport, Runner } from '../types';
+import { anchorJobChecks } from './record';
 
 type Machine = { id: string; network?: { tailscaleName: string } };
 
@@ -85,6 +86,16 @@ const offline = (id: string): Check => ({
   },
 });
 
+/** `anchor:releases` once it fails: an anchor that no longer brings releases
+ * to the fleet is unhealthy, and whoever is notified hears of it.
+ */
+async function stuckReleases(store: PullStore, now: Date): Promise<Check[]> {
+  const checks = await anchorJobChecks(store, fleet, now).catch(() => []);
+  return checks.filter(
+    (check) => check.id === 'anchor:releases' && check.status === 'fail'
+  );
+}
+
 /** The revision the bucket names, applied once every worker runs it. */
 export function publishedRevision(
   overview: FleetPullOverview
@@ -122,7 +133,17 @@ export function reportedWatchServices(
       return overview && publishedRevision(overview);
     },
     pullStatus: inspect,
-    status: () => reportedHealth(store, fleet.workers, run, now()),
+    status: async () => {
+      const [reports, stuck] = await Promise.all([
+        reportedHealth(store, fleet.workers, run, now()),
+        stuckReleases(store, now()),
+      ]);
+      return reports.map((report) =>
+        report.node === fleet.anchor
+          ? { ...report, checks: [...report.checks, ...stuck] }
+          : report
+      );
+    },
     store: bucketStore(bucket),
     secrets: secret,
     send: fetch,
