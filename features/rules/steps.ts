@@ -88,6 +88,8 @@ interface Workflow {
 
 export class RulesWorld extends World {
   tasks: Located[] = [];
+  /** Every systemd service a playbook writes: where, and its lines. */
+  services: { path: string; lines: string[] }[] = [];
   /** What the last "When … is read / searched" step found. */
   found: string[] = [];
   /** Names the feature states are not codes, where one could stand. */
@@ -166,6 +168,52 @@ When('every task of every playbook is read', async (world) => {
     for (const task of tasksOf(parse(read(path))))
       world.tasks.push({ path, task });
 });
+
+/** The lines of every systemd unit a playbook writes. A unit is the text
+ * from `[Unit]` to the first line that is no section, setting, comment or
+ * template statement.
+ */
+function unitsOf(text: string): string[][] {
+  const lines = text.split('\n').map((line) => line.trim());
+  const part = /^(\[[A-Za-z]+\]|[A-Za-z]+=.*|#.*|\{%.*%\}|)$/;
+  return lines.flatMap((line, start) => {
+    if (line !== '[Unit]') return [];
+    let end = start;
+    while (end < lines.length && part.test(lines[end]!)) end += 1;
+    return [lines.slice(start, end)];
+  });
+}
+
+When('every systemd service a playbook declares is read', async (world) => {
+  for (const path of await files('ansible/**/*.{yml,service}'))
+    for (const lines of unitsOf(read(path)))
+      if (lines.includes('[Service]')) world.services.push({ path, lines });
+});
+
+Then('there are more than {int} services', (world, count: number) => {
+  expect(world.services.length).toBeGreaterThan(count);
+});
+
+Then(
+  'every oneshot service that runs again sets {string}',
+  (world, setting: string) => {
+    const sets = (lines: string[], name: string): boolean =>
+      lines.some((line) => line.startsWith(`${name}=`));
+    const jobs = world.services.filter(
+      ({ lines }) =>
+        lines.includes('Type=oneshot') && !sets(lines, 'RemainAfterExit')
+    );
+    expect(jobs.length).toBeGreaterThan(5);
+    expect(
+      jobs
+        .filter(({ lines }) => !sets(lines, setting))
+        .map(
+          ({ path, lines }) =>
+            `${path}: ${lines.find((line) => line.startsWith('Description='))}`
+        )
+    ).toEqual([]);
+  }
+);
 
 Then('there are more than {int} tasks', (world, count: number) => {
   expect(world.tasks.length).toBeGreaterThan(count);
