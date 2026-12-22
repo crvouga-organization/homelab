@@ -229,6 +229,11 @@ invalidate it on the next cold load. If startup fails, another eligible
 engine can start on that same device before the request is sent. Incomplete
 comparisons are retried on later cold loads.
 
+Optional `batch` is how many prompt tokens are read at once (32 to 4096,
+512 on Vulkan). A coding agent sends long prompts, and a larger batch reads
+them faster on a GPU: measure it. It needs more device memory, and an
+abandoned prompt still runs to the end of its batch.
+
 Each active instance reserves `memoryMiB` within `budgetMiB`. Include
 weights, KV caches for all slots and runtime overhead. Keep `reserveMiB`
 available to T3, Actions runners and the OS. The admission check considers
@@ -436,6 +441,20 @@ pressure stopped the test. A subsequent gateway request completed a
 not measure long-context recall or the maximum supported window.
 Keep a 5 GiB host reserve in addition to the 15 GiB instance budget. When
 available RAM falls below 20 GiB the router excludes the cold instance.
+
+### A coding agent on Ubuntu Asahi
+
+The same M2 Max served OpenCode with Qwen3.6 35B A3B (UD-IQ3_S, 13,676,723,168
+bytes) in one 40,960-token slot, `batch` 1024 and `memoryMiB` 15872. The
+agent's first request was about 12,000 tokens. It fixed a bug, wrote a test and
+ran it in 201 s: 149 s for the first reply, 20 to 30 s for each later step,
+because the slot keeps the prompt it has read. Generation ran at 20 to 25
+tokens/s. A 2,532-token prompt was read at 46, 98 and 121 tokens/s with a batch
+of 256, 1024 and 2048. A context of 65,536 with a batch of 2048 did not fit.
+
+Inkling 2 Mini read a 7,977-token prompt at 35 tokens/s on this GPU, and at 27
+on eight cores of a busy AMD worker. Prompt speed decides whether an agent is
+usable: measure it with a prompt of that size.
 
 ### Smaller workloads
 

@@ -555,6 +555,11 @@
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 86400
+                        },
+                        "batch": {
+                          "type": "integer",
+                          "minimum": 32,
+                          "maximum": 4096
                         }
                       },
                       "required": [

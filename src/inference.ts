@@ -66,6 +66,7 @@ const model = z.strictObject({
   tools: z.boolean(),
   state: z.enum(['cached', 'serve', 'absent']),
   idleSeconds: z.int().min(0).max(86400),
+  batch: z.int().min(32).max(4096).optional(),
 });
 
 const node = z.strictObject({

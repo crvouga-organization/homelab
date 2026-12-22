@@ -41,6 +41,11 @@ Feature: A fleet can declare immutable models and where to run them
     When the fleet configuration is judged by the schema and by the parser
     Then both accept it
 
+  Scenario: A placement may say how much of a prompt is read at once
+    Given the fleet configuration sets "services.inference.nodes.worker-one.models.0.batch" to 2048
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
   Scenario Outline: Only pinned downloads and bounded, literal settings are accepted
     Given the fleet configuration sets "services.inference.<field>" to <value>
     When the fleet configuration is judged by the schema and by the parser
@@ -67,6 +72,7 @@ Feature: A fleet can declare immutable models and where to run them
       | nodes.worker-one.models.0.tools       | "true"                                                                                                   |
       | nodes.worker-one.models.0.state       | "run"                                                                                                    |
       | nodes.worker-one.models.0.idleSeconds | -1                                                                                                       |
+      | nodes.worker-one.models.0.batch       | 16                                                                                                       |
       | token                                 | "forbidden"                                                                                              |
 
   Scenario Outline: The fleet must know the node, catalog model and backend device

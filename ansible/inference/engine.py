@@ -236,6 +236,9 @@ class Engine:
             args.extend([SERVER, "--model", self.path, "--alias", s["model"]])
         args.extend(["--host", self._socket, "--offline", "--verbosity", "4", "--no-ui",
                      "--no-agent", "--no-mmproj", "--fit", "off", "--cache-ram", "0",
+                     # Some models resume a chat from snapshots, tens of MiB each. The
+                     # default of 32 outgrows the memory limit during a long chat.
+                     "--ctx-checkpoints", "8",
                      "--threads", str(s["threads"]), "--parallel", str(s["slots"]),
                      "--ctx-size", str(s["context"] * s["slots"]), "--no-kv-unified",
                      "--poll", "0", "--no-context-shift", "--split-mode", "none",
@@ -248,7 +251,12 @@ class Engine:
         if device.startswith("Vulkan"):
             # Avoid paging weights into an already full shared-memory GPU budget.
             args.extend(["--load-mode", "none", "--lazy-mode", "off", "--no-repack",
-                         "--no-warmup", "--batch-size", "512", "--ubatch-size", "512"])
+                         "--no-warmup"])
+        # How much of a prompt is read at once: more is faster on a GPU, takes
+        # more memory, and is how long an abandoned prompt still runs.
+        batch = s.get("batch", 512 if device.startswith("Vulkan") else None)
+        if batch:
+            args.extend(["--batch-size", str(batch), "--ubatch-size", str(batch)])
         return args
 
     def _command(self):

@@ -185,6 +185,14 @@ class InferenceEngine(unittest.TestCase):
             with self.subTest(update=update), self.assertRaises(ValueError):
                 list(instance.chat(dict(BODY, **update)))
 
+    def test_batch_follows_the_placement_and_defaults_only_for_vulkan(self):
+        for device, batch, expected in (("Vulkan0", None, "512"), ("Vulkan0", 2048, "2048"),
+                                        ("cpu", 1024, "1024"), ("cpu", None, None)):
+            spec = dict(MODEL, device=device, **({"batch": batch} if batch else {}))
+            args = engine.Engine(spec, Path("12"))._llama()
+            for flag in ("--batch-size", "--ubatch-size"):
+                self.assertEqual(args[args.index(flag) + 1] if flag in args else None, expected)
+
     def test_linux_scope(self):
         with patch.object(engine, "LINUX", True):
             args = self.instance()._command()
