@@ -85,3 +85,10 @@ Feature: The schedule of a fleet with an anchor is the anchor's
         | A release could not be verified | on    | 2026-12-20T11:50:00Z | 2026-12-20T11:40:00Z | failed                                            | passes | warns    |
         | Releases have failed for hours  | on    | 2026-12-20T11:50:00Z | 2026-12-20T11:40:00Z | failed as every look since "2026-12-20T03:00:00Z" | passes | fails    |
         | Releases are not followed       | off   | 2026-12-20T11:50:00Z | 2026-12-20T08:00:00Z | published                                         | passes | skips    |
+
+    Scenario: An anchor that watches and cannot notify anybody fails
+      Given the anchor "worker-two" last watched the fleet at "2026-12-20T11:50:00Z"
+      And its last watch failed "notify:webhook, watch:heartbeat"
+      When check looks at the anchor's jobs
+      Then the check "anchor:watch" fails
+      And the check "anchor:watch" says "ANCHOR_WATCH_FAILING" and names "notify:webhook, watch:heartbeat"

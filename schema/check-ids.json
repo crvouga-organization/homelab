@@ -12,7 +12,7 @@
     },
     {
       "id": "anchor:watch",
-      "meaning": "The anchor watched the fleet lately, so the heartbeat reaches the bucket.",
+      "meaning": "The anchor watched the fleet lately, stored the heartbeat and delivered its notifications.",
       "severity": "required",
       "repair": {
         "manual": "The anchor does this work by itself each time its pull agent wakes: bring the machine back, or name another anchor and converge."

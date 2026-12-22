@@ -143,3 +143,17 @@ Feature: The anchor brings each new release to the fleet
         | relation         | result                                         |
         | comes after      | "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"     |
         | does not contain | its own commit                                 |
+
+  Rule: A run that was killed leaves no bundle behind for good
+
+    Scenario Outline: A bundle written <age> minutes ago <fate> when the next one is made
+      A bundle takes a few megabytes and is removed by the run that wrote it,
+      unless that run is killed. Writing one takes two minutes at most.
+      Given the anchor still has the file "transfer-aaaaaaaa-0000.bundle" from <age> minutes ago
+      When the anchor bundles the commit "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      Then the anchor <state> the file "transfer-aaaaaaaa-0000.bundle"
+
+      Examples:
+        | age | fate     | state         |
+        | 61  | is swept | no longer has |
+        | 1   | stays    | still has     |

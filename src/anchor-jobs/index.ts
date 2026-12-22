@@ -1,5 +1,9 @@
 import { join } from 'node:path';
-import { fleetWatch, type FleetWatchServices } from '../cli/fleet-watch';
+import {
+  fleetWatch,
+  watchFailures,
+  type FleetWatchServices,
+} from '../cli/fleet-watch';
 import type { FleetDefinition } from '../definition';
 import type { PullStore } from '../pull/store';
 import { scheduleIntervals } from '../schedule-check';
@@ -29,6 +33,8 @@ export interface AnchorJobServices {
   releases: ReleaseSource;
   watch: FleetWatchServices;
   now: () => Date;
+  /** Writes one line to the journal of the pull agent. */
+  log: (line: string) => void;
 }
 
 export function anchorJobServices(
@@ -45,6 +51,7 @@ export function anchorJobServices(
     ),
     watch: reportedWatchServices(bucket, store, run),
     now: () => new Date(),
+    log: (line) => process.stderr.write(`homelab-worker-pull: ${line}\n`),
   };
 }
 
@@ -81,8 +88,10 @@ export async function runAnchorJobs(
   )
     await keep({ releases: await look(services, jobs.releases, now) });
   if (due(jobs.watchedAt, watchMinutes * 60, now)) {
-    await fleetWatch({}, services.watch);
-    await keep({ watchedAt: now.toISOString() });
+    const failing = watchFailures(await fleetWatch({}, services.watch));
+    if (failing.length)
+      services.log(`the watch of the fleet failed: ${failing.join(', ')}`);
+    await keep({ watchedAt: now.toISOString(), watchFailing: failing });
   }
   return jobs;
 }

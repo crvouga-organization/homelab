@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 530 codes; 117 need a person.
+There are 532 codes; 117 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -676,6 +676,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - The canary of a release the anchor publishes is the declared canary, else the first worker, that has reported within two drift checks; a worker that is switched off and not parked is passed over.
 
 - `ANCHOR_WATCH_STALE`: the anchor has not watched the fleet lately, so nobody is notified and no heartbeat is stored. It is off, offline or its pull agent does not run.
+- `ANCHOR_WATCH_FAILING`: the anchor watched the fleet, and a part of the watch itself failed; the check names which. `notify:*`: no address could be read for a target, or it did not take a notification. Check that it answers with `homelab notify --test`, and run `homelab converge`, which grants the anchor the secret. A notification no target took is sent again at the next watch; one that another target took is not. `watch:heartbeat`: the anchor could not write to the bucket.
 - `ANCHOR_RELEASES_STALE`: the anchor follows releases and has not looked for one lately. The fleet keeps the revision it runs.
 - `ANCHOR_RELEASE_LOOKUP_FAILED`: GitHub did not name the newest release: no network, `gh` is not signed in on the anchor, or the repository has no release. The next look tries again.
 - `ANCHOR_RELEASE_FAILED`: a look for a release ended without a reason of its own, usually because the bucket did not answer. The next look tries again.
@@ -828,6 +829,7 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `WORKER_PULL_FAILED`: the worker pulled the published deployment and reported a blocking convergence failure. Inspect the worker's reported checks or `journalctl -u homelab-worker-pull`.
 - `PULL_MANIFEST_INVALID`: the published deployment manifest in the bucket was missing or failed digest verification. Republish with `homelab converge` on the manager.
 - `PULL_CONFIG_DIGEST_MISMATCH`: the fleet configuration text did not match its SHA-256 digest in the manifest. Republish with `homelab converge` on the manager.
+- `DEPLOYMENT_PRUNE_FAILED`: the deployment was published, but older ones could not be removed from the bucket: a warning, and the bucket keeps growing. Give the bucket credentials permission to list and delete objects; the next publication removes what is left.
 - `PULL_BUNDLE_MISSING`: the content-addressed Git bundle for the approved revision was not found in the bucket. Republish with `homelab converge` on the manager.
 - `PULL_BUNDLE_DIGEST_MISMATCH`: the downloaded revision bundle failed SHA-256 verification. Republish with `homelab converge` on the manager.
 - `PULL_GIT_INIT_FAILED`: initializing the fleet-owned revision directory on the worker failed. Check disk space and permissions under `~/.local/share/personal/fleet/revisions`.

@@ -19,6 +19,7 @@ import {
   readWorkerStatus,
   waitForWorkers,
   writeWorkerStatus,
+  type PublishResult,
   type PullStore,
 } from '../pull/store';
 import type { WorkerDeploymentManifest, WorkerPullStatus } from '../pull/types';
@@ -580,6 +581,27 @@ async function pinned(
     : {};
 }
 
+/** What converge says of a deployment it published. */
+export function publishedCheck({ manifest, pruned }: PublishResult): Check {
+  const id = 'deployment:publish';
+  if (pruned)
+    return {
+      id,
+      status: 'pass',
+      summary: `Published immutable deployment ${manifest.id.slice(0, 12)} for revision ${manifest.revision.slice(0, 12)} to the bucket.`,
+    };
+  return {
+    id,
+    status: 'warn',
+    required: false,
+    summary: 'DEPLOYMENT_PRUNE_FAILED',
+    remedy: {
+      action:
+        'The deployment was published, but older ones could not be removed from the bucket, which keeps growing. Give the bucket credentials permission to list and delete objects.',
+    },
+  };
+}
+
 async function publishForWorkers(
   store: PullStore | null,
   canonical: FleetDefinition,
@@ -623,11 +645,7 @@ async function publishForWorkers(
     });
     return {
       manifest: published.manifest,
-      check: {
-        id: 'deployment:publish',
-        status: 'pass',
-        summary: `Published immutable deployment ${published.manifest.id.slice(0, 12)} for revision ${options.revision!.slice(0, 12)} to the bucket.`,
-      },
+      check: publishedCheck(published),
     };
   } catch {
     return {
