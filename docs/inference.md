@@ -74,6 +74,21 @@ to the Cloudflare Worker. Once production traffic uses the Cloudflare Worker,
 apply the fleet configuration to retire the old manager gateway. Verify
 production requests with the old listener and connector stopped.
 
+## Connect a chat UI
+
+The gateway serves no UI. Give any app that takes an OpenAI-compatible URL the
+address of the gateway followed by `/v1`, and the API key if it asks for one. An
+app that calls the API from a web page of its own is blocked by the browser: the
+gateway sends no CORS headers.
+
+Open WebUI calls it from its server. It adds about 30 tools of its own to every
+request, some 10,000 tokens, and a placement with a smaller context refuses
+that. Start it with this to leave them out and to show the speed of each reply:
+
+```sh
+DEFAULT_MODEL_METADATA='{"capabilities":{"builtin_tools":false,"usage":true}}'
+```
+
 ## Change models without a converge
 
 A worker with an inference origin loads a model on its first request and
@@ -101,9 +116,11 @@ for that context as the header of the file describes it, and 2560 MiB, or the
 whole budget when that is less. A smaller limit leaves room for other models:
 set it once `homelab models` has shown that the model works.
 `--context`, `--memory`, `--device`, `--engine`, `--threads`, `--batch`, `--idle`
-and `--no-draft` change them. Any one file of a split model stands for all of them. The budget in `fleet.json` still holds: a model that needs more than
+and `--no-draft` change them. Any one file of a split model stands for all of
+them. The budget in `fleet.json` still holds: a model that needs more than
 `budgetMiB` is refused, and so is a download that leaves less than 20 GiB of
-free disk.
+free disk. Models download one after another. A refused or failed change leaves
+nothing behind, so the same command can be repeated.
 
 `fleet.json` stays the record. A model added this way survives a restart, a
 converge and a release, and is gone when the worker is replaced. To keep it for good,
@@ -290,9 +307,9 @@ guess the next tokens and the model keeps those it agrees with, so the output is
 the same. It helps code more than prose: measure it.
 
 Optional `batch` is how many prompt tokens are read at once (32 to 4096,
-512 on Vulkan and on a CPU, 256 for `ik_llama.cpp`). A coding agent sends long prompts, and a larger batch reads
-them faster on a GPU: measure it. It needs more device memory, and an
-abandoned prompt still runs to the end of its batch.
+512 on Vulkan and on a CPU, 256 for `ik_llama.cpp`). A coding agent sends long
+prompts, and a larger batch reads them faster on a GPU: measure it. It needs
+more device memory, and an abandoned prompt still runs to the end of its batch.
 
 Each active instance reserves `memoryMiB` within `budgetMiB`. Include
 weights, KV caches for all slots and runtime overhead. Keep `reserveMiB`

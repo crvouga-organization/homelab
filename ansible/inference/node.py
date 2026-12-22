@@ -87,9 +87,14 @@ class Node:
                 known.pop(model, None)
             for group in (self.partial, self.rejected, self.failures, self.unavailable):
                 group.discard(model)
-            keep = {digest for other, spec in self.specs.items() if spec["state"] != "absent"
-                    for digest in artifacts.digests(self.catalog[other])}
-        artifacts.remove(pin, keep)
+        self.discard(pin)
+
+    def discard(self, pin):
+        with self.lock:
+            keep = {digest for model, spec in self.specs.items() if spec["state"] != "absent"
+                    for digest in artifacts.digests(self.catalog[model])}
+            # Under the lock, or a model added now could lose a file it shares.
+            artifacts.remove({k: v for k, v in pin.items() if k != "variants"}, keep)
 
     def progress(self, model, pin):
         def report(done):
@@ -144,13 +149,19 @@ class Node:
                         raise ValueError("no compatible artifacts")
                     with self.lock:
                         if self.catalog.get(model) is not pin:
-                            continue  # Removed, or added again with another file.
+                            raise Removed()  # Or added again with another file.
                         self.paths[model] = paths
                         if len(paths) < len(eligible):
                             self.partial.add(model)
                         else:
                             self.partial.discard(model)
                 self.failures.discard(model)
+            except Removed:
+                # What arrived after the removal has no owner.
+                try:
+                    self.discard(pin)
+                except OSError:
+                    pass  # This thread has other models to fetch.
             except Exception:
                 with self.lock:
                     if self.catalog.get(model) is pin:
@@ -199,8 +210,8 @@ class Node:
         device = spec["device"]
         if device != "cpu" and hardware()["deviceFreeMiB"].get(device, 0) < spec["memoryMiB"]:
             raise Busy()
-        simple = bool(self.catalog[spec["model"]].get("variants")) and not spec["tools"]
         pin = self.catalog[spec["model"]]
+        simple = bool(pin.get("variants")) and not spec["tools"]
         shards = artifacts.locations({k: v for k, v in pin.items() if k != "variants"})[1:] if "shards" in pin else []
         engine = Engine(dict(spec, engine=name, simple=simple, shards=shards), paths[name])
         try:

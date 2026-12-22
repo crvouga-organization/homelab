@@ -6,6 +6,7 @@ import socket
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -109,10 +110,16 @@ class Resolving(unittest.TestCase):
         self.assertEqual(opener.url.get_header("Range"), "bytes=0-1048575")
         for data in (b"", b"GGUF", b"<html>", gguf(general__architecture="x"), gguf(**shape)[:60]):
             self.assertEqual(control.measure(PIN, Opener(data)), (PIN["bytes"], None, False))
+        nested = b"GGUF" + struct.pack("<IQQQ", 3, 0, 1, 1) + b"x" + struct.pack("<I", 9)
+        nested += struct.pack("<IQ", 9, 1) * 5000
+        ratio = gguf(**shape).replace(struct.pack("<II", 4, 3), struct.pack("<If", 6, 3.5))
+        for data in (nested, ratio):
+            self.assertEqual(control.measure(PIN, Opener(data)), (PIN["bytes"], None, False))
         layers = gguf(general__architecture="x", x__nextn_predict_layers=1)
         self.assertTrue(control.measure(PIN, Opener(layers))[2])
         self.assertEqual(control.placement({}, PIN, settings(), dict(devices=["Vulkan0"]), 0, 1, True)["draft"], "mtp")
-        self.assertNotIn("draft", control.placement(dict(draft=False), PIN, settings(), dict(devices=["Vulkan0"]), 0, 1, True))
+        self.assertNotIn("draft", control.placement(dict(draft=False), PIN, settings(), dict(devices=["Vulkan0"]),
+                                                    0, 1, True))
 
     def test_a_table_read_from_disk_takes_no_memory(self):
         name = artifacts.LAZY.encode()
@@ -136,7 +143,8 @@ class Resolving(unittest.TestCase):
         self.assertEqual(spec["engine"], "ik_llama.cpp" if control.ikllama.supported() else "llama.cpp")
         for request, code in ((dict(memoryMiB=8193), "MODEL_TOO_LARGE"), (dict(context="9"), "INVALID_PLACEMENT"),
                               (dict(device="CUDA0"), "INVALID_PLACEMENT"),
-                              (dict(engine="ik_llama.cpp"), "INVALID_PLACEMENT"), (dict(engine="mlx"), "INVALID_PLACEMENT"), (dict(threads=True), "INVALID_PLACEMENT")):
+                              (dict(engine="ik_llama.cpp"), "INVALID_PLACEMENT"),
+                              (dict(engine="mlx"), "INVALID_PLACEMENT"), (dict(threads=True), "INVALID_PLACEMENT")):
             with self.subTest(request), self.assertRaises(control.Refused) as caught:
                 control.placement(request, PIN, config, hardware, 0)
             self.assertEqual(caught.exception.code, code)
@@ -262,6 +270,62 @@ class Controlling(unittest.TestCase):
         self.assertFalse(path.exists())
         with self.assertRaises(nodes.Removed):
             report(8)
+
+    def test_a_removal_does_not_wait_for_the_download_of_another_model(self):
+        self.ask("add", source=SOURCE, name="coder")
+        path = self.root / "models" / PIN["sha256"]
+        with artifacts._locked(path.parent):  # As a download does.
+            path.touch()
+            removal = threading.Thread(target=self.ask, args=("remove",), kwargs=dict(model="coder"), daemon=True)
+            removal.start()
+            removal.join(5)
+            self.assertFalse(removal.is_alive())
+        self.assertFalse(path.exists())
+
+    def test_a_file_that_arrives_after_the_removal_is_deleted(self):
+        self.ask("add", source=SOURCE, name="coder")
+        path = self.root / "models" / PIN["sha256"]
+
+        def fetch(pin, progress):
+            if pin["sha256"] == PIN["sha256"]:
+                self.assertTrue(self.ask("remove", model="coder")["ok"])
+                path.parent.mkdir(exist_ok=True)
+                path.touch()
+            return path
+
+        with patch.object(artifacts, "fetch", side_effect=fetch):
+            self.live.node.reconcile()
+        self.assertFalse(path.exists())
+        self.assertEqual((list(self.live.node.paths), self.live.node.failures), (["small"], set()))
+
+    def test_a_model_a_request_was_given_is_not_removed_under_it(self):
+        self.ask("add", source=SOURCE, name="coder")
+        self.download()
+        with self.router.reserve("coder", None, {}):
+            self.assertEqual(self.ask("remove", model="coder")["code"], "MODEL_BUSY")
+            self.assertIn(("first", "coder"), self.router.routes)
+        self.assertTrue(self.ask("remove", model="coder")["ok"])
+        self.assertFalse(self.router.ready(("first", "coder")))
+
+    def test_a_failed_change_can_be_asked_for_again(self):
+        session = self.router.sessions["first"]
+        works = session.rpc
+
+        def lost(action, *args, **options):
+            if action == "add":
+                raise gateway.Failure(503)
+            return works(action, *args, **options)
+
+        with patch.object(session, "rpc", side_effect=lost):
+            self.assertEqual(self.ask("add", source=SOURCE, name="coder")["code"], "ORIGIN_UNAVAILABLE")
+        with patch.object(control.os, "fsync", side_effect=OSError):
+            self.assertEqual(self.ask("add", source=SOURCE, name="coder")["code"], "DISK_FULL")
+        self.assertEqual((list(self.router.catalog), json.loads(self.path.read_text())["models"]), (["small"], []))
+        self.assertTrue(self.ask("add", source=SOURCE, name="coder")["ok"])
+        for action, code in (("unload", "ORIGIN_UNAVAILABLE"), ("remove", "ORIGIN_UNAVAILABLE")):
+            with patch.object(session, "rpc", side_effect=gateway.Failure(502)):
+                self.assertEqual(self.ask(action, model="coder")["code"], code)
+        self.assertIn(("first", "coder"), self.router.routes)
 
     def test_only_the_account_reaches_the_socket(self):
         path = self.root / "control.sock"

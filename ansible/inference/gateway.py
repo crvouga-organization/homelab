@@ -64,7 +64,9 @@ class Router:
     def ready(self, key, *, targeted=False):
         name, model = key
         session = self.sessions[name]
-        s = self.routes[key]
+        s = self.routes.get(key)
+        if s is None:
+            return False  # Removed while a request waited for it.
         now = time.monotonic()
         status = session.status
         state = status.get("models", {}).get(model, {})
@@ -148,9 +150,10 @@ class Router:
         limit = body.get("max_completion_tokens", body.get("max_tokens", 1))
         if type(limit) is not int or limit < 1 or ("max_tokens" in body and "max_completion_tokens" in body):
             raise Failure(400)
-        candidates = [k for k, s in self.routes.items()
-                      if k[1] == model and (target is None or k[0] == target)
-                      and (not body.get("tools") or s["tools"]) and s["context"] > limit]
+        with self.lock:
+            candidates = [k for k, s in self.routes.items()
+                          if k[1] == model and (target is None or k[0] == target)
+                          and (not body.get("tools") or s["tools"]) and s["context"] > limit]
         if not candidates:
             raise Failure(404)
 

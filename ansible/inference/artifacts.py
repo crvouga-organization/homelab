@@ -148,12 +148,14 @@ def _fetch(spec, progress):
 
 
 def remove(spec: dict, keep=frozenset()):
-    """Delete the files of a pin, but for those whose digest another one uses."""
+    """Delete the files of a pin, but for those whose digest another one uses.
+
+    It takes no lock: a download holds that until it ends, up to an hour. Who
+    removes a pin while it is fetched removes it again when the fetch is over.
+    """
     for file in pieces(spec):
-        path = _model(file)
-        with _locked(path.parent):
-            if file["sha256"] not in keep:
-                path.unlink(missing_ok=True)
+        if file["sha256"] not in keep:
+            _model(file).unlink(missing_ok=True)
 
 
 def _archives(backend):

@@ -4,6 +4,7 @@ The origin listens on a Unix socket in its private directory. Only the worker's
 own account can open it, and the tunnel never reaches it. Run as a program this
 file sends one JSON request from stdin and prints the reply.
 """
+from contextlib import contextmanager
 import io
 import json
 import os
@@ -40,6 +41,11 @@ RANGES = dict(slots=(1, 128), context=(1, 1048576), threads=(1, 1024), memoryMiB
               idleSeconds=(0, 86400), batch=(32, 4096))
 
 
+ENGINES = ("llama.cpp", ikllama.NAME)
+FIELDS = {"model", "engine", "device", "tools", "state", "draft", *RANGES}
+OPTIONAL = {"batch", "draft"}
+
+
 class Refused(Exception):
     def __init__(self, code):
         self.code = code
@@ -47,11 +53,11 @@ class Refused(Exception):
 
 def place(spec, node):
     """Judge one placement by the rules fleet.json is held to."""
-    if (not isinstance(spec, dict) or spec.keys() - {"batch", "draft"} != {
-            "model", "engine", "device", "tools", "state", *RANGES} - {"batch"}
+    if (not isinstance(spec, dict) or spec.keys() - OPTIONAL != FIELDS - OPTIONAL
             or not isinstance(spec["model"], str) or not ALIAS.fullmatch(spec["model"])
             or not isinstance(spec["device"], str) or not DEVICE.fullmatch(spec["device"])
-            or spec.get("draft", "mtp") != "mtp" or spec["engine"] not in ("llama.cpp", ikllama.NAME) or spec["state"] != "serve" or type(spec["tools"]) is not bool
+            or spec["engine"] not in ENGINES or spec["state"] != "serve"
+            or type(spec["tools"]) is not bool or spec.get("draft", "mtp") != "mtp"
             or any(type(spec[k]) is not int or not low <= spec[k] <= high
                    for k, (low, high) in RANGES.items() if k in spec)):
         raise Refused("INVALID_PLACEMENT")
@@ -81,7 +87,7 @@ def header(data):
             return text()
         if kind == 9:
             kind, count = read("I"), read("Q")
-            if count > 4096:
+            if count > 4096 or kind == 9:
                 raise ValueError("unexpected array")
             return [value(kind) for _ in range(count)]
         return read("BbHhIif?__Qqd"[kind])
@@ -108,7 +114,10 @@ def cache_bytes(fields):
     kv = fields.get("attention.head_count_kv", heads)
     size = [fields.get(f"attention.{part}_length") or fields["embedding_length"] // max(
         heads if isinstance(heads, list) else [heads]) for part in ("key", "value")]
-    return 2 * sum(size) * (sum(kv) if isinstance(kv, list) else kv * layers)
+    total = 2 * sum(size) * (sum(kv) if isinstance(kv, list) else kv * layers)
+    if type(total) is not int or total < 0:
+        raise ValueError("implausible header")  # Anybody can publish one.
+    return total
 
 
 def measure(pin, opener=None):
@@ -247,7 +256,7 @@ class Control:
             return dict(ok=True, **self.list())
         except Refused as error:
             return dict(ok=False, code=error.code)
-        except Failure:
+        except Exception:  # Always answer: the client waits for minutes.
             return dict(ok=False, code="ORIGIN_UNAVAILABLE")
 
     def list(self):
@@ -267,7 +276,8 @@ class Control:
                     loaded=bool(state.get("loaded")), active=state.get("active", 0),
                     building=bool(status.get("building") and spec.get("engine") == ikllama.NAME),
                     failed=bool(state.get("failed") or state.get("startFailed")),
-                    bytes=sum(file.get("bytes", 0) for file in [pin, *pin.get("shards", [])]), downloadedBytes=state.get("downloadedBytes", 0),
+                    bytes=sum(file.get("bytes", 0) for file in [pin, *pin.get("shards", [])]),
+                    downloadedBytes=state.get("downloadedBytes", 0),
                     tokensPerSecond=self.router.metrics[self.name, name]["tokensPerSecond"])
                 if name in self.runtime:
                     # What fleet.json needs to keep this model for good.
@@ -287,7 +297,9 @@ class Control:
         try:
             list(self.session.rpc(action, name, body))
         except Failure as error:
-            raise Refused(refusal if error.status == 503 else "MODEL_START_FAILED") from None
+            if error.status != 503:
+                refusal = "MODEL_START_FAILED" if action == "load" else "ORIGIN_UNAVAILABLE"
+            raise Refused(refusal) from None
         finally:
             try:
                 self.session.refresh()
@@ -318,6 +330,7 @@ class Control:
         name = request.get("name")
         if name is not None and (not isinstance(name, str) or not ALIAS.fullmatch(name)):
             raise Refused("INVALID_PLACEMENT")
+        self.session.refresh()  # The devices are unknown just after a start.
         pin = resolve(request.get("source"))
         spec = placement(request, pin, self.session.node, self.session.status.get("hardware", {}),
                          *measure(pin))
@@ -328,33 +341,66 @@ class Control:
         size = sum(file["bytes"] for file in artifacts.pieces(pin) if file["sha256"] not in known)
         if size and shutil.disk_usage(artifacts.ROOT).free < size + SPARE:
             raise Refused("DISK_FULL")
-        with self.router.lock:
+        with self.changing():
             self.router.catalog[name] = pin
             self.session.node["models"].append(spec)
             self.router.routes[self.name, name] = spec
             self.runtime.add(name)
-        self.save()
-        self.call("add", name, "ORIGIN_UNAVAILABLE", dict(placement=spec, artifact=pin))
+        try:
+            self.save()
+            self.call("add", name, "ORIGIN_UNAVAILABLE", dict(placement=spec, artifact=pin))
+        except OSError:
+            self.forget(name)
+            raise Refused("DISK_FULL") from None
+        except Refused:
+            # Leave nothing behind, so that the same request can be made again.
+            self.forget(name)
+            self.save()
+            raise
+
+    @contextmanager
+    def changing(self):
+        # A session sends its models to a node it starts, and requests look
+        # for a route, while this changes both.
+        with self.session.writer, self.router.lock:
+            yield
+
+    def forget(self, name):
+        with self.changing():
+            self.router.routes.pop((self.name, name), None)
+            self.router.metrics.pop((self.name, name), None)
+            self.router.catalog.pop(name)
+            self.session.node["models"][:] = [s for s in self.session.node["models"] if s["model"] != name]
+            self.runtime.discard(name)
 
     def remove(self, request):
         name = self.known(request)
         if name not in self.runtime:
             raise Refused("MODEL_DECLARED")
-        self.call("remove", name, "MODEL_BUSY")
+        key = self.name, name
         with self.router.lock:
-            del self.router.routes[self.name, name], self.router.catalog[name]
-            models = self.session.node["models"]
-            models.remove(next(s for s in models if s["model"] == name))
-            self.router.metrics.pop((self.name, name), None)
-            self.runtime.discard(name)
+            if self.router.metrics[key]["active"]:
+                raise Refused("MODEL_BUSY")
+            route = self.router.routes.pop(key)  # No new request may choose it.
+        try:
+            self.call("remove", name, "MODEL_BUSY")
+        except Refused:
+            with self.router.lock:
+                self.router.routes[key] = route
+            raise
+        self.forget(name)
         self.save()
 
     def save(self):
         kept = [dict(placement=s, artifact=self.router.catalog[s["model"]])
                 for s in self.session.node["models"] if s["model"] in self.runtime]
-        with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False) as out:
-            json.dump(dict(version=1, models=kept), out)
-        os.replace(out.name, self.path)
+        with tempfile.TemporaryDirectory(dir=self.path.parent) as stage:
+            candidate = Path(stage) / self.path.name
+            with candidate.open("w") as out:
+                json.dump(dict(version=1, models=kept), out)
+                out.flush()
+                os.fsync(out.fileno())  # Losing it would strand the files it names.
+            candidate.replace(self.path)
 
 
 class Handler(socketserver.StreamRequestHandler):
