@@ -1,0 +1,223 @@
+"""Runtime model control over a private socket. No downloads, no engines."""
+import io
+import json
+from pathlib import Path
+import socket
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).parents[2] / "inference"))
+import artifacts
+import control
+import gateway
+import node as nodes
+sys.path.pop(0)
+
+COMMIT = "a" * 40
+SOURCE = "example/models/quant/Coder-Q4.gguf"
+PIN = dict(url=f"https://huggingface.co/example/models/resolve/{COMMIT}/quant/Coder-Q4.gguf",
+           sha256="b" * 64, bytes=2048 << 20)
+
+
+def settings():
+    return dict(ssh=None, backend="vulkan", reserveMiB=512, budgetMiB=8192, models=[
+        dict(model="small", engine="auto", state="serve", device="Vulkan0", slots=1, threads=2,
+             memoryMiB=1536, context=2048, idleSeconds=30, tools=True)])
+
+
+class Opener:
+    def __init__(self, data):
+        self.data = data
+
+    def open(self, url, timeout):
+        self.url = url
+        return io.BytesIO(json.dumps(self.data).encode())
+
+
+class LiveNode:
+    """The real node logic behind a session that runs in this process."""
+    def __init__(self, config, catalog):
+        self.node = nodes.Node(json.loads(json.dumps(config)), json.loads(json.dumps(catalog)))
+
+    def rpc(self, action, model="", body=None, **_):
+        try:
+            yield from self.node.run(action, model, body)
+        except nodes.Busy:
+            raise gateway.Failure(503) from None
+
+
+class Resolving(unittest.TestCase):
+    def test_a_file_is_pinned_to_its_current_commit_and_digest(self):
+        opener = Opener(dict(sha=COMMIT, siblings=[dict(
+            rfilename="quant/Coder-Q4.gguf", size=PIN["bytes"], lfs=dict(sha256=PIN["sha256"]))]))
+        self.assertEqual(control.resolve(SOURCE, opener), PIN)
+        self.assertEqual(opener.url, "https://huggingface.co/api/models/example/models?blobs=true")
+        with self.assertRaises(control.Refused) as caught:
+            control.resolve("example/models/other.gguf", opener)
+        self.assertEqual(caught.exception.code, "SOURCE_NOT_FOUND")
+
+    def test_only_a_file_of_a_public_repository_is_looked_up(self):
+        for source in (None, "", "example/models", "https://example.org/a/b.gguf", "a/../b.gguf",
+                       "example/models/file.bin", "example/models/x.gguf?download=true"):
+            with self.subTest(source), self.assertRaises(control.Refused) as caught:
+                control.resolve(source, None)
+            self.assertEqual(caught.exception.code, "INVALID_SOURCE")
+
+    def test_a_placement_defaults_to_the_device_and_the_size_of_the_file(self):
+        config = settings()
+        hardware = dict(devices=["Vulkan0"], cpu=12)
+        spec = control.placement({}, PIN, config, hardware)
+        self.assertEqual((spec["model"], spec["device"], spec["memoryMiB"], spec["batch"]),
+                         ("coder-q4", "Vulkan0", 2048 + control.OVERHEAD, 1024))
+        spec = control.placement(dict(device="cpu", context=4096, name="c"), PIN, config, hardware)
+        self.assertEqual((spec["model"], spec["threads"], spec["context"]), ("c", 6, 4096))
+        self.assertNotIn("batch", spec)
+        for request, code in ((dict(memoryMiB=8193), "MODEL_TOO_LARGE"), (dict(context="9"), "INVALID_PLACEMENT"),
+                              (dict(device="CUDA0"), "INVALID_PLACEMENT"), (dict(threads=True), "INVALID_PLACEMENT")):
+            with self.subTest(request), self.assertRaises(control.Refused) as caught:
+                control.placement(request, PIN, config, hardware)
+            self.assertEqual(caught.exception.code, code)
+        with self.assertRaises(control.Refused) as caught:
+            control.placement({}, PIN, config, {})
+        self.assertEqual(caught.exception.code, "NO_DEVICE")
+
+
+class Controlling(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
+        self.path = self.root / "runtime.json"
+        self.enterContext(patch.object(artifacts, "ROOT", self.root))
+        self.engine = self.enterContext(patch.object(nodes, "Engine")).return_value
+        self.engine.stats.return_value = {}
+        hardware = dict(devices=["Vulkan0"], deviceFreeMiB={"Vulkan0": 9000}, availableMiB=20000, cpu=8)
+        self.enterContext(patch.object(nodes, "hardware", return_value=hardware))
+        self.enterContext(patch.object(nodes, "memory", return_value=(32000, 20000)))
+        self.enterContext(patch.object(nodes, "admission_memory", return_value=20000))
+        self.enterContext(patch.object(control, "resolve", return_value=dict(PIN)))
+        disk = self.enterContext(patch.object(control.shutil, "disk_usage"))
+        disk.return_value.free = 1 << 40
+        self.disk = disk
+        self.start()
+
+    def start(self):
+        config, catalog = settings(), {"small": {"sha256": "small"}}
+        runtime = control.restore(config, catalog, self.path)
+        self.router = gateway.Router(dict(nodes={"first": config}, catalog=catalog))
+        session = self.router.sessions["first"]
+        self.live = LiveNode(config, catalog)
+        session.rpc = self.live.rpc
+        session.refresh()
+        self.control = control.Control(self.router, "first", runtime, self.path)
+
+    def ask(self, action, **request):
+        return self.control.answer(dict(action=action, **request))
+
+    def download(self):
+        with patch.object(artifacts, "fetch", side_effect=lambda pin, progress: self.root / "file"):
+            self.live.node.reconcile()
+        self.router.sessions["first"].refresh()
+
+    def entry(self, name, reply=None):
+        return next((m for m in (reply or self.ask("list"))["models"] if m["model"] == name), None)
+
+    def test_a_model_is_added_loaded_unloaded_and_removed_while_running(self):
+        added = self.ask("add", source=SOURCE, name="coder")
+        self.assertTrue(added["ok"], added)
+        self.assertFalse(self.entry("coder", added)["declared"])
+        self.assertEqual(self.entry("coder", added)["artifact"], PIN)
+        self.assertTrue(self.live.node.changed.is_set())
+        self.assertEqual(self.ask("load", model="coder")["code"], "MODEL_DOWNLOADING")
+        self.download()
+        self.assertIn("coder", self.router.models())
+        self.assertTrue(self.entry("coder", self.ask("load", model="coder"))["loaded"])
+        self.assertFalse(self.entry("coder", self.ask("unload", model="coder"))["loaded"])
+        self.engine.close.assert_called_once()
+        self.assertIsNone(self.entry("coder", self.ask("remove", model="coder")))
+        self.assertNotIn(("first", "coder"), self.router.routes)
+        self.assertEqual(json.loads(self.path.read_text())["models"], [])
+
+    def test_an_added_model_outlives_a_restart_until_fleet_json_declares_it(self):
+        self.ask("add", source=SOURCE, name="coder")
+        self.start()
+        self.assertFalse(self.entry("coder")["declared"])
+        config, catalog = settings(), {"small": {"sha256": "small"}, "coder": {"sha256": "c" * 64}}
+        with patch.object(artifacts, "remove") as remove:
+            self.assertEqual(control.restore(config, catalog, self.path), set())
+        remove.assert_called_once_with(PIN)
+        self.assertEqual(len(config["models"]), 1)
+
+    def test_an_unreadable_record_never_stops_the_origin(self):
+        for text in ("", "[]", '{"models": [{}]}', '{"models": [{"placement": {}, "artifact": {}}]}'):
+            with self.subTest(text):
+                self.path.write_text(text)
+                self.assertEqual(control.restore(settings(), {}, self.path), set())
+
+    def test_a_refusal_changes_nothing_and_names_its_reason(self):
+        self.download()
+        for action, request, code in (
+                ("add", dict(source=SOURCE, name="small"), "MODEL_EXISTS"),
+                ("add", dict(source=SOURCE, name="../x"), "INVALID_PLACEMENT"),
+                ("add", dict(source=SOURCE, memoryMiB=9000), "MODEL_TOO_LARGE"),
+                ("remove", dict(model="small"), "MODEL_DECLARED"),
+                ("load", dict(model="other"), "MODEL_UNKNOWN"), ("load", {}, "MODEL_UNKNOWN"),
+                ("restart", {}, "INVALID_REQUEST")):
+            with self.subTest(code):
+                self.assertEqual(self.ask(action, **request), dict(ok=False, code=code))
+        self.disk.return_value.free = PIN["bytes"]
+        self.assertEqual(self.ask("add", source=SOURCE)["code"], "DISK_FULL")
+        self.assertFalse(self.path.exists())
+        self.assertEqual(list(self.router.catalog), ["small"])
+
+    def test_an_active_model_is_neither_unloaded_nor_removed(self):
+        self.ask("add", source=SOURCE, name="coder")
+        self.download()
+        self.live.node.active["coder"] = 1
+        for action in ("unload", "remove"):
+            self.assertEqual(self.ask(action, model="coder")["code"], "MODEL_BUSY")
+        self.assertIsNotNone(self.entry("coder"))
+
+    def test_removing_a_model_ends_its_download_and_keeps_a_shared_file(self):
+        self.ask("add", source=SOURCE, name="coder")
+        live = self.live.node
+        report = live.progress("coder", live.catalog["coder"])
+        report(7)
+        self.router.sessions["first"].refresh()
+        self.assertEqual(self.entry("coder")["downloadedBytes"], 7)
+        self.ask("add", source=SOURCE, name="twin")
+        with patch.object(artifacts, "remove") as remove:
+            self.ask("remove", model="coder")
+            remove.assert_not_called()
+            self.ask("remove", model="twin")
+            remove.assert_called_once_with(PIN)
+        with self.assertRaises(nodes.Removed):
+            report(8)
+
+    def test_only_the_account_reaches_the_socket(self):
+        path = self.root / "control.sock"
+        server = control.serve(self.control, path)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        with patch.object(control, "SOCKET", path), patch.object(control.sys, "stdin") as stdin:
+            stdin.buffer = io.BytesIO(b'{\n"action": "list"}')
+            with patch("builtins.print") as output:
+                control.main()
+        reply = json.loads(output.call_args.args[0])
+        self.assertEqual((reply["ok"], reply["node"]), (True, "first"))
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(str(path))
+            client.sendall(b"not json\n")
+            self.assertEqual(json.loads(client.makefile().readline())["code"], "INVALID_REQUEST")
+
+    def test_a_stopped_origin_is_reported(self):
+        with patch.object(control, "SOCKET", self.root / "none"), patch.object(control.sys, "stdin") as stdin:
+            stdin.buffer = io.BytesIO(b"{}")
+            with patch("builtins.print") as output:
+                control.main()
+        self.assertEqual(json.loads(output.call_args.args[0])["code"], "ORIGIN_UNAVAILABLE")
+
+
+if __name__ == "__main__":
+    unittest.main()

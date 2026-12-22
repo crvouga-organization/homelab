@@ -71,6 +71,7 @@
         mode: '0600'
       loop:
         - artifacts.py
+        - control.py
         - deploy.py
         - engine.py
         - gateway.py

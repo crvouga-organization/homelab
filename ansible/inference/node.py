@@ -17,6 +17,10 @@ class Busy(Exception):
     pass
 
 
+class Removed(Exception):
+    pass
+
+
 class Call:
     """One request, which its client may abandon before or while it generates."""
     def __init__(self):
@@ -55,19 +59,53 @@ class Node:
         self.rejected = set()
         self.failures = set()
         self.unavailable = set()
+        self.downloaded = {}
+        self.changed = threading.Event()
+
+    def add(self, spec, pin):
+        with self.lock:
+            model = spec["model"]
+            self.catalog[model] = pin
+            self.active[model] = 0
+            self.specs[model] = spec
+        self.changed.set()
+
+    def remove(self, model):
+        with self.lock:
+            self.stop(model)
+            # A download in progress notices, and ends.
+            del self.specs[model], self.active[model]
+            pin = self.catalog.pop(model)
+            for known in (self.paths, self.selected, self.scores, self.last, self.downloaded):
+                known.pop(model, None)
+            for group in (self.partial, self.rejected, self.failures, self.unavailable):
+                group.discard(model)
+            shared = any(self.catalog[other].get("sha256") == pin["sha256"]
+                         for other, spec in self.specs.items() if spec["state"] != "absent")
+        if not shared:
+            artifacts.remove(pin)
+
+    def progress(self, model, pin):
+        def report(done):
+            if self.catalog.get(model) is not pin:
+                raise Removed()
+            self.downloaded[model] = done
+        return report
 
     def reconcile(self):
         wanted = set()
-        for model, spec in self.specs.items():
+        with self.lock:
+            specs, catalog = dict(self.specs), dict(self.catalog)
+        for model, spec in specs.items():
             if spec["state"] == "absent":
                 continue
-            pin = self.catalog[model]
+            pin = catalog[model]
             for name in variants.candidates(spec, pin, self.config["backend"]):
                 wanted.add(pin["sha256"] if name == "llama.cpp" else variants.digest(pin["variants"][name]))
-        for model, spec in self.specs.items():
+        for model, spec in specs.items():
             if model in self.paths and model not in self.partial:
                 continue
-            pin = self.catalog[model]
+            pin = catalog[model]
             base = {k: v for k, v in pin.items() if k != "variants"}
             try:
                 if spec["state"] == "absent":
@@ -83,13 +121,15 @@ class Node:
                         if name in paths:
                             continue
                         try:
-                            paths[name] = (artifacts.fetch(base) if name == "llama.cpp"
+                            paths[name] = (artifacts.fetch(base, self.progress(model, pin)) if name == "llama.cpp"
                                            else variants.fetch(pin["variants"][name]))
                         except (OSError, ValueError, RuntimeError):
                             continue
                     if not paths:
                         raise ValueError("no compatible artifacts")
                     with self.lock:
+                        if self.catalog.get(model) is not pin:
+                            continue  # Removed, or added again with another file.
                         self.paths[model] = paths
                         if len(paths) < len(eligible):
                             self.partial.add(model)
@@ -97,7 +137,9 @@ class Node:
                             self.partial.discard(model)
                 self.failures.discard(model)
             except Exception:
-                self.failures.add(model)
+                with self.lock:
+                    if self.catalog.get(model) is pin:
+                        self.failures.add(model)
 
     def stop(self, model):
         with self.lock:
@@ -215,11 +257,16 @@ class Node:
                         "cached": m in self.paths, "failed": m in self.failures, "startFailed": m in self.unavailable,
                         "loaded": bool(engine and engine.healthy()),
                         "active": self.active[m], "slots": s["slots"],
+                        "downloadedBytes": self.downloaded.get(m, 0),
                         "stats": engine.stats() if engine else {},
                     }
             yield json.dumps(result).encode()
         elif action == "unload":
             self.stop(model)
+        elif action == "add":
+            self.add(body["placement"], body["artifact"])
+        elif action == "remove":
+            self.remove(model)
         elif action in ("load", "chat", "targeted-chat"):
             engine = self.acquire(model, body, targeted=action != "chat")
             try:
@@ -240,7 +287,6 @@ def main():
     policy = json.loads(sys.stdin.buffer.readline())
     node = Node(policy["node"], policy["catalog"])
     output = threading.Lock()
-    slots = threading.BoundedSemaphore(2 + sum(s["slots"] for s in node.specs.values()))
     calls = {}
 
     def send(key, data=None, error=None):
@@ -260,7 +306,6 @@ def main():
             error = 502
         finally:
             calls.pop(key, None)
-            slots.release()
         send(key, error=error)
 
     def maintain():
@@ -269,12 +314,13 @@ def main():
             node.expire()
 
     def downloads():
-        for delay in (60, 300, 1800):
+        delays = [60, 300, 1800]
+        while True:
+            node.changed.clear()
             node.reconcile()
-            if not node.failures and not node.partial:
-                return
-            time.sleep(delay)
-        node.reconcile()
+            retry = delays.pop(0) if delays and (node.failures or node.partial) else None
+            if node.changed.wait(retry):
+                delays = [60, 300, 1800]  # A model was added.
 
     # Do not suspend eviction during a long download.
     threading.Thread(target=downloads, daemon=True).start()
@@ -286,7 +332,7 @@ def main():
                 call = calls.get(args[0])
                 if call:
                     call.cancel()
-            elif slots.acquire(False):
+            elif len(calls) < 2 + sum(s["slots"] for s in list(node.specs.values())):
                 call = calls[args[0]] = Call()
                 threading.Thread(target=request, args=(*args, call), daemon=True).start()
             else:

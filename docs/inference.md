@@ -74,6 +74,44 @@ to the Cloudflare Worker. Once production traffic uses the Cloudflare Worker,
 apply the fleet configuration to retire the old manager gateway. Verify
 production requests with the old listener and connector stopped.
 
+## Change models without a converge
+
+A worker with an inference origin loads a model on its first request and
+unloads it after `idleSeconds`, under memory pressure, or to make room for
+another. Nothing has to be loaded by hand. `homelab models` does so anyway, and
+also adds and removes models, on the running origin: no converge, no restart, no
+interrupted generation. It works from any machine that reaches the worker over
+the fleet's SSH; on the worker itself `--node` may be left out.
+
+```sh
+homelab models                                   # what every worker serves, and its state
+homelab models --node worker-one --load coder    # before the first request
+homelab models --node worker-one --unload coder  # free its memory; a request loads it again
+homelab models --node worker-one --name coder \
+  --add OWNER/REPOSITORY/FILE.gguf               # download and serve another model
+homelab models --node worker-one --remove coder  # stop serving it, delete its file
+```
+
+`--add` takes one GGUF file of a public Hugging Face repository. The worker looks
+up its commit, size and SHA-256 now, and downloads and verifies exactly that. The
+model appears in `/v1/models` of the gateway when it is ready. Defaults come from
+the file and the machine: the GPU if there is one, one slot, 32768 tokens of
+context, a memory limit of the file's size and 2560 MiB, and tools allowed.
+`--context`, `--memory`, `--device`, `--threads`, `--batch` and `--idle` change
+them. The budget in `fleet.json` still holds: a model that needs more than
+`budgetMiB` is refused, and so is a download that leaves less than 20 GiB of
+free disk.
+
+`fleet.json` stays the record. A model added this way survives a restart, a
+converge and a release, and is gone when the worker is replaced. To keep it for good,
+copy the `placement` and `artifact` that `homelab models --json` prints into
+`models` and `catalog`; the declaration then takes the name over. A declared
+model can be loaded and unloaded, not removed.
+
+The origin takes these requests on a Unix socket in its private directory,
+which only the worker's own account can open. Neither the tunnel nor the public
+API reaches it, so no client can load, add or remove anything.
+
 ## Manager gateway
 
 The manager exposes OpenAI text chat at `http://127.0.0.1:11435/v1`.
@@ -127,6 +165,7 @@ Use the same version of that file as the installed package.
 }
 ```
 
+To try a model first, [add it to a running worker](#change-models-without-a-converge).
 For another model use a public, single-file GGUF. Read the upstream model
 card and license. The Hugging Face API at
 `https://huggingface.co/api/models/OWNER/REPOSITORY?blobs=true` lists the
@@ -151,7 +190,7 @@ is excluded when the manager reconverges.
 | Discover hardware     | Give the node a backend and empty `models`, converge, inspect `/metrics`                                                                                 |
 | Cache without serving | Set `state` to `cached` and converge                                                                                                                     |
 | Enable on demand      | Set `state` to `serve` and converge                                                                                                                      |
-| Warm or unload        | POST `/load` or `/unload` with administrator access and a node ID                                                                                        |
+| Warm or unload        | [`homelab models`](#change-models-without-a-converge); on a manager gateway POST `/load` or `/unload` with administrator access and a node ID            |
 | Stop serving          | Change to `cached` and converge. Unloading alone allows a later request to reload                                                                        |
 | Replace               | Add a second alias with the new pin, test it, switch clients, then retire the old alias                                                                  |
 | Delete                | Set `state` to `absent`, converge and confirm the worker was reached before removing the entry. Shared digests remain until the last reference is absent |

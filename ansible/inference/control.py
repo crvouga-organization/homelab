@@ -1,0 +1,305 @@
+"""Load, unload, add and remove models on a running origin, without a deployment.
+
+The origin listens on a Unix socket in its private directory. Only the worker's
+own account can open it, and the tunnel never reaches it. Run as a program this
+file sends one JSON request from stdin and prints the reply.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import socketserver
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+
+import artifacts
+from session import Failure
+
+ROOT = Path(__file__).resolve().parent
+SOCKET = ROOT / "control.sock"
+RUNTIME = ROOT / "runtime.json"
+LIMIT = 1 << 16
+ALIAS = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")
+DEVICE = re.compile(r"cpu|(?:Vulkan|CUDA|MTL)(?:0|[1-9][0-9]?)")
+# Leave the machine room to work: a download is refused rather than fill it.
+SPARE = 20 << 30
+# KV cache, compute buffers and prompt snapshots of one slot of a coding agent.
+OVERHEAD = 2560
+# The ranges fleet.json accepts for the same fields (src/inference.ts).
+RANGES = dict(slots=(1, 128), context=(1, 1048576), threads=(1, 1024), memoryMiB=(1, 16777216),
+              idleSeconds=(0, 86400), batch=(32, 4096))
+
+
+class Refused(Exception):
+    def __init__(self, code):
+        self.code = code
+
+
+def place(spec, node):
+    """Judge one placement by the rules fleet.json is held to."""
+    if (not isinstance(spec, dict) or spec.keys() - {"batch"} != {
+            "model", "engine", "device", "tools", "state", *RANGES} - {"batch"}
+            or not isinstance(spec["model"], str) or not ALIAS.fullmatch(spec["model"])
+            or not isinstance(spec["device"], str) or not DEVICE.fullmatch(spec["device"])
+            or spec["engine"] != "llama.cpp" or spec["state"] != "serve" or type(spec["tools"]) is not bool
+            or any(type(spec[k]) is not int or not low <= spec[k] <= high
+                   for k, (low, high) in RANGES.items() if k in spec)):
+        raise Refused("INVALID_PLACEMENT")
+    prefix = {"metal": "mtl"}.get(node["backend"], node["backend"])
+    if spec["device"] != "cpu" and not spec["device"].lower().startswith(prefix):
+        raise Refused("INVALID_PLACEMENT")
+    if spec["memoryMiB"] > node["budgetMiB"]:
+        raise Refused("MODEL_TOO_LARGE")
+    return spec
+
+
+def resolve(source, opener=None):
+    """Pin OWNER/REPOSITORY/FILE.gguf to the commit and digest it has now."""
+    if not isinstance(source, str) or len(source) > 1024:
+        raise Refused("INVALID_SOURCE")
+    match = re.fullmatch(rf"({artifacts.SEGMENT}/{artifacts.SEGMENT})/((?:{artifacts.SEGMENT}/)*"
+                         rf"{artifacts.SEGMENT}\.gguf)", source.removeprefix("https://huggingface.co/"))
+    if not match:
+        raise Refused("INVALID_SOURCE")
+    repository, name = match.groups()
+    opener = opener or urllib.request.build_opener(artifacts._Redirects())
+    try:
+        with opener.open(f"https://huggingface.co/api/models/{repository}?blobs=true", timeout=30) as response:
+            data = json.loads(response.read(16 << 20))
+    except urllib.error.HTTPError as error:
+        # A repository that does not exist is answered like a private one.
+        raise Refused("SOURCE_NOT_FOUND" if error.code in (401, 403, 404) else "SOURCE_UNREACHABLE") from None
+    except (OSError, ValueError):
+        raise Refused("SOURCE_UNREACHABLE") from None
+    try:
+        files = {f["rfilename"]: f for f in data["siblings"]}
+        if name not in files:
+            raise Refused("SOURCE_NOT_FOUND")
+        pin = dict(url=f"https://huggingface.co/{repository}/resolve/{data['sha']}/{name}",
+                   sha256=files[name]["lfs"]["sha256"], bytes=files[name]["size"])
+        artifacts._model(pin)
+    except (KeyError, TypeError, ValueError):
+        raise Refused("SOURCE_NOT_FOUND") from None
+    return pin
+
+
+def placement(request, pin, node, hardware):
+    """Fill in what the request leaves open from the file and the machine."""
+    chosen = {k: request[k] for k in ("device", *RANGES) if request.get(k) is not None}
+    devices = hardware.get("devices") or []
+    if "device" not in chosen and node["backend"] != "cpu" and not devices:
+        raise Refused("NO_DEVICE")
+    device = chosen.get("device", "cpu" if node["backend"] == "cpu" else devices[0])
+    stem = pin["url"].rsplit("/", 1)[1].removesuffix(".gguf")
+    spec = dict(model=request.get("name") or stem[:64].lower(), engine="llama.cpp", device=device,
+                slots=1, context=32768, idleSeconds=900, tools=True, state="serve",
+                threads=min(8, max(1, (hardware.get("cpu") or 2) // 2)) if device == "cpu" else 4,
+                memoryMiB=(pin["bytes"] >> 20) + OVERHEAD)
+    if device != "cpu":
+        spec["batch"] = 1024
+    return place({**spec, **chosen}, node)
+
+
+def restore(node, catalog, path=RUNTIME):
+    """Add the models kept from earlier requests to the declared ones.
+
+    A declaration takes the name over. Whatever this version cannot read is
+    dropped: the file is a convenience, and fleet.json the record.
+    """
+    try:
+        entries = json.loads(path.read_text())["models"]
+        pairs = [(entry["placement"], entry["artifact"]) for entry in entries]
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+    names = set()
+    for spec, pin in pairs:
+        try:
+            artifacts._model(pin)
+            if place(spec, node)["model"] in catalog:
+                if all(pin["sha256"] != other.get("sha256") for other in catalog.values()):
+                    artifacts.remove(pin)
+                continue
+        except (Refused, OSError, ValueError, KeyError, TypeError):
+            continue
+        names.add(spec["model"])
+        catalog[spec["model"]] = pin
+        node["models"].append(spec)
+    return names
+
+
+class Control:
+    def __init__(self, router, name, runtime, path=RUNTIME):
+        self.router = router
+        self.name = name
+        self.session = router.sessions[name]
+        self.runtime = runtime
+        self.path = path
+        self.lock = threading.Lock()  # One change at a time.
+
+    def answer(self, request):
+        try:
+            action = request.get("action") if isinstance(request, dict) else None
+            if action == "list":
+                return dict(ok=True, **self.list())
+            if action not in ("load", "unload", "add", "remove"):
+                raise Refused("INVALID_REQUEST")
+            with self.lock:
+                getattr(self, action)(request)
+            return dict(ok=True, **self.list())
+        except Refused as error:
+            return dict(ok=False, code=error.code)
+        except Failure:
+            return dict(ok=False, code="ORIGIN_UNAVAILABLE")
+
+    def list(self):
+        with self.router.lock:
+            specs = list(self.session.node["models"])
+            status = self.session.status
+            hardware = status.get("hardware", {})
+            models = []
+            for spec in specs:
+                name = spec["model"]
+                state = status.get("models", {}).get(name, {})
+                pin = self.router.catalog[name]
+                entry = dict(
+                    model=name, declared=name not in self.runtime, state=spec["state"], device=spec["device"],
+                    context=spec["context"], slots=spec["slots"], memoryMiB=spec["memoryMiB"],
+                    idleSeconds=spec["idleSeconds"], cached=bool(state.get("cached")),
+                    loaded=bool(state.get("loaded")), active=state.get("active", 0),
+                    failed=bool(state.get("failed") or state.get("startFailed")),
+                    bytes=pin.get("bytes", 0), downloadedBytes=state.get("downloadedBytes", 0),
+                    tokensPerSecond=self.router.metrics[self.name, name]["tokensPerSecond"])
+                if name in self.runtime:
+                    # What fleet.json needs to keep this model for good.
+                    entry.update(placement=spec, artifact=pin)
+                models.append(entry)
+        return dict(node=self.name, budgetMiB=self.session.node["budgetMiB"],
+                    availableMiB=hardware.get("availableMiB", 0), devices=hardware.get("devices", []),
+                    models=models)
+
+    def known(self, request):
+        name = request.get("model")
+        if not isinstance(name, str) or (self.name, name) not in self.router.routes:
+            raise Refused("MODEL_UNKNOWN")
+        return name
+
+    def call(self, action, name, refusal, body=None):
+        try:
+            list(self.session.rpc(action, name, body))
+        except Failure as error:
+            raise Refused(refusal if error.status == 503 else "MODEL_START_FAILED") from None
+        finally:
+            try:
+                self.session.refresh()
+            except Failure:
+                pass  # The monitor samples again.
+            with self.router.lock:
+                self.router.lock.notify_all()
+
+    def load(self, request):
+        name = self.known(request)
+        self.session.refresh()
+        state = self.session.status.get("models", {}).get(name, {})
+        if not state.get("cached"):
+            raise Refused("MODEL_DOWNLOAD_FAILED" if state.get("failed") else "MODEL_DOWNLOADING")
+        if state.get("loaded"):
+            return
+        self.call("load", name, "NO_ROOM")
+        with self.router.lock:
+            self.router.metrics[self.name, name]["retry"] = 0
+
+    def unload(self, request):
+        self.call("unload", self.known(request), "MODEL_BUSY")
+
+    def add(self, request):
+        name = request.get("name")
+        if name is not None and (not isinstance(name, str) or not ALIAS.fullmatch(name)):
+            raise Refused("INVALID_PLACEMENT")
+        pin = resolve(request.get("source"))
+        spec = placement(request, pin, self.session.node, self.session.status.get("hardware", {}))
+        name = spec["model"]
+        if name in self.router.catalog:
+            raise Refused("MODEL_EXISTS")
+        known = {other.get("sha256") for other in self.router.catalog.values()}
+        if pin["sha256"] not in known and shutil.disk_usage(artifacts.ROOT).free < pin["bytes"] + SPARE:
+            raise Refused("DISK_FULL")
+        with self.router.lock:
+            self.router.catalog[name] = pin
+            self.session.node["models"].append(spec)
+            self.router.routes[self.name, name] = spec
+            self.runtime.add(name)
+        self.save()
+        self.call("add", name, "ORIGIN_UNAVAILABLE", dict(placement=spec, artifact=pin))
+
+    def remove(self, request):
+        name = self.known(request)
+        if name not in self.runtime:
+            raise Refused("MODEL_DECLARED")
+        self.call("remove", name, "MODEL_BUSY")
+        with self.router.lock:
+            del self.router.routes[self.name, name], self.router.catalog[name]
+            models = self.session.node["models"]
+            models.remove(next(s for s in models if s["model"] == name))
+            self.router.metrics.pop((self.name, name), None)
+            self.runtime.discard(name)
+        self.save()
+
+    def save(self):
+        kept = [dict(placement=s, artifact=self.router.catalog[s["model"]])
+                for s in self.session.node["models"] if s["model"] in self.runtime]
+        with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False) as out:
+            json.dump(dict(version=1, models=kept), out)
+        os.replace(out.name, self.path)
+
+
+class Handler(socketserver.StreamRequestHandler):
+    timeout = 15
+
+    def handle(self):
+        try:
+            request = json.loads(self.rfile.readline(LIMIT))
+        except (OSError, ValueError):
+            request = None
+        try:
+            self.wfile.write(json.dumps(self.server.control.answer(request)).encode() + b"\n")
+        except OSError:
+            pass  # The client left; the change stands.
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+    def handle_error(self, *args):
+        pass  # Never log requests or engine diagnostics.
+
+
+def serve(control, path=SOCKET):
+    path.unlink(missing_ok=True)
+    server = Server(str(path), Handler)
+    path.chmod(0o600)
+    server.control = control
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def main():
+    request = sys.stdin.buffer.read(LIMIT)
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(660)
+            client.connect(str(SOCKET))
+            client.sendall(request.replace(b"\n", b" ") + b"\n")
+            with client.makefile("rb") as stream:
+                reply = json.loads(stream.readline())
+    except (OSError, ValueError):
+        reply = dict(ok=False, code="ORIGIN_UNAVAILABLE")
+    print(json.dumps(reply))
+
+
+if __name__ == "__main__":
+    main()

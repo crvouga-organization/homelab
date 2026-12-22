@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import threading
 
+import control
 from gateway import Failure, Handler, Router, Server
 
 
@@ -62,7 +63,10 @@ def main():
     with Server(("127.0.0.1", config["port"]), OriginHandler) as server:
         server.node = node
         server.token, server.admin = b"Bearer " + token, None
-        server.router = Router(dict(nodes={node: dict(config["node"], ssh=None)}, catalog=config["catalog"]))
+        placement, catalog = dict(config["node"], ssh=None), config["catalog"]
+        runtime = control.restore(placement, catalog)
+        server.router = Router(dict(nodes={node: placement}, catalog=catalog))
+        control.serve(control.Control(server.router, node, runtime))
         threading.Thread(target=server.router.monitor, daemon=True).start()
         server.serve_forever()
 

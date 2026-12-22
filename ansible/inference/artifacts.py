@@ -53,7 +53,7 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _download(url, spec, path):
+def _download(url, spec, path, progress=lambda done: None):
     remaining = spec["bytes"]
     _reserve(path.parent, remaining)
     digest = hashlib.sha256()
@@ -68,6 +68,7 @@ def _download(url, spec, path):
                 raise ValueError("artifact download exceeded limit")
             digest.update(data)
             output.write(data)
+            progress(spec["bytes"] - remaining)
     if remaining or digest.hexdigest() != spec["sha256"]:
         raise ValueError("artifact size or checksum mismatch")
 
@@ -93,7 +94,8 @@ def _gguf(path):
         return stream.read(4) == b"GGUF"
 
 
-def fetch(spec: dict) -> Path:
+def fetch(spec: dict, progress=lambda done: None) -> Path:
+    """`progress` is told the bytes so far, and ends the download by raising."""
     path = _model(spec)
     with _locked(path.parent):
         if (not path.is_symlink() and path.is_file() and path.stat().st_size == spec["bytes"]
@@ -101,7 +103,7 @@ def fetch(spec: dict) -> Path:
             return path
         with tempfile.TemporaryDirectory(dir=path.parent) as stage:
             candidate = Path(stage) / "download"
-            _download(spec["url"], spec, candidate)
+            _download(spec["url"], spec, candidate, progress)
             if not _gguf(candidate):
                 raise ValueError("missing GGUF header")
             candidate.replace(path)
