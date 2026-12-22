@@ -32,6 +32,14 @@ In a fleet with an anchor two more objects stand beside it, under `anchor/`:
 (written by the anchor). Losing `schedule.json` turns following releases off;
 losing `jobs.json` costs one more look.
 
+What workers pull is under `deployments/`: `current.json` names the deployment,
+`<id>.json` describes it and `bundles/<revision>.bundle` holds its commit. Each
+publication removes the older ones. The deployment `current.json` names, the
+one it named before, the latest of each of the last five revisions and
+everything written within the last day stay. The credentials of the manager and
+of the anchor need permission to list and delete objects for this; without it
+the deployment is still published and `converge` warns.
+
 The three documents live in one SQLite database, and [Litestream](https://litestream.io)
 replicates that database to a storage bucket you own. The bucket is the source
 of truth. The copy on the manager is disposable: delete it, or replace the
@@ -53,7 +61,8 @@ your project (Git)
 ## Set it up
 
 Any S3-compatible bucket works: AWS S3, Cloudflare R2, Backblaze B2, MinIO.
-Create an empty private bucket and an access key that can read and write it.
+Create an empty private bucket and an access key that can read, write, list and
+delete objects in it.
 Name the bucket in `fleet.json`:
 
 ```json

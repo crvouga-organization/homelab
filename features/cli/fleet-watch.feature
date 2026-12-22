@@ -68,6 +68,63 @@ Feature: The fleet tells someone when a worker becomes unhealthy
         | event    | node     | checks               |
         | degraded | worker-a | worker:capacity:disk |
 
+  Rule: A notification no target took is sent again by the next run
+    The watcher remembers a change only once somebody was told of it.
+
+    Scenario Outline: A "<event>" that was not delivered is sent once the webhook answers
+      When the watcher runs at these times, while the webhook answers as follows:
+        | time                 | worker-a | answer   |
+        | 2026-11-11T00:00:00Z | <before> | 200      |
+        | 2026-11-11T00:15:00Z | <after>  | 500      |
+        | 2026-11-11T00:30:00Z | <after>  | 500      |
+        | 2026-11-11T00:45:00Z | <after>  | 200      |
+        | 2026-11-11T01:00:00Z | <after>  | 200      |
+      Then the webhook took these notifications last:
+        | event   | node     | checks  |
+        | <event> | worker-a | <after> |
+
+      Examples:
+        | event     | before        | after         |
+        | degraded  |               | worker:ubuntu |
+        | recovered | worker:ubuntu |               |
+
+    Scenario: A reminder that was not delivered does not wait for another interval
+      When the watcher runs at these times, while the webhook answers as follows:
+        | time                 | worker-a      | answer |
+        | 2026-11-11T00:00:00Z | worker:ubuntu | 200    |
+        | 2026-11-12T00:00:00Z | worker:ubuntu | 500    |
+        | 2026-11-12T00:15:00Z | worker:ubuntu | 200    |
+        | 2026-11-12T00:30:00Z | worker:ubuntu | 200    |
+      Then the webhook took these notifications last:
+        | event          | node     | checks        |
+        | still-degraded | worker-a | worker:ubuntu |
+
+    Scenario: A new approved revision that was not delivered is sent again
+      Given check sees every worker ready
+      And the watcher ran while the fleet state said of the approved revision:
+        """
+        { "approved": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "applied": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+        """
+      And the webhook receiver answers 500
+      And the watcher ran while the fleet state said of the approved revision:
+        """
+        { "approved": "cccccccccccccccccccccccccccccccccccccccc", "applied": "cccccccccccccccccccccccccccccccccccccccc" }
+        """
+      And the webhook receiver answers 200
+      When the watcher runs twice
+      Then the webhook took 1 notification
+
+    Scenario: A notification one of two targets took is not sent to both again
+      Given the fleet configuration says:
+        """
+        { "notify": { "targets": ["webhook", "ntfy"] } }
+        """
+      When the watcher runs at these times, while check sees these failing checks:
+        | time                 | worker-a      |
+        | 2026-11-11T00:00:00Z | worker:ubuntu |
+        | 2026-11-11T00:15:00Z | worker:ubuntu |
+      Then the receiver got 1 notification
+
   Rule: Every run says which revision the fleet is to run and what selected it
     The fleet state records what made a revision the approved one: fixed
     words and a worker's fleet id, never an account or a command line.

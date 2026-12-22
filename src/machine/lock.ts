@@ -1,18 +1,12 @@
 // CLI-only: the worker probe and launchers import machine/state, never this.
 import { Database } from 'bun:sqlite';
-import {
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { FleetUsageError } from '../errors';
 import { FleetLockError } from './lock-error';
 import { record } from '../config';
+import { sweepTransferBundles } from '../revision-bundle';
 
 /** A lock directory with no readable owner is only abandoned after this long,
  * so a run that has just created it but not yet written `owner.json` is safe. */
@@ -62,14 +56,6 @@ async function releaseLock(lock: string, owner: string): Promise<void> {
     () => null
   );
   if (current === owner) await rm(lock, { recursive: true, force: true });
-}
-
-/** Bundles are written next to the lock and removed in a `finally`, which a
- * killed run never reaches. Holding the lock means none is in use. */
-async function sweepTransferBundles(root: string): Promise<void> {
-  for (const name of await readdir(root).catch(() => [] as string[]))
-    if (/^transfer-[0-9a-f-]+\.bundle$/.test(name))
-      await rm(join(root, name), { force: true });
 }
 
 /** Fail closed while a sync is genuinely running; recover automatically from
@@ -127,6 +113,7 @@ export async function withMachineLock<T>(
         flag: 'wx',
         mode: 0o600,
       });
+      // Holding the lock means no transfer bundle is in use.
       await sweepTransferBundles(root);
       return await operation();
     } finally {

@@ -1,7 +1,8 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import pWaitFor from 'p-wait-for';
 import { atomicWriteFile } from './atomic-write';
+import { pruneDeployments } from './prune';
 import type { Bucket } from '../state/bucket';
 import {
   buildDeploymentManifest,
@@ -20,6 +21,11 @@ import {
   type WorkerPullStatus,
 } from './types';
 
+export interface StoredObject {
+  key: string;
+  modifiedAt: Date;
+}
+
 /** Object store abstraction backed by an S3-compatible bucket or a directory. */
 export interface PullStore {
   exists: (key: string) => Promise<boolean>;
@@ -31,6 +37,10 @@ export interface PullStore {
     bytes: Uint8Array,
     contentType?: string
   ) => Promise<void>;
+  /** Every object whose key starts with `prefix`, which ends in a slash. */
+  list: (prefix: string) => Promise<StoredObject[]>;
+  /** Removing an object that is not there succeeds. */
+  delete: (key: string) => Promise<void>;
 }
 
 /** Creates a PullStore for the configured S3 or directory bucket. */
@@ -64,6 +74,24 @@ function directoryPullStore(root: string): PullStore {
         }),
     writeText: (key, text) => write(key, text),
     writeBytes: (key, bytes) => write(key, bytes),
+    list: async (prefix) => {
+      const names = await readdir(pathOf(prefix), { recursive: true }).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return [];
+          throw error;
+        }
+      );
+      const found = await Promise.all(
+        names.map(async (name) => {
+          const key = `${prefix}${name}`;
+          // One that is gone by now is not in the bucket.
+          const info = await stat(pathOf(key)).catch(() => null);
+          return info?.isFile() ? [{ key, modifiedAt: info.mtime }] : [];
+        })
+      );
+      return found.flat();
+    },
+    delete: (key) => rm(pathOf(key), { force: true }),
   };
 }
 
@@ -100,6 +128,25 @@ function s3PullStore(bucket: Extract<Bucket, { kind: 's3' }>): PullStore {
     ) => {
       await fileOf(key).write(bytes, { type: contentType });
     },
+    list: async (prefix) => {
+      const objects: StoredObject[] = [];
+      let startAfter: string | undefined;
+      do {
+        const page = await client.list({
+          prefix: `${bucket.prefix}/${prefix}`,
+          ...(startAfter ? { startAfter } : {}),
+        });
+        const contents = page.contents ?? [];
+        for (const { key, lastModified } of contents)
+          objects.push({
+            key: key.slice(bucket.prefix.length + 1),
+            modifiedAt: lastModified ? new Date(lastModified) : new Date(),
+          });
+        startAfter = page.isTruncated ? contents.at(-1)?.key : undefined;
+      } while (startAfter);
+      return objects;
+    },
+    delete: (key) => fileOf(key).delete(),
   };
 }
 
@@ -107,12 +154,24 @@ export interface PublishResult {
   manifest: WorkerDeploymentManifest;
   pointer: CurrentDeploymentPointer;
   bundleUploaded: boolean;
+  /** Whether the deployments no longer needed could be removed. */
+  pruned: boolean;
 }
+
+const holdsBundle = async (
+  store: PullStore,
+  key: string,
+  digest: string
+): Promise<boolean> => {
+  const bytes = await store.readBytes(key);
+  return bytes !== null && sha256Hex(bytes) === digest;
+};
 
 /** Publishes a complete deployment to the bucket in safe order:
  * 1. Content-addressed Git snapshot bundle (skipped when already uploaded).
  * 2. Immutable deployment manifest.
  * 3. Atomic current pointer (updated last so workers never see partial state).
+ * Then removes older deployments, which never fails the publication.
  */
 export async function publishDeployment(
   store: PullStore,
@@ -125,25 +184,29 @@ export async function publishDeployment(
 ): Promise<PublishResult> {
   const bundleSha256 = spec.bundleSha256 ?? sha256Hex(spec.bundleBytes);
   const bundleKey = bundleObjectKey(spec.revision);
-  let bundleUploaded = false;
-  const existingBundle = await store.readBytes(bundleKey);
-  if (!existingBundle || sha256Hex(existingBundle) !== bundleSha256) {
+  // A pointer that cannot be read is replaced like any other. What it does
+  // not name may be about to be pruned by another publisher: written again,
+  // it is too young for that.
+  const previous = await readCurrentPointer(store).catch(() => null);
+  const bundleUploaded =
+    previous?.revision !== spec.revision ||
+    !(await holdsBundle(store, bundleKey, bundleSha256));
+  if (bundleUploaded)
     await store.writeBytes(
       bundleKey,
       spec.bundleBytes,
       'application/octet-stream'
     );
-    bundleUploaded = true;
-  }
   const manifest = buildDeploymentManifest({ ...spec, bundleSha256 }, now);
   const manifestKey = manifestObjectKey(manifest.id);
   const existingManifest = parseDeploymentManifest(
     await store.readText(manifestKey)
   );
-  if (existingManifest?.id !== manifest.id) {
+  const published = existingManifest?.id === manifest.id;
+  if (!published || previous?.deploymentId !== manifest.id) {
     await store.writeText(
       manifestKey,
-      JSON.stringify(manifest, null, 2) + '\n',
+      JSON.stringify(published ? existingManifest : manifest, null, 2) + '\n',
       'application/json'
     );
   }
@@ -159,7 +222,11 @@ export async function publishDeployment(
     JSON.stringify(pointer, null, 2) + '\n',
     'application/json'
   );
-  return { manifest, pointer, bundleUploaded };
+  const pruned = await pruneDeployments(store, pointer, previous, now).then(
+    () => true,
+    () => false
+  );
+  return { manifest, pointer, bundleUploaded, pruned };
 }
 
 export const readCurrentPointer = async (

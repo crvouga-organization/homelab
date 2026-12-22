@@ -173,7 +173,7 @@ Given('a pull bucket and a worker {string}', (world, id: string) => {
   world.ensureWorker(id);
 });
 
-async function publishHelper(
+export async function publishHelper(
   world: PullWorld,
   revision: string,
   options: {

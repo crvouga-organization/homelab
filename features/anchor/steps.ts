@@ -1,6 +1,14 @@
 import { expect } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { World, steps, type DataTable } from '../support/gherkin';
@@ -14,7 +22,7 @@ import {
   writeSchedule,
   type AnchorJobs,
 } from '../../src/anchor-jobs/record';
-import { laterRevision } from '../../src/anchor-jobs/releases';
+import { githubReleases, laterRevision } from '../../src/anchor-jobs/releases';
 import { reportedWatchServices } from '../../src/anchor-jobs/watch';
 import {
   handOverSchedule,
@@ -22,6 +30,8 @@ import {
   type ScheduleAction,
 } from '../../src/cli/fleet-sync-schedule';
 import type { CommandOutcome } from '../../src/cli/contracts';
+import type { FleetWatchServices } from '../../src/cli/fleet-watch';
+import { standInSecrets } from '../support/secrets';
 import { fleet, reloadFleet } from '../../src/fleet-config';
 import { installedDefinition } from '../../src/definition';
 import {
@@ -65,6 +75,10 @@ export class AnchorWorld extends World {
   outcome?: CommandOutcome;
   checks: Check[] = [];
   jobs: AnchorJobs | null = null;
+  /** How a webhook target answers; null for a fleet that notifies nobody. */
+  webhook: { ok: boolean; address: boolean } | null = null;
+  told: string[] = [];
+  journal: string[] = [];
 
   get store(): PullStore {
     if (!this.directory) {
@@ -86,6 +100,8 @@ export class AnchorWorld extends World {
       );
     if (command.includes('merge-base'))
       return Promise.resolve(answer(this.contains));
+    // Bundling a commit: git has no objects here.
+    if (command[0] === 'sh') return Promise.resolve(answer(false));
     throw new Error(`Unexpected command: ${command.join(' ')}`);
   };
 
@@ -211,6 +227,103 @@ Given('the release cannot be bundled with {string}', (world, code: string) => {
   world.bundleFails = code;
 });
 
+/** The webhook the fleet notifies, and the secret that holds its address. */
+const target = (
+  world: AnchorWorld,
+  webhook: { ok: boolean; address: boolean }
+): Pick<FleetWatchServices, 'notify' | 'secrets' | 'send'> => ({
+  notify: { targets: ['webhook'], repeatHours: 0 },
+  secrets: standInSecrets(
+    () => (webhook.address ? 'https://hook.invalid/PRIVATE' : undefined),
+    () => 'held'
+  ),
+  send: ((_url: string, request: RequestInit) => {
+    if (webhook.ok) {
+      const { event, node } = JSON.parse(request.body as string) as {
+        event: string;
+        node: string;
+      };
+      world.told.push(`${event} ${node}`);
+    }
+    return Promise.resolve(
+      new Response(null, { status: webhook.ok ? 200 : 500 })
+    );
+  }) as unknown as typeof fetch,
+});
+
+Given(
+  /^the fleet notifies a webhook that (answers|does not answer)$/,
+  (world, state: string) => {
+    world.webhook = { ok: state === 'answers', address: true };
+  }
+);
+Given(
+  'the fleet notifies a webhook whose address the anchor cannot read',
+  (world) => {
+    world.webhook = { ok: true, address: false };
+  }
+);
+Then('the webhook was told {string}', (world, told: string) => {
+  expect(world.told).toEqual([told]);
+});
+Then(
+  /^the anchor recorded that its watch failed "([^"]*)"$/,
+  async (world, ids: string) => {
+    const jobs = await readJobs(world.store);
+    expect(jobs?.watchFailing?.join(', ')).toBe(ids);
+  }
+);
+Then('the journal of the anchor names {string}', (world, id: string) => {
+  expect(world.journal.join('\n')).toContain(id);
+  expect(world.journal.join('\n')).not.toContain('PRIVATE');
+});
+Then('the journal of the anchor is empty', (world) => {
+  expect(world.journal).toEqual([]);
+});
+Given('its last watch failed {string}', async (world, ids: string) => {
+  await writeJobs(world.store, {
+    ...(await readJobs(world.store))!,
+    watchFailing: ids.split(', '),
+  });
+});
+Then(
+  'the check {string} says {string} and names {string}',
+  (world, id: string, summary: string, named: string) => {
+    const check = world.checks.find((entry) => entry.id === id);
+    expect(check?.summary).toBe(summary);
+    expect(check?.remedy?.action).toContain(named);
+  }
+);
+
+// ── The bundles of a killed run ──────────────────────────────────────────
+
+const cache = (world: AnchorWorld): string => {
+  void world.store;
+  return join(world.directory, 'anchor-cache');
+};
+Given(
+  'the anchor still has the file {string} from {int} minutes ago',
+  (world, name: string, minutes: number) => {
+    mkdirSync(cache(world), { recursive: true });
+    const at = new Date(Date.now() - minutes * 60_000);
+    writeFileSync(join(cache(world), name), 'half a bundle');
+    utimesSync(join(cache(world), name), at, at);
+  }
+);
+When(
+  'the anchor bundles the commit {string}',
+  async (world, commit: string) => {
+    world.contains = true;
+    await githubReleases(cache(world), world.run).bundle(commit);
+  }
+);
+Then(
+  /^the anchor (still has|no longer has) the file "([^"]+)"$/,
+  (world, state: string, name: string) => {
+    expect(existsSync(join(cache(world), name))).toBe(state === 'still has');
+  }
+);
+
 async function wake(world: AnchorWorld, node: string, at: string) {
   const now = new Date(at);
   const { store, run } = world;
@@ -223,6 +336,7 @@ async function wake(world: AnchorWorld, node: string, at: string) {
   world.jobs = await runAnchorJobs(node, fleet, {
     store,
     now: () => now,
+    log: (line) => world.journal.push(line),
     releases: {
       latest: () => {
         world.asked++;
@@ -245,6 +359,7 @@ async function wake(world: AnchorWorld, node: string, at: string) {
     },
     watch: {
       ...watch,
+      ...(world.webhook ? target(world, world.webhook) : {}),
       status: async () => (world.reports = await watch.status()),
     },
   });

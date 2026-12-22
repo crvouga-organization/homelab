@@ -33,6 +33,8 @@ const watch = part(() => ({
   secrets: {} as Partial<Record<SecretName, string>>,
   login: 'held' as SecretsLogin,
   received: [] as Received[],
+  /** What the receiver took: it answered 200. */
+  taken: [] as Received[],
   answer: 200,
   store: undefined as WatchStore | null | undefined,
   nodes: [] as NodeReport[],
@@ -66,13 +68,15 @@ Given(
       port: 0,
       hostname: '127.0.0.1',
       fetch: async (request) => {
-        state.received.push({
+        const entry = {
           path: new URL(request.url).pathname,
           headers: Object.fromEntries(
             request.headers as unknown as [string, string][]
           ),
           body: await request.text(),
-        });
+        };
+        state.received.push(entry);
+        if (state.answer === 200) state.taken.push(entry);
         return new Response('PRIVATE receiver answer', {
           status: state.answer,
         });
@@ -167,6 +171,15 @@ Given('check sees every worker ready', (world) => {
   watch(world).nodes = nodes({ 'worker-a': '', 'worker-b': '' });
 });
 
+function sent(text: string): { event: string; node: string; checks: string } {
+  const { event, node, checks } = JSON.parse(text) as {
+    event: string;
+    node: string;
+    checks: string[];
+  };
+  return { event, node, checks: checks.join(', ') };
+}
+
 async function run(world: CliWorld, test: boolean, at: string) {
   const state = watch(world);
   world.outcome = await fleetWatch(test ? { test } : {}, {
@@ -205,25 +218,46 @@ When(
   }
 );
 
+When(
+  'the watcher runs at these times, while the webhook answers as follows:',
+  async (world, table: DataTable) => {
+    for (const row of table.hashes()) {
+      const { time, answer, ...failing } = row;
+      watch(world).answer = Number(answer);
+      watch(world).nodes = nodes(failing);
+      await run(world, false, time!);
+    }
+  }
+);
+Given('the webhook receiver answers {int}', (world, answer: number) => {
+  watch(world).answer = answer;
+});
+Then(/^the webhook took (\d+) notifications?$/, (world, count: string) => {
+  expect(watch(world).taken).toHaveLength(Number(count));
+});
+/** The last ones, and before them only what the first run sent. */
+Then(
+  'the webhook took these notifications last:',
+  (world, table: DataTable) => {
+    const rows = table.hashes() as {
+      event: string;
+      node: string;
+      checks: string;
+    }[];
+    const took = watch(world).taken.map((entry) => sent(entry.body));
+    expect(took.slice(-rows.length)).toEqual(rows);
+    expect(took.filter(({ event }) => event === rows[0]!.event)).toHaveLength(
+      1
+    );
+  }
+);
+
 Then(/^the receiver got (\d+) notifications?$/, (world, count: string) => {
   expect(watch(world).received).toHaveLength(Number(count));
 });
 
 Then('the webhook receiver got, in order:', (world, table: DataTable) => {
-  expect(
-    watch(world).received.map((entry) => {
-      const body = JSON.parse(entry.body) as {
-        event: string;
-        node: string;
-        checks: string[];
-      };
-      return {
-        event: body.event,
-        node: body.node,
-        checks: body.checks.join(', '),
-      };
-    })
-  ).toEqual(
+  expect(watch(world).received.map((entry) => sent(entry.body))).toEqual(
     table.hashes() as { event: string; node: string; checks: string }[]
   );
 });

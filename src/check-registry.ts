@@ -164,7 +164,7 @@ export function reportedCheckIds(
  * in from it that has none of its own. */
 export const CHECK_MEANINGS: Record<string, string> = {
   'anchor:watch':
-    'The anchor watched the fleet lately, so the heartbeat reaches the bucket.',
+    'The anchor watched the fleet lately, stored the heartbeat and delivered its notifications.',
   'anchor:releases':
     'The anchor looks for new releases, and its last look did not fail.',
   'worker:online': 'The tailnet sees the worker.',

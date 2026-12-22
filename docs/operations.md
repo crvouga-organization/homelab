@@ -292,6 +292,11 @@ the secret provider like any other:
 | `webhook` | `notify-webhook-url` | A JSON POST: `source`, `event`, `node`, `checks` (check IDs), `text` |
 | `ntfy`    | `notify-ntfy-url`    | A text POST to the topic URL                                         |
 
+A notification that no target took is sent again by the next run. When one
+target took it and another did not, the failing check says so and nothing is
+sent again. In a fleet with an anchor `anchor:watch` fails while the last watch
+could not notify.
+
 A notification carries node and check IDs only; `revision-changed` adds
 `revision` (`approved`, `replaced`, and `selectedBy` in the fixed words of the
 fleet state). `homelab notify --test`

@@ -109,3 +109,42 @@ Feature: The anchor watches the fleet
     When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
     Then the bucket holds a heartbeat from "2026-12-20T12:00:00Z"
     And the anchor recorded the failure "ANCHOR_RELEASE_FAILED"
+
+  Rule: A watch that tells nobody is reported, and tries again
+    Nobody reads the anchor's journal, so what the watch could not do is kept
+    in the bucket, where check finds it.
+
+    Scenario Outline: A change nobody was told of, because of a webhook <fault>, is told at the next watch
+      Given the fleet notifies a webhook <fault>
+      And the tailnet does not see "worker-one"
+      And the pull agent of "worker-two" woke at "2026-12-20T12:00:00Z"
+      And the fleet notifies a webhook that answers
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:15:00Z"
+      Then the webhook was told "degraded worker-one"
+      And the anchor recorded that its watch failed ""
+
+      Examples:
+        | fault                                |
+        | that does not answer                 |
+        | whose address the anchor cannot read |
+
+    Scenario Outline: A watch with a webhook <fault> is recorded as failing
+      Given the fleet notifies a webhook <fault>
+      And the tailnet does not see "worker-one"
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then the anchor recorded that its watch failed "notify:webhook"
+      And the journal of the anchor names "notify:webhook"
+      And the bucket holds a heartbeat from "2026-12-20T12:00:00Z"
+
+      Examples:
+        | fault                                |
+        | that does not answer                 |
+        | whose address the anchor cannot read |
+
+    Scenario: A worker that is unwell is not a failure of the watch
+      Given the fleet notifies a webhook that answers
+      And "worker-one" reported the check "t3:health" failing at "2026-12-20T11:55:00Z"
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then the webhook was told "degraded worker-one"
+      And the anchor recorded that its watch failed ""
+      And the journal of the anchor is empty
