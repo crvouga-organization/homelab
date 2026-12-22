@@ -169,7 +169,7 @@ Use the same version of that file as the installed package.
 ```
 
 To try a model first, [add it to a running worker](#change-models-without-a-converge).
-For another model use a public, single-file GGUF. Read the upstream model
+For another model use a public GGUF. Read the upstream model
 card and license. The Hugging Face API at
 `https://huggingface.co/api/models/OWNER/REPOSITORY?blobs=true` lists the
 commit in `sha` and artifact metadata in `siblings`. Use the file's
@@ -512,9 +512,38 @@ because the slot keeps the prompt it has read. Generation ran at 20 to 25
 tokens/s. A 2,532-token prompt was read at 46, 98 and 121 tokens/s with a batch
 of 256, 1024 and 2048. A context of 65,536 with a batch of 2048 did not fit.
 
+Qwen4 35B A3B (UD-IQ2_XS, 12,954,108,000 bytes plus its 11,520,258,240-byte
+lookup shard) is the better coding model that fits the same machine. With `batch`
+1024 and a 65,536-token slot it held 14.4 GiB of the 15.5 GiB limit, and read a
+10,471-token prompt at 89 tokens/s. On the same two prompts, a file edit and new
+code, single runs generated:
+
+| Model                  | Edit, tokens/s | New code, tokens/s |
+| ---------------------- | -------------- | ------------------ |
+| Qwen4 UD-IQ2_XS        | 23.4           | 24.2               |
+| Qwen4 UD-IQ2_XS, `mtp` | 29.1           | 26.6               |
+| Qwen3.6 UD-IQ3_S       | 29.0           | 30.1               |
+
+On prose `mtp` was no faster. An M2 Pro with 16 GB has 7.7 GiB for its GPU, too
+little for either; Qwen3.5 9B Q4_K_M read at 62 and generated at 14 tokens/s
+there, against 44 and 6 on eight CPU threads.
+
 Inkling 2 Mini read a 7,977-token prompt at 35 tokens/s on this GPU, and at 27
 on eight cores of a busy AMD worker. Prompt speed decides whether an agent is
 usable: measure it with a prompt of that size.
+
+### A 35B model on an AMD CPU
+
+Qwen3.6 35B A3B (UD-Q4_K_M) on eight threads of a Ryzen 9 9955HX that was busy
+with other work. The runs vary with that work, so read them as a range:
+
+| Engine         | Prompt tokens/s | Generated tokens/s |
+| -------------- | --------------- | ------------------ |
+| `llama.cpp`    | 88              | 14.2               |
+| `ik_llama.cpp` | 248 to 272      | 12.6 to 16.8       |
+
+The model needs 25 GiB beside everything else on the worker. When other work
+leaves less, a load answers `NO_ROOM` and the router skips the worker.
 
 ### Smaller workloads
 
