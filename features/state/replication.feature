@@ -169,6 +169,23 @@ Feature: The bucket is the source of truth and a manager's copy is disposable
       Then it reports "in-sync"
       And manager "a" has nothing waiting for the bucket
 
+    Scenario Outline: A copy that was lost and written anew never replaces the bucket's: <does>
+      Deleting the local database is allowed: it is a copy. What is written
+      next starts from nothing, so it must not count as the bucket's version
+      with one more change.
+      Given the local database of manager "a" was lost
+      And manager "a" changed the roster to "r"
+      And the bucket answered again
+      When manager "a" <does>
+      Then it reports "diverged"
+      And manager "b" refreshes its copy
+      And the fleet state of manager "b" holds the configuration "one"
+
+      Examples:
+        | does                              |
+        | compares its copy with the bucket |
+        | pushes its changes                |
+
   Rule: Two managers that both changed the state diverge, and only the bucket wins
 
     Background:

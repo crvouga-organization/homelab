@@ -200,6 +200,10 @@ async function observe(
   tolerateCorruptLocal = false
 ): Promise<Observation> {
   const local = readLocalHead(databasePath(context.root), tolerateCorruptLocal);
+  // The record of what the bucket last matched belongs to the copy it was
+  // written beside. Without that copy it would vouch for the next one: a
+  // database created anew would stand `local-ahead` and replace the bucket's.
+  if (!local) rmSync(replicatedPath(context.root), { force: true });
   const { bucket } = context;
   if (!bucket) return { standing: 'local-only', local, remote: null };
   const remote = await fetchRemote({ ...context, bucket }, install);
@@ -221,7 +225,8 @@ async function locked<T>(
   try {
     return await withMachineLock(root, async () => {
       for (const name of readdirSync(root))
-        if (INCOMING.test(name)) rmSync(join(root, name), { force: true });
+        if (INCOMING.test(name))
+          rmSync(join(root, name), { recursive: true, force: true });
       return operation();
     });
   } catch (error) {

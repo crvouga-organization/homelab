@@ -37,6 +37,15 @@ Feature: One sync at a time on the manager
     Then it is refused with "locked"
     And "sync.lock" is still in the directory
 
+  Scenario: A lock left by a killed sync is reclaimed although its process number is in use again
+    After a reboot the number of the sync that was killed often belongs to a
+    daemon, which would keep the lock for good. A sync holds the kernel lock
+    for as long as it runs and records that, so whoever holds the kernel lock
+    now knows it is gone.
+    Given a lock whose owner is recorded as a sync with the number of the process running these scenarios
+    When another sync starts
+    Then it runs
+
   Scenario: A lock that names no owner is held while it is fresh
     A run that has just taken the lock has not recorded itself yet.
     Given a lock that records no owner
