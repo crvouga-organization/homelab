@@ -532,18 +532,26 @@ Inkling 2 Mini read a 7,977-token prompt at 35 tokens/s on this GPU, and at 27
 on eight cores of a busy AMD worker. Prompt speed decides whether an agent is
 usable: measure it with a prompt of that size.
 
-### A 35B model on an AMD CPU
+### Coding models on an AMD CPU
 
-Qwen3.6 35B A3B (UD-Q4_K_M) on eight threads of a Ryzen 9 9955HX that was busy
-with other work. The runs vary with that work, so read them as a range:
+Eight threads of a Ryzen 9 9955HX that was busy with other work. The two engines
+took turns with the same prompt of about 1,800 tokens, three times each for the
+first model and twice for the second:
 
-| Engine         | Prompt tokens/s | Generated tokens/s |
-| -------------- | --------------- | ------------------ |
-| `llama.cpp`    | 88              | 14.2               |
-| `ik_llama.cpp` | 248 to 272      | 12.6 to 16.8       |
+| Model               | Engine         | Prompt tokens/s | Generated tokens/s |
+| ------------------- | -------------- | --------------- | ------------------ |
+| Qwen3.5 9B Q4_K_M   | `llama.cpp`    | 85 to 89        | 6.4 to 8.3         |
+| Qwen3.5 9B Q4_K_M   | `ik_llama.cpp` | 115 to 165      | 6.5 to 9.4         |
+| Qwen4 35B UD-IQ2_XS | `llama.cpp`    | 79 to 81        | 5.4 to 12.1        |
+| Qwen4 35B UD-IQ2_XS | `ik_llama.cpp` | 104 to 117      | 12.4 to 13.8       |
 
-The model needs 25 GiB beside everything else on the worker. When other work
-leaves less, a load answers `NO_ROOM` and the router skips the worker.
+`ik_llama.cpp` took 73 to 106 s to load Qwen4, `llama.cpp` 7 to 17 s. Take turns
+when you compare on a worker in use: single runs there differed by a factor of
+two for the same settings.
+
+Qwen3.6 35B A3B at UD-Q4_K_M read 248 to 272 prompt tokens/s with
+`ik_llama.cpp`, but needs 25 GiB beside everything else on the worker. When other
+work leaves less, a load answers `NO_ROOM` and the router skips the worker.
 
 ### Smaller workloads
 

@@ -289,7 +289,7 @@ class Engine:
                      "--ctx-checkpoints", "8",
                      "--threads", str(s["threads"]), "--parallel", str(s["slots"]),
                      "--ctx-size", str(s["context"] * s["slots"]), "--no-kv-unified",
-                     "--poll", "50" if cpu else "0", "--no-context-shift", "--split-mode", "none",
+                     "--poll", "0", "--no-context-shift", "--split-mode", "none",
                      "--device", "none" if cpu else device, "--gpu-layers", "0" if cpu else "all"])
         if s.get("simple"):
             # Match the non-thinking Qwen3 template used by both native engines.
