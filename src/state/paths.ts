@@ -21,6 +21,10 @@ export const databasePath = (root: string): string => join(root, 'fleet.db');
 export const replicatedPath = (root: string): string =>
   join(root, 'replicated.json');
 
+/** The newer copy kept when the bucket answered with an older version. */
+export const supersededPath = (root: string): string =>
+  join(root, 'superseded.db');
+
 /** The definition as a file, for the subprocesses that take a path. Rewritten
  * from the database; never edited.
  */

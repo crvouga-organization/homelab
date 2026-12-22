@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
+  existsSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -19,7 +20,12 @@ import type { Runner } from '../types';
 import { bucketIdentity, type Bucket } from './bucket';
 import { connection } from './connection';
 import { replicate, restore } from './litestream';
-import { databasePath, replicatedPath, stateRoot } from './paths';
+import {
+  databasePath,
+  replicatedPath,
+  stateRoot,
+  supersededPath,
+} from './paths';
 import { managerHolder } from './holder';
 import {
   StateNewerError,
@@ -295,6 +301,23 @@ async function locked<T>(
   );
 }
 
+/** Keeps a copy the bucket is about to replace with an older version. Another
+ * manager may have restored that version on purpose, so the bucket still wins;
+ * but it may also have lost an object, and then this is the only newer copy.
+ */
+function setAside(root: string, local: Head, remote: Head): void {
+  if (remote.sequence >= local.sequence) return;
+  const kept = supersededPath(root);
+  discard(kept);
+  // Changes not yet in the database file are in its write-ahead log.
+  for (const suffix of ['', '-wal'])
+    if (existsSync(databasePath(root) + suffix))
+      renameSync(databasePath(root) + suffix, kept + suffix);
+  process.stderr.write(
+    `The bucket answered with version ${remote.sequence} of the fleet state, older than version ${local.sequence} here. The bucket's was taken; the newer copy is kept as ${kept}.\n`
+  );
+}
+
 /** Replaces a stale copy with the bucket's version and records a copy that
  * already matches. `force` replaces a copy that has changes of its own too.
  */
@@ -310,6 +333,8 @@ function adopt(
   if (standing === 'in-sync' || (standing !== 'bucket-ahead' && !force))
     return standing;
   const database = databasePath(context.root);
+  if (standing === 'bucket-ahead' && local)
+    setAside(context.root, local, remote.head);
   discard(database);
   renameSync(remote.file, database);
   chmodSync(database, 0o600);

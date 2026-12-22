@@ -1,8 +1,9 @@
 import { expect } from 'bun:test';
-import { existsSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { withMachineLock } from '../../../src/machine/lock';
 import { parseBucket } from '../../../src/state/bucket';
+import { supersededPath } from '../../../src/state/paths';
 import { readDocument, writeDocument } from '../../../src/state/store';
 import {
   mutateState,
@@ -243,6 +244,25 @@ Given(
   (world, name: string | undefined, verb: string) =>
     act(world, verb, () => pull(world.manager(name).context))
 );
+
+Given('the bucket was copied as it is now', (world) => {
+  cpSync(world.remote, `${world.remote}-before`, { recursive: true });
+});
+Given('the bucket went back to that copy', (world) => {
+  rmSync(world.remote, { recursive: true, force: true });
+  cpSync(`${world.remote}-before`, world.remote, { recursive: true });
+});
+Then(
+  phrase('the copy ', WHO, ' set aside holds the configuration "([^"]*)"'),
+  (world, name: string | undefined, text: string) => {
+    expect(
+      readDocument(supersededPath(world.manager(name).root), 'definition')
+    ).toBe(text);
+  }
+);
+Then(phrase(WHO, ' set no copy aside'), (world, name: string | undefined) => {
+  expect(existsSync(supersededPath(world.manager(name).root))).toBe(false);
+});
 
 // ── How a copy stands ────────────────────────────────────────────────────
 
