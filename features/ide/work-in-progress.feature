@@ -38,6 +38,15 @@ Feature: A lost worker loses at most one interval of work in progress
     When the work-in-progress guard runs again for the worker "worker-one"
     Then "README.md" of the ref "refs/recovery/worker-one/feature" holds "changed again"
 
+  Scenario: What the guard remembers of a worktree goes with it
+    Given the remote holds a worktree of the branch "second" with a changed file
+    And the worktree has a changed file "README.md" and a new file "notes.txt"
+    And the work-in-progress guard has run for the worker "worker-one"
+    And the worktree of the branch "second" is removed
+    When the work-in-progress guard runs again for the worker "worker-one"
+    Then the guard remembers 1 worktree
+    And the guard skipped the worktree because it is "unchanged"
+
   Scenario Outline: A run over its budget resumes where it stopped and starves no worktree
     A busy worker spends a bounded amount of work per tick. Each run visits at
     least one worktree and the next run continues after it, in a stable order:

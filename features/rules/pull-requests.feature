@@ -67,3 +67,16 @@ Feature: A pull request reaches a release with nobody attending
   Scenario: A failed VM test keeps its evidence
     Then the "Ubuntu VM" workflow runs on "workflow_dispatch"
     And its "vm" job keeps "~/homelab-vm-evidence/fleet-vm-*/vm/*.log" when it fails
+
+  Scenario Outline: Finishing the release <finished> while <published> is out makes <latest> the latest
+    A re-run can finish an earlier release after a later one was published. A
+    fleet that follows the latest release would be offered the earlier one.
+    Given the published releases are "<published>"
+    When the "Release" workflow's "Tag and release" step finishes "<finished>"
+    Then it publishes "<finished>" with "<flag>"
+
+    Examples:
+      | finished | published      | latest           | flag           |
+      | v1.10.0  | v1.9.0 v1.8.0  | that release     | --latest=true  |
+      | v1.9.0   | v1.10.0 v1.8.0 | no other release | --latest=false |
+      | v1.0.0   |                | that release     | --latest=true  |

@@ -63,7 +63,10 @@ export async function inspectPullFleet(
             failureCode: 'PULL_NEVER_REPORTED',
           },
         ];
-      if (staleVerification(status.verifiedAt, now))
+      const waits =
+        status.waiting?.deploymentId === pointer.deploymentId &&
+        !staleVerification(status.waiting.at, now);
+      if (!waits && staleVerification(status.verifiedAt, now))
         return [
           id,
           {

@@ -9,7 +9,7 @@ cannot rebuild from Git is the **fleet state**:
 | `roster`     | The enrolled connection to each worker (SSH alias, Tailscale device)                                                                                                          |
 | `enrollment` | The revision `converge` approved, what selected it and when, and the one it last applied                                                                                      |
 | `definition` | The fleet configuration `converge` last applied: your `fleet.json`                                                                                                            |
-| `history`    | The last 90 days of `converge` runs (at most 500), each with what selected its revision, and the schedule                                                                     |
+| `history`    | The last 500 `converge` runs, each with what selected its revision, and the schedule                                                                                          |
 | `workers`    | Per worker: its pinned SSH host key, whether it is parked and since when, whether it came from a worker record, and whether the manager is to pair its T3 after a replacement |
 
 The `enrollment` says what selected the approved revision, under

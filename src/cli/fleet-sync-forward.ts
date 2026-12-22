@@ -86,14 +86,15 @@ export const MISE_GUARD = miseGuard({
  * installs that revision's toolchain there: the manager's own copy of the
  * source repository says whether its default branch holds the revision. A
  * revision already known to be on it needs no network; anything else is
- * fetched first. `$1` is the revision.
+ * fetched first, and a copy that lost its default branch asks for it.
+ * `$1` is the revision.
  */
 export const ANCESTRY_GUARD = [
   'source="$HOME/.local/share/personal/fleet/manager/source"',
   'held() { git -C "$source" merge-base --is-ancestor "$1" refs/remotes/origin/HEAD 2>/dev/null; }',
   'held "$1" && exit 0',
   `git -C "$source" fetch --quiet --no-tags origin >/dev/null 2>&1 || exit ${GUARD_EXIT.unverified}`,
-  `git -C "$source" rev-parse --verify --quiet 'refs/remotes/origin/HEAD^{commit}' >/dev/null 2>&1 || exit ${GUARD_EXIT.unverified}`,
+  `git -C "$source" rev-parse --verify --quiet 'refs/remotes/origin/HEAD^{commit}' >/dev/null 2>&1 || git -C "$source" remote set-head origin --auto >/dev/null 2>&1 || exit ${GUARD_EXIT.unverified}`,
   `held "$1" || exit ${GUARD_EXIT.unmerged}`,
 ].join('\n');
 
