@@ -21,6 +21,11 @@
             "pattern": "^[a-z][a-z0-9-]{0,62}$",
             "description": "The worker's fleet ID. No other worker, inline or from a record, may have it."
           },
+          "renamedFrom": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,62}$",
+            "description": "The id this worker had before homelab rename --from OLD --to NEW, which needs it declared. The worker calls itself by the old id until its pull has rewritten it. No other machine may have that id. It can stay: the machine's own host name may still be the old one."
+          },
           "tailnetName": {
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,252}$",

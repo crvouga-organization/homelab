@@ -282,20 +282,32 @@ export function writeDocument(
   name: StoredName,
   body: string
 ): Head {
-  if (Buffer.byteLength(body) > MAX_DOCUMENT_BYTES)
+  return writeDocuments(file, { [name]: body });
+}
+
+/** Stores several documents in one transaction: all of them or none. */
+export function writeDocuments(
+  file: string,
+  documents: Partial<Record<StoredName, string>>
+): Head {
+  const entries = Object.entries(documents);
+  if (entries.some(([, body]) => Buffer.byteLength(body) > MAX_DOCUMENT_BYTES))
     throw new FleetUsageError(
       'A fleet state document must be smaller than 1 MiB.'
     );
   return writing(file, (db) => {
-    const current = db
-      .query('SELECT body FROM documents WHERE name = ?1')
-      .get(name) as { body: string } | null;
+    const stored = db.query('SELECT body FROM documents WHERE name = ?1');
     const head = currentHead(db);
-    if (head && current?.body === body) return head;
+    const changed = entries.filter(
+      ([name, body]) =>
+        (stored.get(name) as { body: string } | null)?.body !== body
+    );
+    if (head && changed.length === 0) return head;
     const next = nextHead(db);
-    db.query(
-      'INSERT INTO documents (name, body, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET body = ?2, updated_at = ?3'
-    ).run(name, body, next.writtenAt);
+    for (const [name, body] of changed)
+      db.query(
+        'INSERT INTO documents (name, body, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET body = ?2, updated_at = ?3'
+      ).run(name, body, next.writtenAt);
     return next;
   });
 }

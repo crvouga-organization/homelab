@@ -194,6 +194,13 @@ export const COMMANDS: CommandSpec[] = [
       true,
     ],
     [
+      'rename',
+      'Give a machine another id',
+      'Preview, or with --apply --yes carry out, giving a worker (--from OLD --to NEW) another id: the configuration, roster and enrollment change as one change of the fleet state, a deployment the worker still takes under its old id rewrites it to the new one, it gets a Vault token under the new id, and the old token is revoked only once the worker is seen to use the new one. A project’s fleet.json declares the rename first (id and renamedFrom). Run it again to finish, or after an interruption. The manager is renamed the same way once its host name is the new id.',
+      ['rename', 'id', 'hostname', 'name', 'move'],
+      true,
+    ],
+    [
       'provision',
       'Seed a new worker that joins by itself',
       'Write cloud-init user data (or an Ubuntu autoinstall file with --autoinstall) for a declared worker to a private file: its account with the manager key, the privilege rule, a host key generated for it, the pinned Tailscale and a short-lived single-use auth key from the secrets provider (tailnet-auth-key). --apply --yes also pins that host key on the manager, so there is no trust on first use.',

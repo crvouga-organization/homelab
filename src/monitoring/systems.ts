@@ -85,6 +85,30 @@ export async function moveSystem(
   return check('pass', `The hub's system ${node} now watches ${host}.`);
 }
 
+/** Gives a renamed worker's system its new name, and the host it is reached
+ * by now, so the hub keeps one system and its history.
+ */
+export async function renameSystem(
+  request: HubRequest,
+  { from, to }: { from: string; to: string },
+  host: string
+): Promise<Check> {
+  const [old, current] = [await named(request, from), await named(request, to)];
+  if (!old[0]) return moveSystem(request, to, host);
+  if (old.length > 1 || current.length > 0)
+    return check(
+      'warn',
+      'BESZEL_DUPLICATE_NODE',
+      `The hub holds a system named ${from} and one named ${to}, or two of one name, for the same worker. Delete the extra ones in the dashboard, then run the command again.`
+    );
+  await request(
+    `/api/collections/systems/records/${old[0].id}`,
+    { name: to, host },
+    'PATCH'
+  );
+  return check('pass', `The hub's system ${from} is now named ${to}.`);
+}
+
 /** Deletes a retired worker's system and its agent fingerprint. */
 export async function removeSystem(
   request: HubRequest,

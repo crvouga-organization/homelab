@@ -8,6 +8,7 @@ import { hostId } from './topology';
 import { existsSync } from 'node:fs';
 import { anchorJobServices, runAnchorJobs } from './anchor-jobs';
 import { fleet, installedPath } from './fleet-config';
+import { currentId } from '../bootstrap/worker-renames';
 import type { Bucket } from './state/bucket';
 import type { PullStore } from './pull/store';
 
@@ -64,9 +65,10 @@ async function anchorJobs(
   // A worker that never converged holds no configuration yet.
   if (!existsSync(installedPath(home))) return;
   try {
-    if (fleet.anchor !== node) return;
+    const id = currentId(fleet, node);
+    if (fleet.anchor !== id) return;
     await runAnchorJobs(
-      node,
+      id,
       fleet,
       anchorJobServices(bucket, store, home, runCommand)
     );

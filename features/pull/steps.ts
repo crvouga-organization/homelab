@@ -15,6 +15,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { World, steps, type DataTable } from '../support/gherkin';
+import { declareFleet, workersOf } from '../support/fleet';
+import { requested } from '../../src/node-converge';
 import {
   publishDeployment,
   pullStore,
@@ -63,6 +65,7 @@ export class PullWorld extends World {
   cleanRevisions = new Set<string>();
   installFails = false;
   convergeFails = false;
+  convergedNode?: string;
 
   ensureBucket(): PullStore {
     if (!this.store) {
@@ -469,6 +472,74 @@ Given(
       manifestObjectKey(world.published!.manifest.id),
       previous!
     );
+  }
+);
+
+// ── A renamed worker ─────────────────────────────────────────────────────
+
+const renamedFleet = (to: string, from: string, others: string[] = []) =>
+  JSON.stringify({
+    version: 3,
+    workers: [{ id: to, renamedFrom: from }, ...others.map((id) => ({ id }))],
+  });
+
+Given(
+  /^the manager publish(?:es|ed) revision "([^"]+)" with "([^"]+)" renamed to "([^"]+)"(?: as the (canary|parked worker))?(, once more)?$/,
+  (world, revision: string, from: string, to: string, role?: string) =>
+    publishHelper(world, revision, {
+      config: renamedFleet(to, from, ['worker-two']),
+      ...(role === 'canary' ? { canary: to } : {}),
+      ...(role === 'parked worker' ? { parkedWorkers: [to] } : {}),
+    })
+);
+
+Given(
+  'the converge of worker {string} rewrote its pull unit to {string}',
+  (world, from: string, to: string) => {
+    world.workerHomes.set(to, world.workerHomes.get(from)!);
+  }
+);
+
+Then('the published canary is {string}', (world, id: string) => {
+  expect(world.published!.manifest.canary).toBe(id);
+});
+
+Then('the published parked workers are {string}', (world, list: string) => {
+  expect(world.published!.manifest.parkedWorkers).toEqual(list.split(', '));
+});
+
+Given(
+  "the machine's configuration says {string} was renamed from {string}",
+  (world, id: string, from: string) => {
+    declareFleet(world, (fleet) => {
+      workersOf(fleet).find((worker) => worker['id'] === id)!['renamedFrom'] =
+        from;
+    });
+  }
+);
+
+When('node-converge is started for {string}', (world, node: string) => {
+  world.convergedNode = requested([node, 'a'.repeat(40), 'keep-turns']).node;
+});
+
+Then('everything it writes is for {string}', (world, node: string) => {
+  expect(world.convergedNode).toBe(node);
+});
+
+Then('the overview says {string} is {string}', (world, id: string, state) => {
+  expect(world.overview?.workers[id]?.state).toBe(state);
+});
+
+Then(
+  "worker {string}'s installed configuration declares it",
+  (world, id: string) => {
+    const installed = JSON.parse(
+      readFileSync(
+        join(world.workerHome!, '.config/homelab/fleet.json'),
+        'utf8'
+      )
+    ) as { workers: { id: string }[] };
+    expect(installed.workers.map((worker) => worker.id)).toContain(id);
   }
 );
 

@@ -12,6 +12,8 @@ import { DefinitionError, HOST_KEY, parseT3ConnectOrigin } from './definition';
  */
 export interface WorkerRecord {
   id: string;
+  /** The id the worker had before `homelab rename`. */
+  renamedFrom?: string;
   /** The tailnet name the worker joins under; preferred to `address`. */
   tailnetName?: string;
   /** An address SSH reaches the worker at, when it has no tailnet name. */
@@ -45,6 +47,7 @@ const HOST = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,252}$/;
 const USER = /^[a-z_][a-z0-9_-]{0,31}$/;
 const RECORD_FIELDS = [
   'id',
+  'renamedFrom',
   'tailnetName',
   'address',
   'user',
@@ -88,6 +91,10 @@ const portSchema = z
 const WorkerRecordSchema = z.strictObject(
   {
     id: z.string({ error: 'a lowercase id' }).regex(ID, 'a lowercase id'),
+    renamedFrom: z
+      .string({ error: 'a lowercase id' })
+      .regex(ID, 'a lowercase id')
+      .optional(),
     tailnetName: z
       .string({ error: 'a host name' })
       .regex(HOST, 'a host name')
@@ -176,6 +183,7 @@ export function parseRecords(value: unknown, path: string): WorkerRecord[] {
 export function recordWorker(entry: WorkerRecord): Record<string, unknown> {
   return {
     id: entry.id,
+    ...(entry.renamedFrom ? { renamedFrom: entry.renamedFrom } : {}),
     os: 'linux',
     network: {
       tailscaleName: entry.tailnetName ?? entry.address,

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import policy from '../ansible/ubuntu/policy.json';
 import { workerFeatures } from './worker-features';
+import { currentId } from './worker-renames';
 
 /** A worker installs only this declared subset; every version still comes from mise.lock. */
 export function workerTools<T>(
@@ -99,7 +100,11 @@ export function installedSelection(
   const path = join(home, '.config/homelab/fleet.json');
   if (!existsSync(path)) return NO_SELECTION;
   try {
-    return workerSelection(JSON.parse(readFileSync(path, 'utf8')), node);
+    const configuration: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    return workerSelection(
+      configuration,
+      node === undefined ? node : currentId(configuration, node)
+    );
   } catch {
     return NO_SELECTION;
   }

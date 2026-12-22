@@ -104,7 +104,7 @@ export async function authorizeVault(
 /** Delivers the worker's token, from its own document or else from the
  * field it used to have in the shared one; says which, or that none was.
  */
-async function deliverWorkerToken(
+export async function deliverWorkerToken(
   node: FleetNode,
   run: Runner
 ): Promise<'own' | 'shared' | null> {
@@ -149,6 +149,28 @@ async function deliverWorkerToken(
       : null;
   }
   return null;
+}
+
+/** The accessor of the token the worker is logged in with, asked on the worker
+ * itself. An accessor names a token and cannot be used as one. Null when the
+ * worker did not answer or is not logged in.
+ */
+export async function sessionAccessor(
+  node: FleetNode,
+  run: Runner
+): Promise<string | null> {
+  const result = await run(
+    remote(node, [
+      'vault',
+      'read',
+      `-address=${resolveVaultConfig().addr}`,
+      '-field=accessor',
+      'auth/token/lookup-self',
+    ]),
+    { timeoutMs: 20_000 }
+  );
+  const accessor = result.ok ? result.stdout.trim() : '';
+  return /^[A-Za-z0-9._-]{8,256}$/.test(accessor) ? accessor : null;
 }
 
 async function vaultState(node: FleetNode, run: Runner): Promise<VaultState> {

@@ -249,6 +249,30 @@ function parseIssued(
   }
 }
 
+/** The accessor of the token homelab issued to a worker, from the worker's own
+ * document; empty when it holds none.
+ */
+export async function issuedAccessor(
+  node: string,
+  run: Runner,
+  vault: VaultConfig = resolveVaultConfig()
+): Promise<string> {
+  const location = workerTokenLocation(node, vault);
+  const read = await run(
+    [
+      'vault',
+      'kv',
+      'get',
+      `-address=${vault.addr}`,
+      `-mount=${location.mount}`,
+      '-field=accessor',
+      location.path,
+    ],
+    TIMEOUT
+  );
+  return read.ok ? read.stdout.trim() : '';
+}
+
 /** Revokes a worker's token by its accessor (the manager never holds the
  * token to do so), then removes its document and its policy. A worker that
  * has none already is revoked: running it twice changes nothing.
@@ -260,19 +284,7 @@ export async function revokeWorkerToken(
 ): Promise<Check> {
   const address = `-address=${vault.addr}`;
   const location = workerTokenLocation(node, vault);
-  const read = await run(
-    [
-      'vault',
-      'kv',
-      'get',
-      address,
-      `-mount=${location.mount}`,
-      '-field=accessor',
-      location.path,
-    ],
-    TIMEOUT
-  );
-  const accessor = read.ok ? read.stdout.trim() : '';
+  const accessor = await issuedAccessor(node, run, vault);
   if (accessor) {
     if (!/^[A-Za-z0-9._-]{8,256}$/.test(accessor))
       return credentialFailure('VAULT_WORKER_TOKEN_NOT_REVOKED');
