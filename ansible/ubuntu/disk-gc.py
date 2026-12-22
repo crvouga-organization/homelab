@@ -45,8 +45,9 @@ leftovers after --pressure-docker-age-hours, and aged entries of each
 no longer keeps it once the WIP guard (wip-guard.py) has saved that work to a
 recovery ref after the worktree last changed; a worktree whose branch was
 deleted on its remote, or merged into the remote's default branch after work
-on it, goes whatever its age; and Docker images and build cache no container
-uses are pruned on every run, whatever their age.
+on it, goes whatever its age, unless its repository could not be fetched just
+before; and Docker images and build cache no container uses are pruned on every
+run, whatever their age.
 
 Running processes are found in --proc (Linux), or with lsof (--lsof, macOS,
 which has no /proc). When they cannot be listed, nothing that a process could
@@ -84,6 +85,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -235,9 +237,9 @@ def managed_git(argv, timeout, input=None, **kwargs):
                 process.wait()
 
 
-def run_git(checkout, args, data=None):
+def run_git(checkout, args, data=None, env=None):
     try:
-        out = managed_git(GIT + ['-C', checkout] + args, input=data, timeout=600)
+        out = managed_git(GIT + ['-C', checkout] + args, input=data, timeout=600, env=env)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return out
@@ -467,14 +469,42 @@ def git_line(worktree, args):
     return out.stdout.decode(errors='replace').strip()
 
 
-def saved_in_recovery_ref(worktree, node, latest):
+def files_tree(worktree):
+    """The tree of the worktree's files as they are now, as wip-guard.py builds
+    it, or '' when Git cannot tell. Its index and new objects are temporary:
+    this runs as root and must leave nothing in the user's repository."""
+    index = git_line(worktree, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])
+    objects = git_line(worktree, ['rev-parse', '--path-format=absolute', '--git-path', 'objects'])
+    if not index or not objects:
+        return ''
+    try:
+        with tempfile.TemporaryDirectory(prefix='disk-gc-') as private:
+            env = {**os.environ,
+                   'GIT_INDEX_FILE': os.path.join(private, 'index'),
+                   'GIT_OBJECT_DIRECTORY': os.path.join(private, 'objects'),
+                   'GIT_ALTERNATE_OBJECT_DIRECTORIES': objects}
+            os.mkdir(env['GIT_OBJECT_DIRECTORY'])
+            shutil.copyfile(index, env['GIT_INDEX_FILE'])
+            added = run_git(worktree, ['add', '--all', '--', '.'], env=env)
+            if added is None or added.returncode != 0:
+                return ''
+            tree = run_git(worktree, ['write-tree'], env=env)
+    except OSError:
+        return ''
+    if tree is None or tree.returncode != 0:
+        return ''
+    return tree.stdout.decode().strip()
+
+
+def saved_in_recovery_ref(worktree, node, latest, uncommitted):
     """Whether the WIP guard saved this worktree's work after it last changed.
 
     wip-guard.py pushes the worktree's files as one commit on HEAD (or HEAD
     itself when only commits are unpushed) to refs/recovery/<node>/<branch>
     of the remote, and keeps the same ref locally once the push succeeded.
     The save counts when it is of this HEAD and no older than the worktree's
-    last change.
+    last change, and for uncommitted work only when it holds the very files the
+    worktree has: a copied or unpacked file keeps an older time than the save.
     """
     head = git_line(worktree, ['rev-parse', '--verify', '--quiet', 'HEAD'])
     if not head:
@@ -487,7 +517,12 @@ def saved_in_recovery_ref(worktree, node, latest):
     if saved != head and git_line(worktree, ['rev-parse', '--verify', '--quiet', saved + '^']) != head:
         return False
     when = git_line(worktree, ['show', '-s', '--format=%ct', saved])
-    return when.isdigit() and int(when) >= int(latest)
+    if not when.isdigit() or int(when) < int(latest):
+        return False
+    if not uncommitted:
+        return True
+    tree = git_line(worktree, ['rev-parse', '--verify', '--quiet', saved + '^{tree}'])
+    return saved != head and bool(tree) and tree == files_tree(worktree)
 
 
 def as_user(argv, user, home):
@@ -501,52 +536,63 @@ def refresh_remotes(worktrees, user, home, reserve=0, max_fetch_mib=None):
 
     Run as the development user: the objects it writes belong to that user,
     and so do the credentials of a private remote. A failed fetch leaves the
-    remote-tracking refs as they were.
+    remote-tracking refs as they were, or updates only some of them.
+
+    Returns the worktrees whose repository could not be refreshed: what is
+    known of their remotes is old.
     """
-    done = set()
-    success = True
+    refreshed = {}
+    stale = set()
     for worktree in worktrees:
         common = git_line(worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-        if not common or common in done:
+        if not common:
+            stale.add(worktree)
             continue
-        done.add(common)
-        if free_bytes(common) < reserve:
-            log(event='fetch_reserve_refused')
-            success = False
-            continue
-        stage = 'fetch'
-        try:
+        if common not in refreshed:
+            refreshed[common] = refresh_repository(common, user, home, reserve, max_fetch_mib)
+        if not refreshed[common]:
+            stale.add(worktree)
+    return stale
+
+
+def refresh_repository(common, user, home, reserve, max_fetch_mib):
+    """Whether every remote of one repository was fetched, and it was maintained."""
+    if free_bytes(common) < reserve:
+        log(event='fetch_reserve_refused')
+        return False
+    stage = 'fetch'
+    try:
+        out = managed_git(
+            as_user(GIT + ['--git-dir', common, 'fetch', '--all', '--prune',
+                           '--quiet', '--no-auto-maintenance'], user, home),
+            timeout=300,
+            preexec_fn=(lambda: resource.setrlimit(resource.RLIMIT_FSIZE,
+                (max_fetch_mib * MIB, max_fetch_mib * MIB))) if max_fetch_mib else None,
+            env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+        if out.returncode == 0:
+            # The fetch's per-file write bound must not also cap a repack
+            # of existing history. Maintenance retains the service's
+            # memory budget and the disk guard, and is supervised here.
+            stage = 'maintenance'
             out = managed_git(
-                as_user(GIT + ['--git-dir', common, 'fetch', '--all', '--prune',
-                               '--quiet', '--no-auto-maintenance'], user, home),
-                timeout=300,
-                preexec_fn=(lambda: resource.setrlimit(resource.RLIMIT_FSIZE,
-                    (max_fetch_mib * MIB, max_fetch_mib * MIB))) if max_fetch_mib else None,
-                env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
-            if out.returncode == 0:
-                # The fetch's per-file write bound must not also cap a repack
-                # of existing history. Maintenance retains the service's
-                # memory budget and the disk guard, and is supervised here.
-                stage = 'maintenance'
-                out = managed_git(
-                    as_user(GIT + ['--git-dir', common, 'maintenance', 'run',
-                                   '--auto', '--quiet', '--no-detach'], user, home),
-                    timeout=600, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
-            ok = out.returncode == 0
-            failure = {'reason': 'signal' if out.returncode < 0 else 'exit',
-                       'exit_code': out.returncode}
-        except subprocess.TimeoutExpired:
-            ok = False
-            failure = {'reason': 'timeout'}
-        except OSError as exc:
-            ok = False
-            failure = {'reason': 'os_error', 'errno': exc.errno}
-        if not ok:
-            # Do not serialize stderr: remotes can include credentials and
-            # arbitrary server output. Status fields are actionable and safe.
-            log(event='fetch_failed', stage=stage, **failure)
-            success = False
-    return success
+                as_user(GIT + ['--git-dir', common, 'maintenance', 'run',
+                               '--auto', '--quiet', '--no-detach'], user, home),
+                timeout=600, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+        ok = out.returncode == 0
+        failure = {'reason': 'signal' if out.returncode < 0 else 'exit',
+                   'exit_code': out.returncode}
+    except subprocess.TimeoutExpired:
+        ok = False
+        failure = {'reason': 'timeout'}
+    except OSError as exc:
+        ok = False
+        failure = {'reason': 'os_error', 'errno': exc.errno}
+    if not ok:
+        # Do not serialize stderr: remotes can include credentials and
+        # arbitrary server output. Status fields are actionable and safe.
+        log(event='fetch_failed', stage=stage, **failure)
+        return False
+    return True
 
 
 def retired(worktree):
@@ -586,11 +632,14 @@ def collect_worktrees(root, idle_seconds, busy, now, dry_run, disposable=False,
     # What each branch's remote branch held before the fetch: once it is
     # deleted, that is the only proof every commit of the worktree was pushed.
     pushed = {}
+    # Worktrees whose remotes could not be asked. Whether their branch is done
+    # with is unknown, so they are judged as if it is not: idle, and everything
+    # in them pushed or in a recovery ref.
+    stale = set()
     if disposable and worktrees:
         pushed = {w: git_line(w, ['rev-parse', '--verify', '--quiet', '@{upstream}'])
                   for w in worktrees}
-        if not refresh_remotes(worktrees, user, home, reserve, max_fetch_mib):
-            return 0
+        stale = refresh_remotes(worktrees, user, home, reserve, max_fetch_mib)
     roots = busy()
     if roots is None:
         if worktrees:
@@ -606,7 +655,7 @@ def collect_worktrees(root, idle_seconds, busy, now, dry_run, disposable=False,
             # remove it. Asking again every run only costs the work below.
             log(event='worktree_kept', worktree=worktree, reason='locked')
             continue
-        done = retired(worktree) if disposable else None
+        done = retired(worktree) if disposable and worktree not in stale else None
         if not done:
             if now - git_activity(worktree, gdir) < idle_seconds:
                 continue
@@ -619,7 +668,7 @@ def collect_worktrees(root, idle_seconds, busy, now, dry_run, disposable=False,
             # Its commits were on the remote branch until it was deleted.
             reason = None
         if reason in ('uncommitted', 'unpushed') and disposable:
-            if saved_in_recovery_ref(worktree, node, latest):
+            if saved_in_recovery_ref(worktree, node, latest, reason == 'uncommitted'):
                 log(event='worktree_saved', worktree=worktree, reason=reason)
                 reason = None
             else:

@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   statSync,
   symlinkSync,
   utimesSync,
@@ -425,9 +426,23 @@ Given(
         writeFileSync(join(worktree, 'src/main.ts'), 'half done');
         wipGuard(state.home, under);
         break;
+      case 'an uncommitted edit the WIP guard saved, then one more file':
+        writeFileSync(join(worktree, 'src/main.ts'), 'half done');
+        wipGuard(state.home, under);
+        writeFileSync(join(worktree, 'src/copied.ts'), 'copied');
+        break;
       case 'a commit no remote holds, which the WIP guard saved':
         commit();
         wipGuard(state.home, under);
+        break;
+      case 'a commit the WIP guard saved, then an uncommitted edit':
+        commit();
+        wipGuard(state.home, under);
+        writeFileSync(join(worktree, 'src/main.ts'), 'half done');
+        break;
+      case 'a pushed commit':
+        commit();
+        git(worktree, 'push', '--quiet', '-u', 'origin', name);
         break;
       case 'an uncommitted edit the WIP guard saved 40 days ago':
         writeFileSync(join(worktree, 'src/main.ts'), 'half done');
@@ -450,6 +465,24 @@ Given(
       default:
         throw new Error(`Unknown work in a worktree: ${work}`);
     }
+  }
+);
+
+Given("the checkout's remote no longer exists", (world) => {
+  const { home } = collector(world);
+  renameSync(join(home, 'origin.git'), join(home, 'origin-gone.git'));
+});
+
+Given(
+  'another checkout under {string} whose remote no longer exists',
+  (world, under: string) => {
+    const { home } = collector(world);
+    const other = join(home, 'another');
+    git(home, 'clone', '--quiet', join(home, 'origin.git'), other);
+    // Sorted before the scenario's worktree, so its fetch fails first.
+    const worktree = join(home, under, '0-another');
+    git(other, 'worktree', 'add', '--quiet', '-b', 'another', worktree);
+    git(other, 'remote', 'set-url', 'origin', join(home, 'missing.git'));
   }
 );
 
@@ -963,7 +996,7 @@ def run(*args, **kwargs):
         assert 'preexec_fn' not in kwargs
     return types.SimpleNamespace(returncode=0)
 gc.managed_git = run
-result['success'] = gc.refresh_remotes(['/worktree'], None, '/home', int(sys.argv[3]) * gc.MIB, int(sys.argv[4]))
+result['success'] = not gc.refresh_remotes(['/worktree'], None, '/home', int(sys.argv[3]) * gc.MIB, int(sys.argv[4]))
 print(json.dumps(result))`;
     const out = Bun.spawnSync([
       'python3',
@@ -1017,7 +1050,7 @@ def run(argv, **kwargs):
     if outcome == 'spawn': raise OSError(5, 'PRIVATE_REMOTE_OUTPUT')
     return types.SimpleNamespace(returncode=-9 if outcome == 'signal' else 1, stderr=b'PRIVATE_REMOTE_OUTPUT')
 gc.managed_git = run
-assert not gc.refresh_remotes(['/worktree'], 'fixture', '/home')
+assert gc.refresh_remotes(['/worktree'], 'fixture', '/home') == {'/worktree'}
 assert gc.OPERATION_FAILURES == 1
 `;
   const out = Bun.spawnSync(['python3', '-I', '-B', '-c', script, gc, outcome]);
@@ -1093,7 +1126,7 @@ import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location('gc', sys.argv[1])
 gc = importlib.util.module_from_spec(spec); spec.loader.exec_module(gc)
 os.environ['GIT_TRACE2_EVENT'] = sys.argv[3]
-assert gc.refresh_remotes([sys.argv[2]], None, sys.argv[4])
+assert not gc.refresh_remotes([sys.argv[2]], None, sys.argv[4])
 `
     );
     const out = Bun.spawnSync([
