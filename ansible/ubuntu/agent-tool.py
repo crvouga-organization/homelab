@@ -31,14 +31,13 @@ def agent_count(root):
     return count
 
 
-def cpu_limits(policy, cpus, agents, hot=False):
-    """The CPU quota of one tool scope, in percent of one CPU, and the number of
-    parallel jobs a tool should start by default: the quota in cores shared by
-    the agents that are running. Never below one CPU or one job."""
-    quota = max(100, cpus * policy.get('agentCpu', {}).get('toolPercentOfCores', 25))
-    if hot:
-        return min(quota, policy['heavy']['hotCpus'] * 100), 1
-    return quota, max(1, (quota // 100) // max(1, agents))
+def default_jobs(policy, cpus, agents):
+    """The number of parallel jobs a tool should start by default: a share of
+    the cores, divided by the agents that are running. It bounds the memory of
+    a parallel build, not its CPU: a tool has no CPU quota, and an agent may ask
+    for more jobs. Never below one."""
+    share = cpus * policy.get('agentCpu', {}).get('toolJobsPercentOfCores', 25) // 100
+    return max(1, share // max(1, agents))
 
 
 def default_environment(env, jobs):
@@ -160,14 +159,7 @@ def main():
 
 def run_tool(policy, root, argv):
     budget = memory_limit(policy, root)
-    thermal = False
-    # The launcher can be installed before the thermal helper and its policy.
-    if 'hotC' in policy.get('heavy', {}):
-        sys.path.insert(0, str(Path(__file__).parent))
-        import heavy
-        thermal = heavy.hot(policy['heavy'], Path(os.environ['XDG_RUNTIME_DIR']) / 'homelab-heavy',
-                            Path('/sys/class/hwmon'))
-    quota, jobs = cpu_limits(policy, len(os.sched_getaffinity(0)), agent_count(root), thermal)
+    jobs = default_jobs(policy, len(os.sched_getaffinity(0)), agent_count(root))
     env = default_environment(os.environ, jobs)
     env.pop('BASH_ENV', None)
     env.pop('HOMELAB_HEAVY_ACTIVE', None)
@@ -182,7 +174,6 @@ def run_tool(policy, root, argv):
         '--slice=app-t3code-agents.slice', '--unit=' + unit,
         # A per-tool MemoryHigh can leave a build stalled in reclaim for hours.
         '--property=MemoryMax=' + str(budget),
-        '--property=CPUQuota=%d%%' % quota,
         '--property=MemorySwapMax=' + str(policy['swapMiB']) + 'M',
         '--property=OOMPolicy=stop', '--property=IOAccounting=yes',
         '--property=TimeoutStopSec=10s',

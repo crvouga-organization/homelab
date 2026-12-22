@@ -12,7 +12,7 @@ import {
   publishDeployment,
   readCurrentPointer,
   readDeploymentManifest,
-  readWorkerStatus,
+  readWorkerReport,
   type PullStore,
 } from '../pull/store';
 import {
@@ -174,13 +174,16 @@ async function canaryOf(
   manifest: WorkerDeploymentManifest,
   now: Date
 ): Promise<string | undefined> {
-  const { canary, workers } = parseDefinition(JSON.parse(manifest.config));
+  const definition = parseDefinition(JSON.parse(manifest.config));
+  const { canary, workers } = definition;
   const awake = workers
     .map((worker) => worker.id)
     .filter((id) => !manifest.parkedWorkers.includes(id));
   const order = canary && awake.includes(canary) ? [canary, ...awake] : awake;
   for (const id of order) {
-    const report = await readWorkerStatus(store, id).catch(() => null);
+    const report = await readWorkerReport(store, id, definition).catch(
+      () => null
+    );
     if (report && !staleVerification(report.verifiedAt, now)) return id;
   }
   return order[0];

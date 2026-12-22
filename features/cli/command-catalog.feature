@@ -53,6 +53,7 @@ Feature: The command catalog
         | models --add    |
         | models --remove |
         | replace         |
+        | rename          |
         | provision       |
         | park            |
         | resume          |
@@ -77,6 +78,7 @@ Feature: The command catalog
         | runners        |
         | models         |
         | replace        |
+        | rename         |
         | provision      |
         | park           |
         | resume         |

@@ -171,6 +171,11 @@
             },
             "description": "This worker's features, over the fleet-wide worker.features."
           },
+          "renamedFrom": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,62}$",
+            "description": "The id this worker had before homelab rename --from OLD --to NEW, which needs it declared. The worker calls itself by the old id until its pull has rewritten it. No other machine may have that id. It can stay: the machine's own host name may still be the old one."
+          },
           "powerRecoveryNote": {
             "type": "string",
             "pattern": "^[^\\n\\r]{1,120}$",

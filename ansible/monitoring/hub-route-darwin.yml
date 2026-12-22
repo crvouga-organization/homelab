@@ -1,7 +1,7 @@
 ---
 # The manager's hub is reached over the tailnet only: Tailscale Serve
 # terminates HTTPS on the declared port and proxies to the loopback hub. Never
-# Funnel. A port that already has any owner is left alone: converge refuses
+# Funnel. A port that has another owner is left alone: converge refuses
 # a conflicting owner before this runs and reads the route back afterwards.
 - name: Serve the manager hub privately over the tailnet
   hosts: localhost
@@ -24,20 +24,16 @@
           - "beszel_route_port is match('^[0-9]+$')"
           - "beszel_tailscale_cli is match('^/')"
 
-    - name: Read this node's Serve configuration
-      ansible.builtin.command:
-        argv: ['{{ beszel_tailscale_cli }}', serve, status, --json]
-      register: beszel_serve_status
-      changed_when: false
-      check_mode: false
+    - name: Decide whether the port is free for the route
+      ansible.builtin.import_tasks: tasks/serve-route.yml
+      vars:
+        serve_cli: '{{ beszel_tailscale_cli }}'
+        serve_port: '{{ beszel_route_port }}'
+        serve_target: '{{ beszel_route_target }}'
     - name: Publish the hub on the tailnet HTTPS port as the signed-in user
       ansible.builtin.command:
         argv: '{{ beszel_serve }}'
-      vars:
-        serve: "{{ beszel_serve_status.stdout | default('{}', true) | from_json }}"
-      when:
-        - beszel_route_port not in (serve.TCP | default({}))
-        - "(serve.Web | default({})) | select('search', ':' ~ beszel_route_port ~ '$') | list | length == 0"
+      when: serve_route_free
       register: beszel_served
       changed_when: beszel_served.rc == 0
       failed_when: false

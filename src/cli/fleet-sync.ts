@@ -29,6 +29,8 @@ import {
   type Enrollment,
 } from '../machine/state';
 import { loadEnrollment } from '../state/enrollment';
+import { renames } from '../../bootstrap/worker-renames';
+import { readRoster } from './roster';
 import { legacyHome, stateRoot } from '../state/paths';
 import { stateDefinition } from '../state/operator';
 import {
@@ -336,6 +338,43 @@ function copyRefusal(
     : null;
 }
 
+/** Why the configuration stops the run before anything changes, if it does:
+ * it holds a rename nobody carried out, or a copy of it was edited.
+ */
+async function configurationRefusal(
+  options: FleetSyncOptions,
+  revision: string,
+  settings: Settings,
+  { run, root, home }: { run: Runner; root: string; home: string | undefined }
+): Promise<CommandOutcome | null> {
+  return (
+    (await renameRefusal(settings, revision)) ??
+    copyRefusal(home, revision) ??
+    (await workerCopies(options, revision, settings, { run, root }))
+  );
+}
+
+/** fleet.json names a worker by an id the rest of the fleet does not know it
+ * by yet. Enrolling the new id, or retiring the old one because its record is
+ * gone, would make two workers of one, so the rename comes first.
+ */
+async function renameRefusal(
+  settings: Settings,
+  revision: string
+): Promise<CommandOutcome | null> {
+  const enrolled = (await readRoster(settings.config))?.nodes ?? [];
+  const pending = renames(canonicalDefinition).find(({ from }) =>
+    enrolled.some((node) => node.id === from)
+  );
+  return pending
+    ? actionRequired(
+        'FLEET_RENAME_PENDING',
+        `fleet.json says ${pending.to} was ${pending.from}, and the fleet still has it as ${pending.from}, so nothing was changed. Run homelab rename --from ${pending.from} --to ${pending.to} --apply --yes, then converge.`,
+        revision
+      )
+    : null;
+}
+
 /** converge on the machine already known to be the manager. */
 export async function managerSync(
   options: FleetSyncOptions,
@@ -387,9 +426,11 @@ export async function managerSync(
     reloadFleet();
     return restart();
   }
-  const edited =
-    copyRefusal(home, revision) ??
-    (await workerCopies(options, revision, settings, { run, root }));
+  const edited = await configurationRefusal(options, revision, settings, {
+    run,
+    root,
+    home,
+  });
   if (edited) return edited;
   return previewOrApply(options, settings, state, {
     run,

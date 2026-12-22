@@ -42,6 +42,9 @@ import { parseTailnetConfig, type TailnetConfig } from './tailnet-control';
 
 export interface MachineDefinition {
   id: string;
+  /** The id this worker had before `homelab rename`. A worker calls itself by
+   * it until its pull has rewritten its unit (bootstrap/worker-renames.ts). */
+  renamedFrom?: string;
   /** A Host alias in the operator's own SSH configuration: an optional
    * override. Without one the worker is reached from `network` alone, with
    * its host key pinned in the fleet state (src/ssh-connection.ts).
@@ -523,6 +526,7 @@ function worker(value: unknown, path: string): MachineDefinition {
       'agentSessionLimit',
       'backgroundActivity',
       'powerRecoveryNote',
+      'renamedFrom',
       'labels',
       'billing',
       'origin',
@@ -544,6 +548,7 @@ function worker(value: unknown, path: string): MachineDefinition {
   constant(fields['os'], 'linux', `${path}.os`);
   return {
     id,
+    ...renamed(fields, path),
     ...(ssh === undefined ? {} : { ssh }),
     os: 'linux',
     ...(fields['network']
@@ -584,6 +589,16 @@ function worker(value: unknown, path: string): MachineDefinition {
             'one line of at most 120 characters'
           ),
         }),
+  };
+}
+function renamed(
+  fields: Record<string, unknown>,
+  path: string
+): Pick<MachineDefinition, 'renamedFrom'> {
+  const value = fields['renamedFrom'];
+  if (value === undefined) return {};
+  return {
+    renamedFrom: text(value, ID, `${path}.renamedFrom`, 'a lowercase id'),
   };
 }
 /** A worker's own T3 background activity profile. */
@@ -804,10 +819,11 @@ function chosenWorkers(
   };
 }
 
-/** Every machine's id, none declared twice. */
+/** Every machine's id, none declared twice. An id a worker gave up is not
+ * another machine's: the worker may still use it. */
 function machineIds(
   lead: { id: string },
-  workers: readonly { id: string }[]
+  workers: readonly { id: string; renamedFrom?: string }[]
 ): Set<string> {
   const seen = new Set([lead.id]);
   workers.forEach((entry, index) => {
@@ -819,6 +835,18 @@ function machineIds(
         'DEFINITION_DUPLICATE'
       );
     seen.add(entry.id);
+  });
+  const former = new Set<string>();
+  workers.forEach(({ renamedFrom }, index) => {
+    if (renamedFrom === undefined) return;
+    if (seen.has(renamedFrom) || former.has(renamedFrom))
+      fail(
+        `$.workers[${index}].renamedFrom`,
+        'an id no machine has now, given up by one worker only',
+        renamedFrom,
+        'DEFINITION_DUPLICATE'
+      );
+    former.add(renamedFrom);
   });
   return seen;
 }

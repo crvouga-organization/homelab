@@ -9,10 +9,12 @@ import type { CommandResult, Runner } from '../../../src/types';
 import type { VaultConfig } from '../../../src/vault-config';
 import { fleet } from '../../../src/fleet-config';
 import type { SecretsConfig } from '../../../src/secrets';
+import { sessionAccessor } from '../../../src/cli/fleet-sync-vault';
 import { openSecretStore } from '../../../src/secrets-store';
 import type { Check } from '../../../src/types';
 import {
   grantWorkerSecrets,
+  issuedAccessor,
   issueWorkerToken,
   revokeWorkerToken,
   workerTokenLocation,
@@ -31,6 +33,7 @@ interface DevVault {
   tokens: Map<string, string>;
   answer?: CommandResult;
   granted?: Check[];
+  asked?: { expected: string; answered: string | null };
   /** Where the fleet keeps its GitHub token, when not the shared document. */
   githubDocument?: string;
   session?: string;
@@ -173,6 +176,53 @@ When('the manager revokes the token of {string}', async (world, id: string) => {
     vault.config
   );
   expect(check.status).toBe('pass');
+});
+
+Given(
+  'the token of {string} was revoked and its document is still there',
+  async (world, id: string) => {
+    const vault = server(world);
+    const run = as(vault, vault.root);
+    const accessor = await issuedAccessor(id, run, vault.config);
+    const command = ['vault', 'token', 'revoke', '-accessor', accessor];
+    expect((await run(command)).ok).toBe(true);
+    expect(await issuedAccessor(id, run, vault.config)).toBe(accessor);
+  }
+);
+
+When(
+  '{string} is asked which token it is logged in with',
+  async (world, id: string) => {
+    const vault = server(world);
+    vault.asked = {
+      expected: await issuedAccessor(id, as(vault, vault.root), vault.config),
+      // The command the manager sends over SSH, run here as the worker.
+      answered: await sessionAccessor(
+        { id, ssh: id, workspace: '/home/dev', required: [] },
+        (command, options) => {
+          const words = [...command.at(-1)!.matchAll(/'([^']*)'/g)].map(
+            (word) => word[1]!
+          );
+          return as(vault, vault.tokens.get(id)!)(
+            words
+              .slice(words.indexOf('vault'))
+              .map((word) =>
+                word.startsWith('-address=')
+                  ? `-address=${vault.config.addr}`
+                  : word
+              ),
+            options
+          );
+        }
+      ),
+    };
+  }
+);
+
+Then('it answers with the accessor in its own document', (world) => {
+  const { expected, answered } = server(world).asked!;
+  expect(expected).not.toBe('');
+  expect(answered).toBe(expected);
 });
 
 Then('Vault refuses it', (world) => {

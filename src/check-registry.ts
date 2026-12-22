@@ -176,7 +176,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'auth:vault-isolation':
     "A worker reads its Vault token from a document of its own, not from the fleet's shared one.",
   'auth:worker-token':
-    "A worker has a Vault token of its own that only it and the manager can read, or a retired worker's token is revoked.",
+    "A worker has a Vault token of its own that only it and the manager can read, or a retired worker's token is revoked. As a result of rename, the worker uses a token of its new id and the one of its old id is revoked.",
   'beszel:access': 'The monitoring dashboard answers privately.',
   'beszel:alerts': 'The monitoring hub holds the declared alerts.',
   'beszel:api':
@@ -204,7 +204,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'The monitoring hub holds exactly one system record for this machine.',
   'beszel:service': 'The monitoring agent service runs.',
   'beszel:system':
-    "The monitoring hub's system for a replaced worker watches the new machine, or a retired worker's system is gone.",
+    "The monitoring hub's system for a replaced worker watches the new machine, or a retired worker's system is gone, or a renamed machine's system has its new name.",
   'beszel:agent-version':
     'The hub observes the pinned release on the connected agent.',
   'beszel:version': 'The monitoring hub runs the pinned Beszel release.',
@@ -340,6 +340,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'restore:state': 'The bucket answers and holds the fleet state.',
   'restore:tailscale': 'The replacement manager is signed in to the tailnet.',
   revision: "The computer's checkout is at the manager's commit.",
+  'rename:preflight':
+    'Nothing stands in the way of giving a machine another id.',
   'rollout:evidence': "A worker's rollout produced verification evidence.",
   'rollout:next':
     'Names the command that converges a worker after it was replaced.',
@@ -380,6 +382,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'state:*':
     'A document of the fleet state (definition, roster, enrollment) is stored.',
   'state:bucket': 'A bucket for the fleet state is configured and reachable.',
+  'state:renamed':
+    'The fleet state knows a machine by its new id: its configuration, roster and enrollment.',
   'state:replica': "The bucket holds this manager's fleet state.",
   'state:retired': 'The fleet state records that a retired worker was retired.',
   'orca:app': 'Orca on the manager answers its CLI.',
@@ -492,6 +496,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'A container starts and exits on a worker whose containers feature is on.',
   'tailscale:native-ssh':
     'The enrolled accounts can reach both native Tailscale SSH servers unattended.',
+  'worker:renamed': 'The worker reports under the id it was renamed to.',
   'worker:screen-sharing-policy':
     'A worker that shared its desktop retired the sharing service, its credential and its publisher.',
   'worker:headless':

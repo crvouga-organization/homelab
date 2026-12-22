@@ -171,6 +171,7 @@ Then replace every placeholder. Each field, from
 | `manager.neverSleepOnPower`           | `true` (workers depend on the manager's services).                                                                                  |
 | `workers[].id`                        | A short lowercase id. The first reachable worker is the canary: a new revision must pass there before the others get it.            |
 | `canary`                              | Optional: the id of the worker to prefer as canary. When it is unreachable, the next reachable worker is used.                      |
+| `workers[].renamedFrom`               | Optional: the id the worker had before `homelab rename`. No other machine may have it.                                              |
 | `workers[].ssh`                       | The worker's alias in the manager's `~/.ssh/config`.                                                                                |
 | `workers[].os`                        | `"linux"`                                                                                                                           |
 | `workers[].network.tailscaleName`     | The worker's MagicDNS name (from `tailscale status --json` → `.Peer[].DNSName` on the manager).                                     |

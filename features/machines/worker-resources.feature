@@ -41,9 +41,11 @@ Feature: A worker's memory and disk guards are measured where they run
       | systemctl --user show app.slice --property=MemorySwapMax --value | prints 8589934592 |
       | systemctl --user show --property=TasksMax app-t3code.slice | prints TasksMax=infinity |
       | systemctl show --property=TasksMax -- user-….slice | prints TasksMax=65536 |
-      | systemctl show --property=MemoryHigh,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- user.slice | prints MemoryHigh=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
-      | systemctl show --property=MemoryHigh,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- user-….slice | prints MemoryHigh=infinity\nMemoryMax=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
-      | systemctl show --property=MemoryHigh,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- user@….service | prints MemoryHigh=infinity\nMemoryMax=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
+      | systemctl show --property=MemoryHigh,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,CPUWeight,IOWeight,DropInPaths -- user.slice | prints MemoryHigh=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nCPUWeight=[not set]\nIOWeight=[not set]\nDropInPaths= |
+      | systemctl show --property=MemoryHigh,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,CPUWeight,IOWeight,DropInPaths -- user-….slice | prints MemoryHigh=infinity\nMemoryMax=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nCPUWeight=[not set]\nIOWeight=[not set]\nDropInPaths= |
+      | systemctl show --property=MemoryHigh,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,CPUWeight,IOWeight,DropInPaths -- system.slice | prints MemoryHigh=infinity\nMemoryMax=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nCPUWeight=[not set]\nIOWeight=[not set]\nDropInPaths= |
+      | systemctl --user show --property=CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- app-t3code-agents.slice | prints CPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
+      | systemctl show --property=MemoryHigh,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,CPUWeight,IOWeight,DropInPaths -- user@….service | prints MemoryHigh=infinity\nMemoryMax=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nCPUWeight=[not set]\nIOWeight=[not set]\nDropInPaths= |
       | systemctl --user show --property=CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- app.slice | prints CPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
       | systemctl --user show --property=MemoryHigh,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- app-t3code.slice | prints MemoryHigh=infinity\nMemoryMax=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
       | systemctl --user show --property=MemoryHigh,MemoryMax,MemorySwapMax,TasksMax app-t3code-agents-*.slice | prints MemoryHigh=6012534784\nMemoryMax=6699352064\nMemorySwapMax=8589934592\nTasksMax=16384 |
@@ -175,6 +177,9 @@ Feature: A worker's memory and disk guards are measured where they run
       | the user service | systemctl show --property=MemoryHigh,…,DropInPaths -- user@….service  | MemoryMax          | MemoryMax     | 1073741824  |
       | app.slice        | systemctl --user show --property=CPUQuotaPerSecUSec,…,DropInPaths -- app.slice | CPUQuotaPerSecUSec | CPUQuota | 8s |
       | app-t3code.slice | systemctl --user show --property=MemoryHigh,…,DropInPaths -- app-t3code.slice  | CPUQuotaPerSecUSec | CPUQuota | 16s |
+      | the user slice   | systemctl show --property=MemoryHigh,…,DropInPaths -- user-….slice    | CPUWeight          | CPUWeight     | 50          |
+      | system.slice     | systemctl show --property=MemoryHigh,…,DropInPaths -- system.slice     | CPUWeight          | CPUWeight     | 1000        |
+      | app-t3code-agents.slice | systemctl --user show --property=CPUQuotaPerSecUSec,…,DropInPaths -- app-t3code-agents.slice | CPUQuotaPerSecUSec | CPUQuota | 30s |
 
   Scenario: Ancestor limits that cannot be read are no proof of none
     Given the command "systemctl show --property=MemoryHigh,…,DropInPaths -- user-….slice" fails

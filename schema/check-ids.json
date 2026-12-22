@@ -124,7 +124,7 @@
     },
     {
       "id": "auth:worker-token",
-      "meaning": "A worker has a Vault token of its own that only it and the manager can read, or a retired worker's token is revoked.",
+      "meaning": "A worker has a Vault token of its own that only it and the manager can read, or a retired worker's token is revoked. As a result of rename, the worker uses a token of its new id and the one of its old id is revoked.",
       "severity": "required",
       "repair": {
         "manual": "It needs a person: a sign-in, an approval or a choice only the operator can make."
@@ -300,7 +300,7 @@
     },
     {
       "id": "beszel:system",
-      "meaning": "The monitoring hub's system for a replaced worker watches the new machine, or a retired worker's system is gone.",
+      "meaning": "The monitoring hub's system for a replaced worker watches the new machine, or a retired worker's system is gone, or a renamed machine's system has its new name.",
       "severity": "required",
       "repair": {
         "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
@@ -910,6 +910,14 @@
       "requirement": true
     },
     {
+      "id": "rename:preflight",
+      "meaning": "Nothing stands in the way of giving a machine another id.",
+      "severity": "required",
+      "repair": {
+        "manual": "The fleet configuration (fleet.json) or the roster is wrong: only the operator edits them."
+      }
+    },
+    {
       "id": "repair:inputs",
       "meaning": "The checkout inputs are unchanged since the diagnostics a repair plan used.",
       "severity": "required",
@@ -1274,6 +1282,14 @@
     {
       "id": "state:enrollment",
       "meaning": "A document of the fleet state (definition, roster, enrollment) is stored.",
+      "severity": "required",
+      "repair": {
+        "recipe": "state"
+      }
+    },
+    {
+      "id": "state:renamed",
+      "meaning": "The fleet state knows a machine by its new id: its configuration, roster and enrollment.",
       "severity": "required",
       "repair": {
         "recipe": "state"
@@ -2260,6 +2276,14 @@
       "severity": "required",
       "repair": {
         "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
+      }
+    },
+    {
+      "id": "worker:renamed",
+      "meaning": "The worker reports under the id it was renamed to.",
+      "severity": "required",
+      "repair": {
+        "manual": "It reports how a command or a run went, not the state of a machine: repeat the command once its remedy is followed."
       }
     },
     {

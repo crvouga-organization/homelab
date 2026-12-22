@@ -15,7 +15,7 @@ import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { hostFixtureProblem, vmContainerArguments } from './fixture';
 
-const MODES = ['baseline', 'bootstrap'] as const;
+const MODES = ['baseline', 'runtime', 'bootstrap'] as const;
 type Mode = (typeof MODES)[number];
 const root = resolve(import.meta.dir, '../../..');
 

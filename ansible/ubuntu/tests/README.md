@@ -6,11 +6,12 @@ sparse guest. The guest is the minimum worker (`sizing.minimumWorker` in
 `ansible/ubuntu/policy.json`): 2 CPUs, 4 GiB of memory, a 24 GiB disk. This uses an isolated Ubuntu 26.04 VM; it never targets fleet hosts.
 The test image is tooling, not a replacement OS image for development machines.
 
-One command runs either test, the way the Ubuntu VM workflow runs it weekly
+One command runs each test, the way the Ubuntu VM workflow runs it weekly
 and before every release:
 
 ```sh
-bun ansible/ubuntu/tests/run-vm.ts baseline    # the baseline tests below
+bun ansible/ubuntu/tests/run-vm.ts baseline    # applying the baseline, again and after drift
+bun ansible/ubuntu/tests/run-vm.ts runtime     # what runs on a converged worker
 bun ansible/ubuntu/tests/run-vm.ts bootstrap   # the full SSH bootstrap of HEAD
 ```
 
@@ -32,7 +33,9 @@ Add `-e FLEET_TEST_DESKTOP=1` to run the desktop image scenario.
 It starts from a converged worker, installs a graphical desktop in the
 guest and boots it to its display manager, then converges again and checks
 the worker ends headless. The Ubuntu VM workflow's desktop option runs this scenario in a separate
-job alongside baseline and bootstrap, each with a 30-minute limit.
+job alongside baseline, runtime and bootstrap, each with a 30-minute limit.
+`baseline` and `runtime` each converge their own guest: the repeated applies
+and the reboots, T3 and pressure tests do not fit that limit in one.
 
 The harness downloads the T3 server archive `mise.toml` pins and verifies the
 Ubuntu image and the T3 archive against their pinned checksums before use. It generates

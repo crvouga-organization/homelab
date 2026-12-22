@@ -41,6 +41,7 @@ import { managerRuns } from './fleet-sync-checkout';
 import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { currentId } from '../../bootstrap/worker-renames';
 import { hostId, roleOf } from '../topology';
 import { workerReadiness } from '../worker-readiness';
 
@@ -112,8 +113,10 @@ export async function executeFleet(
 function checkedWorker(
   command: string,
   options: CliOptions,
-  { host, definition = fleet }: FleetServices
+  { host: named, definition = fleet }: FleetServices
 ): string | null {
+  // A rename of the worker leaves the machine's host name as it was.
+  const host = named && currentId(definition, named);
   const everyWorker = command === 'health' && !options.tailnet;
   if (command !== 'doctor' && !everyWorker) return null;
   if (!host || roleOf(definition, host) !== 'worker') return null;

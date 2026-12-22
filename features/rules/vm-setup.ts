@@ -50,7 +50,7 @@ Then('the VM setup problem is {string}', (world, problem: string) => {
 Given('the VM has these frozen inputs:', (world, table: DataTable) => {
   const row = values(table);
   const mode = row['mode'];
-  if (mode !== 'baseline' && mode !== 'bootstrap')
+  if (mode !== 'baseline' && mode !== 'runtime' && mode !== 'bootstrap')
     throw new Error('Specify a VM mode.');
   setups.set(world, {
     input: {

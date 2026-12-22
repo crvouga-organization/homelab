@@ -63,6 +63,12 @@ Feature: check checks the manager and its workers without changing them
         | homelab check --node worker-two |
         | homelab check --workers         |
 
+    Scenario: A renamed worker whose host name is still the old one measures itself under its new id
+      Given the fleet renamed the worker "worker-one" to "worker-new"
+      When the operator runs "homelab check"
+      Then the report covers exactly "worker-new"
+      And in the answer, "coverage.manager" is false
+
     Scenario: The anchor watches every worker in the manager's place
       Given the fleet declares the anchor "worker-one"
       When the operator runs "homelab check --workers"

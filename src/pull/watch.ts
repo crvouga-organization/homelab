@@ -1,7 +1,7 @@
 import {
   readCurrentPointer,
   readDeploymentManifest,
-  readWorkerStatus,
+  readWorkerReport,
   type PullStore,
 } from './store';
 
@@ -43,7 +43,7 @@ export async function inspectPullFleet(
       if (parked.has(id)) return [id, { state: 'parked', revision: null }];
       let status;
       try {
-        status = await readWorkerStatus(store, id);
+        status = await readWorkerReport(store, id, manifest?.config);
       } catch {
         return [
           id,

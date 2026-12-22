@@ -161,7 +161,7 @@ async function changeRoster(
   else await save();
 }
 
-function outcome(
+export function outcome(
   command: string,
   id: string,
   checks: Check[],
@@ -175,14 +175,15 @@ function outcome(
   };
 }
 
-const planned = (id: string, summary: string): Check => ({
+export const planned = (id: string, summary: string): Check => ({
   id,
   status: 'skip',
   summary: `Planned: ${summary}`,
 });
 
-const preview = (options: NodeLifecycleOptions): boolean =>
-  !(options.apply && options.yes);
+export const preview = (
+  options: Pick<NodeLifecycleOptions, 'apply' | 'yes'>
+): boolean => !(options.apply && options.yes);
 
 /** Takes a worker out of the fleet for good: revokes its Vault token,
  * forgets its pinned host key, deletes its monitoring system, removes the
@@ -398,8 +399,8 @@ export async function pinHostKey(
 /** One change on the monitoring hub. A hub that cannot be reached is a
  * warning, never a reason to stop.
  */
-async function onHub(
-  services: NodeLifecycleServices,
+export async function onHub(
+  services: Pick<NodeLifecycleServices, 'monitoring'>,
   change: (request: HubRequest) => Promise<Check>
 ): Promise<Check> {
   if (!services.monitoring)

@@ -5,7 +5,7 @@ import {
 } from '../cli/fleet-watch';
 import { connectedTo } from '../worker-parking';
 import { fleet, secret } from '../fleet-config';
-import { readWorkerStatus, type PullStore } from '../pull/store';
+import { readWorkerReport, type PullStore } from '../pull/store';
 import {
   inspectPullFleet,
   type FleetPullOverview,
@@ -42,7 +42,7 @@ export async function reportedHealth(
     workers.map(async ({ id, network }): Promise<NodeReport> => {
       const pull = overview?.workers[id];
       if (!pull || pull.state === 'parked') return { node: id, checks: [] };
-      const status = await readWorkerStatus(store, id).catch(() => null);
+      const status = await readWorkerReport(store, id, fleet).catch(() => null);
       return {
         node: id,
         checks: [

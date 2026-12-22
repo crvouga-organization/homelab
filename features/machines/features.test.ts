@@ -10,6 +10,7 @@ import './steps/legacy-monitoring';
 import './steps/platforms';
 import './steps/power';
 import './steps/power-play';
+import './steps/serve-route';
 import './steps/session-limit';
 import './steps/t3';
 import './steps/tailscale';

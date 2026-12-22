@@ -1,4 +1,5 @@
 import type { FleetDefinition } from '../definition';
+import { currentId } from '../../bootstrap/worker-renames';
 import type { SecretsProvider } from '../secrets';
 import { githubPolicy } from './policy';
 
@@ -17,5 +18,6 @@ export function githubCredential(
   secret: SecretsProvider
 ): () => Promise<string | null> {
   const perNode = githubPolicy(definition).credential === 'per-node';
-  return () => secret('github-token', perNode ? node : undefined);
+  return () =>
+    secret('github-token', perNode ? currentId(definition, node) : undefined);
 }

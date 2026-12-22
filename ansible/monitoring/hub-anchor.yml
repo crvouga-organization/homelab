@@ -163,22 +163,18 @@
       register: hub_ready
       until: hub_ready.status == 200
 
-    # Tailnet only, never Funnel. A port that already has any owner is left
+    # Tailnet only, never Funnel. A port that has another owner is left
     # alone: converge refuses a conflict before this and reads the route back.
-    - name: Read this node's Serve configuration
-      ansible.builtin.command:
-        argv: [tailscale, serve, status, --json]
-      register: hub_serve
-      changed_when: false
-      check_mode: false
+    - name: Decide whether the port is free for the route
+      ansible.builtin.import_tasks: tasks/serve-route.yml
+      vars:
+        serve_cli: tailscale
+        serve_port: '8443'
+        serve_target: '{{ beszel_api }}'
     - name: Publish the hub on its tailnet HTTPS port
       ansible.builtin.command:
         argv: [tailscale, serve, --bg, --https=8443, '{{ beszel_api }}']
-      vars:
-        serve: "{{ hub_serve.stdout | default('{}', true) | from_json }}"
-      when:
-        - "'8443' not in (serve.TCP | default({}))"
-        - "(serve.Web | default({})) | select('search', ':8443$') | list | length == 0"
+      when: serve_route_free
       changed_when: true
 
     # Docker restarts a container that exits, never one that hangs while it

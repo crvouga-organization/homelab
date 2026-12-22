@@ -229,7 +229,8 @@ those runtime overrides as the worker user and reloads the user manager.
 Converge also removes the task cap and any memory, swap, `CPUQuota` and
 `AllowedCPUs` limit that `set-property` left on `app-t3code.slice`, on the
 designated user's `user-<uid>.slice` and `user@<uid>.service`, and on
-`user.slice` (a stale `TasksMax` there rejects forks for the whole login; a
+`user.slice`, and a `CPUWeight`, `IOWeight` or `MemoryLow` set there, on
+`system.slice` or on `session.slice` (a stale `TasksMax` there rejects forks for the whole login; a
 stale memory or CPU limit makes the worker reclaim or queue with room to
 spare). `AGENT_LIMIT_OVERRIDDEN` names the property, its value and its file. It writes the declared per-user task cap
 in `user-.slice.d` and removes the `system.control` task cap, which would
@@ -276,7 +277,9 @@ the fleet's shared Vault user on the worker's own terminal happens only with
 Vault does not answer reports `VAULT_UNREACHABLE` instead and is given no
 token and no prompt: neither would log it in.
 `homelab retire --id ID --apply --yes` revokes a worker's token by
-its accessor and removes its document and policy.
+its accessor and removes its document and policy. `homelab rename` issues the
+worker a token under its new id, and revokes the old one the same way only
+after the worker itself answered with the new token's accessor.
 
 From then on the node's `personal-worker-auth` timer renews that token and its
 `personal-worker-github` timer keeps its GitHub sign-in current
@@ -444,7 +447,11 @@ one on the machine it runs on, and homelab pins no agent CLI.
 declared in playbooks: `t3-policy.yml` stages the managed policy and restarts
 a running T3 that has not loaded it, `t3-headless.yml` installs the pinned
 server, retires the desktop app a worker ran before and starts the server, and `t3-route.yml` publishes the
-private tailnet route when port 443 has no owner. The TypeScript around them
+private tailnet route when port 443 has no owner. Tailscale keeps a route
+under the name the machine had when it was published, so after a tailnet name
+changed the same route is published again for the current one, at the next
+converge or pull. The old entry stays in `tailscale serve status`; nothing
+reaches it. The TypeScript around them
 only refuses conflicts and reports what it observes afterwards. Each sync also
 prunes old revision checkouts on the worker, keeping two: the new one and the
 one T3 launches from, or the most recent other when they are the same.
@@ -629,14 +636,20 @@ outside the bounded scope.
 
 A tool scope has no `MemoryHigh`: a tool above that line that cannot reclaim
 is throttled by the kernel for hours instead of being killed, a hang an agent
-cannot tell from work, so it is killed at its cap and told why. Its CPU is
-bounded: `CPUQuota` is `agentCpu.toolPercentOfCores` of the worker's cores
-(never under one CPU). Each
+cannot tell from work, so it is killed at its cap and told why. Each
 agent scope (`t3code-*.scope`) has the same `MemoryHigh` below its
-`MemoryMax` (`agentMemoryHighTiers`, `agentMemoryMax`) and a `CPUQuota` of
-`agentCpu.scopePercentOfCores` of the cores, and all agents together leave
-`agentCpu.reservedCpus` cores to T3 and the system (the quota of
-`app-t3code-agents.slice`). The reclaim line of an agent scope follows the size of the worker: the last
+`MemoryMax` (`agentMemoryHighTiers`, `agentMemoryMax`).
+
+No agent, tool or detached job has a CPU quota: a quota holds work back while
+cores are idle. The order is kept by weight, which only counts when a core is
+wanted twice: the T3 server, SSH and Tailscale have a `CPUWeight` of 1000 and
+all agents together `agentSlice.weight` (50). A tool starts with as many
+parallel jobs as `agentCpu.toolJobsPercentOfCores` of the cores divided by the
+running agents, to bound the memory of a build; an agent may ask for more.
+Heavy tools still queue for a slot, and a hot worker admits one at a time.
+The clock ceiling (`docs/quiet-operation.md`) bounds the heat.
+
+The reclaim line of an agent scope follows the size of the worker: the last
 tier of `agentMemoryHighTiers` the worker's memory reaches (22% below 24 GiB,
 25% from 24 GiB, 28% from 48 GiB). A full development stack and a mobile
 bundler in one Claude scope next to shared Codex jobs reclaimed constantly
