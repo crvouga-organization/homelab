@@ -4,6 +4,8 @@ import http.client
 import json
 from pathlib import Path
 import sys
+import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -12,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).parents[2] / "inference"))
 import gateway
 import node
 import origin
+import session as session_module
 sys.path.pop(0)
 
 
@@ -60,6 +63,19 @@ class Nodes(unittest.TestCase):
         self.node.expire()
         self.engine.close.assert_called_once()
         self.assertFalse(self.node.engines)
+
+    def test_a_cancelled_call_never_starts_or_is_hung_up(self):
+        call = node.Call()
+        call.cancel()
+        self.assertEqual(list(self.node.run("chat", "small", {}, call)), [])
+        self.engine.chat.assert_not_called()
+        self.assertEqual(self.node.active["small"], 0)
+        hung_up = []
+        call.started(lambda: hung_up.append("late"))
+        running = node.Call()
+        running.started(lambda: hung_up.append("running"))
+        running.cancel()
+        self.assertEqual(hung_up, ["late", "running"])
 
     def test_shared_cache_and_download_failure(self):
         self.node.specs["small"]["state"] = "absent"
@@ -188,6 +204,80 @@ class Routing(unittest.TestCase):
         # Only the cold start pays for a sample.
         self.assertEqual([c.args[0] for c in rpc.call_args_list],
                          ["targeted-chat", "status", "targeted-chat"])
+
+    def stream(self, rpc, read):
+        session = self.router.sessions["first"]
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+            server.router = self.router
+            server.token, server.admin = b"Bearer client", None
+            with ThreadPoolExecutor(1) as pool, patch.object(session, "rpc", side_effect=rpc), \
+                    patch.object(session, "refresh") as refresh:
+                pool.submit(server.serve_forever, 0.01)
+                conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                try:
+                    conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small", "stream": True}),
+                                 {"Authorization": "Bearer client", "X-Homelab-Node": "first"})
+                    with conn.getresponse() as response:
+                        read(response, refresh)
+                finally:
+                    conn.close()
+                    server.shutdown()
+
+    def test_a_silent_start_keeps_the_stream_open_without_splitting_events(self):
+        def rpc(*args, beat):
+            self.assertEqual(beat, gateway.BEAT)
+            yield from (b"", b'data: {"a"', b"", b": 1}\n\n", b"")
+            raise gateway.Failure(502)
+
+        def read(response, refresh):
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.getheader("X-Homelab-Node"), "first")
+            self.assertEqual(response.read(), b': waiting\n\ndata: {"a": 1}\n\n: waiting\n\n'
+                             b'data: {"error": {"message": "Bad Gateway", "code": 502}}\n\n')
+            refresh.assert_called_once()
+
+        self.stream(rpc, read)
+
+    def test_a_client_that_leaves_ends_the_generation_and_its_reservation(self):
+        ended = threading.Event()
+
+        def rpc(*args, beat):
+            try:
+                while True:
+                    yield b"data: {}\n\n"
+                    time.sleep(0.01)
+            finally:
+                self.assertEqual(self.router.metrics["first", "small"]["active"], 1)
+                ended.set()
+
+        def read(response, refresh):
+            response.read(10)
+            response.close()
+
+        self.stream(rpc, read)
+        self.assertTrue(ended.wait(3))
+
+    def test_an_unread_reply_is_cancelled_on_the_node(self):
+        script = ("import json, sys\nsys.stdin.readline()\nkey = json.loads(sys.stdin.readline())[0]\n"
+                  "print(json.dumps([key, 'b2s=', None]), flush=True)\n"
+                  "later = json.loads(sys.stdin.readline())\n"
+                  "print(json.dumps([key, None, None]), flush=True)\n"
+                  "open(sys.argv[1], 'w').write(json.dumps(later[:2] == [key, 'cancel']))\n")
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory) / "result"
+            session = self.router.sessions["first"]
+            with patch.object(session_module, "command",
+                              return_value=[sys.executable, "-c", script, str(result)]):
+                chunks = session.rpc("chat", "small", {}, beat=0.05)
+                while next(chunks) != b"ok":
+                    pass
+                self.assertEqual(next(chunks), b"")
+                chunks.close()
+                for _ in range(300):
+                    if result.exists() and result.read_text():
+                        break
+                    time.sleep(0.01)
+            self.assertEqual(result.read_text(), "true")
 
     def test_unload_releases_budget_before_the_next_request(self):
         session = self.router.sessions["first"]

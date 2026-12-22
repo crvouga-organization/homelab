@@ -1,6 +1,6 @@
 """Private llama.cpp model management and OpenAI chat within each placement's budget."""
 import atexit
-from functools import cache
+from functools import cache, partial
 import http.client
 import json
 import os
@@ -148,6 +148,13 @@ class _Connection(http.client.HTTPConnection):
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(self.timeout)
         self.sock.connect(self.path)
+
+
+def _hang_up(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # The reply has ended.
 
 
 FIELDS = set("""model messages stream stream_options max_tokens max_completion_tokens temperature
@@ -386,7 +393,8 @@ class Engine:
         finally:
             conn.close()
 
-    def chat(self, body):
+    def chat(self, body, started=lambda abort: None):
+        """Stream one reply. `started` receives a function that ends it early."""
         payload = _payload(body, self.spec["model"])
         with self._lock:
             if not self._process or self._process.poll() is not None:
@@ -395,6 +403,9 @@ class Engine:
             self._active += 1
         try:
             conn.request("POST", "/v1/chat/completions", payload, {"Content-Type": "application/json"})
+            # The server stops generating when its client goes away. The socket
+            # outlives http.client's own reference to it during the reply.
+            started(partial(_hang_up, conn.sock))
             with conn.getresponse() as response:
                 if 400 <= response.status < 500:
                     raise ValueError("chat rejected")

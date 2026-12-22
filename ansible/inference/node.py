@@ -17,6 +17,28 @@ class Busy(Exception):
     pass
 
 
+class Call:
+    """One request, which its client may abandon before or while it generates."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cancelled = False
+        self.abort = None
+
+    def started(self, abort):
+        with self.lock:
+            self.abort = abort
+            cancelled = self.cancelled
+        if cancelled:
+            abort()
+
+    def cancel(self):
+        with self.lock:
+            self.cancelled = True
+            abort = self.abort
+        if abort:
+            abort()
+
+
 class Node:
     def __init__(self, config, catalog):
         self.config = config
@@ -179,7 +201,7 @@ class Node:
             self.active[model] += 1
             return self.engines[model]
 
-    def run(self, action, model, body):
+    def run(self, action, model, body, call=None):
         if action == "status":
             info = hardware()
             with self.lock:
@@ -202,7 +224,9 @@ class Node:
             engine = self.acquire(model, body, targeted=action != "chat")
             try:
                 if action != "load":
-                    yield from engine.chat(body)
+                    call = call or Call()
+                    if not call.cancelled:
+                        yield from engine.chat(body, call.started)
             finally:
                 with self.lock:
                     self.active[model] -= 1
@@ -217,15 +241,16 @@ def main():
     node = Node(policy["node"], policy["catalog"])
     output = threading.Lock()
     slots = threading.BoundedSemaphore(2 + sum(s["slots"] for s in node.specs.values()))
+    calls = {}
 
     def send(key, data=None, error=None):
         with output:
             print(json.dumps([key, data, error]), flush=True)
 
-    def request(key, action, model, body):
+    def request(key, action, model, body, call):
         error = None
         try:
-            for chunk in node.run(action, model, body):
+            for chunk in node.run(action, model, body, call):
                 send(key, base64.b64encode(chunk).decode())
         except Busy:
             error = 503
@@ -234,6 +259,7 @@ def main():
         except Exception:
             error = 502
         finally:
+            calls.pop(key, None)
             slots.release()
         send(key, error=error)
 
@@ -256,8 +282,13 @@ def main():
     try:
         for line in sys.stdin.buffer:
             args = json.loads(line)
-            if slots.acquire(False):
-                threading.Thread(target=request, args=args, daemon=True).start()
+            if args[1] == "cancel":
+                call = calls.get(args[0])
+                if call:
+                    call.cancel()
+            elif slots.acquire(False):
+                call = calls[args[0]] = Call()
+                threading.Thread(target=request, args=(*args, call), daemon=True).start()
             else:
                 send(args[0], error=429)
     finally:

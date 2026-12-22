@@ -84,9 +84,12 @@ class Session:
                 proc.kill()
                 proc.wait()
 
-    def rpc(self, action, model="", body=None, timeout=600):
+    def rpc(self, action, model="", body=None, timeout=600, beat=None):
+        """Yield the reply's chunks, and b"" for every `beat` seconds without one."""
         key = uuid.uuid4().hex
         stream = queue.Queue(32)
+        proc = None
+        ended = False
         try:
             with self.writer:
                 with self.lock:
@@ -106,7 +109,16 @@ class Session:
                 proc.stdin.flush()
             deadline = time.monotonic() + timeout
             while True:
-                data, error = stream.get(timeout=max(0, deadline - time.monotonic()))
+                remaining = max(0, deadline - time.monotonic())
+                try:
+                    data, error = stream.get(timeout=min(remaining, beat or remaining))
+                except queue.Empty:
+                    if beat is None or remaining <= beat:
+                        raise
+                    yield b""
+                    continue
+                if error or data is None:
+                    ended = True
                 if error:
                     raise Failure(error)
                 if data is None:
@@ -119,6 +131,18 @@ class Session:
         finally:
             with self.lock:
                 self.pending.pop(key, None)
+            if proc and not ended:
+                self.cancel(proc, key)
+
+    def cancel(self, proc, key):
+        # Nobody reads the rest. Without this an abandoned generation holds
+        # its slot on the node until it reaches its token limit.
+        try:
+            with self.writer:
+                proc.stdin.write(json.dumps([key, "cancel", "", None]).encode() + b"\n")
+                proc.stdin.flush()
+        except (OSError, ValueError):
+            pass  # The session ended, and its generations with it.
 
     def refresh(self):
         # A monitor sample started before an unload must never overwrite the

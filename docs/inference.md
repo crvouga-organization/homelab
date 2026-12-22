@@ -342,6 +342,10 @@ with urllib.request.urlopen(req, timeout=180) as response:
   A 404 means no compatible placement, 503 means unavailable and 429 means
   saturated. The queue holds eight requests for at most three seconds.
   Requests must fit in 1 MiB. A partial generation is never retried.
+  A stream that has nothing to send yet carries an SSE comment every ten
+  seconds, so a proxy does not close it while a model loads or reads a long
+  prompt. Use `stream: true` for those: a reply without it stays silent.
+  Closing the connection of a stream cancels the generation and frees its slot.
 - Administrator GET `/catalog` lists every approved artifact, including offline ones.
 - Administrator GET `/metrics` returns JSON for hardware and per-instance
   readiness, loaded state, traffic, errors, latest latency and generation

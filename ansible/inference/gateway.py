@@ -1,6 +1,6 @@
 """Loopback OpenAI chat gateway. Only the manager has access to fleet SSH."""
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -13,6 +13,9 @@ from session import Failure, Session
 
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 1 << 20
+# A proxy gives up on a reply that stays silent, Cloudflare after about 100
+# seconds. Loading a model and reading a long prompt can take longer.
+BEAT = 10
 
 
 class Router:
@@ -208,12 +211,17 @@ class Handler(BaseHTTPRequestHandler):
     def handle_api(self):
         self.started = False
         self.dispatched = False
+        self.streaming = False  # Between two events of a started stream.
         try:
             self.route()
         except (ValueError, TypeError, RecursionError, Failure) as error:
+            code = error.status if isinstance(error, Failure) else 400
+            data = {"error": {"message": self.responses[code][0], "code": code}}
             if not self.started:
-                code = error.status if isinstance(error, Failure) else 400
-                self.reply({"error": {"message": self.responses[code][0], "code": code}}, code)
+                self.reply(data, code)
+            elif self.streaming:
+                # The status is sent already: tell the client in the stream.
+                self.wfile.write(b"data: " + json.dumps(data).encode() + b"\n\n")
 
     do_GET = do_POST = handle_api
 
@@ -281,39 +289,53 @@ class Handler(BaseHTTPRequestHandler):
             self.dispatched = True
             session = router.sessions[name]
             cold = not session.status.get("models", {}).get(model, {}).get("loaded")
-            chunks = session.rpc(action, model, body)
             # A failed or interrupted generation is never replayed on another node.
             sample = bytearray()
-            if not stream:
-                try:
-                    result = json.loads(b"".join(chunks))
-                except ValueError:
-                    raise Failure(502) from None
-                if not isinstance(result, dict):
-                    raise Failure(502)
-                result["homelab"] = {"node": name}
-                chunks = (json.dumps(result).encode(),)
-            for chunk in chunks:
-                if not self.started:
-                    if cold:
+
+            def generate():
+                # Delegation passes close() on, which cancels the generation.
+                yield from session.rpc(action, model, body, **({"beat": BEAT} if stream else {}))
+
+            with closing(generate()) as chunks:
+                if not stream:
+                    try:
+                        result = json.loads(b"".join(chunks))
+                    except ValueError:
+                        raise Failure(502) from None
+                    if not isinstance(result, dict):
+                        raise Failure(502)
+                    result["homelab"] = {"node": name}
+                    chunks = (json.dumps(result).encode(),)
+                for chunk in chunks:
+                    if chunk and cold:
                         # The last sample predates this start and whatever it
                         # evicted. Measure before the reservation ends, or the
                         # next request is offered room that is already taken.
+                        cold = False
                         try:
                             session.refresh()
                         except Failure:
                             pass  # The monitor samples again.
-                    self.send_response(200)
-                    self.send_header("X-Homelab-Node", name)
-                    self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
-                    if not stream:
-                        self.send_header("Content-Length", str(len(chunk)))
-                    self.end_headers()
-                    self.started = True
-                self.wfile.write(chunk)
-                sample.extend(chunk)
-                if len(sample) > MAX_BODY:
-                    del sample[:-MAX_BODY]
+                    if not self.started:
+                        self.send_response(200)
+                        self.send_header("X-Homelab-Node", name)
+                        self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+                        if not stream:
+                            self.send_header("Content-Length", str(len(chunk)))
+                        self.end_headers()
+                        self.started = True
+                    self.streaming = stream and (not sample or sample.endswith(b"\n\n"))
+                    if not chunk:
+                        # An SSE comment, which clients skip, between two events.
+                        # Writing it also finds out whether the client is gone.
+                        if self.streaming:
+                            self.wfile.write(b": waiting\n\n")
+                        continue
+                    self.wfile.write(chunk)
+                    sample.extend(chunk)
+                    if len(sample) > MAX_BODY:
+                        del sample[:-MAX_BODY]
+                    self.streaming = stream and sample.endswith(b"\n\n")
             if not self.started:
                 raise Failure(502)
             for line in reversed(sample.splitlines()):
