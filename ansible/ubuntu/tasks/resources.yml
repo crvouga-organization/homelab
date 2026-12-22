@@ -194,10 +194,13 @@
       # that suits a small worker. The hard cap is the same on every worker.
       # No CPUQuota: cores nobody else wants are the agent's to use. T3, SSH and
       # Tailscale come first by CPUWeight, which costs nothing on an idle core.
+      # The weight here is systemd's default. Declaring it gives every scope its
+      # own CPU share, so one parallel build does not crowd out other agents.
       [Scope]
       MemoryHigh={{ worker_agent_memory_high }}
       MemoryMax={{ resourceSafety.agentMemoryMax }}
       MemorySwapMax={{ resourceSafety.agentSwapMax }}
+      CPUWeight=100
       OOMPolicy=continue
       IOAccounting=yes
   register: agent_policy
@@ -228,6 +231,7 @@
       MemorySwapMax=infinity
       MemoryMin={{ resourceSafety.agentTool.providerReserveMiB }}M
       MemoryLow={{ resourceSafety.agentTool.providerReserveMiB }}M
+      CPUWeight=100
       OOMPolicy=continue
   register: shared_provider_policy
 - name: Install bounded shell tools
@@ -291,6 +295,7 @@
       MemoryHigh={{ worker_agent_memory_high }}
       MemoryMax={{ resourceSafety.agentMemoryMax }}
       MemorySwapMax={{ resourceSafety.agentSwapMax }}
+      CPUWeight=100
       IOAccounting=yes
   loop: '{{ resourceSafety.detachedUnits }}'
   loop_control:

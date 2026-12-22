@@ -218,6 +218,21 @@ Then('the T3 server has a higher CPU weight than all agents together', () => {
 });
 
 Then(
+  'every agent scope, detached job and shell tool has a CPU share of its own',
+  () => {
+    for (const file of [
+      't3code-.scope.d/60-personal-fleet.conf',
+      't3code-codex-.scope.d/60-personal-fleet.conf',
+      '{{ item.prefix }}-.{{ item.type | lower }}.d/60-personal-fleet.conf',
+    ])
+      expect(written(file)).toMatch(/^CPUWeight=100$/m);
+    expect(readFileSync(join(UBUNTU, 'agent-tool.py'), 'utf8')).toContain(
+      "'--property=CPUWeight=100'"
+    );
+  }
+);
+
+Then(
   'the tool wrapper bounds each tool by memory.max, with no memory.high',
   () => {
     const tool = readFileSync(join(UBUNTU, 'agent-tool.py'), 'utf8');

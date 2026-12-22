@@ -643,7 +643,8 @@ agent scope (`t3code-*.scope`) has the same `MemoryHigh` below its
 No agent, tool or detached job has a CPU quota: a quota holds work back while
 cores are idle. The order is kept by weight, which only counts when a core is
 wanted twice: the T3 server, SSH and Tailscale have a `CPUWeight` of 1000 and
-all agents together `agentSlice.weight` (50). A tool starts with as many
+all agents together `agentSlice.weight` (50). Each agent, tool and detached job
+has an equal weight below that, so one large build does not crowd out the rest. A tool starts with as many
 parallel jobs as `agentCpu.toolJobsPercentOfCores` of the cores divided by the
 running agents, to bound the memory of a build; an agent may ask for more.
 Heavy tools still queue for a slot, and a hot worker admits one at a time.
