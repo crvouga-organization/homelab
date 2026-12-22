@@ -6,6 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import select
+import socket
 import threading
 import time
 
@@ -16,6 +18,7 @@ MAX_BODY = 1 << 20
 # A proxy gives up on a reply that stays silent, Cloudflare after about 100
 # seconds. Loading a model and reading a long prompt can take longer.
 BEAT = 10
+LOOK = 1  # Seconds without output before looking whether the client is still there.
 
 
 class Router:
@@ -225,6 +228,14 @@ class Handler(BaseHTTPRequestHandler):
 
     do_GET = do_POST = handle_api
 
+    def left(self):
+        """Whether the client hung up. Only a write would tell otherwise."""
+        try:
+            return bool(select.select([self.connection], [], [], 0)[0]
+                        and not self.connection.recv(1, socket.MSG_PEEK))
+        except OSError:
+            return True
+
     def authorize(self):
         if len(self.headers.get_all("Authorization", [])) != 1:
             raise Failure(401)
@@ -293,8 +304,17 @@ class Handler(BaseHTTPRequestHandler):
             sample = bytearray()
 
             def generate():
-                # Delegation passes close() on, which cancels the generation.
-                yield from session.rpc(action, model, body, **({"beat": BEAT} if stream else {}))
+                # Closing the reply before its end cancels the generation.
+                with closing(session.rpc(action, model, body, beat=LOOK)) as reply:
+                    last = time.monotonic()
+                    for chunk in reply:
+                        if not chunk:
+                            if self.left():
+                                raise BrokenPipeError
+                            if not stream or time.monotonic() - last < BEAT:
+                                continue
+                        last = time.monotonic()
+                        yield chunk
 
             with closing(generate()) as chunks:
                 if not stream:
@@ -327,7 +347,6 @@ class Handler(BaseHTTPRequestHandler):
                     self.streaming = stream and (not sample or sample.endswith(b"\n\n"))
                     if not chunk:
                         # An SSE comment, which clients skip, between two events.
-                        # Writing it also finds out whether the client is gone.
                         if self.streaming:
                             self.wfile.write(b": waiting\n\n")
                         continue

@@ -124,7 +124,7 @@ class Resolving(unittest.TestCase):
         hardware = dict(devices=["Vulkan0"], cpu=12)
         spec = control.placement({}, PIN, config, hardware, PIN["bytes"], 32768)
         self.assertEqual((spec["model"], spec["device"], spec["memoryMiB"], spec["batch"]),
-                         ("coder-q4", "Vulkan0", 2048 + 1024 + control.OVERHEAD, 1024))
+                         ("coder-q4", "Vulkan0", 2048 + 1024 + control.OVERHEAD + control.MARGIN, 1024))
         # The cache size is an upper bound: it never exceeds the budget.
         self.assertEqual(control.placement({}, PIN, config, hardware, PIN["bytes"], 1 << 20)["memoryMiB"], 8192)
         with self.assertRaises(control.Refused) as caught:

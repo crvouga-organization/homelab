@@ -33,6 +33,8 @@ DEVICE = re.compile(r"cpu|(?:Vulkan|CUDA|MTL)(?:0|[1-9][0-9]?)")
 SPARE = 20 << 30
 # Compute buffers, prompt snapshots and the server itself, beside weights and KV cache.
 OVERHEAD = 1536
+# They grow during the first chats, and an engine at its limit is killed.
+MARGIN = 1024
 # The ranges fleet.json accepts for the same fields (src/inference.ts).
 RANGES = dict(slots=(1, 128), context=(1, 1048576), threads=(1, 1024), memoryMiB=(1, 16777216),
               idleSeconds=(0, 86400), batch=(32, 4096))
@@ -192,9 +194,9 @@ def placement(request, pin, node, hardware, resident, kv=None, drafts=False):
         least = (resident >> 20) + OVERHEAD
         if least > node["budgetMiB"]:
             raise Refused("MODEL_TOO_LARGE")
-        # The cache is an upper bound, so the whole budget may well be enough.
+        # Without room for all of it the whole budget may still be enough.
         cache = (kv or 1 << 16) * spec["context"] * spec["slots"] >> 20
-        spec["memoryMiB"] = min(least + cache, node["budgetMiB"])
+        spec["memoryMiB"] = min(least + cache + MARGIN, node["budgetMiB"])
     return spec
 
 

@@ -46,6 +46,16 @@ class Nodes(unittest.TestCase):
                 self.node.acquire("large")
         self.engine.start.assert_not_called()
 
+    def test_a_slot_that_is_being_cancelled_is_waited_for(self):
+        self.engine.chat.return_value = [b"ok"]
+        stream = self.node.run("chat", "small", {})
+        next(stream)
+        timer = threading.Timer(0.1, stream.close)
+        timer.start()
+        self.assertEqual(list(self.node.run("chat", "small", {})), [b"ok"])
+        timer.join()
+
+    @patch.object(node, "SLOT_WAIT", 0)
     def test_active_slot_blocks_stop_and_second_load_then_expires(self):
         self.hardware.return_value["deviceFreeMiB"] = {"Vulkan0": 4096}
         self.engine.chat.return_value = [b"ok"]
@@ -103,6 +113,10 @@ class Nodes(unittest.TestCase):
         self.assertEqual(list(self.node.run("targeted-chat", "large", {})), [b"ok"])
         self.engine.close.assert_called_once()
         self.assertEqual(list(self.node.engines), ["large"])
+
+
+def replies(*chunks):
+    yield from chunks
 
 
 class Routing(unittest.TestCase):
@@ -188,7 +202,8 @@ class Routing(unittest.TestCase):
             server.router = self.router
             server.token, server.admin = b"Bearer client", None
             with ThreadPoolExecutor(1) as pool, patch.object(
-                    session, "rpc", side_effect=[[reply], [json.dumps(warm).encode()], [reply]]) as rpc:
+                    session, "rpc", side_effect=[replies(reply), replies(json.dumps(warm).encode()),
+                                                 replies(reply)]) as rpc:
                 pool.submit(server.serve_forever, 0.01)
                 try:
                     for _ in range(2):
@@ -226,7 +241,7 @@ class Routing(unittest.TestCase):
 
     def test_a_silent_start_keeps_the_stream_open_without_splitting_events(self):
         def rpc(*args, beat):
-            self.assertEqual(beat, gateway.BEAT)
+            self.assertEqual(beat, gateway.LOOK)
             yield from (b"", b'data: {"a"', b"", b": 1}\n\n", b"")
             raise gateway.Failure(502)
 
@@ -237,7 +252,34 @@ class Routing(unittest.TestCase):
                              b'data: {"error": {"message": "Bad Gateway", "code": 502}}\n\n')
             refresh.assert_called_once()
 
-        self.stream(rpc, read)
+        with patch.object(gateway, "BEAT", 0):
+            self.stream(rpc, read)
+
+    def test_a_client_that_leaves_while_the_model_is_silent_ends_the_generation(self):
+        for stream in (True, False):
+            waiting, ended = threading.Event(), threading.Event()
+
+            def rpc(*args, beat):
+                try:
+                    while True:
+                        waiting.set()
+                        time.sleep(0.01)
+                        yield b""
+                finally:
+                    ended.set()
+
+            with self.subTest(stream=stream), gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+                server.router, server.token, server.admin = self.router, b"Bearer client", None
+                with ThreadPoolExecutor(1) as pool, patch.object(self.router.sessions["first"], "rpc", side_effect=rpc):
+                    pool.submit(server.serve_forever, 0.01)
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                    conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small", "stream": stream}),
+                                 {"Authorization": "Bearer client", "X-Homelab-Node": "first"})
+                    self.assertTrue(waiting.wait(3))
+                    self.assertFalse(ended.wait(0.1))
+                    conn.close()
+                    self.assertTrue(ended.wait(3))
+                    server.shutdown()
 
     def test_a_client_that_leaves_ends_the_generation_and_its_reservation(self):
         ended = threading.Event()
@@ -419,7 +461,8 @@ class Routing(unittest.TestCase):
             server.hostname = "llm.example.org"
             server.allow_anonymous = True
             for session in self.router.sessions.values():
-                self.enterContext(patch.object(session, "rpc", return_value=[b'{"cho', b'ices":[]}']))
+                self.enterContext(patch.object(
+                    session, "rpc", side_effect=lambda *_, **__: replies(b'{"cho', b'ices":[]}')))
             headers = {"Host": server.hostname, "X-Forwarded-Proto": "https"}
             chat = json.dumps({"model": "small", "messages": [{"role": "user", "content": "Hello"}]})
             with ThreadPoolExecutor(1) as pool:
@@ -482,7 +525,7 @@ class Routing(unittest.TestCase):
                         self.assertEqual(request("POST", route)[:2], (503, "rejected"))
                         with patch.object(self.router.sessions["first"], "refresh"), patch.object(
                                 self.router.sessions["first"], "rpc",
-                                return_value=iter([b'{"choices": []}'])) as rpc:
+                                return_value=replies(b'{"choices": []}')) as rpc:
                             self.assertEqual(request("POST", route, reclaim=True)[0], 200)
                         self.assertEqual(rpc.call_args.args[0], "targeted-chat")
                     with patch.object(self.router.sessions["first"], "rpc", side_effect=gateway.Failure(503)):

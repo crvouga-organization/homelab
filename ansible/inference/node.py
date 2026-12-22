@@ -16,6 +16,7 @@ from engine import Engine, hardware, memory, admission_memory
 
 
 GGUF = ("llama.cpp", ikllama.NAME)
+SLOT_WAIT = 3  # Seconds.
 
 
 class Busy(Exception):
@@ -212,6 +213,12 @@ class Node:
             raise
 
     def acquire(self, model, body=None, *, targeted=False):
+        # The gateway gives a slot away as soon as it has asked to cancel its
+        # call, which ends here a moment later. A refusal would make the
+        # gateway avoid this instance for a while.
+        until = time.monotonic() + SLOT_WAIT
+        while self.active[model] >= self.specs[model]["slots"] and time.monotonic() < until:
+            time.sleep(0.02)
         with self.lock:
             s = self.specs[model]
             if model not in self.paths or s["state"] != "serve":
