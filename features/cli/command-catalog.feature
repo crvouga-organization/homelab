@@ -42,6 +42,7 @@ Feature: The command catalog
         | state --init    |
         | state --push    |
         | state --restore |
+        | state --github-token |
         | recover         |
         | repair          |
         | enroll          |
