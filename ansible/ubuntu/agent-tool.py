@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Run each shell tool in a bounded scope under the shared agent slice."""
+"""Run each shell tool in its own scope under the shared agent slice."""
 import json
 import os
 import signal
@@ -9,85 +9,16 @@ import sys
 import time
 
 
-MIB = 1024 * 1024
-
-
-def memory_limit(policy, root):
-    # Leave room for the provider even on a small worker. Only actual use
-    # counts towards the slice's aggregate limit, including during reclaim.
-    capacity = int((root / 'memory.max').read_text())
-    budget = min(policy['memoryMiB'] * MIB, capacity // 2)
-    if budget <= 0:
-        raise ValueError('invalid memory limit')
-    return budget
-
-
-def agent_count(root):
-    # Only descend into slices. A tool scope and its children are not agents.
-    count = 0
-    for _, groups, _ in os.walk(root):
-        count += sum(name.startswith('t3code-') and name.endswith('.scope') for name in groups)
-        groups[:] = [name for name in groups if name.endswith('.slice')]
-    return count
-
-
-def default_jobs(policy, cpus, agents):
-    """The number of parallel jobs a tool should start by default: a share of
-    the cores, divided by the agents that are running. It bounds the memory of
-    a parallel build, not its CPU: a tool has no CPU quota, and an agent may ask
-    for more jobs. Never below one."""
-    share = cpus * policy.get('agentCpu', {}).get('toolJobsPercentOfCores', 25) // 100
-    return max(1, share // max(1, agents))
-
-
-def default_environment(env, jobs):
-    """The tool settings an agent did not choose itself, from the job count.
-    A value that is already set is the agent's and is never replaced. (A JVM
-    sizes its heap from the memory cap of the scope, so none is set here.)"""
-    out = dict(env)
-    out.setdefault('TURBO_CONCURRENCY', str(jobs))
-    out.setdefault('CARGO_BUILD_JOBS', str(jobs))
-    out.setdefault('CMAKE_BUILD_PARALLEL_LEVEL', str(jobs))
-    out.setdefault('UV_THREADPOOL_SIZE', str(max(4, jobs)))
-    if 'org.gradle.workers.max' not in out.get('GRADLE_OPTS', ''):
-        out['GRADLE_OPTS'] = (out.get('GRADLE_OPTS', '') + ' -Dorg.gradle.workers.max=%d' % jobs).strip()
-    return out
-
-
-def heavy_functions(names):
-    """Shell functions, exported through the environment, that send a known
-    heavy tool through the worker-wide queue (heavy.py). Only the first word of
-    a name is a function; a second word (`bun test`) limits it to that
-    subcommand, several names of one tool (`cargo build`, `cargo test`) queue
-    each of them, and the rest of the tool is run as it was. A name of the tool
-    alone queues all of it."""
-    subcommands = {}
-    for name in names:
-        words = name.split()
-        chosen = subcommands.setdefault(words[0], [])
-        if chosen is not None:
-            subcommands[words[0]] = None if len(words) == 1 else chosen + [words[1]]
-    functions = {}
-    for tool, chosen in subcommands.items():
-        queued = 'homelab-heavy %s "$@"' % tool
-        if chosen is None:
-            body = queued
-        else:
-            body = 'case "$1" in %s) %s;; *) command %s "$@";; esac' % ('|'.join(chosen), queued, tool)
-        functions['BASH_FUNC_%s%%%%' % tool] = '() {  %s\n}' % body
-    return functions
-
-
-def oom_message(events, cap_mib, tool):
+def oom_message(events, tool):
     """Report a kernel OOM only when the scope has evidence for it."""
     if events.get('oom_kill', 0) > 0:
-        return ('AGENT_TOOL_OOM_KILLED: the kernel killed %s under memory pressure (scope cap %d MiB). '
+        return ('AGENT_TOOL_OOM_KILLED: the kernel killed %s under memory pressure. '
                 'Start fewer parallel jobs (TURBO_CONCURRENCY, gradle --max-workers, bun test --concurrency) '
                 'or move the work to a larger worker.'
-                % (tool, cap_mib))
-    return ('AGENT_TOOL_KILLED: %s exited with status 137 (possible SIGKILL). Its cap was %d MiB. '
+                % tool)
+    return ('AGENT_TOOL_KILLED: %s exited with status 137 (possible SIGKILL). '
             'If memory was the cause, start fewer parallel jobs and run it again.'
-            % (tool, cap_mib))
+            % tool)
 
 
 def tool_name(argv):
@@ -105,9 +36,8 @@ def tool_name(argv):
 OOM_LOG_BYTES = 256 * 1024
 
 
-def record_oom(kind, tool, cap_mib):
-    """Leave a line the user and `worker:agent-oom` can read: when, what, how
-    big. The command's arguments are never recorded."""
+def record_oom(kind, tool):
+    """Record the time, outcome and program name without arguments."""
     state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'personal'
     try:
         state.mkdir(parents=True, exist_ok=True)
@@ -117,7 +47,7 @@ def record_oom(kind, tool, cap_mib):
             kept = path.read_text().splitlines(keepends=True)
             path.write_text(''.join(kept[len(kept) // 2:]))
         with path.open('a') as log:
-            log.write(json.dumps(dict(t=int(time.time()), kind=kind, tool=tool, capMiB=cap_mib)) + '\n')
+            log.write(json.dumps(dict(t=int(time.time()), kind=kind, tool=tool)) + '\n')
     except OSError:
         pass
 
@@ -158,12 +88,8 @@ def main():
 
 
 def run_tool(policy, root, argv):
-    budget = memory_limit(policy, root)
-    jobs = default_jobs(policy, len(os.sched_getaffinity(0)), agent_count(root))
-    env = default_environment(os.environ, jobs)
+    env = os.environ.copy()
     env.pop('BASH_ENV', None)
-    env.pop('HOMELAB_HEAVY_ACTIVE', None)
-    env.update(heavy_functions(policy.get('heavy', {}).get('names', [])))
     unit = 'homelab-tool-' + os.urandom(16).hex() + '.scope'
     inherited = inheritable_fds()
     child = subprocess.Popen([
@@ -172,8 +98,7 @@ def run_tool(policy, root, argv):
         # shell parameter expansions like ${ZSH_VERSION-} or '${HOME}'.
         '--expand-environment=no',
         '--slice=app-t3code-agents.slice', '--unit=' + unit,
-        # A per-tool MemoryHigh can leave a build stalled in reclaim for hours.
-        '--property=MemoryMax=' + str(budget),
+        # Memory is shared within the agent slice. Only swap is limited per tool.
         '--property=MemorySwapMax=' + str(policy['swapMiB']) + 'M',
         # Its own CPU share beside the other tools and agents; not a cap.
         '--property=CPUWeight=100',
@@ -205,14 +130,9 @@ def run_tool(policy, root, argv):
         # A collected scope may already be gone. Never infer OOM from SIGKILL alone.
         events = read_events(root / unit / 'memory.events')
         tool = tool_name(argv)
-        try:
-            # homelab-heavy --memory may have raised it.
-            budget = int((root / unit / 'memory.max').read_text())
-        except (OSError, ValueError):
-            pass
-        message = oom_message(events, budget // MIB, tool)
+        message = oom_message(events, tool)
         sys.stderr.write(message + '\n')
-        record_oom(message.split(':', 1)[0], tool, budget // MIB)
+        record_oom(message.split(':', 1)[0], tool)
     return 128 - code if code < 0 else code
 
 
@@ -220,5 +140,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, ImportError, IndexError):
-        print('AGENT_TOOL_REFUSED: cannot set up a bounded tool scope. Run homelab converge.', file=sys.stderr)
+        print('AGENT_TOOL_REFUSED: cannot set up a tool scope. Run homelab converge.', file=sys.stderr)
         sys.exit(75)

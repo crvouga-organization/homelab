@@ -282,65 +282,6 @@ sudo systemctl start "$unit"
     print('Worker pull system service reached the development user manager', flush=True)
 
 
-def test_io_guard(ssh):
-    """Give one disposable block device slow writes while SSH and another session stay live."""
-    quiet = 't3code-quiet.scope'
-    writer = 't3code-writer.scope'
-    scope = ['systemd-run', '--user', '--scope', f'--slice={THREAD}.slice']
-    # Never delay the guest's system disk. The mapper addresses only a new loop file.
-    run(ssh + ["""set -eu
-sudo modprobe dm-delay || sudo apt-get install -y linux-modules-extra-$(uname -r)
-truncate -s 64M io-fixture.img
-loop=$(sudo losetup --find --show io-fixture.img)
-echo "$loop" > io-fixture.loop
-echo "0 $(sudo blockdev --getsz "$loop") delay $loop 0 0 $loop 0 80" | sudo dmsetup create fleet-io-fixture
-sudo chown "$(id -u)" /dev/mapper/fleet-io-fixture"""])
-    def start(name, command):
-        return subprocess.Popen(ssh + [' '.join([*scope, '--unit=' + name, command])],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    quiet_process = start(quiet, """python3 -c 'import time; pages=bytearray(96*1024*1024); time.sleep(240)'""")
-    try:
-        wait_for(ssh, f'systemctl --user is-active --quiet {quiet}', 15, 'quiet session did not start')
-        started = run(ssh + ['date +%s']).stdout.strip()
-        # Synchronous, unbuffered writes to the scratch device. Each write takes
-        # at least 80 ms, so the 32-block burst ends well inside the grace period.
-        write = 'dd if=/dev/zero of=/dev/mapper/fleet-io-fixture bs=4096 oflag=direct status=none'
-        burst = start(writer, write + ' count=32')
-        assert burst.wait(timeout=30) == 0, 'short write burst was interrupted'
-        busy = start(writer, write + ' count=2000')
-        deadline = time.monotonic() + 140
-        while time.monotonic() < deadline:
-            before = time.monotonic()
-            sample = subprocess.run(ssh + [f'''set -e
-systemctl --user is-active --quiet {quiet}
-{answers(SERVER)}
-cat /proc/pressure/io
-# What the guard reads: its state, the writer's stalls and bytes, the root's bytes.
-systemctl is-active personal-fleet-pressure-guard || true
-cg=/sys/fs/cgroup$(systemctl --user show {writer} -p ControlGroup --value)
-tail -1 "$cg/io.pressure" 2>/dev/null || true
-sed 's/^/writer /' "$cg/io.stat" 2>/dev/null || true
-dev=$(lsblk -dno MAJ:MIN /dev/mapper/fleet-io-fixture | tr -d ' ')
-grep "^$dev " /sys/fs/cgroup/io.stat | sed 's/^/root /' || true
-sudo journalctl -u personal-fleet-pressure-guard --since=@{started} -o cat | grep -v '^{{' | tail -3 || true
-sudo journalctl -u personal-fleet-pressure-guard --since=@{started} -o cat | grep '^{{' || true'''],
-                                    capture_output=True, text=True, timeout=5, check=True)
-            print(json.dumps(dict(io_fixture=sample.stdout.splitlines(),
-                                  ssh_ms=round(1000*(time.monotonic()-before)))), flush=True)
-            # The guard also logs what it measured; only this event stops a scope.
-            logged = [json.loads(line) for line in sample.stdout.splitlines() if line.startswith('{')]
-            decisions = [entry for entry in logged if entry.get('event') == 'agent_pressure']
-            if decisions:
-                assert all(d['reason'] == 'io' and d['scope'] == writer for d in decisions), decisions
-                assert busy.wait(timeout=10) != 0
-                return
-            time.sleep(2)
-        raise RuntimeError('guard did not attribute sustained stalls to the writer')
-    finally:
-        run(ssh + [f'systemctl --user stop {writer} {quiet} || true; sudo dmsetup remove fleet-io-fixture && sudo losetup -d "$(cat io-fixture.loop)"'])
-        quiet_process.wait(timeout=10)
-
-
 def test_reapply(ssh, command):
     """What applying the baseline again does: migrate, change nothing, repair."""
     # Simulate an installed old policy and both persistent and runtime
@@ -348,6 +289,13 @@ def test_reapply(ssh, command):
     run(ssh + [f"""set -eu
 systemd-run --user --unit={QUIET} --slice={THREAD}.slice sleep 600
 systemctl --user show {QUIET} -p MainPID --value > migration.pid
+sudo touch /usr/local/lib/personal-fleet-agent-tool/heavy.py
+systemd-run --user --scope --unit=homelab-tool-migration.scope --slice={AGENTS}.slice -p MemoryMax=64M sleep 600 </dev/null >/dev/null 2>&1 &
+for i in $(seq 1 50); do
+  systemctl --user is-active --quiet homelab-tool-migration.scope && break
+  sleep 0.1
+done
+test "$(systemctl --user show homelab-tool-migration.scope -p MemoryMax --value)" = 67108864
 systemctl show user@$(id -u).service -p MainPID --value > migration-user-service.pid
 sudo systemctl set-property user@$(id -u).service ManagedOOMMemoryPressure=kill
 sudo systemctl set-property --runtime user@$(id -u).service ManagedOOMMemoryPressure=kill
@@ -362,6 +310,12 @@ done
     (ROOT / 'repeat-apply.log').write_text(second.stdout + second.stderr)
     assert 'changed=0' not in second.stdout, 'migration did not remove old overrides'
     check_slice_policy(ssh, check_io=False)
+    run(ssh + ["""set -eu
+systemctl --user is-active --quiet homelab-tool-migration.scope
+test "$(systemctl --user show homelab-tool-migration.scope -p MemoryMax --value)" = infinity
+systemctl --user stop homelab-tool-migration.scope
+test "$(systemctl show personal-fleet-pressure-guard.service -p ProtectControlGroups --value)" = yes
+"""])
     run(ssh + [f'test "$(cat migration.pid)" = "$(systemctl --user show {QUIET} -p MainPID --value)" && systemctl --user stop {QUIET}'])
     run(ssh + ['test "$(cat migration-user-service.pid)" = "$(systemctl show user@$(id -u).service -p MainPID --value)"'])
     third = run(ssh + [command])
@@ -497,7 +451,6 @@ ssh_keys:
         test_agent(ssh)
         reboot(ssh)
         settled_slice_policy(ssh)
-        test_io_guard(ssh)
         run(ssh + ['test "$(systemctl is-enabled sleep.target)" = masked && test "$(cat work/uncommitted)" = preserved && sudo nft list table inet personal_fleet | grep -q "policy drop"'])
         # No play ran since the reboot: personal-fleet-firewall.service loaded it.
         run(ssh + ['systemctl is-active --quiet personal-fleet-firewall.service'])

@@ -1,10 +1,8 @@
 """Measure the installed policy twice in the disposable baseline guest."""
-from contextlib import ExitStack
 import gzip
 import json
 import os
 from pathlib import Path
-import runpy
 import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
@@ -21,20 +19,18 @@ def verify():
                                       '--slice=app-t3code-agents.slice', '--', 'env', 'BASH_ENV=' + str(root / 'agent-tool.bash'),
                                       '/bin/bash', '-lc', command], text=True, timeout=20)
     memory, parent, cpu, weight, *events = result.splitlines()
-    assert int(memory) == min(int(parent) // 2, policy['memoryMiB'] * 1048576)
+    assert memory == 'max' and int(parent) > 0, (memory, parent)
+    assert not {'heavy', 'agentCpu', 'memoryMiB'}.intersection(policy)
+    assert not (root / 'heavy.py').exists()
     assert cpu.split()[0] == 'max', cpu
     assert weight == '100', weight
     assert 'oom_kill 0' in events
-    heavy = runpy.run_path(str(root / 'heavy.py'))
-    with TemporaryDirectory() as temporary, ExitStack() as stack:
+    for options in ([], ['--memory', 'large']):
+        result = subprocess.run(['/usr/local/bin/homelab-heavy', *options, '/bin/sh', '-c',
+                                 'printf "%s" "$1"; exit 23', 'fixture', 'a b'], capture_output=True)
+        assert (result.returncode, result.stdout, result.stderr) == (23, b'a b', b''), result
+    with TemporaryDirectory() as temporary:
         home = Path(temporary)
-        slots = home / 'slots'
-        count = heavy['slot_count'](policy['heavy'], len(os.sched_getaffinity(0)))
-        for _ in range(count):
-            stack.enter_context(heavy['take'](slots, count))
-        handle, _ = heavy['queue'](dict(policy['heavy'], maxWaitSeconds=0), slots, Path('/proc'),
-                                   len(os.sched_getaffinity(0)), 'fixture', print)
-        assert handle is None
         entry = home / '.gradle/caches/build-cache-1' / ('a' * 32)
         # The guest's umask (002 for a user with its own group) would make these
         # group-writable, which maintenance rightly refuses as shared.
@@ -52,7 +48,7 @@ def verify():
         applied = maintenance('--apply')
         assert applied['status'] == 'removed' and not entry.exists(), applied
         assert maintenance('--apply')['status'] == 'skipped'
-        print(json.dumps(dict(memoryMax=memory, cpuMax=cpu, memoryEvents=events, slots=count,
+        print(json.dumps(dict(memoryMax=memory, cpuMax=cpu, memoryEvents=events,
                               preview=preview, applied=applied)))
 
 

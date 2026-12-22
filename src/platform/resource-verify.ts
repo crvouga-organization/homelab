@@ -261,20 +261,20 @@ const guardsRunning: Probe = async (run) => {
     if (!active.ok || active.stdout.trim() !== 'active')
       return [
         code,
-        `${unit} is not running. Reapply converge; runaway memory or disk use is unguarded until then.`,
+        `${unit} is not running. Run homelab converge to restore the worker resource policy.`,
       ];
   }
   const guard = await run([
     'systemctl',
     'show',
     'personal-fleet-pressure-guard.service',
-    '--property=ExecStart',
+    '--property=ProtectControlGroups',
     '--value',
   ]);
-  if (guard.ok && guard.stdout.includes('--dry-run'))
+  if (!guard.ok || guard.stdout.trim() !== 'yes')
     return [
-      'PRESSURE_GUARD_DRY_RUN',
-      'The pressure guard only logs what it would stop, so sustained CPU, I/O or reclaim stalls are never relieved. Reapply converge; it removes drop-ins that change the guard.',
+      'PRESSURE_GUARD_WRITABLE',
+      'Run homelab converge to restore read-only cgroup access for the pressure monitor.',
     ];
   const reaper = await run([
     'systemctl',
@@ -394,7 +394,7 @@ const agentsBounded: Probe = async (run) => {
     '/etc/systemd/user/t3code-codex-.scope.d/60-personal-fleet.conf',
     '/usr/local/lib/personal-fleet-agent-tool/agent-tool.bash',
     '/usr/local/lib/personal-fleet-agent-tool/agent-tool.py',
-    '/usr/local/lib/personal-fleet-agent-tool/heavy.py',
+    '/usr/local/bin/homelab-heavy',
     '/usr/local/lib/personal-fleet-agent-tool/maintenance.py',
     '/usr/local/bin/homelab-maintenance',
     '/usr/local/lib/personal-fleet-agent-tool/agent-tool-policy.json',
@@ -402,7 +402,7 @@ const agentsBounded: Probe = async (run) => {
     if (!(await run(['test', '-f', path])).ok)
       return [
         'AGENT_MEMORY_LIMIT_MISSING',
-        'Run homelab converge to install shared-provider protection and bounded shell tool scopes.',
+        'Run homelab converge to install shared-provider protection and shell tool scopes.',
       ];
   }
   const scopes = await run([
@@ -432,6 +432,21 @@ const agentsBounded: Probe = async (run) => {
         `Shared provider scope MemoryMin expected at least ${reserve}, observed ${value}`
       );
   }
+  const tools = await run([
+    'systemctl',
+    '--user',
+    'show',
+    'homelab-tool-*.scope',
+    '--property=MemoryMax',
+    '--value',
+  ]);
+  if (
+    !tools.ok ||
+    tools.stdout.split(/\s+/).some((value) => value && value !== 'infinity')
+  )
+    return limitFailure(
+      'Shell tools must inherit the shared memory budget without a per-tool MemoryMax'
+    );
   return agentScopesBounded(run);
 };
 

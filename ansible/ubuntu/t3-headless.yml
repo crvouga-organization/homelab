@@ -190,7 +190,7 @@
           Environment=TMPDIR=/var/tmp
           Environment=NODE_OPTIONS=--max-old-space-size={{ sizing.agentBuildMiB }}
           # Every noninteractive Bash an agent starts reads this hook first: it
-          # gives the command a bounded tool scope and queues heavy builds
+          # gives the command its own scope for cancellation and accounting
           # (tasks/resources.yml). Shells outside the agent slice run unchanged.
           Environment=BASH_ENV=/usr/local/lib/personal-fleet-agent-tool/agent-tool.bash
           ExecStart="{{ t3_server_path }}" serve --mode web --host 127.0.0.1 --port 3773 --base-dir %h/.t3 --no-browser

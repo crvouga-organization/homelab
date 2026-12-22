@@ -113,7 +113,7 @@ There are 553 codes; 124 need a person.
 - `WORKTREE_REAPER_INACTIVE`: run `homelab converge` to restore the worker’s worktree cleanup timer.
 - `WORKTREE_REAPER_FAILED`: inspect `journalctl -u personal-fleet-worktree-reaper.service` on the worker. An unknown result means the reaper could not verify worktree ownership.
 - `PRESSURE_GUARD_INACTIVE`: the pressure guard has stopped.
-- `PRESSURE_GUARD_DRY_RUN`: the pressure guard runs with `--dry-run`, usually from a drop-in left in `/etc/systemd/system/personal-fleet-pressure-guard.service.d/`. It only logs what it would stop. Run converge; it removes those drop-ins and restarts the guard.
+- `PRESSURE_GUARD_WRITABLE`: the pressure monitor lacks verified read-only cgroup access. Run `homelab converge` and check for `ProtectControlGroups=yes` on `personal-fleet-pressure-guard.service`.
 - `DISK_GUARD_INACTIVE`: the disk guard has stopped.
 - `DISK_GC_TIMER_MISSING`: the disk GC timer is missing, stopped or disabled.
 - `DISK_GC_MEMORY_POLICY_STALE`: the effective collector memory limit differs from the bounded Git-maintenance budget in the Ubuntu policy. Run `homelab converge` and inspect service drop-ins if it remains different; the old 512 MiB limit cannot complete representative large-repository maintenance.
@@ -162,9 +162,9 @@ On workers, `systemd-run --user` services and scopes and the browsers agents
 start share the T3 agents' memory budget. Sustained memory pressure asks the
 worktree reaper to clean up processes left by settled threads. Inspect
 `journalctl -u personal-fleet-worktree-reaper.service --since yesterday`
-for cleanup decisions. Hard caps contain allocations. Under attributed sustained
-CPU or I/O pressure the guard can stop an agent or a transient build, including
-a job still running in `app.slice` from before the policy was applied.
+for cleanup decisions. The pressure monitor only reads cgroups. It reports
+the largest consumer during sustained stalls. The 24-hour history can still
+include workload stops made before an upgrade.
 The same check counts systemd-oomd agent kills separately. A kill during a
 build can come from the former nested slice pressure policy, even below its
 memory cap. Run `homelab converge` to migrate that policy before retrying
@@ -173,7 +173,7 @@ remaining ancestor-policy or swap-exhaustion kills. An unavailable journal
 warns instead of claiming no kills.
 
 Inspect `journalctl -u personal-fleet-pressure-guard --since yesterday` for
-the scope, memory usage and pressure at each decision. During a stall,
+the largest consumer and pressure samples. During a stall,
 connect with `ssh -t WORKER bash --noprofile --norc` and inspect
 `memory.current` and `cpu.stat` on the T3 agent scopes. To stop a confirmed
 runaway, write `1` to that agent scope’s `cgroup.kill`.
@@ -427,7 +427,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `T3_LINK_RELAY_DOWN`: T3 answers on the worker but the manager's link does not reach it. Check `t3:private-route` and the link in T3 Connections on the manager.
 - `T3_API_SLOW`: a failure of `worker:t3-stability`: more than `t3Stability.slowProbeFraction` of the watchdog's probes of the T3 local API in the last 24 hours took longer than `t3Stability.slowProbeMs`. T3 answers but the worker is overloaded or T3 stalls; check `worker:pressure-events` and the load of the worker.
 - `UNITS_OUTSIDE_AGENT_BUDGET`: a warning of `worker:unbudgeted-units`: detached units hold `resourceSafety.unbudgetedUnitMiB` or more outside the agent budget, so no declared limit counts them. They started before the policy was applied, or were given a slice of their own. On the worker, `systemctl --user stop NAME` what nobody needs and start the rest again.
-- `AGENT_OOM_KILLS`: a warning of `worker:agent-oom`: the kernel killed processes inside agent scopes in the last 24 hours although the worker as a whole had memory left; the summary names the programs (never their arguments). Agent scopes are slowed by reclaim at `memory.high` before they are killed at `memory.max`; a shell tool scope is killed at its cap without being slowed first. Run fewer builds at once (`homelab-heavy` queues them), lower their parallelism (`TURBO_CONCURRENCY`, `gradle --max-workers`) or move the work to a larger worker.
+- `AGENT_OOM_KILLS`: a warning of `worker:agent-oom`: the kernel killed processes inside agent scopes in the last 24 hours although the worker as a whole had memory left; the summary names the programs (never their arguments). Agent scopes are slowed by reclaim at `memory.high` before they are killed at `memory.max`; shell tools use the shared agent budget. Run fewer builds at once, lower their parallelism (`TURBO_CONCURRENCY`, `gradle --max-workers`) or move the work to a larger worker.
 - `T3_IDLE_UNKNOWN`: not a failure of its own. The idle check of `personal-worker-recovery` could not read the runs T3 records in its state database, and what it cannot read counts as busy: a pending restart keeps waiting (`T3_RESTART_PENDING`) until its deadline. Read `worker:t3-health` when it repeats.
 
 ## super.engineering
@@ -559,7 +559,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `AGENT_SLICE_MISSING`: the user manager cannot load the T3 agent slice. Check the T3 release and run converge.
 - `AGENT_LIMIT_OVERRIDDEN`: a higher-priority setting overrides an agent slice limit, a running agent scope (`t3code-*.scope`) has another `MemoryHigh` (the line for the worker's size), `MemoryMax` or `MemorySwapMax` than the policy (the summary names the scope, the property and the measured value; remove a local drop-in under `t3code-.scope.d` and reload, [local overrides](ubuntu-sync.md)), a per-server slice is still on an older memory, swap or task cap, the application slice has a stale swap cap, `app-t3code.slice` allows fewer tasks than the agent budget, or the per-user slice's task cap is below the policy. The check also fails when the runtime limit watcher is inactive. Run converge and inspect the effective properties and `systemctl status personal-fleet-agent-limits.path`.
 - `AGENT_MEMORY_LIMIT_MISSING`: agent memory limit missing.
-- `AGENT_TOOL_REFUSED`: the launcher could not set up a bounded shell. From a terminal, check the agent slice has a finite `MemoryMax` and run `homelab converge` to restore the hook and policy.
+- `AGENT_TOOL_REFUSED`: the launcher could not set up a shell scope. From a terminal, check the user manager and agent slice and run `homelab converge` to restore the hook and policy.
 
 ## Vault and credentials
 

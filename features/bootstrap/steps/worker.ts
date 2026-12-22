@@ -608,7 +608,6 @@ const pressureGuard = part((world) => ({
   decisions: 0,
   reaperRequests: 0,
   largest: [] as { scope: string; budgeted: boolean }[],
-  dryRun: false,
 }));
 
 Given(
@@ -616,17 +615,11 @@ Given(
   (world, table: DataTable) => {
     const state = pressureGuard(world);
     for (const row of table.hashes()) {
-      const { scope, memory, swap } = row;
+      const { scope, memory } = row;
       const path = join(state.directory, scope!);
       mkdirSync(path, { recursive: true });
       writeFileSync(join(path, 'memory.current'), memory!);
-      writeFileSync(join(path, 'memory.swap.current'), swap!);
       writeFileSync(join(path, 'cgroup.kill'), '');
-      writeFileSync(join(path, 'rate'), row['bytes per second']!);
-      writeFileSync(join(path, 'cpu'), row['cpu percent'] ?? '0');
-      if (row['refaults per second'] !== undefined)
-        writeFileSync(join(path, 'refaults'), row['refaults per second']);
-      writeFileSync(join(path, 'io.pressure'), `full avg10=${row['io psi']}\n`);
       if (!state.scopes.includes(scope!)) state.scopes.push(scope!);
     }
   }
@@ -634,10 +627,6 @@ Given(
 
 Given('host memory PSI is {int} percent', (world, percent: number) => {
   pressureGuard(world).memoryPsi = percent;
-});
-
-Given('the pressure guard is in dry-run mode', (world) => {
-  pressureGuard(world).dryRun = true;
 });
 
 Given(
@@ -648,12 +637,11 @@ Given(
 );
 
 When(
-  'the guard samples host I\\/O PSI {string} every {int} seconds with {int} device bytes per second, threshold {int}, duration {int} and cooldown {int}',
+  'the guard samples host I\\/O PSI {string} every {int} seconds with threshold {int}, duration {int} and cooldown {int}',
   (
     world,
     psi: string,
     interval: number,
-    rate: number,
     threshold: number,
     duration: number,
     cooldown: number
@@ -684,18 +672,11 @@ systemctl.return_value.returncode = 0
 guard = runpy.run_path(sys.argv[1])['Guard']()
 args = SimpleNamespace(**json.loads(sys.argv[2]))
 args.proc, args.agent_tree = Path(args.proc), Path(args.agent_tree)
-args.app_tree = args.cgroup_root = args.proc.parent
+args.app_tree = args.proc.parent
+args.marker = args.app_tree / 'active'
 for i, psi in enumerate(args.psi):
     second = i * args.interval
     (args.proc / 'pressure/io').write_text(f'full avg10={psi}')
-    for group in [args.cgroup_root, *(file.parent for file in args.app_tree.rglob('rate'))]:
-        rate = args.rate if group == args.cgroup_root else int((group / 'rate').read_text())
-        (group / 'io.stat').write_text(f'1:0 rbytes=0 wbytes={rate * second}')
-        cpu = 0 if group == args.cgroup_root else int((group / 'cpu').read_text())
-        (group / 'cpu.stat').write_text(f'usage_usec {cpu * 10000 * second}')
-        if (group / 'refaults').exists():
-            pages = int((group / 'refaults').read_text()) * second
-            (group / 'memory.stat').write_text(f'workingset_refault_anon 0\\nworkingset_refault_file {pages}\\n')
     guard.sample(args,second)
 for call in systemctl.call_args_list:
     assert call.args == (['/usr/bin/systemctl', '--no-block', 'start', 'personal-fleet-worktree-reaper.service'],)
@@ -712,14 +693,10 @@ for call in systemctl.call_args_list:
         agent_tree: join(state.directory, 'agents'),
         psi: psi.split(',').map(Number),
         interval,
-        rate,
         threshold,
-        cpu_threshold: 50,
-        cpu_share: 80,
+        cpu_threshold: threshold,
         duration,
         cooldown,
-        dry_run: state.dryRun,
-        marker: null,
       }),
     ]);
     if (result.exitCode !== 0) {
@@ -773,20 +750,22 @@ Then('it names no largest consumer', (world) => {
   expect(pressureGuard(world).largest).toEqual([]);
 });
 
-Then(
-  'it records {int} kills and only {string} receives a kill',
-  (world, count: number, scope: string) => {
-    const state = pressureGuard(world);
-    expect(state.decisions).toBe(count);
+Then('all workloads survive', (world) => {
+  const state = pressureGuard(world);
+  expect(state.decisions).toBe(0);
+  for (const name of state.scopes)
     expect(
-      state.scopes.filter(
-        (name) =>
-          readFileSync(join(state.directory, name, 'cgroup.kill'), 'utf8') ===
-          '1'
-      )
-    ).toEqual(scope === 'none' ? [] : [scope]);
-  }
-);
+      readFileSync(join(state.directory, name, 'cgroup.kill'), 'utf8')
+    ).toBe('');
+});
+
+Then('the sustained pressure marker is {word}', (world, status: string) => {
+  expect(
+    existsSync(join(pressureGuard(world).directory, 'active'))
+      ? 'present'
+      : 'absent'
+  ).toBe(status);
+});
 
 // ── Launchers of an earlier release ──────────────────────────────────────
 

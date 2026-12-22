@@ -186,7 +186,6 @@
     content: |
       # Managed by personal converge. Applies to every t3code-*.scope T3 starts for an agent.
       # OOMPolicy=continue permits surviving processes to continue; it cannot protect the provider itself.
-      # IOAccounting=yes: the pressure guard needs each agent's io.stat to tell a writer from a reader it blocks.
       # MemoryHigh sits below MemoryMax: a heavy build is slowed by reclaim
       # before the kernel kills one of its processes. It is a share of this
       # worker's memory that grows with its size (agentMemoryHighTiers): a
@@ -204,8 +203,7 @@
       OOMPolicy=continue
       IOAccounting=yes
   register: agent_policy
-# Codex app-server serves many threads. Each shell tool has its own cap
-# under the aggregate hard cap.
+# Shared providers and shell tools draw from the aggregate agent budget.
 - name: Create shared-provider and tool policy directories
   ansible.builtin.file:
     path: '{{ item }}'
@@ -234,14 +232,14 @@
       CPUWeight=100
       OOMPolicy=continue
   register: shared_provider_policy
-- name: Install bounded shell tools
+- name: Install the shell hook and worker maintenance helper
   ansible.builtin.copy:
     src: '{{ playbook_dir }}/{{ item }}'
     dest: '/usr/local/lib/personal-fleet-agent-tool/{{ item }}'
     owner: root
     group: root
     mode: '0644'
-  loop: [agent-tool.py, agent-tool.bash, heavy.py, maintenance.py]
+  loop: [agent-tool.py, agent-tool.bash, maintenance.py]
 - name: Install manual preview-first worker maintenance without a timer
   ansible.builtin.copy:
     dest: /usr/local/bin/homelab-maintenance
@@ -251,7 +249,7 @@
     content: |
       #!/bin/sh
       exec /usr/bin/python3 -I -B /usr/local/lib/personal-fleet-agent-tool/maintenance.py "$@"
-- name: Install the heavy tool queue where agents find it on PATH
+- name: Keep existing scripts and exported shell functions working without the queue
   ansible.builtin.copy:
     dest: /usr/local/bin/homelab-heavy
     owner: root
@@ -259,16 +257,45 @@
     mode: '0755'
     content: |
       #!/bin/sh
-      # Managed by personal converge. Queues one heavy tool behind a worker-wide
-      # number of slots, instead of letting every agent start one at once.
-      exec /usr/bin/python3 -I -B /usr/local/lib/personal-fleet-agent-tool/heavy.py "$@"
-- name: Declare shell tool limits
+      # Managed by personal converge. Older shells still call this launcher.
+      if [ "$1" = --memory ]; then
+        [ "$2" = large ] || exit 64
+        shift 2
+      fi
+      [ "$#" -gt 0 ] || exit 64
+      exec "$@"
+- name: Remove the retired heavy tool queue
+  ansible.builtin.file:
+    path: /usr/local/lib/personal-fleet-agent-tool/heavy.py
+    state: absent
+- name: Declare shell swap and manual maintenance settings
   ansible.builtin.copy:
     dest: /usr/local/lib/personal-fleet-agent-tool/agent-tool-policy.json
     owner: root
     group: root
     mode: '0644'
-    content: "{{ resourceSafety.agentTool | combine({'agentCpu': resourceSafety.agentCpu, 'heavy': resourceSafety.heavyTools, 'maintenance': resourceSafety.maintenance}) | to_nice_json }}"
+    content: "{{ {'swapMiB': resourceSafety.agentTool.swapMiB, 'maintenance': resourceSafety.maintenance} | to_nice_json }}"
+# Transient scopes keep the old launcher’s MemoryMax across daemon-reload.
+# Leave running jobs and their other properties alone. A scope can exit mid-scan.
+- name: Lift the old memory cap on running shell tools
+  become: true
+  become_user: '{{ development_user }}'
+  environment:
+    XDG_RUNTIME_DIR: '/run/user/{{ development_uid }}'
+  ansible.builtin.command:
+    argv:
+      - /bin/sh
+      - -ec
+      - |
+        for scope in /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice/app-t3code.slice/app-t3code-agents.slice/homelab-tool-*.scope; do
+          [ -d "$scope" ] || continue
+          read -r limit < "$scope/memory.max" || { [ ! -d "$scope" ] && continue; exit 1; }
+          [ "$limit" != max ] || continue
+          systemctl --user --runtime set-property "${scope##*/}" MemoryMax=infinity || [ ! -d "$scope" ]
+          echo changed
+        done
+  register: tool_memory_migration
+  changed_when: "'changed' in tool_memory_migration.stdout"
 # A browser an agent starts asks the user manager for a scope of its own
 # (app-<application>-<pid>.scope), which systemd places in app.slice, outside
 # the scope and the limits of the tool that started it.
@@ -746,10 +773,10 @@
     content: |
       # Managed by personal converge.
       [Unit]
-      Description=Relieve sustained pressure from agents and transient user jobs
+      Description=Report sustained worker pressure and request settled worktree cleanup
       [Service]
       RuntimeDirectory=personal-fleet-pressure-guard
-      ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet-pressure-guard.py --marker /run/personal-fleet-pressure-guard/active --agent-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice/app-t3code.slice/app-t3code-agents.slice --app-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice --threshold {{ resourceSafety.pressureGuard.threshold }} --cpu-threshold {{ resourceSafety.pressureGuard.cpuThreshold }} --cpu-share {{ resourceSafety.pressureGuard.cpuShare }} --duration {{ resourceSafety.pressureGuard.duration }} --cooldown {{ resourceSafety.pressureGuard.cooldown }} --interval {{ resourceSafety.pressureGuard.interval }}
+      ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet-pressure-guard.py --marker /run/personal-fleet-pressure-guard/active --agent-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice/app-t3code.slice/app-t3code-agents.slice --app-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice --threshold {{ resourceSafety.pressureGuard.threshold }} --cpu-threshold {{ resourceSafety.pressureGuard.cpuThreshold }} --duration {{ resourceSafety.pressureGuard.duration }} --cooldown {{ resourceSafety.pressureGuard.cooldown }} --interval {{ resourceSafety.pressureGuard.interval }}
       Restart=always
       RestartSec=5
       MemoryMax=64M
@@ -761,14 +788,13 @@
       NoNewPrivileges=true
       ProtectHome=true
       ProtectSystem=strict
-      ReadWritePaths=-/sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service
+      ProtectControlGroups=true
       PrivateNetwork=true
       [Install]
       WantedBy=multi-user.target
   register: pressure_guard_unit
 
-# The unit above is the whole declaration. A drop-in left by hand (one that
-# added --dry-run) silently kept a worker's guard from stopping anything.
+# Older overrides can still pass retired command-line flags.
 - name: Find drop-ins that change the agent pressure guard
   ansible.builtin.find:
     paths: /etc/systemd/system/personal-fleet-pressure-guard.service.d

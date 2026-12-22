@@ -43,19 +43,6 @@ Feature: A worker's disk and memory lines scale with the machine
         | 500  |
         | 4000 |
 
-  Rule: Heavy tools queue for the cores of the machine, not for a number
-    One slot per 16 cores, and never less than one. The slots bound the memory
-    of parallel builds; no agent has a CPU quota.
-
-    Scenario Outline: A worker of <cores> cores runs <slots> heavy tools at once
-      Then a worker with <cores> CPUs has <slots> heavy tool slots
-
-      Examples:
-        | cores | slots |
-        | 32    | 2     |
-        | 12    | 1     |
-        | 2     | 1     |
-
   Rule: worker:capacity warns and fails at the lines of its own disk
 
     Scenario Outline: <free> MiB free on a <disk> GiB disk <verdict>

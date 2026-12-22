@@ -301,7 +301,8 @@ session whenever it is asked for one and its administrator policy has no limit
 on them, so nothing refuses the next session and the check says so. What is
 always enforced is memory: each agent and the agents together are capped, and
 sustained memory pressure requests a scan for processes left in settled worktrees.
-Under sustained CPU pressure the guard stops the agent that kept a core busy.
+The pressure monitor reports sustained stalls and the largest memory consumer.
+Its cgroup access is read-only.
 
 What runs is counted from the scopes T3 Code starts its agents in, which is
 not always one for each session:

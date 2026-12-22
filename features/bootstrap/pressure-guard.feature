@@ -1,140 +1,53 @@
-Feature: A quiet session survives another workload's stalls
+Feature: The worker reports pressure without stopping active work
   Background:
     Given these scopes hold memory in the worker cgroup tree:
-      | scope                                     | memory | swap | bytes per second | io psi | cpu percent |
-      | agents/t3code-terminal-a.scope            | 100    | 10   | 90               | 75     | 0           |
-      | agents/thread.slice/t3code-claude-b.scope | 900    | 40   | 1                | 0      | 0           |
-      | app-com-t3tools.scope                     | 1000   | 500  | 9                | 80     | 0           |
+      | scope                                     | memory |
+      | agents/t3code-terminal-a.scope            | 100    |
+      | agents/thread.slice/t3code-claude-b.scope | 900    |
+      | app-com-t3tools.scope                     | 1000   |
 
   Scenario: Sustained memory pressure requests settled-worktree cleanup once during cooldown
     Given host memory PSI is 80 percent
-    When the guard samples host I/O PSI "0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it records 0 kills and only "none" receives a kill
+    When the guard samples host I/O PSI "0,0,0,0,0" every 10 seconds with threshold 50, duration 30 and cooldown 120
+    Then all workloads survive
     And it makes 1 settled-worktree cleanup request
 
   Scenario: A brief memory stall leaves worktree cleanup to the timer
     Given host memory PSI is 80 percent
-    When the guard samples host I/O PSI "0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
+    When the guard samples host I/O PSI "0,0,0" every 10 seconds with threshold 50, duration 30 and cooldown 120
     Then it makes 0 settled-worktree cleanup requests
 
   Scenario: Cleanup can be requested again if memory pressure outlasts the cooldown
     Given host memory PSI is 80 percent
-    When the guard samples host I/O PSI "0,0,0,0,0,0" every 30 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
+    When the guard samples host I/O PSI "0,0,0,0,0,0" every 30 seconds with threshold 50, duration 30 and cooldown 120
     Then it makes 2 settled-worktree cleanup requests
 
-  Scenario: A dry run never starts worktree cleanup
-    Given host memory PSI is 80 percent
-    And the pressure guard is in dry-run mode
-    When the guard samples host I/O PSI "0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it makes 0 settled-worktree cleanup requests
-
-  Scenario Outline: Attribute persistent stalls to a busy scope before ending a session
-    When the guard samples host I/O PSI "<psi>" every 10 seconds with <rate> device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it records <kills> kills and only "<scope>" receives a kill
+  Scenario Outline: Sustained stalls are reported without ending any session
+    Given the full CPU PSI of the agents is <cpu> percent
+    And host memory PSI is <memory> percent
+    When the guard samples host I/O PSI "<io>" every 10 seconds with threshold 50, duration 30 and cooldown 120
+    Then all workloads survive
+    And it names "app-com-t3tools.scope" as the largest consumer 1 time, outside the agent budget
+    And the sustained pressure marker is <marker>
 
     Examples:
-      | psi                  | rate | kills | scope                          |
-      | 80,80,80,80,80,80    | 100  | 1     | agents/t3code-terminal-a.scope |
-      | 80,80,80,20,20,20    | 100  | 0     | none                           |
-      | 80,80,80,80,80,80    | 1000 | 0     | none                           |
-
-  Scenario: A slow writer counted ahead of the device is still the busy scope
-    The cgroup counts a write when it is submitted and the device counts it
-    when it completes, so a slow writer can show more bytes than the device.
-    When the guard samples host I/O PSI "80,80,80,80,80,80" every 10 seconds with 85 device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it records 1 kills and only "agents/t3code-terminal-a.scope" receives a kill
-
-  Scenario Outline: Agents that outgrow memory stall on re-reads, and the one re-reading most is stopped
-    Agents that outgrow memory have their file cache evicted and read back
-    by the kernel, so every agent stalls and none causes most of the disk traffic.
-    After the grace period the guard stops the scope with the most refaults,
-    even though another scope is larger.
-    Given these scopes hold memory in the worker cgroup tree:
-      | scope                                     | memory | swap | bytes per second | io psi | cpu percent | refaults per second |
-      | agents/thread.slice/t3code-claude-c.scope | 800    | 10   | 450              | 80     | 0           | 900                 |
-      | agents/thread.slice/t3code-claude-d.scope | 1600   | 10   | 260              | 80     | 0           | 500                 |
-      | agents/thread.slice/t3code-claude-e.scope | 1200   | 10   | 140              | 80     | 0           | 300                 |
-    When the guard samples host I/O PSI "<psi>" every 10 seconds with 1000 device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it records <kills> kills and only "<scope>" receives a kill
-
-    Examples:
-      | psi               | kills | scope                                     |
-      | 80,80,80,80,80,80 | 1     | agents/thread.slice/t3code-claude-c.scope |
-      | 80,80,80,20,20,20 | 0     | none                                      |
-      | 20,20,20,20,20,20 | 0     | none                                      |
-
-  Scenario: Sustained CPU saturation sheds the agent that kept a core busy
-    If every agent waits for a CPU at least half of the grace period, the
-    one leaf that kept most of a core busy throughout is stopped. A spike in one interval, and a
-    scope outside the agent and transient trees, are left running.
-    Given the full CPU PSI of the agents is 60 percent
-    And these scopes hold memory in the worker cgroup tree:
-      | scope                                     | memory | swap | bytes per second | io psi | cpu percent |
-      | agents/thread.slice/t3code-claude-b.scope | 400    | 10   | 0                | 0      | 90          |
-      | app-com-t3tools.scope                     | 800    | 10   | 0                | 0      | 95          |
-    When the guard samples host I/O PSI "0,0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it records 1 kills and only "agents/thread.slice/t3code-claude-b.scope" receives a kill
-
-  Scenario: One CPU spike during saturation is not the workload that is stopped
-    The quiet session from the background stays under the share, so nothing qualifies.
-    Given the full CPU PSI of the agents is 60 percent
-    When the guard samples host I/O PSI "0,0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it records 0 kills and only "none" receives a kill
-
-  Scenario Outline: Sustained I/O from a detached job can be relieved before or after the worker applies the shared budget
-    Given these scopes hold memory in the worker cgroup tree:
-      | scope                   | memory | swap | bytes per second | io psi | cpu percent |
-      | <job>                   | 800    | 10   | 2000             | 80     | 0           |
-      | t3code-desktop.service  | 5000   | 100  | 3000             | 90     | 0           |
-      | t3code-headless.service | 5000   | 100  | 3000             | 90     | 0           |
-    When the guard samples host I/O PSI "80,80,80,80,80" every 10 seconds with 2500 device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it records 1 kills and only "<job>" receives a kill
-
-    Examples:
-      | job                             |
-      | run-p100-i200.service           |
-      | agents/run-p100-i200.service    |
-      | run-p100-i200.scope             |
-      | agents/run-p100-i200.scope      |
-
-  Scenario: A shared Codex provider is never the CPU pressure victim
-    Given the full CPU PSI of the agents is 60 percent
-    And these scopes hold memory in the worker cgroup tree:
-      | scope                             | memory | swap | bytes per second | io psi | cpu percent |
-      | agents/t3code-codex-shared.scope   | 400    | 10   | 0                | 0      | 95          |
-      | agents/homelab-tool-fixture.scope  | 400    | 10   | 0                | 0      | 90          |
-    When the guard samples host I/O PSI "0,0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it records 1 kills and only "agents/homelab-tool-fixture.scope" receives a kill
-
-  Scenario: A worker whose agents still make progress is busy, not saturated
-    The kernel reports the full CPU pressure of a host as 0 and its some
-    pressure near 100 in any ordinary build, so neither is what is read.
-    Given the full CPU PSI of the agents is 30 percent
-    And these scopes hold memory in the worker cgroup tree:
-      | scope                             | memory | swap | bytes per second | io psi | cpu percent |
-      | agents/homelab-tool-fixture.scope | 400    | 10   | 0                | 0      | 95          |
-    When the guard samples host I/O PSI "0,0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it records 0 kills and only "none" receives a kill
-
-  Scenario: A browser that left its tool's scope is shed like the tool
-    Given the full CPU PSI of the agents is 60 percent
-    And these scopes hold memory in the worker cgroup tree:
-      | scope                                          | memory | swap | bytes per second | io psi | cpu percent |
-      | agents/app-org.chromium.Chromium-4242.scope    | 400    | 10   | 0                | 0      | 300         |
-    When the guard samples host I/O PSI "0,0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
-    Then it records 1 kills and only "agents/app-org.chromium.Chromium-4242.scope" receives a kill
+      | cpu | memory | io                | marker  |
+      | 80  | 0      | 0,0,0,0,0,0       | present |
+      | 0   | 0      | 80,80,80,80,80,80 | present |
+      | 0   | 80     | 80,80,80,80,80,80 | present |
+      | 0   | 0      | 80,80,80,80,80,0  | absent  |
 
   Scenario Outline: The log names what holds the most memory, whatever it is called
     A development stack an agent gave a name may be wanted, so it is named
     in the log and never stopped. T3's own server is not a consumer.
     Given host memory PSI is 80 percent
     And these scopes hold memory in the worker cgroup tree:
-      | scope                   | memory | swap | bytes per second | io psi | cpu percent |
-      | <stack>                 | 9000   | 10   | 0                | 0      | 0           |
-      | t3code-headless.service | 99000  | 10   | 0                | 0      | 0           |
-    When the guard samples host I/O PSI "0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
+      | scope                   | memory |
+      | <stack>                 | 9000   |
+      | t3code-headless.service | 99000  |
+    When the guard samples host I/O PSI "0,0,0,0,0" every 10 seconds with threshold 50, duration 30 and cooldown 120
     Then it names "dev-stack.service" as the largest consumer 1 time, <side> the agent budget
-    And it records 0 kills and only "none" receives a kill
+    And all workloads survive
 
     Examples:
       | stack                    | side    |
@@ -142,5 +55,5 @@ Feature: A quiet session survives another workload's stalls
       | agents/dev-stack.service | in      |
 
   Scenario: Without sustained pressure nothing is named
-    When the guard samples host I/O PSI "0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
+    When the guard samples host I/O PSI "0,0,0,0,0" every 10 seconds with threshold 50, duration 30 and cooldown 120
     Then it names no largest consumer

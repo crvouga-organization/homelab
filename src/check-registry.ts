@@ -556,7 +556,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'worker:convergence':
     'The worker last applied the approved revision and its last apply succeeded.',
   'worker:pressure-events':
-    'The pressure guard reports recent CPU, I/O and memory stops of agents.',
+    'The worker reports sustained pressure, recent OOM kills and historical pressure guard stops.',
   'worker:unbudgeted-units':
     'No detached unit outside the agent budget holds enough memory to stall the agents beside it.',
   'worker:agent-oom':

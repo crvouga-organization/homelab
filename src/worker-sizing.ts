@@ -88,18 +88,6 @@ export function supportedSessions(
   return Math.floor(agentMemoryMiB(memoryMiB) / eachMiB);
 }
 
-/** How many heavy tools a worker runs at once (`resourceSafety.heavyTools`):
- * one per `coresPerSlot` cores, never none. Agents have no CPU quota: they
- * may use every idle core, and the T3 server, SSH and Tailscale come first by
- * weight.
- */
-export function heavySlots(cpus: number): number {
-  return Math.max(
-    1,
-    Math.floor(cpus / policy.resourceSafety.heavyTools.coresPerSlot)
-  );
-}
-
 /** The share of memory at which an agent scope begins reclaim (`MemoryHigh`),
  * for a worker with `memoryMiB`: the last tier of
  * `resourceSafety.agentMemoryHighTiers` the worker reaches. A full development
