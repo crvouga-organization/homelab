@@ -327,7 +327,9 @@ sudo journalctl -u personal-fleet-pressure-guard --since=@{started} -o cat | gre
                                     capture_output=True, text=True, timeout=5, check=True)
             print(json.dumps(dict(io_fixture=sample.stdout.splitlines(),
                                   ssh_ms=round(1000*(time.monotonic()-before)))), flush=True)
-            decisions = [json.loads(line) for line in sample.stdout.splitlines() if line.startswith('{')]
+            # The guard also logs what it measured; only this event stops a scope.
+            logged = [json.loads(line) for line in sample.stdout.splitlines() if line.startswith('{')]
+            decisions = [entry for entry in logged if entry.get('event') == 'agent_pressure']
             if decisions:
                 assert all(d['reason'] == 'io' and d['scope'] == writer for d in decisions), decisions
                 assert busy.wait(timeout=10) != 0
