@@ -37,7 +37,7 @@ export interface GithubSyncInput {
   apply: boolean;
 }
 
-const TOKEN = /^[\x21-\x7e]{16,4096}$/;
+export const TOKEN = /^[\x21-\x7e]{16,4096}$/;
 /** gh prints GitHub's status line on a refused request. */
 const REFUSED = /HTTP 401|Bad credentials/i;
 
@@ -64,7 +64,7 @@ export async function activeToken(
   return result.ok && TOKEN.test(token) ? token : null;
 }
 
-function refused(result: CommandResult): GithubCode {
+export function refused(result: CommandResult): GithubCode {
   return REFUSED.test(result.stderr) || REFUSED.test(result.stdout)
     ? 'GITHUB_TOKEN_REJECTED'
     : 'GITHUB_UNREACHABLE';

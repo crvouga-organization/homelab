@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 529 codes; 117 need a person.
+There are 534 codes; 120 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -269,10 +269,14 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 - **Meaning:** A node is not signed in to GitHub from the stored `github-token`, or the token belongs to another login. See [GitHub on every node](github.md).
 - **Confirm:** The `worker:github-sync` and `github:*` checks of `homelab check --workers`; on the node, `gh auth status`.
-- **Fix:** Put a valid token for `worker.githubLogin` in the store as `github-token`, then run `homelab converge` (a worker also retries every ten minutes).
+- **Fix:** Run `homelab state --github-token` in a terminal on the manager, or put a valid token for `worker.githubLogin` in the store as `github-token` yourself and run `homelab converge` (a worker also retries every ten minutes).
 - **Escalate:** A missing login or a token issued for another account needs a person to declare the login or issue a new token.
 
 - `GITHUB_LOGIN_MISMATCH`: github login mismatch. **Needs a person.**
+- `GITHUB_TOKEN_MALFORMED`: what was typed at `homelab state --github-token` is not a token; nothing was sent or stored. Repeat the command and paste the token. **Needs a person.**
+- `GITHUB_TOKEN_NOT_STORED`: the secrets provider refused the token `homelab state --github-token` verified. Give `worker.vaultUser` write access to the document that holds `github-token`, or make the secrets directory writable, and repeat it. **Needs a person.**
+- `GITHUB_TOKEN_READ_BACK_MISMATCH`: the secrets provider took the token and returned another value or none, so no worker was told to use it. Look for another writer of that document, or a login that may write but not read it, then repeat `homelab state --github-token`. **Needs a person.**
+- `GITHUB_SIGN_IN_UNCONFIRMED`: the token is stored, but a worker did not answer or did not say whether it signed in. It signs in by itself within ten minutes of being back; `homelab check --workers` confirms it.
 - `GITHUB_LOGIN_UNDECLARED`: github login undeclared. **Needs a person.**
 - `GITHUB_SIGN_IN_FAILED`: github sign in failed.
 - `GITHUB_TOKEN_MISSING`: github token missing.
@@ -564,6 +568,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `SECRET_READ_BLOCKED`: secret read blocked: the check needed a secret its machine could not read, because the machine is not logged in to Vault or Vault does not answer it. It is not a fault of that check: fix the check its summary names, then run `homelab converge`. On the manager that is `manager:vault-renewal`, which says `VAULT_LOGIN_REQUIRED` or `VAULT_UNREACHABLE`; on a worker it is `worker:vault-renewal`, which says `UNATTENDED_VAULT_IDENTITY_REQUIRED` or `VAULT_UNREACHABLE`. Every check that needs a secret answers this way: on the manager the hub's account, tunnel, viewer and backups, a notification target, the tailnet control plane's credential, and the GitHub token; on a worker the GitHub token (`worker:github-sync`, `github:sync`, `github:token-current`). **Needs a person.**
 - `UNATTENDED_VAULT_IDENTITY_REQUIRED`: unattended vault identity required: Vault answers the worker, and the worker holds no session, or one that is not a renewable periodic token with enough lifetime left for the renewal timer. `homelab converge` delivers the worker's issued token; `homelab replace --id ID --apply --yes` issues a new one. A Vault that does not answer the worker is `VAULT_UNREACHABLE` instead.
 - `VAULT_LOGIN_EXPIRY_PENDING`: vault login expiry pending: the manager's login ends within a day and renewal cannot extend it, because Vault renews a token only up to its maximum lifetime or the token is not renewable. Log the manager in again before then; see [Authentication](authentication.md#rotation-and-failure). **Needs a person.**
+- `VAULT_SESSION_NOT_REVOKED`: the Vault session `homelab state --github-token` opened could not be revoked. Its token was never saved and ends at its own TTL; to end it now, revoke the leases of `auth/userpass/login` for `worker.vaultUser` in Vault.
 - `VAULT_LOGIN_REQUIRED`: vault login required. **Needs a person.**
 - `VAULT_RENEWAL_FAILING`: vault renewal failing: the last run of the renewal job failed (a worker's `personal-worker-auth.service`, the manager's `dev.homelab.vault-renew`), and the login lapses unless a renewal succeeds.
 - `VAULT_RENEWAL_MISSING`: vault renewal missing: the manager's renewal job is not loaded. Run `homelab converge` on the manager.

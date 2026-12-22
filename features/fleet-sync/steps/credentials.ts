@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,6 +8,8 @@ import { runCommand } from '../../../src/runner';
 import type { CommandResult, Runner } from '../../../src/types';
 import type { VaultConfig } from '../../../src/vault-config';
 import { fleet } from '../../../src/fleet-config';
+import type { SecretsConfig } from '../../../src/secrets';
+import { openSecretStore } from '../../../src/secrets-store';
 import type { Check } from '../../../src/types';
 import {
   grantWorkerSecrets,
@@ -29,6 +31,10 @@ interface DevVault {
   tokens: Map<string, string>;
   answer?: CommandResult;
   granted?: Check[];
+  /** Where the fleet keeps its GitHub token, when not the shared document. */
+  githubDocument?: string;
+  session?: string;
+  readBack?: string | null;
 }
 const servers = new WeakMap<FleetSyncWorld, DevVault>();
 
@@ -296,4 +302,96 @@ Then('the token of {string} still authenticates', async (world, id: string) => {
 
 Then('the development server has not stored a Vault login', (world) => {
   expect(existsSync(join(server(world).home, '.vault-token'))).toBe(false);
+});
+
+// ── The shared GitHub token ──────────────────────────────────────────────
+
+const PASSWORD = 'password-of-the-stand-in';
+
+Given(
+  'Vault has the user {string}, who may write the fleet mount',
+  async (world, user: string) => {
+    const vault = server(world);
+    const run = as(vault, vault.root);
+    const steps: [string[], string?][] = [
+      [['vault', 'auth', 'enable', 'userpass']],
+      [
+        ['vault', 'policy', 'write', 'fleet-operator', '-'],
+        'path "secret/data/fleet/*" { capabilities = ["create", "read", "update", "patch"] }',
+      ],
+      [
+        [
+          'vault',
+          'write',
+          `auth/userpass/users/${user}`,
+          'policies=fleet-operator',
+          `password=${PASSWORD}`,
+        ],
+      ],
+    ];
+    for (const [command, input] of steps)
+      expect((await run(command, input ? { input } : {})).ok).toBe(true);
+  }
+);
+
+Given(
+  'the fleet keeps the GitHub token in the document {string}',
+  (world, path: string) => {
+    server(world).githubDocument = path;
+  }
+);
+
+When(
+  '{string} stores the GitHub token {string} through Vault',
+  async (world, user: string, token: string) => {
+    const vault = server(world);
+    const secrets = fleet.secrets as Extract<
+      SecretsConfig,
+      { provider: 'vault' }
+    >;
+    const store = await openSecretStore(
+      {
+        ...secrets,
+        address: vault.config.addr,
+        locations: {
+          ...secrets.locations,
+          ...(vault.githubDocument
+            ? { 'github-token': { path: vault.githubDocument, field: 'token' } }
+            : {}),
+        },
+      },
+      user,
+      {
+        // Nobody is at a terminal: the password is given on standard input.
+        run: (command, options = {}) =>
+          runCommand(command, {
+            ...options,
+            env: { ...options.env, HOME: vault.home },
+          }),
+        home: vault.home,
+        signIn: (argv) => {
+          const login = spawnSync(argv[0]!, [...argv.slice(1), 'password=-'], {
+            input: PASSWORD,
+            encoding: 'utf8',
+            env: { ...process.env, HOME: vault.home },
+          });
+          vault.session = login.stdout.trim();
+          return login.status === 0 ? login.stdout : null;
+        },
+      }
+    );
+    expect(store).not.toBeNull();
+    expect(await store!.write('github-token', token)).toBe(true);
+    vault.readBack = await store!.read('github-token');
+    expect(await store!.close()).toBe(true);
+  }
+);
+
+Then('the token read back is {string}', (world, token: string) => {
+  expect(server(world).readBack).toBe(token);
+});
+Then('the session it was stored in no longer authenticates', async (world) => {
+  const vault = server(world);
+  const answer = await as(vault, vault.session!)(['vault', 'token', 'lookup']);
+  expect(answer.ok).toBe(false);
 });

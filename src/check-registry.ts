@@ -269,6 +269,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'github:sync':
     'converge signed this node in to GitHub from the stored credential.',
   'github:token-current': 'The node uses the GitHub token the store holds now.',
+  'github:token-store':
+    'state --github-token verified the fleet GitHub token, stored it in the secrets provider and read it back.',
   'github:workflow':
     'check-github completed clone, branch, commit, push, pull request, checks and comment on the sandbox repository.',
   'inference:origin':

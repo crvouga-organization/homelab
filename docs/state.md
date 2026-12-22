@@ -140,6 +140,7 @@ homelab state            # read-only: where the state is, and how it stands with
 homelab state --example  # print a fleet.json to start a project from
 homelab history --since 30d  # read-only: how reliably converge ran, from the history
 homelab state --export   # print the configuration converge last applied
+homelab state --github-token  # store the fleet's shared GitHub token (docs/github.md)
 homelab state --push     # upload changes made while the bucket was unreachable
 homelab state --restore  # replace the local copy with the bucket's
 ```

@@ -21,6 +21,36 @@ provider your `fleet.json` names, like every other secret:
 
 The login it must belong to is `worker.githubLogin`.
 
+## Storing the shared token
+
+In a terminal on the manager:
+
+```sh
+homelab state --github-token
+```
+
+It prints a link to GitHub's page for a new classic token, with the scopes
+filled in: `github.scopes`, plus `repo` and `read:org`, without which `gh`
+accepts no token (a fleet that declares no scopes is offered `repo`,
+`read:org`, `workflow` and `gist`). It then asks for the token with hidden
+input, and stores it only when GitHub says it is `worker.githubLogin`'s and
+has those scopes. The token never appears in a command line, a report or a
+message.
+
+- With `vault`, you log in as `worker.vaultUser` for this one write. That
+  session is separate from the manager's own, is never saved and is revoked at
+  the end. Only the token's field changes in its document.
+- With `file`, the token is written to the secrets directory, readable by you
+  alone.
+- `env` and `sops` are not written to, and the command says so before it asks:
+  store the token there yourself.
+
+The token is read back, then every enrolled worker that is not parked runs its
+sign-in job at once, and `worker:github-sync` says how it went for each. A
+worker that does not answer is named and signs in by itself within ten minutes
+of being back. A fleet with `"credential": "per-node"` has no shared token, so
+the command refuses.
+
 ## The `github` block
 
 All of it is optional:
@@ -100,11 +130,11 @@ A `sync` fails with `github:sync` when the node cannot be signed in.
 
 ## Rotating the token
 
-1. Issue a new token for the fleet login and put it in the store as
-   `github-token`.
-2. Run `sync` (the canary worker first, as always), or wait up to ten
-   minutes for every node's timer. Each node adopts the new token while the old
-   one still works.
+1. Run `homelab state --github-token` ([above](#storing-the-shared-token)), or
+   issue a new token for the fleet login and put it in the store as
+   `github-token` yourself.
+2. Run `converge`, or wait up to ten minutes for every worker's timer. Each
+   node adopts the new token while the old one still works.
 3. When `github:token-current` passes on every node, revoke the old token.
 
 ## Checks
