@@ -33,6 +33,8 @@ Feature: A worker's memory and disk guards are measured where they run
       | test -f /usr/local/lib/personal-fleet-agent-tool/agent-tool.bash | succeeds |
       | test -f /usr/local/lib/personal-fleet-agent-tool/agent-tool.py | succeeds |
       | test -f /usr/local/bin/homelab-heavy | succeeds |
+      | test -f /usr/local/bin/homelab-admit | succeeds |
+      | test -f /usr/local/lib/personal-fleet-agent-tool/admission.py | succeeds |
       | systemctl --user show homelab-tool-*.scope --property=MemoryMax --value | prints infinity\ninfinity |
       | test -f /usr/local/lib/personal-fleet-agent-tool/maintenance.py | succeeds |
       | test -f /usr/local/bin/homelab-maintenance | succeeds |

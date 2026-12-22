@@ -407,6 +407,8 @@ const agentsBounded: Probe = async (run) => {
     '/usr/local/lib/personal-fleet-agent-tool/agent-tool.bash',
     '/usr/local/lib/personal-fleet-agent-tool/agent-tool.py',
     '/usr/local/bin/homelab-heavy',
+    '/usr/local/bin/homelab-admit',
+    '/usr/local/lib/personal-fleet-agent-tool/admission.py',
     '/usr/local/lib/personal-fleet-agent-tool/maintenance.py',
     '/usr/local/bin/homelab-maintenance',
     '/usr/local/lib/personal-fleet-agent-tool/agent-tool-policy.json',
