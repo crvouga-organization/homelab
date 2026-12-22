@@ -17,8 +17,17 @@ these hold, and otherwise leaves the worker as it is until the next run:
 
 A worker that never ran T3 has no turn to end.
 
+A worker that is never idle, or cannot tell, would wait for ever. Ending agent
+turns is for the owner of the fleet to decide, so past --deadline-days since
+the reboot became required it still waits, unless --reboot-while-busy
+(updates.rebootWhileBusy in fleet.json) is given: then the last condition no
+longer holds it back. The others always do. --since is a file whose time is
+when the reboot became required: Ubuntu writes its own file again with every
+further update. It must not survive a reboot.
+
 Usage: idle-reboot.py --t3-idle PATH --state DB --idle-minutes N
-         --min-uptime-minutes N
+         --min-uptime-minutes N --since PATH --deadline-days N
+         [--reboot-while-busy]
 The remaining options name the files it reads and the command it runs, so a
 scenario can use stand-ins (features/machines/worker-updates.feature).
 """
@@ -28,6 +37,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 
 REBOOT_REQUIRED = '/var/run/reboot-required'
@@ -42,6 +52,31 @@ def say(message):
 def uptime_minutes(path):
     with open(path) as handle:
         return float(handle.read().split()[0]) / 60
+
+
+def required_since(required, since):
+    """When the reboot became required: the earliest time seen since boot."""
+    latest = os.stat(required).st_mtime
+    try:
+        first = os.stat(since).st_mtime
+        if first <= latest:
+            return first
+    except OSError:
+        pass
+    try:
+        with open(since, 'w', encoding='utf-8'):
+            pass
+        os.utime(since, (latest, latest))
+    except OSError as error:
+        say(f'When the reboot became required could not be kept: {error.__class__.__name__}.')
+    return latest
+
+
+def forget(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def package_manager_busy(path):
@@ -127,6 +162,9 @@ def main():
     parser.add_argument('--state', required=True)
     parser.add_argument('--idle-minutes', type=float, required=True)
     parser.add_argument('--min-uptime-minutes', type=float, required=True)
+    parser.add_argument('--since', required=True)
+    parser.add_argument('--deadline-days', type=float, required=True)
+    parser.add_argument('--reboot-while-busy', action='store_true')
     parser.add_argument('--reboot-required', default=REBOOT_REQUIRED)
     parser.add_argument('--uptime', default=UPTIME)
     parser.add_argument('--dpkg-lock', default=DPKG_LOCK)
@@ -136,8 +174,11 @@ def main():
     arguments = parser.parse_args()
 
     if not os.path.exists(arguments.reboot_required):
+        forget(arguments.since)
         say('No reboot is pending.')
         return 0
+    waited = (time.time() - required_since(arguments.reboot_required, arguments.since)) / 86400
+    late = waited >= arguments.deadline_days
     up = uptime_minutes(arguments.uptime)
     if up < arguments.min_uptime_minutes:
         say(f'Reboot pending; up {int(up)} minutes, waiting for {int(arguments.min_uptime_minutes)}.')
@@ -153,6 +194,15 @@ def main():
             say(f'Reboot pending; waiting for {unit}.')
             return 0
     reason = agent_turns(arguments)
+    if reason and late and arguments.reboot_while_busy:
+        say(f'Reboot pending for {int(waited)} days, past its deadline: rebooting although {reason}.')
+        return subprocess.run(arguments.reboot_command).returncode
+    if reason and late:
+        say(
+            f'Reboot pending for {int(waited)} days, past its deadline; waiting: {reason}. '
+            'updates.rebootWhileBusy in fleet.json decides whether to end agent turns.'
+        )
+        return 0
     if reason:
         say(f'Reboot pending; waiting: {reason}.')
         return 0

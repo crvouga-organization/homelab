@@ -150,6 +150,7 @@ Feature: The fleet configuration
         | commits are signed with SSH       | accept  | git     | {"name":"Example User","email":"example-user@users.noreply.github.com","signing":"ssh"} |
         | the hosted Tailscale enrols       | accept  | tailnet | {"api":"tailscale","tag":"tag:fleet-worker"}     |
         | a Headscale server enrols         | accept  | tailnet | {"api":"headscale","url":"https://hs.example.org","tag":"tag:w","user":"7"} |
+        | overdue workers reboot while busy | accept | updates | {"rebootWhileBusy":true} |
         | workers are parked and judged idle | accept | parking | {"idleAfterHours":12,"stop":["infra/stop"],"start":["infra/start"]} |
         | a worker declares what it costs   | accept  | workers.0.billing | {"hourlyRate":0.5,"currency":"USD","note":"rented"} |
         | a worker's host key is given      | accept  | workers.0.network.hostKey | "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyOfTheWorker" |
@@ -185,6 +186,8 @@ Feature: The fleet configuration
         | a host key is not a key          | refuse  | workers.0.network.hostKey   | "not a key"                                                    |
         | an hourly rate is negative       | refuse  | workers.0.billing           | {"hourlyRate":-1}                                              |
         | a worker is idle after no time   | refuse  | parking                     | {"idleAfterHours":0}                                           |
+        | rebooting while busy is a number | refuse  | updates                     | {"rebootWhileBusy":7}                                          |
+        | updates have an unknown setting  | refuse  | updates                     | {"reboot":true}                                                |
         | parking has an unknown setting   | refuse  | parking                     | {"sleep":true}                                                 |
 
     Scenario Outline: Only the parser refuses a definition where <change>

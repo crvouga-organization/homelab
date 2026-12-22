@@ -150,6 +150,34 @@ Feature: The health of a machine itself
         | 3    | 1794870000 | warns   |
         | 19   | 1793487600 | fails   |
 
+    Scenario: Its age counts from the first update that required it
+      Ubuntu writes its file again with every further update.
+      Given the command "stat -c %Y /var/run/reboot-required /run/personal-fleet-idle-reboot/since" prints:
+        """
+        1795046400
+        1793487600
+        """
+      When the pending reboot of the worker is checked on "2026-11-20T00:00:00Z"
+      Then the summary of the check "worker:reboot-pending" mentions "REBOOT_PENDING for 19 days"
+
+    Scenario Outline: A reboot pending for <days> days <says> that it waits for a decision
+      Whether an overdue reboot may end agent turns is for the owner of the
+      fleet to decide; until then the worker waits, and the check says so.
+      Given the command "stat" prints "<since>"
+      When the pending reboot of the worker is checked on "2026-11-20T00:00:00Z"
+      Then the summary of the check "worker:reboot-pending" <says> "waits for the owner of the fleet to decide"
+      And the remedy of the check "worker:reboot-pending" <says> "set updates.rebootWhileBusy to true in fleet.json"
+
+      Examples:
+        | days | since      | says            |
+        | 6    | 1794571200 | does not mention |
+        | 7    | 1794484800 | mentions        |
+
+    Scenario: A worker that may reboot while busy waits for no decision
+      Given the command "stat" prints "1794484800"
+      When the pending reboot of a worker that may reboot while busy is checked on "2026-11-20T00:00:00Z"
+      Then the summary of the check "worker:reboot-pending" does not mention "waits for the owner of the fleet to decide"
+
     Scenario: A pending reboot of unknown age warns
       Given every command fails
       When the pending reboot of the worker is checked on "2026-11-20T00:00:00Z"

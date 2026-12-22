@@ -30,6 +30,7 @@ import {
 } from './worker-features';
 import { detectMachineClass, type MachineClass } from './machine/machine-class';
 import { fleet } from './fleet-config';
+import { rebootsWhileBusy } from './definition';
 import { githubPolicy } from './github/policy';
 import { checkWorkerRunners } from './github/runners';
 import { compareDebianVersions } from './platform/debian-version';
@@ -173,7 +174,11 @@ export async function workerHostChecks(
       )
     );
   }
-  checks.push(await rebootPendingCheck(audit.rebootPending, run));
+  checks.push(
+    await rebootPendingCheck(audit.rebootPending, run, {
+      whileBusy: rebootsWhileBusy(fleet),
+    })
+  );
   checks.push(await updatesPendingCheck(run));
   checks.push(featuresCheck(features, await presentParts(run, user, features)));
   checks.push(await headlessCheck(run));
@@ -365,31 +370,60 @@ async function bootServing(
 
 const DAY_SECONDS = 86_400;
 
+/** When the idle reboot first saw that a reboot is required
+ * (ansible/ubuntu/tasks/updates.yml): Ubuntu's own file gets a new time with
+ * every further update. */
+const REBOOT_SINCE = '/run/personal-fleet-idle-reboot/since';
+
+/** For how many whole days a reboot has been required, or null when no file
+ * says. stat prints the time of each file that exists, and fails when one
+ * does not. */
+async function rebootAge(run: Runner, now: number): Promise<number | null> {
+  const since = await run([
+    'stat',
+    '-c',
+    '%Y',
+    '/var/run/reboot-required',
+    REBOOT_SINCE,
+  ]);
+  const times = since.stdout.split('\n').filter((line) => /^\d+$/.test(line));
+  if (times.length === 0) return null;
+  const first = Math.min(...times.map(Number));
+  return Math.max(0, Math.floor((now / 1000 - first) / DAY_SECONDS));
+}
+
 /** Kernel and library updates apply only after a reboot. A pending reboot
  * warns with its age, and fails once it is older than `policy.json` allows.
+ * Past the deadline of the idle reboot it says whether the worker still waits
+ * for the fleet's owner to allow ending agent turns (`whileBusy`).
  */
 export async function rebootPendingCheck(
   pending: boolean,
   run: Runner,
-  now = Date.now()
+  options: { now?: number; whileBusy?: boolean } = {}
 ): Promise<Check> {
+  const { now = Date.now(), whileBusy = false } = options;
   const id = 'worker:reboot-pending';
   if (!pending) return { id, status: 'pass', summary: 'No reboot is pending.' };
-  const since = await run(['stat', '-c', '%Y', '/var/run/reboot-required']);
-  const seconds = Number(since.stdout.trim());
-  const days =
-    since.ok && /^\d+$/.test(since.stdout.trim())
-      ? Math.max(0, Math.floor((now / 1000 - seconds) / DAY_SECONDS))
-      : null;
+  const days = await rebootAge(run, now);
+  const { deadlineDays } = policy.updates.idleReboot;
+  const undecided = days !== null && days >= deadlineDays && !whileBusy;
   const age = days === null ? '' : ` for ${days} days`;
   return {
     id,
     status:
       days !== null && days > policy.rebootPendingFailDays ? 'fail' : 'warn',
-    summary: `REBOOT_PENDING${age}: installed updates apply only after a reboot.`,
+    summary: `REBOOT_PENDING${age}: installed updates apply only after a reboot.${
+      undecided
+        ? ` It is past its deadline of ${deadlineDays} days and waits for the owner of the fleet to decide whether it may end agent turns (updates.rebootWhileBusy in fleet.json).`
+        : ''
+    }`,
     remedy: {
-      action:
-        'Reboot the worker when no agent turn is running (sudo systemctl reboot on the worker), then confirm it returns to ready with homelab check --workers.',
+      action: `Reboot the worker when no agent turn is running (sudo systemctl reboot on the worker), then confirm it returns to ready with homelab check --workers.${
+        undecided
+          ? ` To let a worker reboot itself after ${deadlineDays} days even while an agent turn runs, set updates.rebootWhileBusy to true in fleet.json and run homelab converge.`
+          : ''
+      }`,
     },
   };
 }

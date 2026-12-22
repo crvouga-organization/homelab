@@ -283,6 +283,13 @@ Then(
   }
 );
 
+Then(
+  'the remedy of the check {string} does not mention {string}',
+  (world, id: string, text: string) => {
+    expect(checkNamed(world, id).remedy?.action).not.toContain(text);
+  }
+);
+
 Then('nothing reported contains {string}', (world, text: string) => {
   if (world.failure) throw world.failure;
   expect(world.outcome).toBeDefined();

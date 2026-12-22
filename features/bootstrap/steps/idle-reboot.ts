@@ -1,6 +1,12 @@
 import { expect } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { chmodSync, existsSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { steps } from '../../support/gherkin';
 import { part, type BootstrapWorld } from './world';
@@ -24,6 +30,8 @@ const worker = part((world) => {
     reboot,
     rebooted,
     required: join(directory, 'reboot-required'),
+    since: join(directory, 'since'),
+    whileBusy: false,
     uptime: join(directory, 'uptime'),
     lock: join(directory, 'lock-frontend'),
     operationLock: join(directory, 'remote-operation.lock'),
@@ -38,6 +46,31 @@ const { Given, When, Then } = idleReboot;
 
 Given('the worker needs a reboot to finish an update', (world) => {
   writeFileSync(worker(world).required, '*** System restart required ***\n');
+});
+
+Given(
+  'the worker has needed a reboot for {int} days',
+  (world, days: number) => {
+    const { required, since } = worker(world);
+    const when = Date.now() / 1000 - days * 86_400 - 60;
+    writeFileSync(required, '*** System restart required ***\n');
+    utimesSync(required, when, when);
+    // The idle reboot saw it then, as it looks every 15 minutes.
+    writeFileSync(since, '');
+    utimesSync(since, when, when);
+  }
+);
+
+Given('another update asked for the same reboot just now', (world) => {
+  writeFileSync(worker(world).required, '*** System restart required ***\n');
+});
+
+Given('no reboot is pending any more', (world) => {
+  rmSync(worker(world).required);
+});
+
+Given('the fleet lets an overdue worker reboot while busy', (world) => {
+  worker(world).whileBusy = true;
 });
 
 Given('the worker has been up for {int} minutes', (world, minutes: number) => {
@@ -130,6 +163,11 @@ When(
         quiet,
         '--min-uptime-minutes',
         uptime,
+        '--since',
+        state.since,
+        '--deadline-days',
+        '7',
+        ...(state.whileBusy ? ['--reboot-while-busy'] : []),
         '--reboot-required',
         state.required,
         '--uptime',
@@ -150,6 +188,10 @@ When(
 
 Then('the worker reboots', (world) => {
   expect(existsSync(worker(world).rebooted)).toBe(true);
+});
+
+Then('when the reboot became required is forgotten', (world) => {
+  expect(existsSync(worker(world).since)).toBe(false);
 });
 
 Then('the worker is not rebooted', (world) => {
