@@ -547,7 +547,13 @@
                           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
                         },
                         "engine": {
-                          "enum": ["auto", "llama.cpp", "mlx", "onnx"]
+                          "enum": [
+                            "auto",
+                            "llama.cpp",
+                            "ik_llama.cpp",
+                            "mlx",
+                            "onnx"
+                          ]
                         },
                         "device": {
                           "type": "string",

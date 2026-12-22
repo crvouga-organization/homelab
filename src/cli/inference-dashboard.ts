@@ -23,7 +23,7 @@ const node = z.object({
   }),
   models: entries,
 });
-const engine = z.enum(['llama.cpp', 'mlx', 'onnx']);
+const engine = z.enum(['llama.cpp', 'ik_llama.cpp', 'mlx', 'onnx']);
 const model = z.object({
   engine: engine.nullable().optional(),
   candidates: z.array(engine).optional(),

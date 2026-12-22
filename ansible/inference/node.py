@@ -2,15 +2,20 @@
 import base64
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
 
 import artifacts
+import ikllama
 import variants
 import selection
 import native
 from engine import Engine, hardware, memory, admission_memory
+
+
+GGUF = ("llama.cpp", ikllama.NAME)
 
 
 class Busy(Exception):
@@ -60,6 +65,7 @@ class Node:
         self.failures = set()
         self.unavailable = set()
         self.downloaded = {}
+        self.building = False
         self.changed = threading.Event()
 
     def add(self, spec, pin):
@@ -100,7 +106,7 @@ class Node:
                 continue
             pin = catalog[model]
             for name in variants.candidates(spec, pin, self.config["backend"]):
-                if name == "llama.cpp":
+                if name in GGUF:
                     wanted |= artifacts.digests(pin)
                 else:
                     wanted.add(variants.digest(pin["variants"][name]))
@@ -123,9 +129,15 @@ class Node:
                         if name in paths:
                             continue
                         try:
-                            paths[name] = (artifacts.fetch(base, self.progress(model, pin)) if name == "llama.cpp"
+                            if name == ikllama.NAME:
+                                self.building = True
+                                try:
+                                    ikllama.install()
+                                finally:
+                                    self.building = False
+                            paths[name] = (artifacts.fetch(base, self.progress(model, pin)) if name in GGUF
                                            else variants.fetch(pin["variants"][name]))
-                        except (OSError, ValueError, RuntimeError):
+                        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                             continue
                     if not paths:
                         raise ValueError("no compatible artifacts")
@@ -207,7 +219,7 @@ class Node:
             if self.active[model] >= s["slots"]:
                 raise Busy()
             paths = self.paths[model]
-            if body and not native.supports(body):
+            if body and not native.supports(body) and ikllama.NAME not in paths:
                 if "llama.cpp" not in paths:
                     raise ValueError("unsupported native request")
                 paths = {"llama.cpp": paths["llama.cpp"]}
@@ -251,7 +263,7 @@ class Node:
         if action == "status":
             info = hardware()
             with self.lock:
-                result = {"hardware": info, "models": {}}
+                result = {"hardware": info, "building": self.building, "models": {}}
                 for m, s in self.specs.items():
                     engine = self.engines.get(m)
                     result["models"][m] = {

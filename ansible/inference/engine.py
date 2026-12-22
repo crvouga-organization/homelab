@@ -16,6 +16,9 @@ import threading
 import time
 
 SERVER = Path(__file__).parent / "bin" / "llama-server"
+# Built by ikllama.py. This file also runs alone, so it imports no sibling.
+IK = "ik_llama.cpp"
+IK_SERVER = Path(__file__).parent / "ik" / "llama-server"
 LINUX = sys.platform == "linux"
 MIB = 1 << 20
 # A private PID namespace makes the kernel reap the router and its children
@@ -139,6 +142,45 @@ def _supervise():
                 return
 
 
+def _relay(path, port, command):
+    """Serve a TCP-only server on a Unix socket, inside its private network."""
+    def pump(source, target):
+        try:
+            while data := source.recv(65536):
+                target.sendall(data)
+        except OSError:
+            pass
+        # Either side leaving ends both: a client that hangs up must stop the
+        # generation it asked for.
+        for end in (source, target):
+            _hang_up(end)
+
+    def connect(client):
+        with client:
+            try:
+                upstream = socket.create_connection(("127.0.0.1", port), 5)
+            except OSError:
+                return  # Still loading.
+            with upstream:
+                upstream.settimeout(None)
+                back = threading.Thread(target=pump, args=(upstream, client), daemon=True)
+                back.start()
+                pump(client, upstream)
+                back.join()
+
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL) as server, socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(path)
+        listener.listen(64)
+        listener.settimeout(1)
+        while server.poll() is None:
+            try:
+                client, _ = listener.accept()
+            except TimeoutError:
+                continue
+            client.settimeout(None)
+            threading.Thread(target=connect, args=(client,), daemon=True).start()
+
+
 class _Connection(http.client.HTTPConnection):
     def __init__(self, path, timeout):
         super().__init__("localhost", timeout=timeout)
@@ -247,7 +289,7 @@ class Engine:
                      "--ctx-checkpoints", "8",
                      "--threads", str(s["threads"]), "--parallel", str(s["slots"]),
                      "--ctx-size", str(s["context"] * s["slots"]), "--no-kv-unified",
-                     "--poll", "0", "--no-context-shift", "--split-mode", "none",
+                     "--poll", "50" if cpu else "0", "--no-context-shift", "--split-mode", "none",
                      "--device", "none" if cpu else device, "--gpu-layers", "0" if cpu else "all"])
         if s.get("simple"):
             # Match the non-thinking Qwen3 template used by both native engines.
@@ -272,11 +314,34 @@ class Engine:
             args.extend(["--batch-size", str(batch), "--ubatch-size", str(batch)])
         return args
 
+    def _ik(self):
+        s = self.spec
+        if s["device"] != "cpu" or not _can_isolate():
+            raise ValueError("expected an isolated CPU placement")
+        # It finds the shards of a model by the name of the first.
+        files = [self.path, *s.get("shards", [])]
+        names = [Path(self._directory.name) / (f"weights-{n:05}-of-{len(files):05}.gguf" if files[1:] else "weights.gguf")
+                 for n in range(1, len(files) + 1)]
+        for name, file in zip(names, files):
+            name.symlink_to(Path(file).resolve())
+        args = [sys.executable, "-I", __file__, *ISOLATE, sys.executable, "-I", __file__, "--relay", self._socket,
+                "8080", IK_SERVER, "--model", names[0], "--alias", s["model"], "--host", "127.0.0.1",
+                "--port", "8080", "--jinja", "--cache-ram", "0", "--ctx-checkpoints", "8",
+                "--threads", str(s["threads"]), "--parallel", str(s["slots"]),
+                "--ctx-size", str(s["context"] * s["slots"])]
+        if s.get("draft") == "mtp":
+            args.extend(["--spec-type", "mtp"])
+        if s.get("batch"):
+            args.extend(["--batch-size", str(s["batch"]), "--ubatch-size", str(s["batch"])])
+        return args
+
     def _command(self):
         s = self.spec
         name = s.get("engine", "llama.cpp")
         if name == "llama.cpp":
             args = self._llama()
+        elif name == IK:
+            args = self._ik()
         else:
             if name not in ("mlx", "onnx") or s["slots"] != 1 or s["tools"]:
                 raise ValueError("invalid native placement")
@@ -471,4 +536,7 @@ class Engine:
 
 
 if __name__ == "__main__":
-    _supervise()
+    if sys.argv[1] == "--relay":
+        _relay(sys.argv[2], int(sys.argv[3]), sys.argv[4:])
+    else:
+        _supervise()

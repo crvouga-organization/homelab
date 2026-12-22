@@ -46,6 +46,20 @@ Feature: A placement can choose among pinned inference engines
     When the fleet configuration is judged by the schema and by the parser
     Then both accept it
 
+  Scenario: The engine that is built on the worker runs a GGUF on its CPU
+    Given the fleet configuration sets "services.inference.catalog.tiny" to {"url": "https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/tiny.gguf", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "bytes": 4096}
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.engine" to "ik_llama.cpp"
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
+  Scenario: The engine that is built on the worker has no GPU backend
+    Given the fleet configuration sets "services.inference.catalog.tiny" to {"url": "https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/tiny.gguf", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "bytes": 4096}
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.engine" to "ik_llama.cpp"
+    And the fleet configuration sets "services.inference.nodes.worker-one.backend" to "vulkan"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.device" to "Vulkan0"
+    When the fleet configuration is read
+    Then it is refused
+
   Scenario Outline: A native engine can run without a GGUF
     Given the fleet configuration sets "services.inference.nodes.worker-one.backend" to "<backend>"
     And the fleet configuration sets "services.inference.nodes.worker-one.models.0.device" to "<device>"

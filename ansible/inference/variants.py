@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 import artifacts
+import ikllama
 
 ROOT = artifacts.ROOT
 NATIVE = {"mlx": ("Darwin", "arm64"), "onnx": ("Linux", "x86_64")}
@@ -27,6 +28,9 @@ def candidates(spec, pin, backend):
     choice = spec.get("engine", "auto")
     if "sha256" in pin and choice in ("auto", "llama.cpp"):
         yield "llama.cpp"
+    # Only by name: it has to be built first.
+    if "sha256" in pin and choice == ikllama.NAME and spec["device"] == "cpu" and ikllama.supported():
+        yield ikllama.NAME
     if spec["slots"] != 1 or spec["tools"]:
         return
     for name, target in NATIVE.items():

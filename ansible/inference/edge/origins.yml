@@ -75,6 +75,7 @@
         - deploy.py
         - engine.py
         - gateway.py
+        - ikllama.py
         - mlx.lock
         - mlx_adapter.py
         - native.py

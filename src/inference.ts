@@ -69,7 +69,9 @@ const artifact = z.union([
 
 const model = z.strictObject({
   model: alias,
-  engine: z.enum(['auto', 'llama.cpp', 'mlx', 'onnx']).optional(),
+  engine: z
+    .enum(['auto', 'llama.cpp', 'ik_llama.cpp', 'mlx', 'onnx'])
+    .optional(),
   device: z.string().regex(/^(?:cpu|(?:Vulkan|CUDA|MTL)(?:0|[1-9][0-9]?))$/),
   slots: z.int().min(1).max(128),
   context: z.int().min(1).max(1048576),
@@ -152,6 +154,14 @@ function nativeVariant(
   return undefined;
 }
 
+function runsGguf(
+  { engine = 'auto', device }: z.infer<typeof model>,
+  backend: z.infer<typeof node>['backend']
+): boolean {
+  if (engine === 'ik_llama.cpp') return device === 'cpu' && backend !== 'metal';
+  return engine === 'auto' || engine === 'llama.cpp';
+}
+
 function downloads(
   instance: z.infer<typeof model>,
   backend: z.infer<typeof node>['backend'],
@@ -159,7 +169,7 @@ function downloads(
 ): [string, number][] {
   const engine = instance.engine ?? 'auto';
   const files: [string, number][] = [];
-  if ((engine === 'auto' || engine === 'llama.cpp') && 'url' in pin)
+  if ('url' in pin && runsGguf(instance, backend))
     for (const { sha256, bytes } of [pin, ...(pin.shards ?? [])])
       files.push([sha256, bytes]);
   const variant = nativeVariant(instance, backend);

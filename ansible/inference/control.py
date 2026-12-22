@@ -20,6 +20,7 @@ import urllib.error
 import urllib.request
 
 import artifacts
+import ikllama
 from session import Failure
 
 ROOT = Path(__file__).resolve().parent
@@ -48,12 +49,14 @@ def place(spec, node):
             "model", "engine", "device", "tools", "state", *RANGES} - {"batch"}
             or not isinstance(spec["model"], str) or not ALIAS.fullmatch(spec["model"])
             or not isinstance(spec["device"], str) or not DEVICE.fullmatch(spec["device"])
-            or spec.get("draft", "mtp") != "mtp" or spec["engine"] != "llama.cpp" or spec["state"] != "serve" or type(spec["tools"]) is not bool
+            or spec.get("draft", "mtp") != "mtp" or spec["engine"] not in ("llama.cpp", ikllama.NAME) or spec["state"] != "serve" or type(spec["tools"]) is not bool
             or any(type(spec[k]) is not int or not low <= spec[k] <= high
                    for k, (low, high) in RANGES.items() if k in spec)):
         raise Refused("INVALID_PLACEMENT")
     prefix = {"metal": "mtl"}.get(node["backend"], node["backend"])
     if spec["device"] != "cpu" and not spec["device"].lower().startswith(prefix):
+        raise Refused("INVALID_PLACEMENT")
+    if spec["engine"] == ikllama.NAME and (spec["device"] != "cpu" or not ikllama.supported()):
         raise Refused("INVALID_PLACEMENT")
     if spec["memoryMiB"] > node["budgetMiB"]:
         raise Refused("MODEL_TOO_LARGE")
@@ -169,19 +172,20 @@ def resolve(source, opener=None):
 
 def placement(request, pin, node, hardware, resident, kv=None, drafts=False):
     """Fill in what the request leaves open from the file and the machine."""
-    chosen = {k: request[k] for k in ("device", *RANGES) if request.get(k) is not None}
+    chosen = {k: request[k] for k in ("device", "engine", *RANGES) if request.get(k) is not None}
     devices = hardware.get("devices") or []
     if "device" not in chosen and node["backend"] != "cpu" and not devices:
         raise Refused("NO_DEVICE")
     device = chosen.get("device", "cpu" if node["backend"] == "cpu" else devices[0])
     stem = re.sub(r"(-[0-9]{5}-of-[0-9]{5})?\.gguf$", "", pin["url"].rsplit("/", 1)[1])
-    spec = dict(model=request.get("name") or stem[:64].lower(), engine="llama.cpp", device=device,
+    spec = dict(model=request.get("name") or stem[:64].lower(), device=device,
+                engine=ikllama.NAME if device == "cpu" and ikllama.supported() else "llama.cpp",
                 slots=1, context=32768, idleSeconds=900, tools=True, state="serve",
                 threads=min(8, max(1, (hardware.get("cpu") or 2) // 2)) if device == "cpu" else 4,
                 memoryMiB=1)
     if device != "cpu":
         spec["batch"] = 1024
-    if drafts:
+    if drafts and request.get("draft") is not False:
         spec["draft"] = "mtp"
     spec = place({**spec, **chosen}, node)
     if "memoryMiB" not in chosen:
@@ -259,6 +263,7 @@ class Control:
                     context=spec["context"], slots=spec["slots"], memoryMiB=spec["memoryMiB"],
                     idleSeconds=spec["idleSeconds"], cached=bool(state.get("cached")),
                     loaded=bool(state.get("loaded")), active=state.get("active", 0),
+                    building=bool(status.get("building") and spec.get("engine") == ikllama.NAME),
                     failed=bool(state.get("failed") or state.get("startFailed")),
                     bytes=sum(file.get("bytes", 0) for file in [pin, *pin.get("shards", [])]), downloadedBytes=state.get("downloadedBytes", 0),
                     tokensPerSecond=self.router.metrics[self.name, name]["tokensPerSecond"])
@@ -292,7 +297,10 @@ class Control:
     def load(self, request):
         name = self.known(request)
         self.session.refresh()
-        state = self.session.status.get("models", {}).get(name, {})
+        status = self.session.status
+        state = status.get("models", {}).get(name, {})
+        if status.get("building") and not state.get("cached"):
+            raise Refused("ENGINE_BUILDING")
         if not state.get("cached"):
             raise Refused("MODEL_DOWNLOAD_FAILED" if state.get("failed") else "MODEL_DOWNLOADING")
         if state.get("loaded"):

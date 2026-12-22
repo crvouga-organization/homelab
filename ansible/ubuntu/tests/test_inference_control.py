@@ -112,6 +112,7 @@ class Resolving(unittest.TestCase):
         layers = gguf(general__architecture="x", x__nextn_predict_layers=1)
         self.assertTrue(control.measure(PIN, Opener(layers))[2])
         self.assertEqual(control.placement({}, PIN, settings(), dict(devices=["Vulkan0"]), 0, 1, True)["draft"], "mtp")
+        self.assertNotIn("draft", control.placement(dict(draft=False), PIN, settings(), dict(devices=["Vulkan0"]), 0, 1, True))
 
     def test_a_table_read_from_disk_takes_no_memory(self):
         name = artifacts.LAZY.encode()
@@ -132,8 +133,10 @@ class Resolving(unittest.TestCase):
         spec = control.placement(dict(device="cpu", context=4096, name="c"), PIN, config, hardware, 0)
         self.assertEqual((spec["model"], spec["threads"], spec["context"]), ("c", 6, 4096))
         self.assertNotIn("batch", spec)
+        self.assertEqual(spec["engine"], "ik_llama.cpp" if control.ikllama.supported() else "llama.cpp")
         for request, code in ((dict(memoryMiB=8193), "MODEL_TOO_LARGE"), (dict(context="9"), "INVALID_PLACEMENT"),
-                              (dict(device="CUDA0"), "INVALID_PLACEMENT"), (dict(threads=True), "INVALID_PLACEMENT")):
+                              (dict(device="CUDA0"), "INVALID_PLACEMENT"),
+                              (dict(engine="ik_llama.cpp"), "INVALID_PLACEMENT"), (dict(engine="mlx"), "INVALID_PLACEMENT"), (dict(threads=True), "INVALID_PLACEMENT")):
             with self.subTest(request), self.assertRaises(control.Refused) as caught:
                 control.placement(request, PIN, config, hardware, 0)
             self.assertEqual(caught.exception.code, code)
@@ -206,6 +209,11 @@ class Controlling(unittest.TestCase):
             self.assertEqual(control.restore(config, catalog, self.path), set())
         remove.assert_called_once_with(PIN, {"small", "c" * 64})
         self.assertEqual(len(config["models"]), 1)
+
+    def test_an_engine_that_is_being_built_is_named_as_the_reason(self):
+        self.ask("add", source=SOURCE, name="coder")
+        self.live.node.building = True
+        self.assertEqual(self.ask("load", model="coder")["code"], "ENGINE_BUILDING")
 
     def test_an_unreadable_record_never_stops_the_origin(self):
         for text in ("", "[]", '{"models": [{}]}', '{"models": [{"placement": {}, "artifact": {}}]}'):

@@ -18,6 +18,7 @@
     }
   },
   "release": "b13559",
+  "ikLlama": "4c5bafb01146559714d819d229ec6f7f6cf209ce",
   "python": "3.12.16",
   "archives": {
     "macos-arm64-metal": [

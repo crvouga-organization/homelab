@@ -100,8 +100,8 @@ context and tools allowed. The memory limit is the size of the file, of the cach
 for that context as the header of the file describes it, and 1536 MiB, or the
 whole budget when that is less. A smaller limit leaves room for other models:
 set it once `homelab models` has shown that the model works.
-`--context`, `--memory`, `--device`, `--threads`, `--batch` and `--idle` change
-them. The budget in `fleet.json` still holds: a model that needs more than
+`--context`, `--memory`, `--device`, `--engine`, `--threads`, `--batch`, `--idle`
+and `--no-draft` change them. Any one file of a split model stands for all of them. The budget in `fleet.json` still holds: a model that needs more than
 `budgetMiB` is refused, and so is a download that leaves less than 20 GiB of
 free disk.
 
@@ -220,7 +220,7 @@ macOS. A kernel driver alone does not prove acceleration.
 ### Automatic selection
 
 Each placement accepts `engine` set to `auto` (the default), `llama.cpp`,
-`mlx` or `onnx`. Declare the allowed device, backend and artifacts in Git.
+`ik_llama.cpp`, `mlx` or `onnx`. Declare the allowed device, backend and artifacts in Git.
 The selector cannot add new downloads or change the device. A single
 compatible engine starts directly. An explicit choice requires that engine.
 
@@ -270,6 +270,24 @@ days. Changed artifacts, runtime, placement, OS release or detected hardware
 invalidate it on the next cold load. If startup fails, another eligible
 engine can start on that same device before the request is sent. Incomplete
 comparisons are retried on later cold loads.
+
+`ik_llama.cpp` is a fork of llama.cpp with faster CPU kernels, for a `cpu`
+placement of a GGUF on Ubuntu x86-64 whose network namespaces work (see below).
+It publishes no binaries: the worker fetches the commit pinned in the release
+policy and builds it for its own processor, once, in the background and at low
+priority. That takes about ten minutes, in which the model is not ready and
+`homelab models` says so. `auto` does not choose it; `homelab models --add` does
+on such a CPU. Its server listens on TCP only, so it runs in a private network
+namespace behind a relay to the same kind of Unix socket.
+
+A model published in several GGUF files is pinned by its first file, with the
+others in order under `shards`, each with its `url`, `sha256` and `bytes`. Qwen4
+keeps a 10.7 GiB lookup table in a file of its own. llama.cpp reads the rows it
+needs from disk, so that file counts towards `cacheMiB` and not `memoryMiB`.
+
+Set `draft` to `mtp` for a model that brings multi-token prediction layers. They
+guess the next tokens and the model keeps those it agrees with, so the output is
+the same. It helps code more than prose: measure it.
 
 Optional `batch` is how many prompt tokens are read at once (32 to 4096,
 512 on Vulkan). A coding agent sends long prompts, and a larger batch reads

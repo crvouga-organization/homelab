@@ -24,6 +24,9 @@ export interface ModelsOptions {
   remove?: string | true;
   name?: string;
   device?: string;
+  engine?: string;
+  /** `false` for --no-draft. */
+  draft?: boolean;
   context?: string;
   memory?: string;
   threads?: string;
@@ -56,6 +59,7 @@ const model = z.object({
   loaded: z.boolean(),
   active: z.number(),
   failed: z.boolean(),
+  building: z.boolean().default(false),
   bytes: z.number(),
   downloadedBytes: z.number(),
   tokensPerSecond: z.number(),
@@ -85,6 +89,8 @@ const REMEDIES: Record<string, string> = {
     'The worker has no model of that name. List them: homelab models.',
   MODEL_DOWNLOADING:
     'The file is still downloading. homelab models shows how far it is.',
+  ENGINE_BUILDING:
+    'The worker is building the engine of this model, once, at low priority. It takes about ten minutes.',
   MODEL_DOWNLOAD_FAILED:
     'The download failed and is tried again after 1, 5 and 30 minutes. Check the free disk and the network of the worker.',
   MODEL_START_FAILED:
@@ -131,6 +137,8 @@ function placement(options: ModelsOptions): Record<string, unknown> {
   }
   if (options.name !== undefined) settings['name'] = options.name;
   if (options.device !== undefined) settings['device'] = options.device;
+  if (options.engine !== undefined) settings['engine'] = options.engine;
+  if (options.draft === false) settings['draft'] = false;
   return settings;
 }
 
@@ -147,7 +155,7 @@ function request(options: ModelsOptions): Record<string, unknown> {
   const [action] = actions;
   if (action !== 'add' && Object.keys(settings).length)
     throw new FleetUsageError(
-      '--name, --device, --context, --memory, --threads, --batch and --idle describe a model to --add.'
+      '--name, --device, --engine, --context, --memory, --threads, --batch, --idle and --no-draft describe a model to --add.'
     );
   if (!action) return { action: 'list' };
   if (options[action] === true)
@@ -235,6 +243,7 @@ function standing(entry: Model): string {
   if (entry.loaded) return 'loaded';
   if (entry.failed) return 'failed';
   if (entry.cached) return 'on demand';
+  if (entry.building) return 'building its engine';
   const share = entry.bytes ? (entry.downloadedBytes / entry.bytes) * 100 : 0;
   return `downloading ${Math.floor(share)}%`;
 }
@@ -327,6 +336,14 @@ export function registerModels(
     )
     .option('--name <alias>', 'With --add: the name clients ask for')
     .option('--device <id>', 'With --add: cpu, or a GPU such as Vulkan0')
+    .option(
+      '--engine <name>',
+      'With --add: llama.cpp, or ik_llama.cpp for a CPU (its default)'
+    )
+    .option(
+      '--no-draft',
+      'With --add: do not guess ahead with the model’s own extra layers'
+    )
     .option('--context <tokens>', 'With --add: context size, 32768 by default')
     .option(
       '--memory <MiB>',
