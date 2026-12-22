@@ -62,3 +62,61 @@ Feature: An idle worker reboots itself to finish its updates
     When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
     Then the worker is not rebooted
     And the idle reboot says "a fleet operation is running"
+
+  Rule: A reboot has a deadline of 7 days, and ending agent turns then is the owner's decision
+
+    A turn left running, or a T3 database the worker cannot read, counts as
+    busy for good, and the updates would never apply.
+
+    Background:
+      Given T3 keeps its runs in a database
+      And T3 recorded an agent turn that is still running 5 minutes ago
+
+    Scenario: Without the owner's decision an overdue worker still waits, and says what for
+      Given the worker has needed a reboot for 8 days
+      When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
+      Then the worker is not rebooted
+      And the idle reboot says "updates.rebootWhileBusy in fleet.json decides"
+
+    Scenario: With it, an overdue worker reboots although an agent turn runs
+      Given the worker has needed a reboot for 8 days
+      And the fleet lets an overdue worker reboot while busy
+      When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
+      Then the worker reboots
+      And the idle reboot says "past its deadline"
+
+    Scenario: Before the deadline a worker that may reboot while busy waits
+      Given the worker has needed a reboot for 6 days
+      And the fleet lets an overdue worker reboot while busy
+      When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
+      Then the worker is not rebooted
+      And the idle reboot says "an agent turn is running"
+
+    Scenario: A further update does not start the deadline again
+      Given the worker has needed a reboot for 8 days
+      And another update asked for the same reboot just now
+      And the fleet lets an overdue worker reboot while busy
+      When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
+      Then the worker reboots
+
+    Scenario: A reboot that is no longer pending takes its deadline with it
+      Given the worker has needed a reboot for 8 days
+      And no reboot is pending any more
+      When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
+      Then the worker is not rebooted
+      And when the reboot became required is forgotten
+
+    Scenario Outline: An overdue worker still waits while <reason>
+      The deadline ends agent turns, never an upgrade or a fleet operation.
+      Given the worker has needed a reboot for 8 days
+      And the fleet lets an overdue worker reboot while busy
+      And <situation>
+      When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
+      Then the worker is not rebooted
+      And the idle reboot says "<reason>"
+
+      Examples:
+        | situation                             | reason                       |
+        | the package manager is busy           | the package manager is busy  |
+        | a fleet operation holds its lock      | a fleet operation is running |
+        | the worker has been up for 20 minutes | up 20 minutes                |

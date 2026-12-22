@@ -847,6 +847,18 @@
       "const": "latest-supported",
       "description": "Accepted for compatibility. Version parity across the manager and all declared workers at the pins of this published revision is always required."
     },
+    "updates": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How workers finish the updates that install by themselves (docs/operations.md, Maintenance reboots).",
+      "properties": {
+        "rebootWhileBusy": {
+          "type": "boolean",
+          "default": false,
+          "description": "Kernel and library updates apply after a reboot, which ends every running agent turn, so a worker reboots itself only while it is idle. True: once its reboot has waited longer than updates.idleReboot.deadlineDays (ansible/ubuntu/policy.json), a worker reboots even while it runs an agent turn or cannot tell. Default false: it waits, and worker:reboot-pending says so."
+        }
+      }
+    },
     "storage": {
       "type": "object",
       "additionalProperties": false,

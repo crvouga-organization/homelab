@@ -81,7 +81,8 @@
         Type=oneshot
         RuntimeDirectory=personal-fleet-connectivity-watchdog
         RuntimeDirectoryPreserve=yes
-        ExecStart=/usr/bin/python3 -I -B {{ unattendedRecovery.connectivityWatchdog.script }} --state /run/personal-fleet-connectivity-watchdog/state.json --restart-after-minutes {{ unattendedRecovery.connectivityWatchdog.restartAfterMinutes }} --reboot-after-minutes {{ unattendedRecovery.connectivityWatchdog.rebootAfterMinutes }} --min-uptime-minutes {{ unattendedRecovery.connectivityWatchdog.minUptimeMinutes }}
+        StateDirectory=personal-fleet-connectivity-watchdog
+        ExecStart=/usr/bin/python3 -I -B {{ unattendedRecovery.connectivityWatchdog.script }} --state /run/personal-fleet-connectivity-watchdog/state.json --restart-after-minutes {{ unattendedRecovery.connectivityWatchdog.restartAfterMinutes }} --reboots /var/lib/personal-fleet-connectivity-watchdog/reboots.json --reboot-after-minutes {{ unattendedRecovery.connectivityWatchdog.rebootAfterMinutes }} --reboot-backoff-max-minutes {{ unattendedRecovery.connectivityWatchdog.rebootBackoffMaxMinutes }} --min-uptime-minutes {{ unattendedRecovery.connectivityWatchdog.minUptimeMinutes }}
         TimeoutStartSec=90s
         MemoryMax=64M
         MemorySwapMax=0

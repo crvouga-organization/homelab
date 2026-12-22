@@ -10,7 +10,8 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / 'connectivity-watchdog.py'
 ONLINE = '{"BackendState":"Running","Self":{"Online":true}}\n'
 LOGIN = '{"BackendState":"NeedsLogin"}\n'
-OFFLINE = '{"BackendState":"Running","Self":{"Online":false}}\n'
+# tailscaled that does not answer: a fault of the worker itself.
+OFFLINE = ''
 
 
 class ConnectivityWatchdog(unittest.TestCase):
@@ -21,7 +22,7 @@ class ConnectivityWatchdog(unittest.TestCase):
         self.state = self.root / 'state.json'
         self.log = self.root / 'actions'
         self.status = self.root / 'status.json'
-        self.tailscale = self.executable('tailscale', '#!/bin/sh\ncat "$FAKE_STATUS"\n')
+        self.tailscale = self.executable('tailscale', '#!/bin/sh\n[ -s "$FAKE_STATUS" ] && cat "$FAKE_STATUS"\n')
         self.systemctl = self.executable(
             'systemctl', '#!/bin/sh\nprintf "systemctl %s\\n" "$*" >> "$FAKE_LOG"\n'
         )
@@ -51,6 +52,8 @@ class ConnectivityWatchdog(unittest.TestCase):
                 '--state', str(self.state),
                 '--restart-after-minutes', str(restart),
                 '--reboot-after-minutes', str(reboot),
+                '--reboots', str(self.root / 'reboots.json'),
+                '--reboot-backoff-max-minutes', '1440',
                 '--min-uptime-minutes', str(min_uptime),
                 '--uptime', str(self.uptime),
                 '--now', str(now),

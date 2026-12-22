@@ -126,6 +126,7 @@
       "intervalSeconds": 60,
       "restartAfterMinutes": 5,
       "rebootAfterMinutes": 30,
+      "rebootBackoffMaxMinutes": 1440,
       "minUptimeMinutes": 60
     }
   },
@@ -469,7 +470,8 @@
     "idleReboot": {
       "idleMinutes": 30,
       "minUptimeMinutes": 60,
-      "intervalMinutes": 15
+      "intervalMinutes": 15,
+      "deadlineDays": 7
     }
   },
   "exposure": {

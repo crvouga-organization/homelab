@@ -91,19 +91,92 @@ Feature: An unattended Ubuntu worker recovers without physical console access
 
     Scenario: A worker offline for 30 minutes with low uptime defers reboot to avoid a reboot loop
       Given a connectivity watchdog state from 35 minutes ago
-      And Tailscale reports BackendState "Running" and Online false
+      And Tailscale does not answer
       When the connectivity watchdog runs with uptime 20 minutes
       Then the connectivity watchdog does not reboot
 
     Scenario: A worker offline for 30 minutes with sufficient uptime reboots to recover wedged hardware
       Given a connectivity watchdog state from 35 minutes ago
       And Tailscale reports BackendState "Running" and Online false
+      And the worker has no default route
       When the connectivity watchdog runs with uptime 90 minutes
       Then the connectivity watchdog reboots the worker
 
     Scenario: A container offline for 30 minutes does not attempt to reboot its host
       Given a connectivity watchdog state from 35 minutes ago
-      And Tailscale reports BackendState "Running" and Online false
+      And Tailscale does not answer
       And the worker runs inside a container
       When the connectivity watchdog runs with uptime 90 minutes
       Then the connectivity watchdog does not reboot
+
+  Rule: The connectivity watchdog acts only on a fault of the worker itself
+
+    Tailscale's "Online" says whether tailscaled has a map poll open to the
+    coordination server. While that server, or the way to it, is down it is
+    false, and connections to peers go on working: a restart would end them,
+    and a reboot every agent turn.
+
+    Scenario: An outage of the coordination server restarts and reboots nothing
+      Given a connectivity watchdog state from 600 minutes ago
+      And Tailscale reports BackendState "Running" and Online false
+      When the connectivity watchdog runs with uptime 1200 minutes
+      Then the connectivity watchdog takes no recovery action
+      And the connectivity watchdog says "nothing on this worker is known to be broken"
+
+    Scenario Outline: A worker that <fault> for 6 minutes restarts tailscaled
+      Given a connectivity watchdog state from 6 minutes ago
+      And Tailscale reports BackendState "Running" and Online false
+      And <situation>
+      When the connectivity watchdog runs with uptime 120 minutes
+      Then the connectivity watchdog restarts "tailscaled.service"
+      And the connectivity watchdog does not reboot
+
+      Examples:
+        | fault                                 | situation                                      |
+        | has no default route                  | the worker has no default route                |
+        | has a default route over a dead link  | the default route of the worker is "linkdown"  |
+        | gets no answer from tailscaled        | Tailscale does not answer                      |
+
+  Rule: Every reboot that did not help doubles the wait before the next one
+
+    The count of them survives the reboot. The wait is a day at most.
+
+    Scenario Outline: After <reboots> reboots in a row, a worker offline for <offline> minutes <verdict>
+      Given the connectivity watchdog rebooted the worker <reboots> times in a row
+      And a connectivity watchdog state from <offline> minutes ago
+      And Tailscale does not answer
+      When the connectivity watchdog runs with uptime 3000 minutes
+      Then the connectivity watchdog <verdict>
+      And the connectivity watchdog counts <counted> reboots in a row
+
+      Examples:
+        | reboots | offline | verdict            | counted |
+        | 0       | 31      | reboots the worker | 1       |
+        | 1       | 59      | does not reboot    | 1       |
+        | 1       | 61      | reboots the worker | 2       |
+        | 3       | 239     | does not reboot    | 3       |
+        | 3       | 241     | reboots the worker | 4       |
+        | 50      | 1439    | does not reboot    | 50      |
+        | 50      | 1441    | reboots the worker | 51      |
+
+    Scenario Outline: A worker that is <state> counts <counted> reboots after 3
+      Only a worker that is online again was helped by its last reboot.
+      Given the connectivity watchdog rebooted the worker 3 times in a row
+      And Tailscale reports BackendState "<backend>" and Online <online>
+      When the connectivity watchdog runs with uptime 120 minutes
+      Then the connectivity watchdog takes no recovery action
+      And the connectivity watchdog counts <counted> reboots in a row
+
+      Examples:
+        | state                                  | backend | online | counted |
+        | online                                 | Running | true   | 0       |
+        | not yet told its state after a boot    | NoState | false  | 3       |
+        | cut off from the coordination server   | Running | false  | 3       |
+
+    Scenario: A count that cannot be read starts again at none
+      Given the count of reboots of the connectivity watchdog is unreadable
+      And a connectivity watchdog state from 35 minutes ago
+      And Tailscale does not answer
+      When the connectivity watchdog runs with uptime 120 minutes
+      Then the connectivity watchdog reboots the worker
+      And the connectivity watchdog counts 1 reboots in a row

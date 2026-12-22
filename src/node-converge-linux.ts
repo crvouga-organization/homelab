@@ -23,7 +23,7 @@ import { idesOf } from './ide/definition';
 import { fleet, secretVia } from './fleet-config';
 import { githubPolicy } from './github/policy';
 import { convergeAccountPassword } from './account-password';
-import { disposableStorage } from './definition';
+import { disposableStorage, rebootsWhileBusy } from './definition';
 import { managedT3 } from '../bootstrap/native-t3';
 import {
   convergeT3Service,
@@ -246,6 +246,8 @@ async function applyBaseline(
         // The disk GC's policy (tasks/resources.yml, storage.disposable).
         fleet_storage_disposable: disposableStorage(fleet),
         fleet_storage_target_used_percent: fleet.storage?.targetUsedPercent,
+        // Whether an overdue reboot may end agent turns (tasks/updates.yml).
+        fleet_reboot_while_busy: rebootsWhileBusy(fleet),
         actions_runners: githubPolicy(fleet).runners !== undefined,
       }),
     },

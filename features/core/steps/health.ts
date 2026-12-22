@@ -52,7 +52,21 @@ When(
   /^the pending reboot of the worker is checked on "([^"]+)"$/,
   async (world, date: string) => {
     reported(world, [
-      await rebootPendingCheck(true, world.commands.run, Date.parse(date)),
+      await rebootPendingCheck(true, world.commands.run, {
+        now: Date.parse(date),
+      }),
+    ]);
+  }
+);
+
+When(
+  /^the pending reboot of a worker that may reboot while busy is checked on "([^"]+)"$/,
+  async (world, date: string) => {
+    reported(world, [
+      await rebootPendingCheck(true, world.commands.run, {
+        now: Date.parse(date),
+        whileBusy: true,
+      }),
     ]);
   }
 );

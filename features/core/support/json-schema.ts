@@ -6,6 +6,7 @@
 type Schema = Record<string, unknown>;
 
 const KNOWN = new Set([
+  'default',
   '$schema',
   'title',
   'description',
