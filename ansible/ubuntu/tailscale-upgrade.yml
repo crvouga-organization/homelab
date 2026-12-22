@@ -84,6 +84,9 @@
           - '--working-directory={{ worker_checkout }}/ansible/ubuntu'
           - '--setenv=ANSIBLE_CONFIG={{ worker_checkout }}/ansible/ansible.cfg'
           - --setenv=HOME=/root
+          # A play that hangs would hold the operation lock for good: no
+          # pull and no reboot for updates until someone noticed.
+          - --property=RuntimeMaxSec=3600
           - /usr/bin/flock
           - '{{ home }}/.local/share/personal/fleet/remote-operation.lock'
           - /usr/bin/ansible-playbook

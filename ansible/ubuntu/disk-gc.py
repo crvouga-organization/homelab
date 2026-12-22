@@ -601,6 +601,11 @@ def collect_worktrees(root, idle_seconds, busy, now, dry_run, disposable=False,
         gdir = git_dir(worktree)
         if gdir is None or in_use(worktree, roots):
             continue
+        if os.path.lexists(os.path.join(gdir, 'locked')):
+            # `git worktree lock`: someone keeps it, and Git refuses to
+            # remove it. Asking again every run only costs the work below.
+            log(event='worktree_kept', worktree=worktree, reason='locked')
+            continue
         done = retired(worktree) if disposable else None
         if not done:
             if now - git_activity(worktree, gdir) < idle_seconds:
@@ -627,10 +632,14 @@ def collect_worktrees(root, idle_seconds, busy, now, dry_run, disposable=False,
             common = run_git(worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
             if common is None or common.returncode != 0:
                 continue
-            out = managed_git(
-                GIT + ['--git-dir', common.stdout.decode().strip(), 'worktree', 'remove', '--force', worktree],
-                timeout=600)
-            if out.returncode != 0 or os.path.lexists(worktree):
+            try:
+                out = managed_git(
+                    GIT + ['--git-dir', common.stdout.decode().strip(), 'worktree', 'remove', '--force', worktree],
+                    timeout=600)
+            except (OSError, subprocess.TimeoutExpired):
+                # One worktree that cannot be removed never ends the run.
+                out = None
+            if out is None or out.returncode != 0 or os.path.lexists(worktree):
                 log(event='worktree_kept', worktree=worktree, reason='git_worktree_remove_failed')
                 continue
         freed += size
@@ -1534,10 +1543,14 @@ def main(argv):
         opened = open_temp_paths(args.host_var_tmp, args.proc) if args.host_var_tmp else None
         if args.host_var_tmp and opened is None:
             log(event='host_temp_inspection_failed')
-        out = subprocess.run(argv, cwd=home, input=json.dumps({'var_tmp': opened, 'tmp': open_temp_paths(args.host_tmp, args.proc, '/tmp') if args.host_tmp else None}).encode(),
-                             capture_output=True, timeout=3600)
-        if out.returncode == 0:
-            evidence = json.loads(out.stdout.splitlines()[-1])
+        try:
+            out = subprocess.run(argv, cwd=home, input=json.dumps({'var_tmp': opened, 'tmp': open_temp_paths(args.host_tmp, args.proc, '/tmp') if args.host_tmp else None}).encode(),
+                                 capture_output=True, timeout=3600)
+            evidence = json.loads(out.stdout.splitlines()[-1]) if out.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+            # The caches wait for the next run; what follows still runs.
+            evidence = None
+        if isinstance(evidence, dict):
             generations = evidence['pnpm_generations']
             categories.update(package_staging=evidence['staging_bytes'], cache=evidence['cache_bytes'], stores=evidence['store_bytes'],
                               host_temp=evidence['temporary_bytes'], mise_cache=evidence['mise_cache_bytes'])

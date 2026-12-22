@@ -440,6 +440,7 @@
         Description=Restore the worker slice policy after T3 writes a runtime override
         [Service]
         Type=oneshot
+        TimeoutStartSec=60s
         User={{ development_user }}
         Environment=XDG_RUNTIME_DIR=/run/user/{{ development_uid }}
         ExecStart=/usr/bin/rm -f{% for override in t3_overrides %} {{ runtime_properties }}/{{ override }}{% endfor %}

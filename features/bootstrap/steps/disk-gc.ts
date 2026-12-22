@@ -32,6 +32,8 @@ interface Event {
   dry_run?: boolean;
   reclaimed_mib?: number;
   until_hours?: number | null;
+  worktree?: string;
+  reason?: string;
 }
 
 const collector = part((world) => {
@@ -401,6 +403,9 @@ Given(
     switch (work) {
       case 'nothing unsaved':
         break;
+      case 'nothing unsaved, locked with git worktree lock':
+        git(state.repo, 'worktree', 'lock', worktree);
+        break;
       case 'a commit no remote holds':
         commit();
         break;
@@ -506,6 +511,18 @@ Given(/^the worktree was last used (\d+) days ago$/, (world, days: string) => {
   walk(worktree);
   for (const path of paths) if (existsSync(path)) utimesSync(path, when, when);
 });
+
+Then(
+  'the run says the worktree is kept as {string}',
+  (world, reason: string) => {
+    const { events, worktree } = collector(world);
+    expect(
+      events
+        .filter((event) => event.event === 'worktree_kept')
+        .map((event) => [event.worktree, event.reason])
+    ).toEqual([[worktree, reason]]);
+  }
+);
 
 Then(/^the worktree is (removed|kept)$/, (world, verdict: string) => {
   const { repo, worktree } = collector(world);

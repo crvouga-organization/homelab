@@ -30,7 +30,6 @@
     owner: root
     group: root
     mode: '0644'
-    backup: true
     content: |
       Types: deb
       URIs: mirror+file:/etc/personal-fleet/ubuntu-mirrors-{{ snapshot }}.list
@@ -82,3 +81,26 @@
   environment:
     APT_CONFIG: /etc/personal-fleet/apt.conf
   when: snapshot_sources.changed or not snapshot_index.stat.exists
+# Index files and the list above are named after the snapshot, and APT is
+# told not to clean this directory, so every snapshot a worker ever used
+# stayed on its disk: about 130 MB each. Only the current one is read.
+- name: Find what earlier snapshots left behind
+  ansible.builtin.find:
+    paths:
+      - /var/lib/personal-fleet/apt-lists
+      - /etc/personal-fleet
+    patterns:
+      - '_etc_personal-fleet_ubuntu-mirrors-*'
+      - 'ubuntu-mirrors-*.list'
+      - 'ubuntu.sources.*~'
+    excludes:
+      - '_etc_personal-fleet_ubuntu-mirrors-{{ snapshot }}.list_*'
+      - 'ubuntu-mirrors-{{ snapshot }}.list'
+  register: superseded_snapshots
+- name: Remove what earlier snapshots left behind
+  ansible.builtin.file:
+    path: '{{ item.path }}'
+    state: absent
+  loop: '{{ superseded_snapshots.files }}'
+  loop_control:
+    label: '{{ item.path | basename }}'
