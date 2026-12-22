@@ -53,6 +53,13 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
   fleet already has. The canary takes it first, as always.
 - A revision you chose with `--revision` or `--rollback` stays until a release
   appears that is newer than the one the anchor last offered.
+- The anchor never goes back: when GitHub names a release earlier than the
+  newest one the anchor has dealt with, nothing is published.
+- The canary of a release it publishes is the declared canary, else the first
+  worker, that has reported lately. A worker that is switched off and not
+  parked never holds the others back.
+- Looks that fail for hours fail `anchor:releases`, and the watch reports the
+  anchor as degraded.
 - The manager is not part of this and does not update itself. The next
   `converge` you run there takes the revision the fleet runs when that is
   later than the homelab you started, and brings the manager to it.

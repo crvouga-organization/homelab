@@ -7,6 +7,7 @@ import type { Bucket } from '../state/bucket';
 import type { Runner } from '../types';
 import {
   due,
+  failedLook,
   readJobs,
   readSchedule,
   writeJobs,
@@ -91,9 +92,6 @@ const look = (
   last: ReleaseRecord | undefined,
   now: Date
 ): Promise<ReleaseRecord> =>
-  followReleases(store, last, releases, now).catch(() => ({
-    ...last,
-    checkedAt: now.toISOString(),
-    outcome: 'failed' as const,
-    code: 'ANCHOR_RELEASE_FAILED',
-  }));
+  followReleases(store, last, releases, now).catch(() =>
+    failedLook(last, now.toISOString(), 'ANCHOR_RELEASE_FAILED')
+  );

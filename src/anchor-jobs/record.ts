@@ -39,6 +39,8 @@ const JobsSchema = z.object({
       /** The newest release the anchor dealt with, and its commit. */
       release: z.string().optional(),
       revision: revision.optional(),
+      /** `failed`: when the first of the failed looks in a row was. */
+      failingSince: time.optional(),
     })
     .optional(),
 });
@@ -79,6 +81,30 @@ export const readJobs = async (store: PullStore): Promise<AnchorJobs | null> =>
 export const writeJobs = (store: PullStore, jobs: AnchorJobs): Promise<void> =>
   write(store, ANCHOR_JOBS_OBJECT, jobs);
 
+/** The record of a look that failed after `last`. What the last look settled
+ * stands, so the next one tries again, and the time the failing began is
+ * kept: one failed look is a hiccup, a day of them is a fleet that no longer
+ * updates.
+ */
+export function failedLook(
+  last: ReleaseRecord | undefined,
+  checkedAt: string,
+  code: string
+): ReleaseRecord {
+  const { release, revision } = last ?? {};
+  return {
+    checkedAt,
+    outcome: 'failed',
+    code,
+    failingSince:
+      last?.outcome === 'failed'
+        ? (last.failingSince ?? last.checkedAt)
+        : checkedAt,
+    ...(release ? { release } : {}),
+    ...(revision ? { revision } : {}),
+  };
+}
+
 /** Whether a job that last ran at `at` is to run again. The pull agent asks
  * every two minutes, so a job runs within that of its interval.
  */
@@ -98,6 +124,15 @@ const SILENCE_SECONDS = 3900;
 
 const recent = (at: string | undefined, interval: number, now: Date): boolean =>
   !due(at, 2 * interval + SILENCE_SECONDS, now);
+
+/** Whether looks have failed for longer than the anchor may be silent. */
+const lasting = (
+  last: ReleaseRecord | undefined,
+  interval: number,
+  now: Date
+): boolean =>
+  now.getTime() - Date.parse(last?.failingSince ?? '') >
+  (2 * interval + SILENCE_SECONDS) * 1000;
 
 /** Whether this fleet's anchor watches the fleet now: until it does, the
  * manager keeps the jobs it had.
@@ -178,20 +213,26 @@ function releasesCheck(
     return failure(id, 'ANCHOR_RELEASES_STALE', {
       action: `The anchor ${anchor} has not looked for a release lately. Check that it is on, then read journalctl -u homelab-worker-pull there.`,
     });
-  return lastLook(anchor, last);
+  return lastLook(anchor, last, lasting(last, interval, now));
 }
 
+/** One failed look warns. Looks that keep failing fail the check, which the
+ * watch reports: the fleet has stopped taking releases.
+ */
 function lastLook(
   anchor: string | undefined,
-  last: ReleaseRecord | undefined
+  last: ReleaseRecord | undefined,
+  stuck: boolean
 ): Check {
   const id = 'anchor:releases';
   if (last?.outcome === 'failed')
     return {
       ...failure(id, last.code ?? 'ANCHOR_RELEASE_FAILED', {
-        action: `The anchor ${anchor} could not publish the newest release; the fleet keeps the one it runs and the anchor tries again at its next look. Read journalctl -u homelab-worker-pull there when it does not pass.`,
+        action: stuck
+          ? `The anchor ${anchor} has not been able to publish the newest release since ${last.failingSince}, so the fleet no longer updates. Read journalctl -u homelab-worker-pull there and the runbook of this code; homelab converge on the manager publishes a release meanwhile.`
+          : `The anchor ${anchor} could not publish the newest release; the fleet keeps the one it runs and the anchor tries again at its next look. Read journalctl -u homelab-worker-pull there when it does not pass.`,
       }),
-      status: 'warn',
+      status: stuck ? 'fail' : 'warn',
     };
   if (!last)
     return {

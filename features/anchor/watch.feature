@@ -63,6 +63,17 @@ Feature: The anchor watches the fleet
       | worker-one |         |
       | worker-two |         |
 
+  Scenario: A parked worker that was switched off long ago is not watched either
+    A machine that is off reports nothing, so its last report grows stale.
+    Given the manager published the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with "worker-one" parked
+    And "worker-two" reported the deployment converged at "2026-12-20T11:55:00Z"
+    And the tailnet does not see "worker-one"
+    When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+    Then the watcher finds these failing checks:
+      | worker     | failing |
+      | worker-one |         |
+      | worker-two |         |
+
   Scenario Outline: It watches every 15 minutes: woken <later>, it <does>
     Given the pull agent of "worker-two" woke at "2026-12-20T12:00:00Z"
     When the pull agent of "worker-two" wakes at "<later>"
@@ -72,6 +83,25 @@ Feature: The anchor watches the fleet
       | later                | does          | heartbeat            |
       | 2026-12-20T12:14:00Z | leaves it     | 2026-12-20T12:00:00Z |
       | 2026-12-20T12:15:00Z | watches again | 2026-12-20T12:15:00Z |
+
+  Scenario Outline: Releases that have failed for <time> <effect>
+    One failed look is a hiccup. An anchor that cannot publish for hours has
+    stopped updating the fleet, and whoever is notified hears of it.
+    Given the anchor is told to follow releases
+    And looking for a release breaks
+    And the pull agent of "worker-two" woke at "2026-12-20T12:00:00Z"
+    And "worker-one" reported the deployment converged at "<reported>"
+    And "worker-two" reported the deployment converged at "<reported>"
+    When the pull agent of "worker-two" wakes at "<later>"
+    Then the watcher finds these failing checks:
+      | worker     | failing   |
+      | worker-one |           |
+      | worker-two | <failing> |
+
+    Examples:
+      | time        | effect                 | reported             | later                | failing         |
+      | an hour     | do not make it unwell  | 2026-12-20T12:55:00Z | 2026-12-20T13:00:00Z |                 |
+      | three hours | make the anchor unwell | 2026-12-20T14:55:00Z | 2026-12-20T15:00:00Z | anchor:releases |
 
   Scenario: A release that fails does not keep it from watching
     Given the anchor is told to follow releases

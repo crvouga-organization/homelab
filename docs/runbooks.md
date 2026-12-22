@@ -670,6 +670,9 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - **Confirm:** The `anchor:watch` and `anchor:releases` checks of `homelab check`, or `homelab converge --schedule status --json`; on the anchor, `journalctl -u homelab-worker-pull`.
 - **Fix:** Bring the anchor back, or name another worker as `anchor` in `fleet.json` and run `homelab converge`. The jobs start again by themselves.
 - **Escalate:** An anchor that is on and keeps failing the same way is an issue with the code.
+- **A look that fails** warns, with one of the codes below or a `RELEASE_*` code, and is tried again at the next look. Once looks have failed for two intervals and an hour, `anchor:releases` fails and the watch reports the anchor as degraded: the fleet has stopped taking releases. `homelab converge` on the manager publishes a release meanwhile.
+- The anchor never follows GitHub back to a release earlier than the newest one it has dealt with (a release deleted, or an earlier one published again). Take the fleet back with `homelab converge --rollback`.
+- The canary of a release the anchor publishes is the declared canary, else the first worker, that has reported within two drift checks; a worker that is switched off and not parked is passed over.
 
 - `ANCHOR_WATCH_STALE`: the anchor has not watched the fleet lately, so nobody is notified and no heartbeat is stored. It is off, offline or its pull agent does not run.
 - `ANCHOR_RELEASES_STALE`: the anchor follows releases and has not looked for one lately. The fleet keeps the revision it runs.
