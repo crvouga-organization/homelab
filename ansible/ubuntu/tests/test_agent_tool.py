@@ -187,22 +187,17 @@ assert quiet.returncode == 0 and quiet.stdout == b'survived', quiet
 class Limits(unittest.TestCase):
     """CPU and tool defaults scale with the worker; nothing else is assumed."""
 
-    policy = {'agentCpu': {'toolPercentOfCores': 25}}
+    policy = {'agentCpu': {'toolJobsPercentOfCores': 25}}
 
-    def test_hot_scope_limits_cpu_and_build_parallelism(self):
-        policy = dict(self.policy, heavy={'hotCpus': 2})
-        self.assertEqual(TOOL.cpu_limits(policy, 32, 1, True), (200, 1))
-        self.assertEqual(TOOL.cpu_limits(policy, 2, 1, True), (100, 1))
-
-    def test_a_tool_takes_a_quarter_of_the_cores(self):
-        self.assertEqual(TOOL.cpu_limits(self.policy, 32, 1), (800, 8))
+    def test_one_agent_gets_the_jobs_of_a_quarter_of_the_cores(self):
+        self.assertEqual(TOOL.default_jobs(self.policy, 32, 1), 8)
 
     def test_jobs_are_shared_by_the_agents_that_run(self):
-        self.assertEqual(TOOL.cpu_limits(self.policy, 32, 4), (800, 2))
-        self.assertEqual(TOOL.cpu_limits(self.policy, 32, 100), (800, 1))
+        self.assertEqual(TOOL.default_jobs(self.policy, 32, 4), 2)
+        self.assertEqual(TOOL.default_jobs(self.policy, 32, 100), 1)
 
-    def test_a_small_worker_keeps_one_cpu_and_one_job(self):
-        self.assertEqual(TOOL.cpu_limits(self.policy, 2, 3), (100, 1))
+    def test_a_small_worker_keeps_one_job(self):
+        self.assertEqual(TOOL.default_jobs(self.policy, 2, 3), 1)
 
     def test_defaults_never_replace_what_the_agent_set(self):
         env = TOOL.default_environment({'TURBO_CONCURRENCY': '9', 'GRADLE_OPTS': '-Dorg.gradle.workers.max=7'}, 2)

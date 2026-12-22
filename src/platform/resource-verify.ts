@@ -114,8 +114,9 @@ async function ancestorTasks(
   return undefined;
 }
 
-/** The slices and the service above every agent slice, with the limits
- * homelab declares none of there. A limit left by `systemctl set-property` on
+/** The slices and the service above every agent slice, the agent slice itself
+ * and system.slice beside them, with the limits and weights homelab declares
+ * none of there. A limit left by `systemctl set-property` on
  * one of them holds for everything below it, so the declared budget is never
  * reached: the worker reclaims, swaps or leaves cores idle with room to
  * spare. What homelab does declare on them is measured by other probes. */
@@ -125,6 +126,8 @@ const UNDECLARED = [
   'MemorySwapMax',
   'CPUQuotaPerSecUSec',
   'AllowedCPUs',
+  'CPUWeight',
+  'IOWeight',
 ];
 const ancestors = (): [string, string, boolean, string[]][] => {
   const uid = userInfo().uid;
@@ -139,9 +142,19 @@ const ancestors = (): [string, string, boolean, string[]][] => {
     ['the user slice', `user-${uid}.slice`, false, UNDECLARED],
     ['the user service', `user@${uid}.service`, false, UNDECLARED],
     ['app.slice', 'app.slice', true, cpu],
-    ['app-t3code.slice', 'app-t3code.slice', true, UNDECLARED],
+    [
+      'app-t3code.slice',
+      'app-t3code.slice',
+      true,
+      // T3 sets the weights of its own slice.
+      UNDECLARED.filter((name) => !name.endsWith('Weight')),
+    ],
+    ['app-t3code-agents.slice', 'app-t3code-agents.slice', true, cpu],
+    ['system.slice', 'system.slice', false, UNDECLARED],
   ];
 };
+/** How systemd prints a limit and a weight nobody set. */
+const UNSET = ['infinity', '[not set]'];
 const SET_PROPERTY: Record<string, string> = {
   CPUQuotaPerSecUSec: 'CPUQuota',
 };
@@ -173,13 +186,13 @@ async function ancestorLimits(
       const value = new RegExp(`^${property}=(.*)$`, 'm')
         .exec(result.stdout)?.[1]
         ?.trim();
-      if (!value || value === 'infinity') continue;
+      if (!value || UNSET.includes(value)) continue;
       const name = SET_PROPERTY[property] ?? property;
       const file = new RegExp(`(/[\\w@./-]+/50-${name}(?:Scale)?\\.conf)`).exec(
         result.stdout
       )?.[1];
       return limitFailure(
-        `${label} has a ${name} homelab does not declare (${/^[\w .,-]{1,60}$/.test(value) ? value : 'unavailable'}${file ? `, from ${file}` : ''}), which overrides the budget of every agent below it`
+        `${label} has a ${name} homelab does not declare (${/^[\w .,-]{1,60}$/.test(value) ? value : 'unavailable'}${file ? `, from ${file}` : ''}), which outranks the declared policy`
       );
     }
   }

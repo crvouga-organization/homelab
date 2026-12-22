@@ -417,17 +417,13 @@
       "randomizedDelaySeconds": 120
     },
     "agentCpu": {
-      "reservedCpus": 2,
-      "scopePercentOfCores": 50,
-      "minScopeCpus": 2,
-      "toolPercentOfCores": 25
+      "toolJobsPercentOfCores": 25
     },
     "heavyTools": {
       "coresPerSlot": 16,
       "pressureThreshold": 35,
       "hotC": 84,
       "coolC": 78,
-      "hotCpus": 2,
       "maxWaitSeconds": 900,
       "maxPressureWaitSeconds": 300,
       "reportEverySeconds": 30,
