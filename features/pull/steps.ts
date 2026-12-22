@@ -4,6 +4,7 @@ import type { WorkerDeployment } from '../../src/manager-sync';
 import { followRelease } from '../../src/scheduled-release';
 import { expect } from 'bun:test';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -59,6 +60,7 @@ export class PullWorld extends World {
   hubChecks: Check[] = [];
   serializedWorkerBucket?: string;
   cleanRevisions = new Set<string>();
+  installFails = false;
 
   ensureBucket(): PullStore {
     if (!this.store) {
@@ -85,7 +87,7 @@ export class PullWorld extends World {
   }
 
   fakeRunner(): Runner {
-    return async (command) => {
+    return async (command, options) => {
       this.commands.push(command);
       const ok = (stdout = ''): CommandResult => ({
         ok: true,
@@ -124,7 +126,20 @@ export class PullWorld extends World {
       if (command[0] === 'bash' && command[1] === 'bootstrap/bootstrap.sh') {
         return ok();
       }
+      const modules = join(options?.cwd ?? '', 'node_modules');
+      if (command[0] === 'mise' && command.includes('install')) {
+        mkdirSync(modules, { recursive: true });
+        if (this.installFails) {
+          this.installFails = false;
+          return { ...ok(), ok: false };
+        }
+        writeFileSync(join(modules, 'installed'), '');
+        return ok();
+      }
       if (command[0] === 'mise' && command.includes('src/node-converge.ts')) {
+        // Without its dependencies the revision cannot start.
+        if (existsSync(modules) && !existsSync(join(modules, 'installed')))
+          return { ...ok(), ok: false };
         return ok(
           JSON.stringify({
             version: 1,
@@ -295,6 +310,21 @@ Given(
     });
     expect(outcome.action).toBe('applied');
     world.commands = [];
+  }
+);
+
+Given(
+  'a pull by worker {string} at {string} failed to install its dependencies',
+  async (world, id: string, iso: string) => {
+    world.installFails = true;
+    const outcome = await reconcileWorker({
+      node: id,
+      home: world.ensureWorker(id),
+      store: world.ensureBucket(),
+      run: world.fakeRunner(),
+      now: () => new Date(iso),
+    });
+    expect(outcome).toMatchObject({ status: { status: 'failed' } });
   }
 );
 
