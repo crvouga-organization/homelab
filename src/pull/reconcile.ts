@@ -17,9 +17,12 @@ import { z } from 'zod';
 import { CheckSchema, cleanCheck, MAX_CONVERGENCE_CHECKS } from '../protocol';
 import { blocking, type Check, type Runner } from '../types';
 import {
+  parseLocalPullFailure,
   parseLocalPullState,
+  retryDelayMs,
   staleVerification,
   sha256Hex,
+  type LocalPullFailure,
   type LocalPullState,
   type WorkerDeploymentManifest,
   type WorkerPullStatus,
@@ -48,6 +51,12 @@ export type ReconcileOutcome =
   | { action: 'no-deployment' }
   | { action: 'up-to-date'; deploymentId: string; revision: string }
   | { action: 'deferred-canary'; deploymentId: string; canary: string }
+  | {
+      action: 'backing-off';
+      deploymentId: string;
+      attempts: number;
+      retryAt: string;
+    }
   | { action: 'skipped-scope'; deploymentId: string }
   | { action: 'parked'; status: WorkerPullStatus }
   | { action: 'applied'; status: WorkerPullStatus };
@@ -62,6 +71,8 @@ const fleetRoot = (home: string): string =>
   join(home, '.local/share/personal/fleet');
 const pullStatePath = (home: string): string =>
   join(fleetRoot(home), 'pull-state.json');
+const pullFailurePath = (home: string): string =>
+  join(fleetRoot(home), 'pull-failure.json');
 const configDir = (home: string): string => join(home, '.config/homelab');
 
 async function readLocalState(home: string): Promise<LocalPullState | null> {
@@ -77,6 +88,56 @@ async function writeLocalState(
     pullStatePath(home),
     JSON.stringify(state, null, 2) + '\n'
   );
+}
+
+async function readLocalFailure(
+  home: string
+): Promise<LocalPullFailure | null> {
+  const text = await readFile(pullFailurePath(home), 'utf8').catch(() => null);
+  return parseLocalPullFailure(text);
+}
+
+/** Counts one more failure of a deployment on this worker. A failure costs a
+ * whole convergence, so the next one waits (`retryDelayMs`).
+ */
+async function recordFailure(
+  home: string,
+  deploymentId: string,
+  failedAt: Date
+): Promise<void> {
+  const previous = await readLocalFailure(home);
+  const failure: LocalPullFailure = {
+    version: 1,
+    deploymentId,
+    attempts:
+      previous?.deploymentId === deploymentId ? previous.attempts + 1 : 1,
+    failedAt: failedAt.toISOString(),
+  };
+  await atomicWriteFile(
+    pullFailurePath(home),
+    JSON.stringify(failure, null, 2) + '\n'
+  );
+}
+
+/** When the deployment that failed here may be tried again, or null when it
+ * may be tried now. Another deployment is never held back, and neither is a
+ * failure dated after now: the clock was set back since.
+ */
+async function heldBack(
+  home: string,
+  deploymentId: string,
+  startedMs: number,
+  maxDelayMs: number
+): Promise<{ attempts: number; retryAt: string } | null> {
+  const failure = await readLocalFailure(home);
+  if (failure?.deploymentId !== deploymentId) return null;
+  const failedMs = Date.parse(failure.failedAt);
+  const retryMs = failedMs + retryDelayMs(failure.attempts, maxDelayMs);
+  if (failedMs > startedMs || startedMs >= retryMs) return null;
+  return {
+    attempts: failure.attempts,
+    retryAt: new Date(retryMs).toISOString(),
+  };
 }
 
 async function isFastPathUpToDate(
@@ -202,6 +263,25 @@ async function unpackBundle(
   return null;
 }
 
+/** Removes what a pull that was killed or lost power left half done: its
+ * downloaded bundle and the directory it was unpacking. Runs are serialized,
+ * so nothing here belongs to a pull under way.
+ */
+async function sweepInterruptedPulls(root: string): Promise<void> {
+  const leftovers: [string, RegExp][] = [
+    [root, /^pull-[0-9a-f-]{36}\.bundle$/],
+    [join(root, 'revisions'), /^\.unpack-[a-f0-9]{40}-[0-9a-f-]{36}$/],
+  ];
+  for (const [dir, pattern] of leftovers) {
+    for (const name of await readdir(dir).catch(() => [])) {
+      if (!pattern.test(name)) continue;
+      await rm(join(dir, name), { recursive: true, force: true }).catch(
+        () => undefined
+      );
+    }
+  }
+}
+
 async function ensureRevisionCheckout(
   options: ReconcileOptions,
   manifest: WorkerDeploymentManifest
@@ -223,6 +303,7 @@ async function ensureRevisionCheckout(
   if (await isCleanCheckout(checkout, manifest.revision, options.run))
     return { checkout };
 
+  await sweepInterruptedPulls(root);
   const bytes = await options.store.readBytes(manifest.bundleKey);
   if (!bytes) {
     return {
@@ -356,7 +437,7 @@ async function ensureToolchain(
         summary: 'TOOLCHAIN_CONVERGENCE_FAILED',
         remedy: {
           action:
-            'The pinned toolchain did not converge during pull. Inspect the worker pull journal (journalctl -u homelab-worker-pull) and let the next run retry.',
+            'The pinned toolchain did not converge during pull. Inspect the worker pull journal (journalctl -u homelab-worker-pull); it tries again by itself, waiting longer after each failure.',
         },
       };
     }
@@ -525,6 +606,7 @@ async function runLocalConverge(
     ? convergedState(manifest, timing.previous, finishedAt)
     : null;
   if (converged) await switchCurrentAndPrune(options.home, manifest.revision);
+  else await recordFailure(options.home, manifest.id, finishedAt);
   const firstFail = checks.find(blocking);
   const status = buildStatus({
     node: options.node,
@@ -541,7 +623,10 @@ async function runLocalConverge(
     ...(firstFail ? { failureCode: firstFail.summary } : {}),
   });
   await writeWorkerStatus(options.store, status);
-  if (converged) await writeLocalState(options.home, converged);
+  if (converged) {
+    await writeLocalState(options.home, converged);
+    await rm(pullFailurePath(options.home), { force: true });
+  }
   return { action: 'applied', status };
 }
 
@@ -604,6 +689,16 @@ export async function reconcileWorker(
     };
   }
 
+  const held = options.force
+    ? null
+    : await heldBack(options.home, pointer.deploymentId, startedMs, driftMs);
+  if (held)
+    return {
+      action: 'backing-off',
+      deploymentId: pointer.deploymentId,
+      ...held,
+    };
+
   const manifest = await readDeploymentManifest(
     options.store,
     pointer.deploymentId
@@ -655,6 +750,7 @@ async function finishFailure(
   checks: Check[]
 ): Promise<ReconcileOutcome> {
   const finishedAt = timing.now();
+  await recordFailure(options.home, manifest.id, finishedAt);
   const firstFail = checks.find(blocking);
   const status = buildStatus({
     node: options.node,

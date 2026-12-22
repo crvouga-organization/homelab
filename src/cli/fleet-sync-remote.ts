@@ -750,7 +750,7 @@ async function pulledWorkerReport(
           : {
               remedy: {
                 action:
-                  'Inspect journalctl -u homelab-worker-pull on the worker; it will retry automatically on its next tick.',
+                  'Inspect journalctl -u homelab-worker-pull on the worker; it retries by itself, waiting longer after each failure, an hour at most.',
               },
             }),
       },

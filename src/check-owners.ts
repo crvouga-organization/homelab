@@ -300,7 +300,7 @@ export const CHECK_OWNERS: CheckOwner[] = [
   {
     pattern: 'worker:pull-sync',
     manual:
-      'Workers pull the published deployment from the bucket on a timer (homelab-worker-pull.timer). Inspect journalctl -u homelab-worker-pull on the worker; it retries automatically on its next tick.',
+      'Workers pull the published deployment from the bucket on a timer (homelab-worker-pull.timer). Inspect journalctl -u homelab-worker-pull on the worker; it retries by itself, waiting longer after each failure, an hour at most.',
   },
 ];
 
