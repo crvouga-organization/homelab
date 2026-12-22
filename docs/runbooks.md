@@ -592,6 +592,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - **Escalate:** An inventory the pinned Ansible rejects for a valid definition is an issue.
 
 - `DEFINITION_INVALID`: definition invalid.
+- `CHECK_NEEDS_MANAGER`: `homelab check` was asked about the fleet on a worker, which holds neither the manager's SSH aliases nor its pinned host keys. Run it on the manager; without a scope, `homelab check` on a worker measures that worker.
 - `ANCHOR_NOT_DECLARED`: the address of the singleton services was asked for and `anchor` names no declared worker with a `network` block. `homelab check-config` refuses such a file; correct `anchor` in `fleet.json`.
 - `DEFINITION_INVENTORY_REJECTED`: definition inventory rejected.
 - `DEFINITION_MISSING`: definition missing.
