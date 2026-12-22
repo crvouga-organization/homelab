@@ -53,6 +53,7 @@ your project (Git)
     fleet.db                            the database Litestream replicates
     definition.json                     the stored configuration as a file, rewritten from fleet.db
     replicated.json, litestream.yml     bookkeeping
+    superseded.db                       the newer copy kept when the bucket answered with an older version
 ~/.config/homelab/bucket.json         optional: credentials saved for unattended runs
 ~/.config/homelab/fleet.json          the copy converge installs for launchers; never edited
 ~/.config/homelab/fleet.json.sha256   what that copy was when converge last wrote it

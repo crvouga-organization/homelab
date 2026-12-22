@@ -9,6 +9,8 @@ import type { CliOptions } from '../../../src/cli/options';
 import { GLOBAL_OPTIONS } from '../../../src/cli/program';
 import { registerFleet } from '../../../src/cli/register-fleet';
 import type { CommandOutcome } from '../../../src/cli/contracts';
+import type { FleetDefinition } from '../../../src/definition';
+import { fleet } from '../../../src/fleet-config';
 import { probe } from '../../../src/probe';
 import { recordSchedule } from '../../../src/state/history';
 import type { Report, Snapshot } from '../../../src/types';
@@ -21,6 +23,7 @@ import {
   listed,
   outcome,
   part,
+  refusal,
   temporary,
   where,
   type CliWorld,
@@ -50,6 +53,9 @@ class Machine {
    */
   revision: string | undefined;
   runs: string | undefined;
+  /** The declared machine homelab runs on; none says nothing about it. */
+  host: string | undefined;
+  definition: FleetDefinition | undefined;
 }
 
 export const machine = part((world) => {
@@ -111,6 +117,11 @@ async function dispatch(
     ...(described.revision
       ? { revision: described.revision, runs: described.runs! }
       : {}),
+    ...(described.host ? { host: described.host } : {}),
+    ...(described.definition ? { definition: described.definition } : {}),
+    readiness: async (_run, id) => [
+      { id: 'worker:sudo', status: 'pass', summary: `${id} measured itself.` },
+    ],
   };
   if (name === 'check')
     return executeFleet(
@@ -128,6 +139,18 @@ async function dispatch(
     );
   throw new Error(`${name} has no stand-ins to run against.`);
 }
+
+Given('homelab runs on the machine {string}', (world, id: string) => {
+  machine(world).host = id;
+});
+
+Given('the fleet declares the anchor {string}', (world, id: string) => {
+  machine(world).definition = { ...fleet, anchor: id };
+});
+
+Then('it is not refused for running on a worker', (world) => {
+  expect(String(refusal(world))).not.toContain('CHECK_NEEDS_MANAGER');
+});
 
 // ── The tools on this machine ────────────────────────────────────────────
 
