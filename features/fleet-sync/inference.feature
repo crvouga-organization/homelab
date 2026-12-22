@@ -112,7 +112,7 @@ Feature: The manager configures inference for active nodes
     When the fleet inference configuration is validated
     Then the inference configuration is refused with "Cloudflare Worker origins only"
 
-  Scenario Outline: Edge routing prefers a warm worker and retries only a refused reservation
+  Scenario Outline: Edge routing prefers a warm worker and moves on when it cannot answer
     Given the Cloudflare gateway has these ready replicas:
       | worker     | model | loaded | active | slots |
       | worker-one | small | true   | 1      | 2     |
@@ -122,11 +122,76 @@ Feature: The manager configures inference for active nodes
     Then the Cloudflare response is <status> and reports worker "<worker>"
     And the gateway sent generation requests in this order to "<attempts>"
 
-    Examples:
+    Examples: the worker answers, is full, or stops before its first word
       | first-status | admission | status | worker     | attempts              |
       | 200          |           | 200    | worker-one | worker-one            |
       | 503          | rejected  | 200    | worker-two | worker-one,worker-two |
-      | 503          |           | 503    |            | worker-one            |
+      | 503          |           | 200    | worker-two | worker-one,worker-two |
+      | 502          |           | 200    | worker-two | worker-one,worker-two |
+      | 530          |           | 200    | worker-two | worker-one,worker-two |
+
+    Examples: another worker would refuse it as well, or take as long
+      | first-status | admission | status | worker | attempts   |
+      | 400          |           | 400    |        | worker-one |
+      | 413          |           | 413    |        | worker-one |
+      | 504          |           | 502    |        | worker-one |
+      | 524          |           | 502    |        | worker-one |
+
+  Scenario: A connection that breaks before the answer moves the request to another worker
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active | slots |
+      | worker-one | small | true   | 0      | 1     |
+      | worker-two | small | false  | 0      | 1     |
+    And the connection to "worker-one" breaks during generation
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is 200 and reports worker "worker-two"
+    And the gateway sent generation requests in this order to "worker-one,worker-two"
+
+  Scenario Outline: A request that fails on two workers is not tried on a third
+    Given the Cloudflare gateway has these ready replicas:
+      | worker       | model | loaded | active | slots |
+      | worker-one   | small | true   | 0      | 4     |
+      | worker-two   | small | true   | 1      | 4     |
+      | worker-three | small | true   | 2      | 4     |
+    And "worker-one" responds to generation with 503 and admission ""
+    And "worker-two" responds to generation with 503 and admission "<admission>"
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is <status> and reports worker "<worker>"
+    And the gateway sent generation requests in this order to "<attempts>"
+
+    Examples: a worker that is full never began, so it does not count
+      | admission | status | worker       | attempts                           |
+      |           | 503    |              | worker-one,worker-two              |
+      | rejected  | 200    | worker-three | worker-one,worker-two,worker-three |
+
+  Scenario: A failure is reported when every other worker is full
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active | slots |
+      | worker-one | small | true   | 0      | 1     |
+      | worker-two | small | false  | 0      | 1     |
+    And "worker-one" responds to generation with 503 and admission ""
+    And "worker-two" responds to generation with 503 and admission "rejected"
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is 503 and reports worker ""
+
+  Scenario: A request that names a worker fails there
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active | slots |
+      | worker-one | small | true   | 0      | 1     |
+      | worker-two | small | true   | 0      | 1     |
+    And "worker-one" responds to generation with 503 and admission ""
+    When the Cloudflare gateway receives a streaming chat request for "small" on "worker-one"
+    Then the Cloudflare response is 503 and reports worker ""
+    And the gateway sent generation requests in this order to "worker-one"
+
+  Scenario: Nothing is generated again for a client that has left
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active | slots |
+      | worker-one | small | true   | 0      | 1     |
+      | worker-two | small | false  | 0      | 1     |
+    And the client leaves while "worker-one" generates
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the gateway sent generation requests in this order to "worker-one"
 
   Scenario: Edge model discovery shows each ready replica
     Given the Cloudflare gateway has these ready replicas:

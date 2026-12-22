@@ -63,10 +63,14 @@ The gateway compares live readiness from the worker origins. It prefers a
 warm replica with an available slot, then compares occupancy and measured
 generation speed. Only when no replica has room does it let one unload its idle
 models to serve another; active generations are never displaced. Each origin reserves capacity before dispatch and loads
-and expires models using the placement's normal budgets. The gateway tries
-another worker only when the origin explicitly refused admission before
-dispatch. It streams successful responses directly and includes the same
-model discovery and selected-node metadata as the manager gateway.
+and expires models using the placement's normal budgets. When an origin has no
+room, the gateway tries the next worker. When an origin fails before its answer
+begins, as it does while a release restarts it, the gateway tries one other
+worker and no more, so that a prompt that breaks its engine cannot reach every
+worker. A request that names a worker stays there, and an answer that has begun
+is never generated again. The gateway streams successful responses directly and
+includes the same model discovery and selected-node metadata as the manager
+gateway.
 
 Stage on a temporary Cloudflare hostname. Check discovery, streaming, and
 non-streaming chat against each worker before routing the production hostname

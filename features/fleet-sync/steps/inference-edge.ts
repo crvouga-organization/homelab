@@ -9,6 +9,11 @@ interface Edge {
   options: Record<string, string>;
   fetchOrigin: typeof fetch;
   failures: Map<string, { status: number; admission: string }>;
+  /** The workers whose connection breaks during generation. */
+  broken: Set<string>;
+  /** The worker that generates when the client leaves. */
+  leavesAt?: string;
+  client: AbortController;
   response?: Response;
 }
 const edges = new WeakMap<FleetSyncWorld, Edge>();
@@ -41,6 +46,8 @@ Given(
       ])
     );
     const failures: Edge['failures'] = new Map();
+    const broken: Edge['broken'] = new Set();
+    const client = new AbortController();
     const attempts: string[] = [];
     const reclaims: string[] = [];
     const fetchOrigin = async function (
@@ -72,6 +79,9 @@ Given(
       attempts.push(worker);
       if (new Headers(init?.headers).get('X-Homelab-Reclaim') === 'true')
         reclaims.push(worker);
+      if (edges.get(world)!.leavesAt === worker) client.abort();
+      init?.signal?.throwIfAborted();
+      if (broken.has(worker)) throw new TypeError('Network connection lost.');
       const outcome = failures.get(worker);
       if (outcome && outcome.status !== 200) {
         return new Response(null, {
@@ -87,6 +97,8 @@ Given(
       attempts,
       reclaims,
       failures,
+      broken,
+      client,
       fetchOrigin,
       options: {
         ORIGINS: JSON.stringify(origins),
@@ -110,6 +122,17 @@ Given(
   }
 );
 
+Given(
+  'the connection to {string} breaks during generation',
+  (world, worker: string) => {
+    edges.get(world)!.broken.add(worker);
+  }
+);
+
+Given('the client leaves while {string} generates', (world, worker: string) => {
+  edges.get(world)!.leavesAt = worker;
+});
+
 async function send(world: FleetSyncWorld, request: Request) {
   const edge = edges.get(world)!;
   const entrypoint = '../../../ansible/inference/edge/worker.mjs';
@@ -123,17 +146,25 @@ async function send(world: FleetSyncWorld, request: Request) {
     .fetch(request, edge.options);
 }
 
+const chat = (world: FleetSyncWorld, model: string, worker?: string) =>
+  send(
+    world,
+    new Request('https://gateway.example.org/v1/chat/completions', {
+      method: 'POST',
+      headers: worker ? { 'X-Homelab-Node': worker } : {},
+      body: JSON.stringify({ model, stream: true }),
+      signal: edges.get(world)!.client.signal,
+    })
+  );
+
 When(
   'the Cloudflare gateway receives a streaming chat request for {string}',
-  async (world, model: string) => {
-    await send(
-      world,
-      new Request('https://gateway.example.org/v1/chat/completions', {
-        method: 'POST',
-        body: JSON.stringify({ model, stream: true }),
-      })
-    );
-  }
+  (world, model: string) => chat(world, model)
+);
+
+When(
+  'the Cloudflare gateway receives a streaming chat request for {string} on {string}',
+  (world, model: string, worker: string) => chat(world, model, worker)
 );
 
 When(
