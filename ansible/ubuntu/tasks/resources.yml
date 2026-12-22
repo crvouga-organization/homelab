@@ -191,13 +191,13 @@
       # before the kernel kills one of its processes. It is a share of this
       # worker's memory that grows with its size (agentMemoryHighTiers): a
       # full development stack in one scope reclaims constantly under a share
-      # that suits a small worker. The hard cap is the same on every worker. CPUQuota keeps one
-      # session from taking every core (agentCpu, sized from the core count).
+      # that suits a small worker. The hard cap is the same on every worker.
+      # No CPUQuota: cores nobody else wants are the agent's to use. T3, SSH and
+      # Tailscale come first by CPUWeight, which costs nothing on an idle core.
       [Scope]
       MemoryHigh={{ worker_agent_memory_high }}
       MemoryMax={{ resourceSafety.agentMemoryMax }}
       MemorySwapMax={{ resourceSafety.agentSwapMax }}
-      CPUQuota={{ [worker_size.cpus | int * resourceSafety.agentCpu.scopePercentOfCores, resourceSafety.agentCpu.minScopeCpus * 100] | max }}%
       OOMPolicy=continue
       IOAccounting=yes
   register: agent_policy
@@ -291,7 +291,6 @@
       MemoryHigh={{ worker_agent_memory_high }}
       MemoryMax={{ resourceSafety.agentMemoryMax }}
       MemorySwapMax={{ resourceSafety.agentSwapMax }}
-      CPUQuota={{ [worker_size.cpus | int * resourceSafety.agentCpu.scopePercentOfCores, resourceSafety.agentCpu.minScopeCpus * 100] | max }}%
       IOAccounting=yes
   loop: '{{ resourceSafety.detachedUnits }}'
   loop_control:
@@ -340,9 +339,8 @@
       # below the aggregate, throttles that provider while the aggregate still
       # has headroom: fork fails and thread/resume stops answering.
       TasksMax={{ resourceSafety.agentSlice.tasks }}
-      # All agents together leave the reserved cores to T3 and the system
-      # (the thread slices are bounded by it; an empty quota is no quota).
-      CPUQuota={{ item.cpuQuota }}
+      # A weight and no CPUQuota: agents may use every idle core, and give way
+      # to the T3 server, whose weight is higher, as soon as it wants one.
       CPUWeight={{ resourceSafety.agentSlice.weight }}
       IOWeight={{ resourceSafety.agentSlice.weight }}
       {% if item.unit == 'app-t3code-agents' %}
@@ -359,11 +357,9 @@
     - unit: app-t3code-agents
       high: '{{ resourceSafety.agentSlice.highPercent }}'
       max: '{{ resourceSafety.agentSlice.maxPercent }}'
-      cpuQuota: '{{ [(worker_size.cpus | int - resourceSafety.agentCpu.reservedCpus) * 100, 100] | max }}%'
     - unit: app-t3code-agents-
       high: '{{ resourceSafety.agentSlice.threadHighPercent }}'
       max: '{{ resourceSafety.agentSlice.threadMaxPercent }}'
-      cpuQuota: ''
   register: agent_slices
 - name: Find property overrides for agent slices
   become: true
@@ -388,6 +384,8 @@
       - 50-TasksMaxScale.conf
       - 50-CPUWeight.conf
       - 50-IOWeight.conf
+      - 50-MemoryLow.conf
+      - 50-MemoryLowScale.conf
       - 50-IOReadBandwidthMax.conf
       - 50-IOReadIOPSMax.conf
       - 50-ManagedOOMMemoryPressure.conf
@@ -400,13 +398,15 @@
     path: '{{ item.path }}'
     state: absent
   loop: '{{ agent_override_files.files }}'
-  when: item.path is match('^.*/(?:app-t3code-agents(?:-[^/]*)?\\.slice|t3code-[^/]*\\.scope)\\.d/50-[^/]+\\.conf$') or item.path is match('^.*/app-t3code\\.slice\\.d/50-(?:(?:TasksMax|MemoryHigh|MemoryMax|MemorySwapMax)(?:Scale)?|CPUQuota(?:PeriodSec)?|AllowedCPUs)\\.conf$') or item.path is match('^.*/app\\.slice\\.d/50-(?:(?:MemoryHigh|MemoryMax|MemorySwapMax)(?:Scale)?|CPUQuota(?:PeriodSec)?|AllowedCPUs)\\.conf$')
+  when: item.path is match('^.*/(?:app-t3code-agents(?:-[^/]*)?\\.slice|t3code-[^/]*\\.scope)\\.d/50-[^/]+\\.conf$') or item.path is match('^.*/app-t3code\\.slice\\.d/50-(?:(?:TasksMax|MemoryHigh|MemoryMax|MemorySwapMax)(?:Scale)?|CPUQuota(?:PeriodSec)?|AllowedCPUs)\\.conf$') or item.path is match('^.*/app\\.slice\\.d/50-(?:(?:MemoryHigh|MemoryMax|MemorySwapMax)(?:Scale)?|CPUQuota(?:PeriodSec)?|AllowedCPUs)\\.conf$') or item.path is match('^.*/session\\.slice\\.d/50-(?:MemoryLow(?:Scale)?|CPUWeight|IOWeight)\\.conf$')
   register: agent_overrides
 # These files outrank user-.slice.d. Putting TasksMax back into one of
 # them would hide the drop-in again, so this task only removes them.
 # daemon-reload then applies the drop-in to the running slice.
 # A memory, swap or CPU limit left there sits above every agent slice: the
 # worker reclaims, swaps or leaves cores idle although its own budget has room.
+# A weight or a memory reserve left there, or on system.slice beside them,
+# makes two workers with one policy share their cores and memory differently.
 - name: Remove stale limits above the agent slices
   ansible.builtin.file:
     path: '{{ item }}'
@@ -417,6 +417,7 @@
       - user.slice
       - 'user-{{ development_uid }}.slice'
       - 'user@{{ development_uid }}.service'
+      - system.slice
     limits:
       - TasksMax
       - TasksMaxScale
@@ -429,6 +430,10 @@
       - CPUQuota
       - CPUQuotaPeriodSec
       - AllowedCPUs
+      - CPUWeight
+      - IOWeight
+      - MemoryLow
+      - MemoryLowScale
   register: user_limit_overrides
 - name: Restore declared pressure policy over worker user-service overrides
   ansible.builtin.file:

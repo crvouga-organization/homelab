@@ -22,8 +22,7 @@ def verify():
                                       '/bin/bash', '-lc', command], text=True, timeout=20)
     memory, parent, cpu, *events = result.splitlines()
     assert int(memory) == min(int(parent) // 2, policy['memoryMiB'] * 1048576)
-    quota, period = map(int, cpu.split())
-    assert quota == period
+    assert cpu.split()[0] == 'max', cpu
     assert 'oom_kill 0' in events
     heavy = runpy.run_path(str(root / 'heavy.py'))
     with TemporaryDirectory() as temporary, ExitStack() as stack:

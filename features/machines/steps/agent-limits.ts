@@ -135,6 +135,7 @@ Then(
       'user.slice',
       'user-{{ development_uid }}.slice',
       'user@{{ development_uid }}.service',
+      'system.slice',
     ]);
     for (const [property] of table.raw())
       expect(task?.vars?.['limits']).toContain(property);
@@ -172,28 +173,55 @@ Then(
       '{{ item.prefix }}-.{{ item.type | lower }}.d/60-personal-fleet.conf'
     ).split('\n');
     expect(lines).toContain('MemoryHigh={{ worker_agent_memory_high }}');
-    expect(lines.some((line) => line.startsWith('CPUQuota='))).toBe(true);
   }
 );
 
 Then(
-  'every agent scope has a CPU quota sized from the cores of the worker',
+  'converge removes the weights and memory reserves set there and on system.slice',
   () => {
-    const quota = written('t3code-.scope.d/60-personal-fleet.conf')
-      .split('\n')
-      .find((line) => line.startsWith('CPUQuota='));
-    expect(quota).toContain('worker_size.cpus');
-    expect(quota).toContain('resourceSafety.agentCpu.scopePercentOfCores');
-    expect(quota).toContain('resourceSafety.agentCpu.minScopeCpus');
+    const tasks = parse(
+      readFileSync(join(UBUNTU, 'tasks/resources.yml'), 'utf8')
+    ) as Task[];
+    const limits = tasks.find(
+      (entry) => entry.name === 'Remove stale limits above the agent slices'
+    )?.vars?.['limits'];
+    for (const property of ['CPUWeight', 'IOWeight', 'MemoryLow'])
+      expect(limits).toContain(property);
   }
 );
 
 Then(
-  'the tool wrapper bounds each tool by memory.max and a CPU quota, with no memory.high',
+  'no agent slice, agent scope, detached job or shell tool has a CPU quota',
+  () => {
+    for (const file of [
+      't3code-.scope.d/60-personal-fleet.conf',
+      't3code-codex-.scope.d/60-personal-fleet.conf',
+      '{{ item.prefix }}-.{{ item.type | lower }}.d/60-personal-fleet.conf',
+      '{{ item.unit }}.slice.d/60-personal-fleet.conf',
+    ])
+      expect(written(file)).not.toMatch(/^CPUQuota=/m);
+    expect(readFileSync(join(UBUNTU, 'agent-tool.py'), 'utf8')).not.toContain(
+      'property=CPUQuota'
+    );
+  }
+);
+
+Then('the T3 server has a higher CPU weight than all agents together', () => {
+  const server = /CPUWeight=(\d+)/.exec(
+    readFileSync(join(UBUNTU, 't3-headless.yml'), 'utf8')
+  )?.[1];
+  const agents = (policy()['agentSlice'] as { weight: number }).weight;
+  expect(written('{{ item.unit }}.slice.d/60-personal-fleet.conf')).toContain(
+    'CPUWeight={{ resourceSafety.agentSlice.weight }}'
+  );
+  expect(Number(server)).toBeGreaterThan(agents);
+});
+
+Then(
+  'the tool wrapper bounds each tool by memory.max, with no memory.high',
   () => {
     const tool = readFileSync(join(UBUNTU, 'agent-tool.py'), 'utf8');
     expect(tool).toContain("'--property=MemoryMax=' + str(budget)");
     expect(tool).not.toContain("'--property=MemoryHigh=");
-    expect(tool).toContain("'--property=CPUQuota=%d%%' % quota");
   }
 );

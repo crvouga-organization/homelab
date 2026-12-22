@@ -229,7 +229,8 @@ those runtime overrides as the worker user and reloads the user manager.
 Converge also removes the task cap and any memory, swap, `CPUQuota` and
 `AllowedCPUs` limit that `set-property` left on `app-t3code.slice`, on the
 designated user's `user-<uid>.slice` and `user@<uid>.service`, and on
-`user.slice` (a stale `TasksMax` there rejects forks for the whole login; a
+`user.slice`, and a `CPUWeight`, `IOWeight` or `MemoryLow` set there, on
+`system.slice` or on `session.slice` (a stale `TasksMax` there rejects forks for the whole login; a
 stale memory or CPU limit makes the worker reclaim or queue with room to
 spare). `AGENT_LIMIT_OVERRIDDEN` names the property, its value and its file. It writes the declared per-user task cap
 in `user-.slice.d` and removes the `system.control` task cap, which would
@@ -629,14 +630,20 @@ outside the bounded scope.
 
 A tool scope has no `MemoryHigh`: a tool above that line that cannot reclaim
 is throttled by the kernel for hours instead of being killed, a hang an agent
-cannot tell from work, so it is killed at its cap and told why. Its CPU is
-bounded: `CPUQuota` is `agentCpu.toolPercentOfCores` of the worker's cores
-(never under one CPU). Each
+cannot tell from work, so it is killed at its cap and told why. Each
 agent scope (`t3code-*.scope`) has the same `MemoryHigh` below its
-`MemoryMax` (`agentMemoryHighTiers`, `agentMemoryMax`) and a `CPUQuota` of
-`agentCpu.scopePercentOfCores` of the cores, and all agents together leave
-`agentCpu.reservedCpus` cores to T3 and the system (the quota of
-`app-t3code-agents.slice`). The reclaim line of an agent scope follows the size of the worker: the last
+`MemoryMax` (`agentMemoryHighTiers`, `agentMemoryMax`).
+
+No agent, tool or detached job has a CPU quota: a quota holds work back while
+cores are idle. The order is kept by weight, which only counts when a core is
+wanted twice: the T3 server, SSH and Tailscale have a `CPUWeight` of 1000 and
+all agents together `agentSlice.weight` (50). A tool starts with as many
+parallel jobs as `agentCpu.toolJobsPercentOfCores` of the cores divided by the
+running agents, to bound the memory of a build; an agent may ask for more.
+Heavy tools still queue for a slot, and a hot worker admits one at a time.
+The clock ceiling (`docs/quiet-operation.md`) bounds the heat.
+
+The reclaim line of an agent scope follows the size of the worker: the last
 tier of `agentMemoryHighTiers` the worker's memory reaches (22% below 24 GiB,
 25% from 24 GiB, 28% from 48 GiB). A full development stack and a mobile
 bundler in one Claude scope next to shared Codex jobs reclaimed constantly
