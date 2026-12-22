@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import socket
+import struct
 import sys
 import tempfile
 import unittest
@@ -27,13 +28,29 @@ def settings():
              memoryMiB=1536, context=2048, idleSeconds=30, tools=True)])
 
 
+def gguf(**fields):
+    def text(value):
+        return struct.pack("<Q", len(value)) + value.encode()
+
+    out = b"GGUF" + struct.pack("<IQQ", 3, 0, len(fields) + 1)
+    for key, value in fields.items():
+        out += text(key.replace("__", "."))
+        if isinstance(value, str):
+            out += struct.pack("<I", 8) + text(value)
+        elif isinstance(value, list):
+            out += struct.pack("<IIQ", 9, 4, len(value)) + struct.pack(f"<{len(value)}I", *value)
+        else:
+            out += struct.pack("<II", 4, value)
+    return out + text("tokenizer.ggml.tokens") + b"never read"
+
+
 class Opener:
     def __init__(self, data):
         self.data = data
 
     def open(self, url, timeout):
         self.url = url
-        return io.BytesIO(json.dumps(self.data).encode())
+        return io.BytesIO(self.data if isinstance(self.data, bytes) else json.dumps(self.data).encode())
 
 
 class LiveNode:
@@ -65,12 +82,29 @@ class Resolving(unittest.TestCase):
                 control.resolve(source, None)
             self.assertEqual(caught.exception.code, "INVALID_SOURCE")
 
+    def test_the_cache_of_a_token_is_read_from_the_head_of_the_file(self):
+        shape = dict(general__architecture="x", x__block_count=3, x__embedding_length=64, x__attention__head_count=4)
+        for fields, size in ((shape, 2 * 32 * 4 * 3),
+                             (dict(shape, x__attention__head_count_kv=2), 2 * 32 * 2 * 3),
+                             (dict(shape, x__attention__head_count_kv=[2, 0, 1]), 2 * 32 * 3),
+                             (dict(shape, x__attention__key_length=8, x__attention__value_length=4), 2 * 12 * 4 * 3)):
+            opener = Opener(gguf(**fields))
+            self.assertEqual(control.kv_bytes(PIN, opener), size)
+        self.assertEqual(opener.url.get_header("Range"), "bytes=0-1048575")
+        for data in (b"", b"GGUF", b"<html>", gguf(general__architecture="x"), gguf(**shape)[:60]):
+            self.assertIsNone(control.kv_bytes(PIN, Opener(data)))
+
     def test_a_placement_defaults_to_the_device_and_the_size_of_the_file(self):
         config = settings()
         hardware = dict(devices=["Vulkan0"], cpu=12)
-        spec = control.placement({}, PIN, config, hardware)
+        spec = control.placement({}, PIN, config, hardware, 32768)
         self.assertEqual((spec["model"], spec["device"], spec["memoryMiB"], spec["batch"]),
-                         ("coder-q4", "Vulkan0", 2048 + control.OVERHEAD, 1024))
+                         ("coder-q4", "Vulkan0", 2048 + 1024 + control.OVERHEAD, 1024))
+        # The cache size is an upper bound: it never exceeds the budget.
+        self.assertEqual(control.placement({}, PIN, config, hardware, 1 << 20)["memoryMiB"], 8192)
+        with self.assertRaises(control.Refused) as caught:
+            control.placement({}, dict(PIN, bytes=8000 << 20), config, hardware)
+        self.assertEqual(caught.exception.code, "MODEL_TOO_LARGE")
         spec = control.placement(dict(device="cpu", context=4096, name="c"), PIN, config, hardware)
         self.assertEqual((spec["model"], spec["threads"], spec["context"]), ("c", 6, 4096))
         self.assertNotIn("batch", spec)
@@ -96,6 +130,7 @@ class Controlling(unittest.TestCase):
         self.enterContext(patch.object(nodes, "memory", return_value=(32000, 20000)))
         self.enterContext(patch.object(nodes, "admission_memory", return_value=20000))
         self.enterContext(patch.object(control, "resolve", return_value=dict(PIN)))
+        self.enterContext(patch.object(control, "kv_bytes", return_value=None))
         disk = self.enterContext(patch.object(control.shutil, "disk_usage"))
         disk.return_value.free = 1 << 40
         self.disk = disk

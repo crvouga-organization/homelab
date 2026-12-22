@@ -4,6 +4,7 @@ The origin listens on a Unix socket in its private directory. Only the worker's
 own account can open it, and the tunnel never reaches it. Run as a program this
 file sends one JSON request from stdin and prints the reply.
 """
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import re
 import shutil
 import socket
 import socketserver
+import struct
 import sys
 import tempfile
 import threading
@@ -28,8 +30,8 @@ ALIAS = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")
 DEVICE = re.compile(r"cpu|(?:Vulkan|CUDA|MTL)(?:0|[1-9][0-9]?)")
 # Leave the machine room to work: a download is refused rather than fill it.
 SPARE = 20 << 30
-# KV cache, compute buffers and prompt snapshots of one slot of a coding agent.
-OVERHEAD = 2560
+# Compute buffers, prompt snapshots and the server itself, beside weights and KV cache.
+OVERHEAD = 1536
 # The ranges fleet.json accepts for the same fields (src/inference.ts).
 RANGES = dict(slots=(1, 128), context=(1, 1048576), threads=(1, 1024), memoryMiB=(1, 16777216),
               idleSeconds=(0, 86400), batch=(32, 4096))
@@ -56,6 +58,56 @@ def place(spec, node):
     if spec["memoryMiB"] > node["budgetMiB"]:
         raise Refused("MODEL_TOO_LARGE")
     return spec
+
+
+def header(stream):
+    """Yield the metadata of a GGUF file, up to its tokenizer."""
+    def read(form):
+        return struct.unpack("<" + form, stream.read(struct.calcsize("<" + form)))[0]
+
+    def text():
+        return stream.read(read("Q")).decode()
+
+    def value(kind):
+        if kind == 8:
+            return text()
+        if kind == 9:
+            kind, count = read("I"), read("Q")
+            if count > 4096:
+                raise ValueError("unexpected array")
+            return [value(kind) for _ in range(count)]
+        return read("BbHhIif?__Qqd"[kind])
+
+    if stream.read(4) != b"GGUF" or read("I") not in (2, 3):
+        raise ValueError("not a GGUF file")
+    read("Q")
+    for _ in range(min(read("Q"), 4096)):
+        key = text()
+        if key.startswith("tokenizer."):
+            return
+        yield key, value(read("I"))
+
+
+def kv_bytes(pin, opener=None):
+    """The most KV cache one token takes, from the header of the remote file.
+
+    Some layers of some models keep less, so this is an upper bound. None when
+    the header cannot be read.
+    """
+    opener = opener or urllib.request.build_opener(artifacts._Redirects())
+    try:
+        request = urllib.request.Request(pin["url"], headers={"Range": "bytes=0-1048575"})
+        with opener.open(request, timeout=30) as response:
+            fields = dict(header(io.BytesIO(response.read(1 << 20))))
+        fields = {k.removeprefix(fields["general.architecture"] + "."): v for k, v in fields.items()}
+        heads = fields["attention.head_count"]
+        layers = fields["block_count"]
+        kv = fields.get("attention.head_count_kv", heads)
+        size = [fields.get(f"attention.{part}_length") or fields["embedding_length"] // max(
+            heads if isinstance(heads, list) else [heads]) for part in ("key", "value")]
+        return 2 * sum(size) * (sum(kv) if isinstance(kv, list) else kv * layers)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error, ZeroDivisionError):
+        return None
 
 
 def resolve(source, opener=None):
@@ -88,7 +140,7 @@ def resolve(source, opener=None):
     return pin
 
 
-def placement(request, pin, node, hardware):
+def placement(request, pin, node, hardware, kv=None):
     """Fill in what the request leaves open from the file and the machine."""
     chosen = {k: request[k] for k in ("device", *RANGES) if request.get(k) is not None}
     devices = hardware.get("devices") or []
@@ -99,10 +151,18 @@ def placement(request, pin, node, hardware):
     spec = dict(model=request.get("name") or stem[:64].lower(), engine="llama.cpp", device=device,
                 slots=1, context=32768, idleSeconds=900, tools=True, state="serve",
                 threads=min(8, max(1, (hardware.get("cpu") or 2) // 2)) if device == "cpu" else 4,
-                memoryMiB=(pin["bytes"] >> 20) + OVERHEAD)
+                memoryMiB=1)
     if device != "cpu":
         spec["batch"] = 1024
-    return place({**spec, **chosen}, node)
+    spec = place({**spec, **chosen}, node)
+    if "memoryMiB" not in chosen:
+        least = (pin["bytes"] >> 20) + OVERHEAD
+        if least > node["budgetMiB"]:
+            raise Refused("MODEL_TOO_LARGE")
+        # The cache is an upper bound, so the whole budget may well be enough.
+        cache = (kv or 1 << 16) * spec["context"] * spec["slots"] >> 20
+        spec["memoryMiB"] = min(least + cache, node["budgetMiB"])
+    return spec
 
 
 def restore(node, catalog, path=RUNTIME):
@@ -221,7 +281,8 @@ class Control:
         if name is not None and (not isinstance(name, str) or not ALIAS.fullmatch(name)):
             raise Refused("INVALID_PLACEMENT")
         pin = resolve(request.get("source"))
-        spec = placement(request, pin, self.session.node, self.session.status.get("hardware", {}))
+        spec = placement(request, pin, self.session.node, self.session.status.get("hardware", {}),
+                         kv_bytes(pin))
         name = spec["model"]
         if name in self.router.catalog:
             raise Refused("MODEL_EXISTS")

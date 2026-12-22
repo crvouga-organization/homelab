@@ -96,7 +96,10 @@ homelab models --node worker-one --remove coder  # stop serving it, delete its f
 up its commit, size and SHA-256 now, and downloads and verifies exactly that. The
 model appears in `/v1/models` of the gateway when it is ready. Defaults come from
 the file and the machine: the GPU if there is one, one slot, 32768 tokens of
-context, a memory limit of the file's size and 2560 MiB, and tools allowed.
+context and tools allowed. The memory limit is the size of the file, of the cache
+for that context as the header of the file describes it, and 1536 MiB, or the
+whole budget when that is less. A smaller limit leaves room for other models:
+set it once `homelab models` has shown that the model works.
 `--context`, `--memory`, `--device`, `--threads`, `--batch` and `--idle` change
 them. The budget in `fleet.json` still holds: a model that needs more than
 `budgetMiB` is refused, and so is a download that leaves less than 20 GiB of

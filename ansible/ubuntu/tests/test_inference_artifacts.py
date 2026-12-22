@@ -8,7 +8,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).parents[2] / "inference" / "artifacts.py"
 SPEC = importlib.util.spec_from_file_location("artifacts", SOURCE)
@@ -89,6 +89,22 @@ class Artifacts(unittest.TestCase):
         artifacts.remove(self.model)
         artifacts.remove(self.model)
         self.assertFalse(path.exists())
+
+    def test_a_download_reports_its_progress_and_can_be_ended(self):
+        seen = []
+        artifacts.fetch(self.model, seen.append)
+        self.assertEqual(seen[-1], self.model["bytes"])
+        artifacts.remove(self.model)
+        with self.assertRaises(InterruptedError):
+            artifacts.fetch(self.model, Mock(side_effect=InterruptedError))
+        self.assertEqual(list((self.root / "models").iterdir()), [])
+
+    def test_the_rest_of_a_killed_download_is_cleared(self):
+        stage = self.root / "models" / "tmpkilled"
+        stage.mkdir(parents=True)
+        (stage / "download").write_bytes(b"GGUFpart")
+        path = artifacts.fetch(self.model)
+        self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_failed_download_preserves_prior_file(self):
         path = artifacts.fetch(self.model)

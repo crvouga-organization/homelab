@@ -330,7 +330,7 @@ export function registerModels(
     .option('--context <tokens>', 'With --add: context size, 32768 by default')
     .option(
       '--memory <MiB>',
-      'With --add: its memory limit, the file and 2560 MiB by default'
+      'With --add: its memory limit; by default from the file and the context'
     )
     .option('--threads <count>', 'With --add: CPU threads')
     .option('--batch <tokens>', 'With --add: prompt tokens read at once')

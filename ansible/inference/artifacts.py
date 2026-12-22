@@ -98,6 +98,11 @@ def fetch(spec: dict, progress=lambda done: None) -> Path:
     """`progress` is told the bytes so far, and ends the download by raising."""
     path = _model(spec)
     with _locked(path.parent):
+        # Only the holder of the lock stages files here, so what is left is of
+        # a download that was killed. It can be many GiB.
+        for stage in path.parent.glob("tmp*"):
+            if stage.is_dir() and not stage.is_symlink():
+                shutil.rmtree(stage, ignore_errors=True)
         if (not path.is_symlink() and path.is_file() and path.stat().st_size == spec["bytes"]
                 and _gguf(path) and _digest(path) == spec["sha256"]):
             return path
