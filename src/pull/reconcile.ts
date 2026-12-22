@@ -363,31 +363,32 @@ async function ensureToolchain(
     await atomicWriteFile(readyFile, key);
     return null;
   }
-  if (!existsSync(join(checkout, 'node_modules'))) {
-    const install = await run(
-      [
-        'mise',
-        'exec',
-        '--locked',
-        'bun',
-        '--',
-        'bun',
-        'install',
-        '--frozen-lockfile',
-      ],
-      { cwd: checkout, timeoutMs: 1_800_000 }
-    );
-    if (!install.ok) {
-      return {
-        id: 'worker:pull-sync',
-        status: 'fail',
-        summary: 'TOOLCHAIN_FROZEN_DEPENDENCIES_FAILED',
-        remedy: {
-          action:
-            'Frozen dependencies could not be installed for the pulled revision. Check network and disk space on the worker.',
-        },
-      };
-    }
+  // Every time, not only without `node_modules`: an install that failed or was
+  // interrupted leaves that directory incomplete, and a complete one costs
+  // milliseconds and no network.
+  const install = await run(
+    [
+      'mise',
+      'exec',
+      '--locked',
+      'bun',
+      '--',
+      'bun',
+      'install',
+      '--frozen-lockfile',
+    ],
+    { cwd: checkout, timeoutMs: 1_800_000 }
+  );
+  if (!install.ok) {
+    return {
+      id: 'worker:pull-sync',
+      status: 'fail',
+      summary: 'TOOLCHAIN_FROZEN_DEPENDENCIES_FAILED',
+      remedy: {
+        action:
+          'Frozen dependencies could not be installed for the pulled revision. Check network and disk space on the worker.',
+      },
+    };
   }
   return null;
 }
