@@ -26,7 +26,7 @@ export function vmContainerArguments(input: {
   artifacts: string;
   verification: string;
   image: string;
-  mode: 'baseline' | 'bootstrap';
+  mode: 'baseline' | 'runtime' | 'bootstrap';
   bootstrap?: string;
   desktop?: boolean;
   /** Run the load soak test of this many seconds instead of the rest of the baseline run. */

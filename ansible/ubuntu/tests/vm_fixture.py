@@ -8,7 +8,7 @@ class FixtureSetupError(RuntimeError):
 
 def validate_fixture_paths(workspace, artifacts, verification, mode, bootstrap=None):
     workspace, artifacts, verification = map(Path, (workspace, artifacts, verification))
-    if mode not in ('baseline', 'bootstrap'):
+    if mode not in ('baseline', 'runtime', 'bootstrap'):
         raise FixtureSetupError('Unknown VM fixture mode')
     if (artifacts / 'guest.qcow2').exists():
         raise FixtureSetupError('Use a fresh artifact directory; a partially modified guest cannot be reused')

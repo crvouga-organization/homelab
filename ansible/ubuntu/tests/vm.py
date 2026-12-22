@@ -19,6 +19,9 @@ from vm_fixture import memory_fixture_ready, validate_fixture_paths
 ROOT = Path('/artifacts')
 MODE = os.environ.get('HOMELAB_VM_MODE', 'baseline')
 BOOTSTRAP = MODE == 'bootstrap'
+# What runs on a converged worker, after one apply. Applying it again is what
+# `baseline` tests; both in one guest take longer than a night's job may.
+RUNTIME = MODE == 'runtime'
 # A worker converged from an Ubuntu Desktop image ends headless: the guest
 # installs the desktop first, several GiB and a graphical login on QEMU's
 # virtual display. Opt in with FLEET_TEST_DESKTOP=1.
@@ -336,6 +339,35 @@ sudo journalctl -u personal-fleet-pressure-guard --since=@{started} -o cat | gre
         quiet_process.wait(timeout=10)
 
 
+def test_reapply(ssh, command):
+    """What applying the baseline again does: migrate, change nothing, repair."""
+    # Simulate an installed old policy and both persistent and runtime
+    # overrides on existing slices; converge must migrate them live.
+    run(ssh + [f"""set -eu
+systemd-run --user --unit={QUIET} --slice={THREAD}.slice sleep 600
+systemctl --user show {QUIET} -p MainPID --value > migration.pid
+systemctl show user@$(id -u).service -p MainPID --value > migration-user-service.pid
+sudo systemctl set-property user@$(id -u).service ManagedOOMMemoryPressure=kill
+sudo systemctl set-property --runtime user@$(id -u).service ManagedOOMMemoryPressure=kill
+systemctl --user set-property app.slice MemorySwapMax=4G
+systemctl --user set-property --runtime app.slice MemorySwapMax=4G
+for unit in {AGENTS}.slice {THREAD}.slice; do
+  systemctl --user set-property "$unit" ManagedOOMMemoryPressure=kill
+  systemctl --user set-property --runtime "$unit" ManagedOOMMemoryPressure=kill
+done
+"""])
+    second = run(ssh + [command])
+    (ROOT / 'repeat-apply.log').write_text(second.stdout + second.stderr)
+    assert 'changed=0' not in second.stdout, 'migration did not remove old overrides'
+    check_slice_policy(ssh, check_io=False)
+    run(ssh + [f'test "$(cat migration.pid)" = "$(systemctl --user show {QUIET} -p MainPID --value)" && systemctl --user stop {QUIET}'])
+    run(ssh + ['test "$(cat migration-user-service.pid)" = "$(systemctl show user@$(id -u).service -p MainPID --value)"'])
+    third = run(ssh + [command])
+    assert 'changed=0' in third.stdout, 'post-migration run changed configuration'
+    check_admission(ssh)
+    test_drift(ssh, command)
+
+
 def main():
     ROOT.mkdir(exist_ok=True)
     validate_fixture_paths('/workspace', ROOT, '/verification', MODE, '/bootstrap' if BOOTSTRAP else None)
@@ -437,31 +469,8 @@ ssh_keys:
             assert t3, 'the desktop image test requires the pinned T3 build'
             test_desktop_image(ssh, command, fixture_setup)
             return
-        # Simulate an installed old policy and both persistent and runtime
-        # overrides on existing slices; converge must migrate them live.
-        run(ssh + [f"""set -eu
-systemd-run --user --unit={QUIET} --slice={THREAD}.slice sleep 600
-systemctl --user show {QUIET} -p MainPID --value > migration.pid
-systemctl show user@$(id -u).service -p MainPID --value > migration-user-service.pid
-sudo systemctl set-property user@$(id -u).service ManagedOOMMemoryPressure=kill
-sudo systemctl set-property --runtime user@$(id -u).service ManagedOOMMemoryPressure=kill
-systemctl --user set-property app.slice MemorySwapMax=4G
-systemctl --user set-property --runtime app.slice MemorySwapMax=4G
-for unit in {AGENTS}.slice {THREAD}.slice; do
-  systemctl --user set-property "$unit" ManagedOOMMemoryPressure=kill
-  systemctl --user set-property --runtime "$unit" ManagedOOMMemoryPressure=kill
-done
-"""])
-        second = run(ssh + [command])
-        (ROOT / 'repeat-apply.log').write_text(second.stdout + second.stderr)
-        assert 'changed=0' not in second.stdout, 'migration did not remove old overrides'
-        check_slice_policy(ssh, check_io=False)
-        run(ssh + [f'test "$(cat migration.pid)" = "$(systemctl --user show {QUIET} -p MainPID --value)" && systemctl --user stop {QUIET}'])
-        run(ssh + ['test "$(cat migration-user-service.pid)" = "$(systemctl show user@$(id -u).service -p MainPID --value)"'])
-        third = run(ssh + [command])
-        assert 'changed=0' in third.stdout, 'post-migration run changed configuration'
-        check_admission(ssh)
-        test_drift(ssh, command)
+        if not RUNTIME:
+            test_reapply(ssh, command)
         run(ssh + ['test "$(cat work/uncommitted)" = preserved && sudo visudo -c && test "$(systemctl is-enabled sleep.target)" = masked'])
         # No tailnet here and the session arrives from outside it: the firewall
         # loads, but keeps SSH open rather than lock the test out.
@@ -475,6 +484,9 @@ done
         # Keep the live migration checks above on the original user manager.
         # Start a fresh one with the baseline's I/O delegation before testing T3.
         reboot(ssh)
+        if not RUNTIME and not SOAK_SECONDS:
+            print(json.dumps({'passed': ['Ubuntu baseline apply', 'migration of old overrides', 'repeat no-op', 'sudoers validation', 'sleep target masked', 'keys-only sshd without root login, and the fleet firewall loaded at apply', 'reboot and fresh SSH', 'sleep/SSH drift repair and injected capacity gate', 'uncommitted file preserved'], 'unverified': ['what runs on the worker: HOMELAB_VM_MODE=runtime']}), flush=True)
+            return
         t3 = test_headless(ssh)
         if SOAK_SECONDS:
             test_soak(ssh, SERVER)
@@ -505,7 +517,7 @@ done
             (ROOT / 'boot-policy-evidence.json').write_text(evidence.stdout)
             print('production boot-policy observer passed after VM reboot', flush=True)
         run(ssh + ['systemctl is-active beszel-agent.service && test \"$(sudo cat /var/lib/beszel-agent/fixture-preserved)\" = preserved'])
-        print(json.dumps({'passed': ['Ubuntu baseline apply', 'repeat no-op', 'sudoers validation', 'sleep target masked', 'reboot and fresh SSH', 'uncommitted file preserved', 'sleep/SSH drift repair and injected capacity gate', 'native Beszel agent no-op/crash/reboot with intentionally unreachable fixture hub', 'keys-only sshd without root login, and the fleet firewall loaded at apply and boot with SSH kept open while no tailnet session proves the manager path', 'tailnet-only port: its rule loaded at apply and at boot, worker:exposure passing for a listener on every address and failing for a declared port without a loaded rule, and the port closed on the guest network interface while a public port answers'] + (['headless T3 server: install, no-op, killed process restarted, stopped server started by the recovery timer, started at boot with nobody logged in, managed update policy, its CPU/I/O/memory reserve, agent scopes started from its environment in the agents slice under the managed limits and surviving its restart, the headless browser of the web profile launched from its environment, a pairing code minted by the pinned CLI, the idle probe reading its state, answering within the boot limit after an unclean power cycle'] if t3 else []), 'unverified': ['Tailscale', 'closing public SSH over a tailnet session', 'paired T3', 'Beszel agent/private metrics', 'full remote bootstrap']}), flush=True)
+        print(json.dumps({'passed': ['Ubuntu baseline apply', 'sudoers validation', 'sleep target masked', 'reboot and fresh SSH', 'uncommitted file preserved', 'native Beszel agent no-op/crash/reboot with intentionally unreachable fixture hub', 'keys-only sshd without root login, and the fleet firewall loaded at apply and boot with SSH kept open while no tailnet session proves the manager path', 'tailnet-only port: its rule loaded at apply and at boot, worker:exposure passing for a listener on every address and failing for a declared port without a loaded rule, and the port closed on the guest network interface while a public port answers'] + (['headless T3 server: install, no-op, killed process restarted, stopped server started by the recovery timer, started at boot with nobody logged in, managed update policy, its CPU/I/O/memory reserve, agent scopes started from its environment in the agents slice under the managed limits and surviving its restart, the headless browser of the web profile launched from its environment, a pairing code minted by the pinned CLI, the idle probe reading its state, answering within the boot limit after an unclean power cycle'] if t3 else []), 'unverified': ['Tailscale', 'closing public SSH over a tailnet session', 'paired T3', 'Beszel agent/private metrics', 'full remote bootstrap']}), flush=True)
     finally:
         # Preserve failure evidence on disk before terminating the disposable VM.
         # This is fixture cleanup, not a claimed power-loss acceptance test.
