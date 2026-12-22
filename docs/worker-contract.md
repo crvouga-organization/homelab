@@ -437,7 +437,9 @@ On Ubuntu workers the low-disk guard covers user leaf cgroups and the managed
 collector's cgroup, including slow writers and newly appearing groups. It
 does not stop unrelated system services. The collector refuses remote fetches
 below its declared pressure reserve and caps each fetch process’s output file
-size using the policy’s `diskGcFetchMaxMiB`; a failed/refused fetch keeps worktrees.
+size using the policy’s `diskGcFetchMaxMiB`; after a failed or refused
+fetch, that repository's worktrees go only when idle with all work pushed or in a
+recovery ref.
 Stale unopened Git temporary packs are collected independently of fetching.
 An incomplete open-file inventory keeps all temporary packs.
 
