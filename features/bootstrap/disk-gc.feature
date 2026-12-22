@@ -324,6 +324,79 @@ Feature: The disk GC removes only what a node can rebuild
         | 0    | a commit merged into the remote's main branch           | removed |
         | 0    | a branch pushed with no commit of its own               | kept    |
 
+    Scenario Outline: The WIP guard's save counts only while it holds the worktree's files: <work>
+      A copied or unpacked file keeps its old time, so times alone do not show
+      that work was added after the save.
+      Given an agent worktree "fix-login" of the checkout under ".t3/worktrees/project" with <work>
+      And the worktree was last used 1 days ago
+      When the disk GC of a disposable fleet runs with these limits:
+        | --worktree-root      | .t3/worktrees |
+        | --worktree-idle-days | 0.25          |
+      Then the worktree is kept
+      And the run says the worktree is kept as "uncommitted_not_in_recovery_ref"
+
+      Examples:
+        | work                                                      |
+        | an uncommitted edit the WIP guard saved, then one more file |
+        | a commit the WIP guard saved, then an uncommitted edit    |
+
+    Scenario Outline: With its remote gone, a worktree last used <days> days ago with <work> is <verdict>
+      A fetch that fails says nothing about the branch, so the worktree does
+      not go at once. It still goes when it is idle and its work is saved.
+      Given an agent worktree "fix-login" of the checkout under ".t3/worktrees/project" with <work>
+      And the worktree was last used <days> days ago
+      And the checkout's remote no longer exists
+      When the disk GC of a disposable fleet runs with these limits:
+        | --worktree-root      | .t3/worktrees |
+        | --worktree-idle-days | 0.25          |
+      Then the worktree is <verdict>
+
+      Examples:
+        | days | work                                                        | verdict |
+        | 1    | nothing unsaved                                             | removed |
+        | 1    | a pushed commit                                             | removed |
+        | 1    | an uncommitted edit the WIP guard saved                     | removed |
+        | 1    | a commit no remote holds, which the WIP guard saved         | removed |
+        | 0    | nothing unsaved                                             | kept    |
+        | 0    | a commit merged into the remote's main branch               | kept    |
+        | 0    | a pushed commit whose branch was deleted on the remote      | kept    |
+        | 0    | an uncommitted edit the WIP guard saved                     | kept    |
+        | 1    | an uncommitted edit                                         | kept    |
+        | 1    | an untracked file                                           | kept    |
+        | 1    | a commit no remote holds                                    | kept    |
+        | 1    | an uncommitted edit the WIP guard saved 40 days ago         | kept    |
+        | 1    | an uncommitted edit the WIP guard saved, then one more file | kept    |
+        | 1    | a commit the WIP guard saved, then an uncommitted edit      | kept    |
+        | 1    | a process running in it                                     | kept    |
+
+    Scenario Outline: On a disk too full to fetch, a worktree last used <days> days ago with <work> is <verdict>
+      That is when the disk needs the space most.
+      Given an agent worktree "fix-login" of the checkout under ".t3/worktrees/project" with <work>
+      And the worktree was last used <days> days ago
+      And a disk of 144000 MiB with 10000 MiB free
+      When the disk GC of a disposable fleet runs with these limits:
+        | --worktree-root      | .t3/worktrees |
+        | --worktree-idle-days | 0.25          |
+        | --pressure-mib       | 28800         |
+      Then the worktree is <verdict>
+
+      Examples:
+        | days | work                                          | verdict |
+        | 1    | a pushed commit                               | removed |
+        | 1    | an uncommitted edit the WIP guard saved       | removed |
+        | 0    | a commit merged into the remote's main branch | kept    |
+        | 1    | an uncommitted edit                           | kept    |
+        | 1    | a commit no remote holds                      | kept    |
+
+    Scenario: One repository that cannot be fetched does not hold back the others
+      Given an agent worktree "fix-login" of the checkout under ".t3/worktrees/project" with a commit merged into the remote's main branch
+      And the worktree was last used 0 days ago
+      And another checkout under ".t3/worktrees/project" whose remote no longer exists
+      When the disk GC of a disposable fleet runs with these limits:
+        | --worktree-root      | .t3/worktrees |
+        | --worktree-idle-days | 0.25          |
+      Then the worktree is removed
+
     Scenario: Without the disposable setting, a save in a recovery ref keeps nothing from staying
       Given an agent worktree "fix-login" of the checkout under ".t3/worktrees/project" with an uncommitted edit the WIP guard saved
       And the worktree was last used 40 days ago

@@ -530,7 +530,9 @@ and manager:
 
 A worktree a process runs in is kept by both, and so is its branch: only the
 worktree goes. A pull request closed without its branch being deleted is not
-detected; the worktree goes once it is idle and its work is saved.
+detected; the worktree goes once it is idle and its work is saved. The same
+holds for every worktree of a repository whose fetch failed or was refused for
+lack of space: whether its branch is done with is unknown.
 
 ### Shared package stores
 
