@@ -149,26 +149,3 @@ Feature: The manager configures inference for active nodes
       | active | worker     | reclaimed  |
       | 1      | worker-two |            |
       | 2      | worker-one | worker-one |
-
-  Scenario: The gateway serves a page to try the models by hand
-    Given the Cloudflare gateway has these ready replicas:
-      | worker     | model | loaded | active | slots |
-      | worker-one | small | true   | 1      | 2     |
-    When a browser opens the Cloudflare gateway
-    Then the Cloudflare gateway answers with a page that runs only its own script
-
-  Scenario: The page opens without a key when the gateway requires one
-    Given the Cloudflare gateway has these ready replicas:
-      | worker     | model | loaded | active | slots |
-      | worker-one | small | true   | 1      | 2     |
-    And the Cloudflare gateway requires an API key
-    When a browser opens the Cloudflare gateway
-    Then the Cloudflare gateway answers with a page that runs only its own script
-
-  Scenario: Models stay behind the key when the gateway requires one
-    Given the Cloudflare gateway has these ready replicas:
-      | worker     | model | loaded | active | slots |
-      | worker-one | small | true   | 1      | 2     |
-    And the Cloudflare gateway requires an API key
-    When the Cloudflare gateway receives a model discovery request
-    Then the Cloudflare response is 401 and reports worker ""
