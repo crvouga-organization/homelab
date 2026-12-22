@@ -3,8 +3,8 @@ Feature: Monitoring uses only the stock API of the pinned hub
   the PocketBase release that ships inside it. Monitoring reads and enrolls
   through the API that release serves, and nothing else: there is no custom
   endpoint, reconciler or database edit. Settings the hub keeps only in its UI
-  (network monitors, alert thresholds, backups) are documented there and only
-  read back. These paths were checked against the sources of Beszel 0.21.1
+  (network monitors, further alerts, backups) are documented there and only
+  read back. These paths were checked against the sources of Beszel 0.21.2
   and PocketBase 0.40.5.
 
   Scenario: Every hub API path the monitoring code names is a stock one
@@ -12,7 +12,9 @@ Feature: Monitoring uses only the stock API of the pinned hub
     Then they are exactly:
       | /api/backups                                    |
       | /api/beszel/info                                |
+      | /api/beszel/user-alerts                         |
       | /api/collections/_superusers/auth-with-password |
+      | /api/collections/alerts/records                 |
       | /api/collections/fingerprints/records           |
       | /api/collections/system_stats/records           |
       | /api/collections/systems/records                |

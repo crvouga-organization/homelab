@@ -13,9 +13,24 @@ export class EnrollmentHub {
   failures = 0;
   systemsCreated = 0;
   readonly writes: { path: string; body: object }[] = [];
+  /** The alerts of the account the manager is signed in as. */
+  alerts: { system: string; name: string; value: number; min: number }[] = [];
+  keepsAlerts = true;
+  readonly deleted: string[] = [];
 
-  readonly request: HubRequest = async (path, body) => {
+  readonly request: HubRequest = async (path, body, method) => {
+    if (method === 'DELETE') {
+      this.deleted.push(path);
+      return null;
+    }
     if (body) this.writes.push({ path, body });
+    if (path === '/api/beszel/user-alerts') return this.upsert(body as Row);
+    if (path.includes('/alerts/'))
+      return {
+        items: this.alerts.filter((alert) =>
+          decodeURIComponent(path).includes(`system="${alert.system}"`)
+        ),
+      };
     if (path.endsWith('/info')) return this.info;
     if (path.includes('/systems/')) {
       if (!body) return { items: this.systems };
@@ -31,6 +46,28 @@ export class EnrollmentHub {
     this.fingerprints.push(body as Row);
     return body;
   };
+
+  /** As UpsertUserAlerts of the pinned release: one alert per system and
+   * name, left alone without `overwrite`, and always a success.
+   */
+  private upsert(body: Row): Row {
+    const { name, value, min } = body as {
+      name: string;
+      value: number;
+      min: number;
+    };
+    if (this.keepsAlerts)
+      for (const system of body['systems'] as string[]) {
+        const same = (alert: { system: string; name: string }) =>
+          alert.system === system && alert.name === name;
+        if (this.alerts.some(same) && body['overwrite'] !== true) continue;
+        this.alerts = [
+          ...this.alerts.filter((alert) => !same(alert)),
+          { system, name, value, min },
+        ];
+      }
+    return { success: true };
+  }
 }
 
 /** The hub's user API as the viewer is ensured through it: an admin login,

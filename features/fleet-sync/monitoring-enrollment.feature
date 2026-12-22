@@ -27,6 +27,26 @@ Feature: converge enrolls every machine on the manager's monitoring hub
       And the command run over SSH names "monitoring/apply.ts"
       And the first check is "beszel:service"
 
+    Scenario: An enrolled worker is given the declared alerts
+      When the monitoring of that machine is synchronized at revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      Then the hub was sent these alerts:
+        | Status      |
+        | Temperature |
+        | Disk        |
+        | Memory      |
+        | LoadAvg15   |
+
+    Scenario: A worker that converges by itself is given them by the manager
+      It holds no hub login. The hub knows no thread count of this one yet, so
+      its load alert waits.
+      Given the hub knows every machine as the system "abcdefghijklmno" with the status "up", and has just received a sample
+      When the monitoring of the worker "worker-one", which converged by itself, is settled
+      Then the hub was sent these alerts:
+        | Status      |
+        | Temperature |
+        | Disk        |
+        | Memory      |
+
     Scenario: An unreachable hub stops before enrollment with a clear code
       Given the hub on the manager does not answer its health check
       And logging in to the hub would fail the scenario
@@ -77,6 +97,12 @@ Feature: converge enrolls every machine on the manager's monitoring hub
       And the manager's own agent was installed exactly once, for "manager-mac" against the hub "https://manager-mac-1.tail0a1b2c.ts.net:8443"
       And no command was run over SSH
       And the first check is "beszel:service"
+      And the hub was sent these alerts:
+        | Status      |
+        | Temperature |
+        | Disk        |
+        | Memory      |
+        | LoadAvg15   |
 
     Scenario: A failed install of the manager's agent is reported, never hidden
       Given installing the manager's own agent reports the check "beszel:installation" as "fail" with the summary "BESZEL_INSTALLATION_INCOMPLETE"
