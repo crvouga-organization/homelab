@@ -1,5 +1,9 @@
 import { agentOomCheck } from './platform/agent-oom-check';
-import { pressureEvents, t3Protection } from './platform/resource-verify';
+import {
+  pressureEvents,
+  t3Protection,
+  unbudgetedUnits,
+} from './platform/resource-verify';
 import { workerCapacity } from './worker-capacity';
 import {
   backgroundActivityChecks,
@@ -36,6 +40,7 @@ export async function workerReadiness(
     exposureCheck(exposure, run),
     gitChecks(fleet.git, run),
     pressureEvents(run),
+    unbudgetedUnits(run),
     agentOomCheck(run, userInfo().homedir),
     t3Protection(exposure.t3Port, run),
     workerCapacity(root, nodeId, run),

@@ -607,6 +607,7 @@ const pressureGuard = part((world) => ({
   scopes: [] as string[],
   decisions: 0,
   reaperRequests: 0,
+  largest: [] as { scope: string; budgeted: boolean }[],
   dryRun: false,
 }));
 
@@ -639,9 +640,12 @@ Given('the pressure guard is in dry-run mode', (world) => {
   pressureGuard(world).dryRun = true;
 });
 
-Given('host CPU PSI is {int} percent', (world, percent: number) => {
-  pressureGuard(world).cpuPsi = percent;
-});
+Given(
+  'the full CPU PSI of the agents is {int} percent',
+  (world, percent: number) => {
+    pressureGuard(world).cpuPsi = percent;
+  }
+);
 
 When(
   'the guard samples host I\\/O PSI {string} every {int} seconds with {int} device bytes per second, threshold {int}, duration {int} and cooldown {int}',
@@ -661,7 +665,15 @@ When(
       join(proc, 'pressure/memory'),
       `full avg10=${state.memoryPsi}`
     );
-    writeFileSync(join(proc, 'pressure/cpu'), `full avg10=${state.cpuPsi}`);
+    // What a kernel writes: the host has no full CPU pressure, a group does.
+    writeFileSync(
+      join(proc, 'pressure/cpu'),
+      'some avg10=99.00\nfull avg10=0.00\n'
+    );
+    writeFileSync(
+      join(state.directory, 'agents/cpu.pressure'),
+      `some avg10=99.00\nfull avg10=${state.cpuPsi}\n`
+    );
     const simulation = `
 import runpy, sys, json
 from pathlib import Path
@@ -702,7 +714,8 @@ for call in systemctl.call_args_list:
         interval,
         rate,
         threshold,
-        cpu_threshold: 80,
+        cpu_threshold: 50,
+        cpu_share: 80,
         duration,
         cooldown,
         dry_run: state.dryRun,
@@ -719,7 +732,16 @@ for call in systemctl.call_args_list:
       .trim()
       .split('\n')
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as { event: string; queued?: boolean });
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            event: string;
+            queued?: boolean;
+            scope: string;
+            budgeted: boolean;
+          }
+      );
+    state.largest = events.filter((e) => e.event === 'largest_consumer');
     state.decisions = events.filter((e) => e.event === 'agent_pressure').length;
     state.reaperRequests = events.filter(
       (e) => e.event === 'worktree_reaper_request' && e.queued
@@ -733,6 +755,23 @@ Then(
     expect(pressureGuard(world).reaperRequests).toBe(count);
   }
 );
+
+Then(
+  'it names {string} as the largest consumer {int} time(s), {word} the agent budget',
+  (world, scope: string, count: number, side: string) => {
+    const { largest } = pressureGuard(world);
+    expect(largest.map((event) => event.scope)).toEqual(
+      Array<string>(count).fill(scope)
+    );
+    expect(largest.every((event) => event.budgeted === (side === 'in'))).toBe(
+      true
+    );
+  }
+);
+
+Then('it names no largest consumer', (world) => {
+  expect(pressureGuard(world).largest).toEqual([]);
+});
 
 Then(
   'it records {int} kills and only {string} receives a kill',

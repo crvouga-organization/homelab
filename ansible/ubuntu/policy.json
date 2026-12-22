@@ -333,9 +333,17 @@
       "termSeconds": 5,
       "intervalMinutes": 5
     },
+    "detachedUnits": [
+      { "prefix": "run", "type": "Service" },
+      { "prefix": "run", "type": "Scope" },
+      { "prefix": "app-org.chromium.Chromium", "type": "Scope" },
+      { "prefix": "app-com.google.Chrome", "type": "Scope" }
+    ],
+    "unbudgetedUnitMiB": 2048,
     "pressureGuard": {
       "threshold": 50,
-      "cpuThreshold": 80,
+      "cpuThreshold": 50,
+      "cpuShare": 80,
       "duration": 30,
       "cooldown": 120,
       "interval": 5
@@ -420,13 +428,17 @@
       "coolC": 78,
       "hotCpus": 2,
       "maxWaitSeconds": 900,
+      "maxPressureWaitSeconds": 300,
       "reportEverySeconds": 30,
       "names": [
         "gradle",
         "gradlew",
-        "expo",
-        "vite",
-        "playwright",
+        "expo export",
+        "expo prebuild",
+        "expo run:android",
+        "expo run:ios",
+        "vite build",
+        "playwright test",
         "turbo",
         "tsc",
         "biome",
@@ -440,8 +452,30 @@
         "go test",
         "vitest",
         "jest",
-        "docker build"
-      ]
+        "docker build",
+        "dotnet build",
+        "dotnet test",
+        "dotnet publish"
+      ],
+      "watches": [
+        "gradle --continuous",
+        "gradle -t",
+        "gradlew --continuous",
+        "gradlew -t",
+        "turbo watch",
+        "turbo dev",
+        "tsc --watch",
+        "tsc -w",
+        "vitest --watch",
+        "vitest -w",
+        "vitest watch",
+        "vitest dev",
+        "jest --watch",
+        "jest --watchAll",
+        "bun --watch",
+        "dotnet watch"
+      ],
+      "namedMemoryMiB": { "large": 16384 }
     },
     "agentTool": {
       "memoryMiB": 8192,

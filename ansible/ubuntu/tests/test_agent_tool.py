@@ -66,6 +66,14 @@ class ToolScope(unittest.TestCase):
             with self.assertRaises(ValueError):
                 TOOL.memory_limit(self.policy, self.root)
 
+    def test_the_record_of_kills_does_not_grow_without_end(self):
+        with patch.dict(os.environ, {'XDG_STATE_HOME': str(self.root)}), patch.object(TOOL, 'OOM_LOG_BYTES', 400):
+            for cap in range(100):
+                TOOL.record_oom('AGENT_TOOL_KILLED', 'tsc', cap)
+        lines = (self.root / 'personal/agent-oom.ndjson').read_text().splitlines()
+        self.assertLess(len(lines), 12)
+        self.assertEqual(json.loads(lines[-1])['capMiB'], 99)
+
     def test_parallelism_counts_agents_in_nested_slices_but_skips_tool_subtrees(self):
         for parent in ('', 'thread.slice', 'homelab-tool-1.scope'):
             (self.root / parent / 't3code-agent.scope').mkdir(parents=True)

@@ -110,7 +110,7 @@ How the server runs:
 - **Agent scope creation.** A scope is created in the user manager, so T3's
   unit only matters for the environment T3 hands down (`XDG_RUNTIME_DIR`,
   which `systemd-run --user` needs, `TMPDIR`, `NODE_OPTIONS`), which the unit
-  declares. The limits of `t3code-*.scope` and `run-*` are drop-ins under
+  declares. The limits of `t3code-*.scope`, `run-*` and browser scopes are drop-ins under
   `/etc/systemd/user`, which match by name.
 - **The pressure guard's cgroup paths.** It is given
   `…/user@<uid>.service/app.slice/app-t3code.slice/app-t3code-agents.slice`

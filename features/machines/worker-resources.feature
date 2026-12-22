@@ -41,6 +41,11 @@ Feature: A worker's memory and disk guards are measured where they run
       | systemctl --user show app.slice --property=MemorySwapMax --value | prints 8589934592 |
       | systemctl --user show --property=TasksMax app-t3code.slice | prints TasksMax=infinity |
       | systemctl show --property=TasksMax -- user-….slice | prints TasksMax=65536 |
+      | systemctl show --property=MemoryHigh,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- user.slice | prints MemoryHigh=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
+      | systemctl show --property=MemoryHigh,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- user-….slice | prints MemoryHigh=infinity\nMemoryMax=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
+      | systemctl show --property=MemoryHigh,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- user@….service | prints MemoryHigh=infinity\nMemoryMax=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
+      | systemctl --user show --property=CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- app.slice | prints CPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
+      | systemctl --user show --property=MemoryHigh,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,AllowedCPUs,DropInPaths -- app-t3code.slice | prints MemoryHigh=infinity\nMemoryMax=infinity\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=infinity\nAllowedCPUs=\nDropInPaths= |
       | systemctl --user show --property=MemoryHigh,MemoryMax,MemorySwapMax,TasksMax app-t3code-agents-*.slice | prints MemoryHigh=6012534784\nMemoryMax=6699352064\nMemorySwapMax=8589934592\nTasksMax=16384 |
       | sudo -n journalctl …--unit=systemd-oomd.service… | succeeds |
       | systemctl --user show app-t3code-agents-*.slice … | prints auto |
@@ -151,6 +156,74 @@ Feature: A worker's memory and disk guards are measured where they run
     When the resource safety of the worker whose home is "/home/fixture" is measured
     Then the summary of the check is "AGENT_LIMIT_OVERRIDDEN"
     And the resource remedy includes "Shared provider scope MemoryMax expected infinity, observed 9192091648"
+
+  Scenario Outline: A limit left above the agent slices is found with its file
+    A `systemctl set-property` on a slice above the agents holds for all of
+    them. A user slice left at 24 of 32 CPUs and a memory line below the
+    declared budget made a worker reclaim and queue with room to spare.
+    Given the command "<command>" prints <property>=<value>\nDropInPaths=/etc/systemd/system.control/a.slice.d/50-<file>.conf
+    When the resource safety of the worker whose home is "/home/fixture" is measured
+    Then the summary of the check is "AGENT_LIMIT_OVERRIDDEN"
+    And the resource remedy includes "<unit> has a <file> homelab does not declare (<value>, from /etc/systemd/system.control/a.slice.d/50-<file>.conf)"
+
+    Examples:
+      | unit             | command                                                              | property           | file          | value       |
+      | the user slice   | systemctl show --property=MemoryHigh,…,DropInPaths -- user-….slice    | MemoryHigh         | MemoryHigh    | 49392123904 |
+      | the user slice   | systemctl show --property=MemoryHigh,…,DropInPaths -- user-….slice    | MemorySwapMax      | MemorySwapMax | 4294967296  |
+      | the user slice   | systemctl show --property=MemoryHigh,…,DropInPaths -- user-….slice    | CPUQuotaPerSecUSec | CPUQuota      | 24s         |
+      | the user slice   | systemctl show --property=MemoryHigh,…,DropInPaths -- user-….slice    | AllowedCPUs        | AllowedCPUs   | 4-15 20-31  |
+      | the user service | systemctl show --property=MemoryHigh,…,DropInPaths -- user@….service  | MemoryMax          | MemoryMax     | 1073741824  |
+      | app.slice        | systemctl --user show --property=CPUQuotaPerSecUSec,…,DropInPaths -- app.slice | CPUQuotaPerSecUSec | CPUQuota | 8s |
+      | app-t3code.slice | systemctl --user show --property=MemoryHigh,…,DropInPaths -- app-t3code.slice  | CPUQuotaPerSecUSec | CPUQuota | 16s |
+
+  Scenario: Ancestor limits that cannot be read are no proof of none
+    Given the command "systemctl show --property=MemoryHigh,…,DropInPaths -- user-….slice" fails
+    When the resource safety of the worker whose home is "/home/fixture" is measured
+    Then the summary of the check is "AGENT_LIMIT_OVERRIDDEN"
+
+  Scenario: Detached units outside the agent budget are named, the largest first
+    T3's own units, a unit in the agent budget, a unit a service manager
+    file declares and a small one are not named.
+    Given the command "systemctl --user show --property=Id,Slice,Transient,MemoryCurrent *.service *.scope" prints:
+      """
+      Id=app-org.chromium.Chromium-7.scope
+      Slice=app.slice
+      Transient=yes
+      MemoryCurrent=3221225472
+
+      Id=dev-stack.service
+      Slice=app.slice
+      Transient=yes
+      MemoryCurrent=21474836480
+
+      Id=small.service
+      Slice=app.slice
+      Transient=yes
+      MemoryCurrent=1048576
+
+      Id=budgeted.service
+      Slice=app-t3code-agents.slice
+      Transient=yes
+      MemoryCurrent=21474836480
+
+      Id=t3code-claude-a.scope
+      Slice=app-t3code-agents-fixture.slice
+      Transient=yes
+      MemoryCurrent=21474836480
+
+      Id=declared.service
+      Slice=app.slice
+      Transient=no
+      MemoryCurrent=21474836480
+      """
+    When the detached units of the worker are inspected
+    Then the check warns
+    And the summary of the check is "UNITS_OUTSIDE_AGENT_BUDGET: dev-stack.service (20480 MiB), app-org.chromium.Chromium-7.scope (3072 MiB)"
+
+  Scenario: A worker with no large detached unit passes
+    Given the command "systemctl --user show --property=Id,Slice,Transient,MemoryCurrent *.service *.scope" prints Id=small.service\nSlice=app.slice\nTransient=yes\nMemoryCurrent=1048576
+    When the detached units of the worker are inspected
+    Then the check passes
 
   Scenario: A guarded worker with headroom passes
     When the resource safety of the worker whose home is "/home/fixture" is measured

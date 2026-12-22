@@ -549,6 +549,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'The worker last applied the approved revision and its last apply succeeded.',
   'worker:pressure-events':
     'The pressure guard reports recent CPU, I/O and memory stops of agents.',
+  'worker:unbudgeted-units':
+    'No detached unit outside the agent budget holds enough memory to stall the agents beside it.',
   'worker:agent-oom':
     'The kernel killed no process inside an agent scope in the last 24 hours, so no agent saw a tool die for memory.',
   'worker:wip-guard':
