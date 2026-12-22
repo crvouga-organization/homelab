@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 532 codes; 117 need a person.
+There are 534 codes; 117 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -480,6 +480,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `BESZEL_AGENT_KEY_REJECTED`: beszel agent key rejected.
 - `BESZEL_AGENT_LOG_UNAVAILABLE`: beszel agent log unavailable.
 - `BESZEL_AGENT_TOKEN_REJECTED`: beszel agent token rejected.
+- `BESZEL_ALERTS_PENDING`: a warning: the hub has not received the machine's CPU thread count yet, so its load alert could not be set; the other alerts were. Run `homelab converge` again once `beszel:freshness` passes.
+- `BESZEL_ALERTS_UNSET`: a warning: the alerts `ansible/monitoring/policy.json` declares could not be set or read back on the hub. Confirm that the hub answers and that the fleet account may access the system, then run `homelab converge`.
 - `BESZEL_API_UNAVAILABLE`: beszel api unavailable.
 - `BESZEL_API_UNVERIFIED`: beszel api unverified.
 - `BESZEL_AUTH_REQUIRED`: beszel auth required.

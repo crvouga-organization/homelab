@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { executeFleet } from '../../../src/cli/fleet';
 import {
+  convergePulledMonitoring,
   enrollManagerMonitoring,
   synchronizeMonitoringWith,
 } from '../../../src/cli/fleet-sync-monitoring';
@@ -201,7 +202,13 @@ function access(world: FleetSyncWorld) {
           return {
             items: described.system
               ? [{ ...described.system, info: { v: described.version } }]
-              : [],
+              : world.hubRecords
+                  .filter((sent) => 'host' in sent)
+                  .map((sent) => ({ ...sent, info: { t: 8 } })),
+          };
+        if (path.includes('/alerts/'))
+          return {
+            items: world.hubRecords.filter((sent) => 'overwrite' in sent),
           };
         if (path.includes('/fingerprints/')) return { items: [] };
         // The newest sample of a system.
@@ -253,6 +260,26 @@ When(
     })(world.node!, definition, revision, world.commands.run);
   }
 );
+
+When(
+  'the monitoring of the worker {string}, which converged by itself, is settled',
+  async (world, worker: string) => {
+    world.checks = await convergePulledMonitoring(
+      worker,
+      definition,
+      world.commands.run,
+      { access: access(world) }
+    );
+  }
+);
+
+Then('the hub was sent these alerts:', (world, table: DataTable) => {
+  expect(
+    world.hubRecords.flatMap((sent) =>
+      'overwrite' in sent && 'name' in sent ? [String(sent.name)] : []
+    )
+  ).toEqual(table.list());
+});
 
 When(
   'the monitoring of the manager is enrolled from the checkout {string}',

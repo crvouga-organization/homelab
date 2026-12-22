@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "alerts": {
+    "Status": { "minutes": 10 },
+    "Temperature": { "above": 85, "minutes": 2 },
+    "Disk": { "above": 75, "minutes": 10 },
+    "Memory": { "above": 90, "minutes": 10 },
+    "LoadAvg15": { "abovePerThread": 0.75, "minutes": 15 }
+  }
+}

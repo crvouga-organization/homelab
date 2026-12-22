@@ -5,6 +5,7 @@ import {
   verifyBeszel,
   type BeszelRequest,
 } from '../../../src/monitoring/beszel';
+import { ensureAlerts } from '../../../src/monitoring/alerts';
 import { enrollBeszel } from '../../../src/monitoring/enroll';
 import {
   inspectRoute,
@@ -240,6 +241,68 @@ Then(
 
 Then('nothing was written to the hub', (world) => {
   expect(world.enrollmentHub.writes).toEqual([]);
+});
+
+// ── The declared alerts ──────────────────────────────────────────────────
+
+When(
+  /^the alerts of the machine "([^"]+)" (?:were|are) converged$/,
+  async (world, node: string) => {
+    world.alerts = await ensureAlerts(world.enrollmentHub.request, node);
+  }
+);
+
+Given('a person sets these alerts in the hub:', (world, table: DataTable) => {
+  const hub = world.enrollmentHub;
+  const set = table.hashes().map((row) => ({
+    system: String(hub.systems[0]?.['id']),
+    name: row['name']!,
+    value: Number(row['value']),
+    min: Number(row['min']),
+  }));
+  hub.alerts = [
+    ...hub.alerts.filter(
+      (alert) => !set.some(({ name }) => name === alert.name)
+    ),
+    ...set,
+  ];
+});
+
+Given('the hub keeps no alert it is sent', (world) => {
+  world.enrollmentHub.keepsAlerts = false;
+});
+
+Then('the check {string} passes', (world, id: string) => {
+  expect(world.alerts).toMatchObject({ id, status: 'pass' });
+});
+
+Then(
+  'the check {string} warns with {string}',
+  (world, id: string, summary: string) => {
+    expect(world.alerts).toMatchObject({ id, status: 'warn', summary });
+  }
+);
+
+Then('the hub holds exactly these alerts:', (world, table: DataTable) => {
+  expect(
+    world.enrollmentHub.alerts
+      .map(({ name, value, min }) => ({
+        name,
+        value: String(value),
+        min: String(min),
+      }))
+      .sort((one, other) => one.name.localeCompare(other.name))
+  ).toEqual(table.hashes() as { name: string; value: string; min: string }[]);
+});
+
+Then('{int} alerts were written to the hub in all', (world, count: number) => {
+  expect(
+    world.enrollmentHub.writes.filter(({ path }) => path.includes('alerts'))
+  ).toHaveLength(count);
+});
+
+Then('nothing was deleted from the hub', (world) => {
+  expect(world.enrollmentHub.deleted).toEqual([]);
 });
 
 // ── The hub's accounts ───────────────────────────────────────────────────

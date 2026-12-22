@@ -43,7 +43,7 @@ import { syncProgress, type SyncProgress } from './fleet-sync-progress';
 import { saveReport } from './fleet-sync-report';
 import {
   synchronizeMonitoring,
-  verifyPulledMonitoring,
+  convergePulledMonitoring,
 } from './fleet-sync-monitoring';
 import { convergeManager } from './fleet-sync-manager';
 import { FleetUsageError } from '../errors';
@@ -512,7 +512,7 @@ function deployWithMonitoring(
       ui.store && manifest
         ? await waitForPulledWorker(ui.store, node, manifest, {
             ...ui,
-            monitoring: () => verifyPulledMonitoring(node.id, canonical, run),
+            monitoring: () => convergePulledMonitoring(node.id, canonical, run),
           })
         : null;
     if (pulled) return pulled;

@@ -27,6 +27,7 @@ export class MonitoringWorld extends CommandWorld {
   userId = '';
   earlier: AgentEnrollment | undefined;
   enrolled: AgentEnrollment | undefined;
+  alerts: Check | undefined;
   login: HubLogin | undefined;
   viewerHub = new ViewerHub();
 
