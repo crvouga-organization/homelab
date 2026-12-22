@@ -110,7 +110,7 @@ How the server runs:
 - **Agent scope creation.** A scope is created in the user manager, so T3's
   unit only matters for the environment T3 hands down (`XDG_RUNTIME_DIR`,
   which `systemd-run --user` needs, `TMPDIR`, `NODE_OPTIONS`), which the unit
-  declares. The limits of `t3code-*.scope` and `run-*` are drop-ins under
+  declares. The limits of `t3code-*.scope`, `run-*` and browser scopes are drop-ins under
   `/etc/systemd/user`, which match by name.
 - **The pressure guard's cgroup paths.** It is given
   `…/user@<uid>.service/app.slice/app-t3code.slice/app-t3code-agents.slice`
@@ -437,7 +437,9 @@ On Ubuntu workers the low-disk guard covers user leaf cgroups and the managed
 collector's cgroup, including slow writers and newly appearing groups. It
 does not stop unrelated system services. The collector refuses remote fetches
 below its declared pressure reserve and caps each fetch process’s output file
-size using the policy’s `diskGcFetchMaxMiB`; a failed/refused fetch keeps worktrees.
+size using the policy’s `diskGcFetchMaxMiB`; after a failed or refused
+fetch, that repository's worktrees go only when idle with all work pushed or in a
+recovery ref.
 Stale unopened Git temporary packs are collected independently of fetching.
 An incomplete open-file inventory keeps all temporary packs.
 

@@ -1,5 +1,6 @@
 import { expect } from 'bun:test';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { CommandOutcome } from '../../../src/cli/contracts';
 import { fleetRestore } from '../../../src/cli/fleet-restore';
 import {
@@ -7,11 +8,13 @@ import {
   type FleetStateOptions,
 } from '../../../src/cli/fleet-state';
 import { execute } from '../../../src/cli/program';
+import { runCommand } from '../../../src/runner';
 import { parseDefinition } from '../../../src/definition';
 import { readDocument } from '../../../src/state/store';
 import type { DataTable } from '../../support/gherkin';
 import {
   EXAMPLE,
+  REPOSITORY,
   STATE,
   WHO,
   act,
@@ -128,6 +131,35 @@ When('homelab is started with {string}', (world, line: string) =>
     )
   )
 );
+
+const printed = scratch<{ text: string }>(() => ({ text: '' }));
+
+When(
+  'the homelab program is started there, outside a project and with no bucket saved, with {string}',
+  async (world, line: string) => {
+    const manager = world.manager();
+    const result = await runCommand(
+      [
+        process.execPath,
+        join(REPOSITORY, 'src/cli/cli.ts'),
+        ...line.split(' '),
+      ],
+      {
+        cwd: manager.home,
+        env: {
+          HOME: manager.home,
+          HOMELAB_CONFIG: '',
+          HOMELAB_STATE: manager.root,
+          HOMELAB_BUCKET: join(manager.home, 'no-bucket.json'),
+        },
+      }
+    );
+    printed(world).text = result.stdout + result.stderr;
+  }
+);
+Then('the program prints {string}', (world, text: string) => {
+  expect(printed(world).text).toContain(text);
+});
 
 // ── What a command returned ──────────────────────────────────────────────
 

@@ -31,6 +31,7 @@ import {
   DOCUMENTS,
   listDocuments,
   readDocument,
+  unlessDamaged,
   writeDocument,
   type DocumentInfo,
   type DocumentName,
@@ -389,7 +390,9 @@ async function init(
     );
   }
   const target = context(services, options);
-  const had = listDocuments(databasePath(target.root)).length > 0;
+  const had = Boolean(
+    unlessDamaged(() => listDocuments(databasePath(target.root)))?.length
+  );
   // A replacement connects to restore. While another manager holds the
   // lease this one only takes the bucket's version and writes nothing.
   const { value, standing: after } = await mutateState(

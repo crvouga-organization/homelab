@@ -245,6 +245,49 @@ Feature: The bucket is the source of truth and a manager's copy is disposable
       Then it reports "in-sync"
       And Litestream was started for the first bucket
 
+  Rule: A command waits for another one that uses the fleet state
+    Workers converge side by side and a scheduled run may overlap a person's.
+    Each change takes the state for as long as an upload lasts, so the next
+    one waits its turn: refused, what it had to record would be lost.
+
+    Background:
+      Given managers "a" and "b" replicate to one bucket
+      And manager "a" changed the configuration to "one"
+
+    Scenario: Changes one process makes at once are all kept
+      When manager "a" makes these changes at once:
+        | configuration | two        |
+        | roster        | a roster   |
+        | enrollment    | an approval |
+      Then every change reports "in-sync"
+      And the fleet state of manager "a" holds the configuration "two"
+      And the fleet state of manager "a" holds the roster "a roster"
+      And the fleet state of manager "a" holds the enrollment "an approval"
+      And a refresh of manager "b" reports "in-sync"
+      And the fleet state of manager "b" holds the enrollment "an approval"
+
+    Scenario: A change waits for another command to finish
+      Given another command uses the fleet state of manager "a" for 300 milliseconds
+      When manager "a" changes the roster to "a roster"
+      Then it reports "in-sync"
+      And the fleet state of manager "a" holds the roster "a roster"
+
+    Scenario: A command that never finishes is not waited for without end
+      Given another command keeps using the fleet state of manager "a"
+      And manager "a" waits 200 milliseconds for another command
+      When manager "a" changes the configuration to "two"
+      Then it is refused with "Another homelab command is using the fleet state"
+      And the fleet state of manager "a" holds the configuration "one"
+
+    Scenario: A change that was refused does not hold up the next one
+      Given another command uses the fleet state of manager "a" for 400 milliseconds
+      And manager "a" waits 100 milliseconds for another command
+      And manager "a" tried to change the configuration to "two"
+      And manager "a" waits 5000 milliseconds for another command
+      When manager "a" changes the configuration to "three"
+      Then it reports "in-sync"
+      And the fleet state of manager "a" holds the configuration "three"
+
   Rule: Downloads never outlive the command that made them
 
     Scenario: Comparing, refreshing and pushing leave nothing behind

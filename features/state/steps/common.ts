@@ -301,6 +301,20 @@ Given(
     writeFileSync(world.manager().database, text);
   }
 );
+Given(
+  phrase('the local database of ', WHO, ' was (overwritten|cut short)'),
+  (world, name: string | undefined, how: string) => {
+    const { database } = world.manager(name);
+    const whole = readFileSync(database);
+    // Cut inside the page that holds the documents, or no database at all.
+    writeFileSync(
+      database,
+      how === 'overwritten' ? 'not a database' : whole.subarray(0, 5_000)
+    );
+    for (const log of ['-wal', '-shm'])
+      rmSync(`${database}${log}`, { force: true });
+  }
+);
 
 Then('that is version {int} of the fleet state', (world, sequence: number) => {
   expect(world.outcome<Head>().sequence).toBe(sequence);

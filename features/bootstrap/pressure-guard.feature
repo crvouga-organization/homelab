@@ -64,10 +64,10 @@ Feature: A quiet session survives another workload's stalls
       | 20,20,20,20,20,20 | 0     | none                                      |
 
   Scenario: Sustained CPU saturation sheds the agent that kept a core busy
-    A host at 80% full CPU pressure for the grace period stops the one leaf
-    that itself stayed at or above that share. A spike in one interval, and a
+    If every agent waits for a CPU at least half of the grace period, the
+    one leaf that kept most of a core busy throughout is stopped. A spike in one interval, and a
     scope outside the agent and transient trees, are left running.
-    Given host CPU PSI is 80 percent
+    Given the full CPU PSI of the agents is 60 percent
     And these scopes hold memory in the worker cgroup tree:
       | scope                                     | memory | swap | bytes per second | io psi | cpu percent |
       | agents/thread.slice/t3code-claude-b.scope | 400    | 10   | 0                | 0      | 90          |
@@ -77,7 +77,7 @@ Feature: A quiet session survives another workload's stalls
 
   Scenario: One CPU spike during saturation is not the workload that is stopped
     The quiet session from the background stays under the share, so nothing qualifies.
-    Given host CPU PSI is 80 percent
+    Given the full CPU PSI of the agents is 60 percent
     When the guard samples host I/O PSI "0,0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
     Then it records 0 kills and only "none" receives a kill
 
@@ -98,10 +98,49 @@ Feature: A quiet session survives another workload's stalls
       | agents/run-p100-i200.scope      |
 
   Scenario: A shared Codex provider is never the CPU pressure victim
-    Given host CPU PSI is 80 percent
+    Given the full CPU PSI of the agents is 60 percent
     And these scopes hold memory in the worker cgroup tree:
       | scope                             | memory | swap | bytes per second | io psi | cpu percent |
       | agents/t3code-codex-shared.scope   | 400    | 10   | 0                | 0      | 95          |
       | agents/homelab-tool-fixture.scope  | 400    | 10   | 0                | 0      | 90          |
     When the guard samples host I/O PSI "0,0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
     Then it records 1 kills and only "agents/homelab-tool-fixture.scope" receives a kill
+
+  Scenario: A worker whose agents still make progress is busy, not saturated
+    The kernel reports the full CPU pressure of a host as 0 and its some
+    pressure near 100 in any ordinary build, so neither is what is read.
+    Given the full CPU PSI of the agents is 30 percent
+    And these scopes hold memory in the worker cgroup tree:
+      | scope                             | memory | swap | bytes per second | io psi | cpu percent |
+      | agents/homelab-tool-fixture.scope | 400    | 10   | 0                | 0      | 95          |
+    When the guard samples host I/O PSI "0,0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
+    Then it records 0 kills and only "none" receives a kill
+
+  Scenario: A browser that left its tool's scope is shed like the tool
+    Given the full CPU PSI of the agents is 60 percent
+    And these scopes hold memory in the worker cgroup tree:
+      | scope                                          | memory | swap | bytes per second | io psi | cpu percent |
+      | agents/app-org.chromium.Chromium-4242.scope    | 400    | 10   | 0                | 0      | 300         |
+    When the guard samples host I/O PSI "0,0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
+    Then it records 1 kills and only "agents/app-org.chromium.Chromium-4242.scope" receives a kill
+
+  Scenario Outline: The log names what holds the most memory, whatever it is called
+    A development stack an agent gave a name may be wanted, so it is named
+    in the log and never stopped. T3's own server is not a consumer.
+    Given host memory PSI is 80 percent
+    And these scopes hold memory in the worker cgroup tree:
+      | scope                   | memory | swap | bytes per second | io psi | cpu percent |
+      | <stack>                 | 9000   | 10   | 0                | 0      | 0           |
+      | t3code-headless.service | 99000  | 10   | 0                | 0      | 0           |
+    When the guard samples host I/O PSI "0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
+    Then it names "dev-stack.service" as the largest consumer 1 time, <side> the agent budget
+    And it records 0 kills and only "none" receives a kill
+
+    Examples:
+      | stack                    | side    |
+      | dev-stack.service        | outside |
+      | agents/dev-stack.service | in      |
+
+  Scenario: Without sustained pressure nothing is named
+    When the guard samples host I/O PSI "0,0,0,0,0" every 10 seconds with 0 device bytes per second, threshold 50, duration 30 and cooldown 120
+    Then it names no largest consumer

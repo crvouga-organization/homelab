@@ -10,6 +10,22 @@ Feature: An agent that uses too much is slowed first and killed last
     And the scopes of detached builds are slowed and bounded the same way
     And the per-user task cap sits above the agent slices
 
+  Scenario: Converge removes the limits left above the agent slices
+    Then converge removes these properties set on the slices and service above the agents:
+      | TasksMax      |
+      | MemoryHigh    |
+      | MemoryMax     |
+      | MemorySwapMax |
+      | CPUQuota      |
+      | AllowedCPUs   |
+
+  Scenario: What an agent detaches is charged to the agent budget
+    Then these detached units join the agent slice:
+      | run-.service                     |
+      | run-.scope                       |
+      | app-org.chromium.Chromium-.scope |
+      | app-com.google.Chrome-.scope     |
+
   Scenario: A larger worker lets an agent scope grow before it reclaims
     A full development stack in one Claude scope next to shared Codex jobs
     reclaimed millions of times at 22% of a 64 GB worker while memory was

@@ -135,6 +135,100 @@ class Queue(unittest.TestCase):
         self.assertGreater(HEAVY.pressure(self.proc), 60)
         self.assertIsNone(self.wait()[0])
 
+    def test_pressure_from_work_that_does_not_queue_holds_a_job_for_a_bounded_time(self):
+        self.set_pressure(98, 0)
+        policy = dict(POLICY, maxPressureWaitSeconds=3)
+        handle, waited = HEAVY.queue(policy, self.root / 'slots', self.proc, 8, 'release',
+                                     self.said.append, self.clock, self.clock.sleep)
+        self.assertEqual(waited, 3)
+        self.addCleanup(handle.close)
+        # The slot count still holds.
+        self.assertIsNone(HEAVY.queue(policy, self.root / 'slots', self.proc, 8, 'tsc',
+                                      self.said.append, self.clock, self.clock.sleep)[0])
+
+    def test_a_job_does_not_pass_one_that_came_before_it(self):
+        waiters = self.root / 'slots' / 'waiters'
+        waiters.mkdir(parents=True)
+        earlier = waiters / '00000000000000000001-1-a'
+        with earlier.open('a') as lock:
+            HEAVY.fcntl.flock(lock, HEAVY.fcntl.LOCK_EX)
+            self.assertIsNone(self.wait()[0])
+        # Its process ended without removing the ticket.
+        handle, waited = self.wait()
+        self.addCleanup(handle.close)
+        self.assertEqual(waited, 0)
+        self.assertEqual(list(waiters.iterdir()), [])
+
+    def test_a_refused_command_keeps_its_place_and_says_how_often_it_was_refused(self):
+        holder = self.wait(8)[0]
+        now = [1000.0]
+        tickets = []
+
+        def again():
+            def look(seconds):
+                tickets.append(next((self.root / 'slots' / 'waiters').iterdir()).name[:20])
+                self.clock.sleep(seconds)
+            return HEAVY.queue(POLICY, self.root / 'slots', self.proc, 8, 'release', self.said.append,
+                               self.clock, look, key='abc', now=lambda: now[0])[0]
+
+        self.assertIsNone(again())
+        self.assertNotIn('in a row', self.said[-1])
+        now[0] += 60
+        self.assertIsNone(again())
+        self.assertIn('refused 2 times in a row', self.said[-1])
+        self.assertEqual(len(set(tickets)), 1)
+        now[0] += HEAVY.RETRY_SECONDS + 1
+        self.assertIsNone(again())
+        self.assertNotIn('in a row', self.said[-1])
+        holder.close()
+        handle = again()
+        self.addCleanup(handle.close)
+        self.assertEqual(list((self.root / 'slots' / 'refused').iterdir()), [])
+
+    def test_a_watch_mode_takes_no_slot(self):
+        policy = json.loads((Path(__file__).parents[1] / 'policy.json').read_text())['resourceSafety']['heavyTools']
+        for command, expected in (('tsc --watch', True), ('/x/bin/tsc -p . -w', True), ('turbo run dev', True),
+                                  ('tsc --noEmit', False), ('jest -w 4', False), ('turbo run build', False)):
+            self.assertEqual(HEAVY.watches(policy, command.split()), expected, command)
+
+    def scope(self, available, used, maximum):
+        """A tool scope of 8 GiB under a slice, in a synthetic cgroup tree."""
+        gib = 1024 ** 3
+        root = self.root / 'cgroup'
+        tool = root / 'app-t3code-agents.slice/homelab-tool-0a.scope'
+        tool.mkdir(parents=True)
+        (self.proc / 'self').mkdir()
+        (self.proc / 'self/cgroup').write_text('0::/app-t3code-agents.slice/homelab-tool-0a.scope\n')
+        (self.proc / 'meminfo').write_text('MemAvailable: %d kB\n' % (available * 1024 ** 2))
+        (tool / 'memory.max').write_text(str(8 * gib))
+        (tool / 'memory.current').write_text('0')
+        (tool.parent / 'memory.high').write_text('max')
+        (tool.parent / 'memory.max').write_text(str(maximum * gib))
+        (tool.parent / 'memory.current').write_text(str(used * gib))
+        # Page cache is given back on demand.
+        (tool.parent / 'memory.stat').write_text('inactive_file %d\nactive_file 0\n' % (4 * gib))
+        return root
+
+    def test_a_named_job_gets_its_memory_only_while_the_worker_has_it(self):
+        policy = {'namedMemoryMiB': {'large': 16384}}
+        for available, used, raised in ((20, 24, True), (20, 34, False), (12, 24, False)):
+            with self.subTest(available=available, used=used), patch.object(HEAVY.subprocess, 'run') as run:
+                run.return_value.returncode = 0
+                root = self.scope(available, used, 40)
+                self.assertEqual(HEAVY.raise_memory(policy, 'large', self.said.append, root, self.proc), raised)
+                self.assertEqual(run.call_count, int(raised))
+                if raised:
+                    self.assertEqual(run.call_args.args[0][-2:],
+                                     ['homelab-tool-0a.scope', 'MemoryMax=%d' % (16 * 1024 ** 3)])
+            HEAVY.shutil.rmtree(root)
+            HEAVY.shutil.rmtree(self.proc / 'self')
+
+    def test_a_job_outside_a_tool_scope_is_left_as_it_is(self):
+        with patch.object(HEAVY.subprocess, 'run') as run:
+            self.assertFalse(HEAVY.raise_memory({'namedMemoryMiB': {'large': 1}}, 'large', self.said.append,
+                                                self.root, self.proc))
+            run.assert_not_called()
+
     def test_unreadable_pressure_does_not_hold_anything(self):
         self.assertEqual(HEAVY.pressure(self.root / 'missing'), 0.0)
 

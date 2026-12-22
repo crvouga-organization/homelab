@@ -2,6 +2,7 @@ import { expect } from 'bun:test';
 import {
   pressureEvents,
   t3Protection,
+  unbudgetedUnits,
   verifyResourceSafety,
 } from '../../../src/platform/resource-verify';
 import { auditUbuntu } from '../../../src/platform/ubuntu-audit';
@@ -52,6 +53,10 @@ Then('the resource remedy includes {string}', (world, detail: string) => {
 
 When('the worker pressure interventions are inspected', async (world) => {
   world.checks = [await pressureEvents(world.run)];
+});
+
+When('the detached units of the worker are inspected', async (world) => {
+  world.checks = [await unbudgetedUnits(world.run)];
 });
 
 When('the worker is audited', async (world) => {

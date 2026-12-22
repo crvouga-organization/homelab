@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { withMachineLock } from '../../../src/machine/lock';
 import { parseBucket } from '../../../src/state/bucket';
 import { readDocument, writeDocument } from '../../../src/state/store';
 import {
@@ -168,6 +169,61 @@ Given(
 );
 
 Given(
+  phrase(WHO, ' (makes|made) these changes at once:'),
+  (world, name: string | undefined, verb: string, table: DataTable) =>
+    act(world, verb, async () => {
+      const manager = world.manager(name);
+      const changes = await Promise.all(
+        Object.entries(table.rowsHash()).map(([document, text]) =>
+          change(world, manager, document, text)
+        )
+      );
+      seen(world).series = changes.map((made) => made.standing);
+    })
+);
+
+/** Holds the lock of a manager's fleet state as another command would. */
+async function occupy(
+  world: StateWorld,
+  manager: Manager,
+  until: Promise<unknown>,
+  release: () => void = () => {}
+): Promise<void> {
+  const taken = Promise.withResolvers<void>();
+  const command = withMachineLock(manager.root, async () => {
+    taken.resolve();
+    await until;
+  });
+  world.defer(() => {
+    release();
+    return command;
+  });
+  await taken.promise;
+}
+Given(
+  phrase(
+    'another command uses the fleet state of ',
+    WHO,
+    ' for (\\d+) milliseconds'
+  ),
+  (world, name: string | undefined, time: string) =>
+    occupy(world, world.manager(name), Bun.sleep(Number(time)))
+);
+Given(
+  phrase('another command keeps using the fleet state of ', WHO),
+  (world, name: string | undefined) => {
+    const end = Promise.withResolvers<void>();
+    return occupy(world, world.manager(name), end.promise, end.resolve);
+  }
+);
+Given(
+  phrase(WHO, ' waits (\\d+) milliseconds for another command'),
+  (world, name: string | undefined, time: string) => {
+    world.manager(name).lockWaitMs = Number(time);
+  }
+);
+
+Given(
   phrase(WHO, ' (compares|compared) its copy with the bucket'),
   (world, name: string | undefined, verb: string) =>
     act(world, verb, () => standing(world.manager(name).context))
@@ -270,6 +326,15 @@ Then(/^(only )?"([^"]+)" was run$/, (world, only: string | undefined, line) => {
 
 Given('bucket downloads are counted from now on', (world) => {
   world.litestream.calls.length = 0;
+});
+
+Given('uploads to the bucket are counted from now on', (world) => {
+  world.litestream.calls.length = 0;
+});
+Then('nothing was uploaded to the bucket', (world) => {
+  expect(
+    world.litestream.calls.filter(({ argv }) => argv[1] === 'replicate')
+  ).toEqual([]);
 });
 
 Then('the manager requested {int} bucket download', (world, count: number) => {

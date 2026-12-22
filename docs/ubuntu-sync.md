@@ -226,9 +226,12 @@ and existing thread slices. It clears swap-cap overrides on `app.slice`
 and watches for the aggregate memory and parent task overrides that T3 writes
 when its server starts or its memory budget changes. The watcher removes
 those runtime overrides as the worker user and reloads the user manager.
-Converge also removes a task cap on `app-t3code.slice`
-and on the designated user's `user-<uid>.slice` (a stale `TasksMax` there
-rejects forks for the whole login). It writes the declared per-user task cap
+Converge also removes the task cap and any memory, swap, `CPUQuota` and
+`AllowedCPUs` limit that `set-property` left on `app-t3code.slice`, on the
+designated user's `user-<uid>.slice` and `user@<uid>.service`, and on
+`user.slice` (a stale `TasksMax` there rejects forks for the whole login; a
+stale memory or CPU limit makes the worker reclaim or queue with room to
+spare). `AGENT_LIMIT_OVERRIDDEN` names the property, its value and its file. It writes the declared per-user task cap
 in `user-.slice.d` and removes the `system.control` task cap, which would
 otherwise outrank that drop-in and return on the next `set-property`.
 Reloading applies the cap to the running slice. It removes pressure-property
@@ -530,7 +533,9 @@ and manager:
 
 A worktree a process runs in is kept by both, and so is its branch: only the
 worktree goes. A pull request closed without its branch being deleted is not
-detected; the worktree goes once it is idle and its work is saved.
+detected; the worktree goes once it is idle and its work is saved. The same
+holds for every worktree of a repository whose fetch failed or was refused for
+lack of space: whether its branch is done with is unknown.
 
 ### Shared package stores
 
@@ -674,7 +679,8 @@ and `-Dorg.gradle.workers.max` in `GRADLE_OPTS`); a value the agent set is kept.
 
 Known heavy tools (`heavyTools.names`: gradle, turbo, tsc, biome, `bun test`,
 ansible-playbook, the build, test, check and clippy of cargo, `go build`,
-`go test`, vitest, jest and `docker build`) are sent through a worker-wide queue by exported shell
+`go test`, vitest, jest, `docker build` and the build, test and publish of
+dotnet) are sent through a worker-wide queue by exported shell
 functions, and `homelab-heavy COMMAND ...` queues any other command. There is
 one slot per `heavyTools.coresPerSlot` cores. A tool that finds no slot, or a
 worker whose CPU or I/O pressure is above `heavyTools.pressureThreshold`
@@ -683,7 +689,22 @@ percent, waits in the queue and says so instead of failing or hanging:
 - `HEAVY_QUEUED`: the tool waits for a slot (how many are busy).
 - `HEAVY_WAITING`: repeated every `heavyTools.reportEverySeconds`.
 - `HEAVY_ADMITTED`: the slot was taken after the wait named.
-- `HEAVY_QUEUE_TIMEOUT`: exit 75 without starting the tool. Retry later.
+- `HEAVY_QUEUE_TIMEOUT`: exit 75 without starting the tool. Retry later. The
+  same command run again from the same directory within ten minutes keeps its
+  place, and the line says how often in a row it was refused.
+- `HEAVY_MEMORY`, `HEAVY_MEMORY_UNCHANGED`: whether `--memory` raised the cap.
+
+Jobs are admitted in the order they came. Pressure holds a job for
+`heavyTools.maxPressureWaitSeconds` at most: work outside the queue can keep
+it up for hours, so after that only the slots and the temperature limit it. A
+dev server or a watch mode (`heavyTools.watches`, such as `tsc --watch` or
+`turbo dev`) takes no slot, because it would hold it for its whole life.
+
+`homelab-heavy --memory large COMMAND` gives one build a higher memory cap
+than `agentTool.memoryMiB`: the size `heavyTools.namedMemoryMiB` declares for
+that name (16 GiB for `large`). The cap of the tool's scope is raised when the
+job is admitted, and only if the worker and every slice above it have that
+much left. Otherwise the tool starts under the usual cap and is told so.
 
 Only a call through a configured Bash function or `homelab-heavy` takes a
 slot. The slot lasts for that invocation and covers its nested commands.
@@ -745,9 +766,16 @@ manager without restarting providers. Existing provider processes load the new
 shell policy on their next launch; drain their turns before recycling a shared
 provider. Do not restart T3 while relying on an agent inside it. Confirm a new
 shell command's `/proc/self/cgroup` names a `homelab-tool-*.scope` before resuming
-heavy work. The isolation covers Bash shell tools; explicit alternative shells,
-non-shell native operations and manually detached named services are outside
-that hook. Keep those separately bounded. `worker:pressure-events` reports
+heavy work. The isolation covers Bash shell tools; explicit alternative shells
+and non-shell native operations are outside that hook. Keep those separately
+bounded. What a tool detaches stays in the agents' combined budget: units
+systemd named and the scopes a browser makes for itself
+(`resourceSafety.detachedUnits`) get the limits of one agent, and a unit an
+agent named itself (`systemd-run --user --unit=NAME`) is placed in
+`app-t3code-agents.slice` by `/usr/local/bin/systemd-run` without a cap of its
+own, because a full development stack needs more than one agent may use. A call
+to `/usr/bin/systemd-run` by its path, or with its own `--slice`, escapes this;
+`worker:unbudgeted-units` names what holds 2 GiB or more outside the budget. `worker:pressure-events` reports
 kernel shared-provider OOM kills as well as pressure guard and oomd activity.
 
 Run `HOMELAB_TEST_SYSTEMD=1 python3 -B -m unittest discover -s
