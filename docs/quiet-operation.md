@@ -147,8 +147,7 @@ three runs per ceiling.
 EPP alone changes nothing under load. Between 4.0 and 3.8 GHz the sustained
 temperature does not move, because the chip already settles there at its
 thermal limit; 3.6 GHz held sustained work below 80°C in that run, on an
-otherwise light worker. It did not hold on a busy one: see below. The heavy-tool thermal gate (`heavyTools.hotC` /
-`coolC`) now holds new heavy tools at 84°C and releases them at 78°C.
+otherwise light worker. It did not hold on a busy one: see below. The clock ceiling still applies while builds start immediately.
 
 ### Ceiling under a real agent load (December 2026)
 

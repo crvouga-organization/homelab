@@ -1,9 +1,9 @@
 # Managed by personal converge. BASH_ENV runs before a noninteractive Bash
 # command. The T3 units set it, so every shell T3 or its agents start reads
 # this. Only an agent's command, one inside app-t3code-agents.slice and not a
-# person's terminal, is re-executed in a separately bounded tool scope; any
+# person's terminal, is re-executed in a separate tool scope; any
 # other shell (T3's own, a terminal's) runs unchanged. The helper clears
-# BASH_ENV only for that job: nested shells stay in its cap.
+# BASH_ENV only for that job: nested shells stay in its scope.
 if [[ -r /proc/$$/cgroup ]]; then
   homelab_shell_cgroup=$(</proc/$$/cgroup)
   case $homelab_shell_cgroup in

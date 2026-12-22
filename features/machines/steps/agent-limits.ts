@@ -232,11 +232,8 @@ Then(
   }
 );
 
-Then(
-  'the tool wrapper bounds each tool by memory.max, with no memory.high',
-  () => {
-    const tool = readFileSync(join(UBUNTU, 'agent-tool.py'), 'utf8');
-    expect(tool).toContain("'--property=MemoryMax=' + str(budget)");
-    expect(tool).not.toContain("'--property=MemoryHigh=");
-  }
-);
+Then('the tool wrapper sets neither memory.max nor memory.high', () => {
+  const tool = readFileSync(join(UBUNTU, 'agent-tool.py'), 'utf8');
+  expect(tool).not.toContain("'--property=MemoryMax=");
+  expect(tool).not.toContain("'--property=MemoryHigh=");
+});

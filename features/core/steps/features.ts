@@ -11,7 +11,7 @@ import {
 import { workerHostChecks } from '../../../src/worker-host-checks';
 import { verifyUbuntuBoot } from '../../../src/platform/ubuntu-verify';
 import { sessionsCheck } from '../../../src/worker-capacity';
-import { heavySlots, threshold, thresholds } from '../../../src/worker-sizing';
+import { threshold, thresholds } from '../../../src/worker-sizing';
 import { diskCheck, parseProbe } from '../../../src/machine-health';
 import {
   workerSelection,
@@ -162,13 +162,6 @@ Then(
         table.hashes().map((row) => [row['line'], Number(row['MiB'])])
       )
     );
-  }
-);
-
-Then(
-  'a worker with {int} CPUs has {int} heavy tool slots',
-  (_world, cpus: number, slots: number) => {
-    expect(heavySlots(cpus)).toBe(slots);
   }
 );
 

@@ -1,9 +1,8 @@
 Feature: An agent that uses too much is slowed first and killed last
   A heavy build in one agent scope is slowed by reclaim at memory.high before
   the kernel kills one of its processes at memory.max. An agent may use every
-  core that is idle and gives way to T3 when it is not. The tool wrapper that puts each shell command in its own scope
-  caps it, so the kill lands on the tool and not on the agent. The numbers are in the Ubuntu policy and follow the worker's memory
-  and cores.
+  core that is idle. Shell tools have their own CPU shares and draw memory
+  from the shared agent budget.
 
   Scenario: An agent scope is slowed before it is killed
     Then an agent scope is slowed at memory.high below the memory.max where the kernel kills it
@@ -42,8 +41,5 @@ Feature: An agent that uses too much is slowed first and killed last
     And the T3 server has a higher CPU weight than all agents together
     And every agent scope, detached job and shell tool has a CPU share of its own
 
-  Scenario: A shell tool is killed at its cap, not slowed into a hang
-    A tool scope with no swap left that is throttled above memory.high stalls
-    in the kernel for hours, and the agent cannot tell that from work. A tool
-    is therefore capped by memory.max, with no memory.high.
-    Then the tool wrapper bounds each tool by memory.max, with no memory.high
+  Scenario: Shell tools share the worker budget
+    Then the tool wrapper sets neither memory.max nor memory.high

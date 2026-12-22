@@ -22,62 +22,32 @@ class ToolScope(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.policy = json.loads((SOURCE / 'policy.json').read_text())['resourceSafety']['agentTool']
-        self.maximum = self.root / 'memory.max'
-        self.maximum.write_text(str(40960 * TOOL.MIB))
 
-    def test_idle_caps_cannot_block_or_shrink_other_shells(self):
-        # 22 GiB free in the slice. Live scopes use 1 GiB of their 24 GiB
-        # combined limits. Charging the unused 23 GiB used to refuse even Git.
-        (self.root / 'memory.current').write_text(str(18432 * TOOL.MIB))
-        for i, (cap, used) in enumerate([(8192, 512), (8192, 256), (4096, 256), (4096, 0)]):
-            group = self.root / f'homelab-tool-{i}.scope'
-            group.mkdir()
-            (group / 'cgroup.events').write_text('populated 1\n')
-            (group / 'memory.max').write_text(str(cap * TOOL.MIB))
-            (group / 'memory.current').write_text(str(used * TOOL.MIB))
-        # A worker upgrading from an earlier policy can still have heavy
-        # tool names without the newer thermal thresholds or helper.
-        policy = dict(self.policy, heavy={'names': ['bun test']})
-        with patch.object(os, 'sched_getaffinity', return_value={0}, create=True), \
-             patch.object(signal, 'signal'), patch.object(subprocess, 'Popen') as start, \
-             patch.object(TOOL, 'read_events') as events:
-            start.return_value.wait.return_value = 23
-            for command in ('git diff --check', 'wc -l README.md', 'printf "bun test"', 'pnpm build'):
-                argv = ['-lc', command]
+    def test_shell_uses_shared_memory_and_leaves_parallelism_to_the_build(self):
+        # The new wrapper may run before the previous policy file is replaced.
+        policy = dict(self.policy, memoryMiB=8192, heavy={'names': ['bun test']})
+        for env in ({}, {'CARGO_BUILD_JOBS': '13', 'GRADLE_OPTS': '-Xmx2g'}):
+            with patch.dict(os.environ, dict(env, BASH_ENV='hook'), clear=True), \
+                 patch.object(signal, 'signal'), patch.object(subprocess, 'Popen') as start:
+                start.return_value.wait.return_value = 23
+                argv = ['-lc', 'bun test']
                 self.assertEqual(TOOL.run_tool(policy, self.root, argv), 23)
                 args = start.call_args.args[0]
                 self.assertIn('--expand-environment=no', args)
-                self.assertIn('--property=MemoryMax=' + str(8192 * TOOL.MIB), args)
                 self.assertIn('--slice=app-t3code-agents.slice', args)
+                self.assertIn('--property=MemorySwapMax=%sM' % policy['swapMiB'], args)
+                self.assertFalse(any(arg.startswith(('--property=MemoryMax=', '--property=MemoryHigh=')) for arg in args))
                 self.assertEqual(args[-2:], argv)
                 self.assertIs(start.call_args.kwargs['close_fds'], False)
-                self.assertNotIn('BASH_ENV', start.call_args.kwargs['env'])
-            self.assertEqual(start.call_count, 4)
-            events.assert_not_called()
-
-    def test_small_slice_limits_each_tool_to_half_and_respects_a_lower_policy_cap(self):
-        self.maximum.write_text(str(2048 * TOOL.MIB))
-        self.assertEqual(TOOL.memory_limit(self.policy, self.root), 1024 * TOOL.MIB)
-        self.assertEqual(TOOL.memory_limit({'memoryMiB': 64}, self.root), 64 * TOOL.MIB)
-
-    def test_an_unbounded_or_invalid_slice_cannot_launch_a_tool(self):
-        for value in ('max', '0', '-1', 'unreadable'):
-            self.maximum.write_text(value)
-            with self.assertRaises(ValueError):
-                TOOL.memory_limit(self.policy, self.root)
+                self.assertEqual(start.call_args.kwargs['env'], env)
 
     def test_the_record_of_kills_does_not_grow_without_end(self):
         with patch.dict(os.environ, {'XDG_STATE_HOME': str(self.root)}), patch.object(TOOL, 'OOM_LOG_BYTES', 400):
-            for cap in range(100):
-                TOOL.record_oom('AGENT_TOOL_KILLED', 'tsc', cap)
+            for i in range(100):
+                TOOL.record_oom('AGENT_TOOL_KILLED', str(i))
         lines = (self.root / 'personal/agent-oom.ndjson').read_text().splitlines()
         self.assertLess(len(lines), 12)
-        self.assertEqual(json.loads(lines[-1])['capMiB'], 99)
-
-    def test_parallelism_counts_agents_in_nested_slices_but_skips_tool_subtrees(self):
-        for parent in ('', 'thread.slice', 'homelab-tool-1.scope'):
-            (self.root / parent / 't3code-agent.scope').mkdir(parents=True)
-        self.assertEqual(TOOL.agent_count(self.root), 2)
+        self.assertEqual(json.loads(lines[-1])['tool'], '99')
 
 
 @unittest.skipUnless(os.environ.get('HOMELAB_TEST_SYSTEMD') == '1', 'disposable systemd scopes only when opted in')
@@ -90,12 +60,11 @@ class ShellIsolation(unittest.TestCase):
         hook.write_text((SOURCE / 'agent-tool.bash').read_text().replace('/usr/local/lib/personal-fleet-agent-tool/agent-tool.py', str(root / 'agent-tool.py')))
         return hook
 
-    def test_shell_arguments_exit_status_cancellation_and_runaway_containment(self):
+    def test_shell_arguments_exit_status_cancellation_and_shared_memory(self):
         with tempfile.TemporaryDirectory() as directory:
-            hook = self.fixture(directory, dict(memoryMiB=64, swapMiB=0))
+            hook = self.fixture(directory, dict(swapMiB=0))
             unit = 't3code-codex-homelab-fixture-' + uuid.uuid4().hex + '.scope'
-            # The outer scope stands in for a shared provider. A tool hitting
-            # its cap or being cancelled must leave it able to start another.
+            # Cancelling one tool must leave the provider able to start another.
             script = r'''
 import os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -146,8 +115,8 @@ with subprocess.Popen(['/bin/bash', '-lc', 'cat /proc/self/cgroup; exec sleep 20
     assert job.poll() is None
     job.terminate()
     assert job.wait(timeout=10) == 143, job.returncode
-hog = shell('exec /usr/bin/python3 -c "x=bytearray(256*1024*1024)"')
-assert hog.returncode == 137 and b'64 MiB' in hog.stderr and b'fewer parallel jobs' in hog.stderr, hog
+memory = shell('cat /sys/fs/cgroup$(cut -c4- /proc/self/cgroup)/memory.max')
+assert memory.returncode == 0 and memory.stdout.strip() == b'max', memory
 quiet = shell('printf survived')
 assert quiet.returncode == 0 and quiet.stdout == b'survived', quiet
 '''
@@ -165,7 +134,7 @@ assert quiet.returncode == 0 and quiet.stdout == b'survived', quiet
 
     def test_terminals_and_shells_outside_the_agent_slice_run_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
-            hook = self.fixture(directory, dict(memoryMiB=64, swapMiB=0))
+            hook = self.fixture(directory, dict(swapMiB=0))
             for unit, slice_ in (('t3code-terminal-homelab-fixture-%s.scope', 'app-t3code-agents.slice'),
                                  ('homelab-fixture-%s.scope', 'app-homelab-fixture.slice')):
                 result = self.run_in(unit % uuid.uuid4().hex, slice_, hook)
@@ -184,66 +153,20 @@ assert quiet.returncode == 0 and quiet.stdout == b'survived', quiet
             self.assertIn('AGENT_TOOL_REFUSED', result.stderr)
 
 
-class Limits(unittest.TestCase):
-    """CPU and tool defaults scale with the worker; nothing else is assumed."""
-
-    policy = {'agentCpu': {'toolJobsPercentOfCores': 25}}
-
-    def test_one_agent_gets_the_jobs_of_a_quarter_of_the_cores(self):
-        self.assertEqual(TOOL.default_jobs(self.policy, 32, 1), 8)
-
-    def test_jobs_are_shared_by_the_agents_that_run(self):
-        self.assertEqual(TOOL.default_jobs(self.policy, 32, 4), 2)
-        self.assertEqual(TOOL.default_jobs(self.policy, 32, 100), 1)
-
-    def test_a_small_worker_keeps_one_job(self):
-        self.assertEqual(TOOL.default_jobs(self.policy, 2, 3), 1)
-
-    def test_defaults_never_replace_what_the_agent_set(self):
-        env = TOOL.default_environment({'TURBO_CONCURRENCY': '9', 'GRADLE_OPTS': '-Dorg.gradle.workers.max=7'}, 2)
-        self.assertEqual(env['TURBO_CONCURRENCY'], '9')
-        self.assertEqual(env['GRADLE_OPTS'], '-Dorg.gradle.workers.max=7')
-
-    def test_defaults_follow_the_job_count(self):
-        env = TOOL.default_environment({'GRADLE_OPTS': '-Xmx1g'}, 3)
-        self.assertEqual(env['TURBO_CONCURRENCY'], '3')
-        self.assertEqual(env['GRADLE_OPTS'], '-Xmx1g -Dorg.gradle.workers.max=3')
-
-    def test_heavy_tools_are_queued_through_exported_functions(self):
-        functions = TOOL.heavy_functions(['gradle', 'bun test'])
-        self.assertIn('homelab-heavy gradle "$@"', functions['BASH_FUNC_gradle%%'])
-        self.assertIn('case "$1" in test) homelab-heavy bun "$@";; *) command bun "$@";; esac', functions['BASH_FUNC_bun%%'])
-
-    def test_several_subcommands_of_one_tool_are_each_queued(self):
-        functions = TOOL.heavy_functions(['cargo build', 'cargo test'])
-        self.assertIn('case "$1" in build|test) homelab-heavy cargo "$@";; *) command cargo "$@";; esac', functions['BASH_FUNC_cargo%%'])
-
-    def test_the_tool_alone_queues_all_of_it_whatever_the_order(self):
-        for names in (['go test', 'go'], ['go', 'go test']):
-            self.assertEqual(TOOL.heavy_functions(names)['BASH_FUNC_go%%'], '() {  homelab-heavy go "$@"\n}')
-
-    def test_the_functions_queue_only_the_chosen_subcommands_in_bash(self):
-        env = {key: value for key, value in os.environ.items() if not key.startswith('BASH_FUNC_')}
-        env.pop('BASH_ENV', None)
-        env.update(TOOL.heavy_functions(['cargo build', 'cargo test']))
-        result = subprocess.run(['/bin/bash', '-c', 'homelab-heavy() { echo "queued $*"; }; command() { echo "direct $*"; }; cargo test -q; cargo fmt'],
-                                env=env, text=True, capture_output=True)
-        self.assertEqual(result.stdout, 'queued cargo test -q\ndirect cargo fmt\n', result.stderr)
-
+class ReadableReason(unittest.TestCase):
     def test_the_tool_is_named_without_its_arguments(self):
         self.assertEqual(TOOL.tool_name(['-lc', '/usr/bin/tsc --noEmit -p secret-project']), 'tsc')
         self.assertEqual(TOOL.tool_name(['-lc', 'VALUE=private tsc']), 'the tool')
         self.assertEqual(TOOL.tool_name(['script.sh']), 'the tool')
 
 
-class ReadableReason(unittest.TestCase):
-    def test_a_kernel_kill_names_the_cap_and_what_to_do(self):
-        message = TOOL.oom_message({'oom_kill': 1}, 4096, 'turbo')
-        self.assertTrue(message.startswith('AGENT_TOOL_OOM_KILLED: the kernel killed turbo under memory pressure (scope cap 4096 MiB)'))
+    def test_a_kernel_kill_reports_what_to_do(self):
+        message = TOOL.oom_message({'oom_kill': 1}, 'turbo')
+        self.assertTrue(message.startswith('AGENT_TOOL_OOM_KILLED: the kernel killed turbo under memory pressure.'))
         self.assertIn('TURBO_CONCURRENCY', message)
 
     def test_a_kill_without_events_is_reported_without_claiming_a_cause(self):
-        message = TOOL.oom_message({}, 4096, 'tsc')
+        message = TOOL.oom_message({}, 'tsc')
         self.assertTrue(message.startswith('AGENT_TOOL_KILLED: tsc exited with status 137'))
         self.assertIn('If memory was the cause', message)
 

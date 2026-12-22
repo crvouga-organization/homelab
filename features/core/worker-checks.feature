@@ -419,7 +419,7 @@ Feature: What is measured on a worker
       When the memory kills inside agent scopes are checked
       Then the check "worker:agent-oom" warns
       And the summary of the check "worker:agent-oom" mentions "AGENT_OOM_KILLS: the kernel killed 3 processes inside agent scopes in the last 24 hours (tsc: 2, turbo: 1)"
-      And the remedy of the check "worker:agent-oom" mentions "homelab-heavy"
+      And the remedy of the check "worker:agent-oom" mentions "shared agent budget"
 
     Scenario: A journal that cannot be read is not taken to hold no kill
       Given the command "sudo -n journalctl" fails with the error "access denied"

@@ -178,20 +178,20 @@ modules, applied by `node-converge` after source bootstrap, and then measured
 independently. Bespoke TypeScript remains only where a native CLI or API has no
 declarative owner: T3 service lifecycle and Beszel enrollment tokens.
 
-| Policy                      | Workers (Ubuntu 26.04 or 24.04, stateless)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Manager (macOS, singleton)                                                                                                          |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Never sleep                 | systemd sleep targets masked; logind lid/idle policy; GNOME power plugin set to `nothing` where its schema is installed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | never sleeps on AC power (`pmset -c sleep 0`, `macos/manager.yml`, verified as `manager:power`); battery sleep is left to the human |
-| No automatic logout or lock | designated-user lingering; GNOME `lock-enabled false`, `idle-delay 0` where its schemas are installed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | not managed (the human uses it)                                                                                                     |
-| Always-on services          | drop-ins `Restart=always`, `StartLimitIntervalSec=0` for ssh, tailscaled, docker, beszel-agent                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | singleton services under launchd and Docker Desktop (see the last row)                                                              |
-| T3 health and connection    | `sync` and `status --workers` require `worker:t3-health` (local API answers), `t3:manager-endpoint` (manager HTTPS over Tailscale) and `t3:paired-access` (manager T3 link reachable)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | the human's T3 desktop holds the links to every worker (`t3:paired-access`)                                                         |
-| Memory safety               | `systemd-oomd` (swap 90%; no aggregate agent PSI kills); `user.slice` `MemoryMax=90%`; T3 reserves memory and CPU/I/O weight in its service; each `t3code-*.scope` agent `MemoryMax=30%`, `OOMPolicy=continue`, `IOAccounting=yes` (the pressure guard reads its `io.stat` and `cpu.stat`); zram at priority 100 (25% of memory up to 8 GiB), with disk swap retained for overflow; the pressure guard sheds attributed CPU or I/O offenders, sheds the agent that re-reads the most evicted memory when reclaim stalls every agent on disk, and requests settled-worktree cleanup on sustained memory pressure; converge removes any drop-in that changes the guard | not managed                                                                                                                         |
-| Disk safety                 | `personal-fleet-disk-guard` kills only the top user-cgroup writer below 3 GiB free, never deletes files; hourly (every 15 minutes with `storage.disposable`) `personal-fleet-disk-gc.timer` deletes git-ignored build output (`node_modules`, `.cache`, `dist`, ...) in checkouts idle 7d (12h under 15 GiB free) with no process inside, plus unused Docker images and build cache, never source, worktrees or volumes; journal 1G; `/tmp` 25% of RAM, aged 2d hourly, a measured write probe (`TMP_QUOTA_EXHAUSTED`), and T3 agents use disk-backed `/var/tmp` (`TMPDIR`, aged 14d); Docker log rotation                                                           | not managed                                                                                                                         |
-| Tailscale                   | pinned APT package, `tailscaled` enabled, native login required                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Tailscale app, human login                                                                                                          |
-| Dashboard agent             | pinned native binary, hardened `beszel-agent` systemd unit as user `beszel`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | not installed                                                                                                                       |
-| Credential renewal          | user timer `personal-worker-auth` renews the node's own Vault token every 10min; `personal-worker-github` signs it in to GitHub from the stored token ([GitHub](github.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | the human's own Vault and GitHub sessions                                                                                           |
-| Noninteractive sudo         | validated `/etc/sudoers.d/personal-fleet-USER`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | only `pmset -c`, granted once by `manager-privilege.yml` (`-K`)                                                                     |
-| T3 worker app               | the pinned server as the lingering user unit `t3code-headless.service` is the only T3 process, started at boot with no session waited for and `Restart=always`; `personal-worker-recovery` runs a copy of `t3-health.sh` installed in `/usr/local/lib/personal-fleet` every minute: it reports a conflicting upstream `t3code.service`, starts a stopped managed service after `reset-failed`, restarts a managed service whose local API missed three checks, and restarts one on another release than the installed one or with a deferred policy restart once it runs no agent turn; administrator policy                                                         | not a worker                                                                                                                        |
-| Singleton services          | never; clients of the manager's services only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | every singleton runs here: Beszel hub (`ansible/monitoring`)                                                                        |
+| Policy                      | Workers (Ubuntu 26.04 or 24.04, stateless)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Manager (macOS, singleton)                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Never sleep                 | systemd sleep targets masked; logind lid/idle policy; GNOME power plugin set to `nothing` where its schema is installed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | never sleeps on AC power (`pmset -c sleep 0`, `macos/manager.yml`, verified as `manager:power`); battery sleep is left to the human |
+| No automatic logout or lock | designated-user lingering; GNOME `lock-enabled false`, `idle-delay 0` where its schemas are installed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | not managed (the human uses it)                                                                                                     |
+| Always-on services          | drop-ins `Restart=always`, `StartLimitIntervalSec=0` for ssh, tailscaled, docker, beszel-agent                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | singleton services under launchd and Docker Desktop (see the last row)                                                              |
+| T3 health and connection    | `sync` and `status --workers` require `worker:t3-health` (local API answers), `t3:manager-endpoint` (manager HTTPS over Tailscale) and `t3:paired-access` (manager T3 link reachable)                                                                                                                                                                                                                                                                                                                                                                                                                        | the human's T3 desktop holds the links to every worker (`t3:paired-access`)                                                         |
+| Memory safety               | `systemd-oomd` (swap 90%; no aggregate agent PSI kills); `user.slice` `MemoryMax=90%`; T3 reserves memory and CPU/I/O weight in its service; each `t3code-*.scope` agent `MemoryMax=30%`, `OOMPolicy=continue`, `IOAccounting=yes`; zram at priority 100 (25% of memory up to 8 GiB), with disk swap retained for overflow; the pressure monitor reports stalls and requests settled-worktree cleanup                                                                                                                                                                                                        | not managed                                                                                                                         |
+| Disk safety                 | `personal-fleet-disk-guard` kills only the top user-cgroup writer below 3 GiB free, never deletes files; hourly (every 15 minutes with `storage.disposable`) `personal-fleet-disk-gc.timer` deletes git-ignored build output (`node_modules`, `.cache`, `dist`, ...) in checkouts idle 7d (12h under 15 GiB free) with no process inside, plus unused Docker images and build cache, never source, worktrees or volumes; journal 1G; `/tmp` 25% of RAM, aged 2d hourly, a measured write probe (`TMP_QUOTA_EXHAUSTED`), and T3 agents use disk-backed `/var/tmp` (`TMPDIR`, aged 14d); Docker log rotation   | not managed                                                                                                                         |
+| Tailscale                   | pinned APT package, `tailscaled` enabled, native login required                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Tailscale app, human login                                                                                                          |
+| Dashboard agent             | pinned native binary, hardened `beszel-agent` systemd unit as user `beszel`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | not installed                                                                                                                       |
+| Credential renewal          | user timer `personal-worker-auth` renews the node's own Vault token every 10min; `personal-worker-github` signs it in to GitHub from the stored token ([GitHub](github.md))                                                                                                                                                                                                                                                                                                                                                                                                                                  | the human's own Vault and GitHub sessions                                                                                           |
+| Noninteractive sudo         | validated `/etc/sudoers.d/personal-fleet-USER`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | only `pmset -c`, granted once by `manager-privilege.yml` (`-K`)                                                                     |
+| T3 worker app               | the pinned server as the lingering user unit `t3code-headless.service` is the only T3 process, started at boot with no session waited for and `Restart=always`; `personal-worker-recovery` runs a copy of `t3-health.sh` installed in `/usr/local/lib/personal-fleet` every minute: it reports a conflicting upstream `t3code.service`, starts a stopped managed service after `reset-failed`, restarts a managed service whose local API missed three checks, and restarts one on another release than the installed one or with a deferred policy restart once it runs no agent turn; administrator policy | not a worker                                                                                                                        |
+| Singleton services          | never; clients of the manager's services only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | every singleton runs here: Beszel hub (`ansible/monitoring`)                                                                        |
 
 Under sustained host memory pressure the guard starts the same worktree reaper
 as the five-minute timer. The reaper reads the local T3 thread and run
@@ -201,15 +201,10 @@ individual processes that were already running there before settlement and
 checks ownership again before escalating to SIGKILL. It skips provider daemons
 and leaves processes running when it cannot establish ownership.
 
-Under CPU pressure (80% full PSI) the guard selects
-the leaf that itself used at least that share of one core in every interval
-of the grace period, read from `cpu.stat`. Under I/O pressure a scope must
-itself be stalled and account for more than half of a device’s measured read
-and write bytes throughout the grace period. CPU attribution takes precedence over I/O
-attribution. Memory cleanup has its own cooldown. A quiet session can keep
-running while the guard pauses new admissions. The guard journals the signal,
-host PSI and scope size, plus the CPU time for a CPU decision and the device,
-interval byte counts and scope PSI for an I/O decision.
+The pressure service has read-only access to cgroups. It samples host memory
+and I/O stalls and the agent slice's CPU stalls. Sustained pressure sets a
+marker for T3 recovery and logs the largest memory consumer. It cannot stop
+a workload. The disk guard and systemd-oomd remain separate.
 
 The worker's designated `user@<uid>.service`, and agent and thread slices, use `ManagedOOMMemoryPressure=auto`: reclaim at
 `MemoryHigh` is throttling, not evidence that a whole session must die.
@@ -245,7 +240,7 @@ administrator-owned: inspect them if pressure kills persist.
 killing, and an aggregate slice, per-server slice, `app-t3code.slice` or
 per-user slice whose task or memory cap is below the policy.
 `worker:pressure-events` reports recent systemd-oomd agent kills
-separately from pressure-guard interventions.
+separately from historical pressure-guard interventions.
 
 The disposable VM checks this migration with active slices and both forms
 of override, verifies the session PID survives, then checks a repeat apply
@@ -601,54 +596,31 @@ arms a local rollback timer during adoption. Each sync repeats the checks.
 
 ### Shared Codex providers and shell tool memory
 
-A Codex app-server can serve many T3 threads. Its scope therefore has no
-single-tool hard cap; the combined agent slice still has its hard memory and
-swap limits. A 1 GiB provider reserve protects its working memory. The pressure
-guard never kills that shared scope to relieve CPU or I/O pressure.
+A Codex app-server can serve many T3 threads. Its 1 GiB reserve protects its
+working memory. The combined agent slice limits memory and swap for both
+providers and shell tools.
 
-On Ubuntu, the T3 unit (`t3code-headless.service`) sets `BASH_ENV` to the fleet's tracked startup hook
-(`/usr/local/lib/personal-fleet-agent-tool/agent-tool.bash`), so every
-noninteractive Bash that T3 or an agent starts reads it first. The hook acts
-only on a shell inside `app-t3code-agents.slice` that is not a person's
-terminal (`t3code-terminal-*`): that command is re-executed in a
-`homelab-tool-*.scope` under the combined agent slice. Each scope has a
-`MemoryMax` of 8 GiB or half the agent slice's hard limit, whichever is
-smaller, a 512 MiB swap cap and `OOMPolicy=stop`. Every other shell, T3's
-own among them, runs unchanged, and a missing hook is ignored by Bash. Nested
-shells stay in that tool's cap. An oversized tool fails without killing the
-provider. The hook preserves shell arguments, stdin/stdout and exit status.
-Cancellation stops its tool scope. The managed Python helper and budget are
-installed by Ansible. An agent started before T3 restarted into the unit that
-sets the hook runs without it until its session ends.
+The T3 unit sets `BASH_ENV` to
+`/usr/local/lib/personal-fleet-agent-tool/agent-tool.bash`. Each noninteractive
+agent Bash command starts in its own `homelab-tool-*.scope` for cancellation,
+accounting and a CPU share. Nested shells stay in that scope. Terminals and
+shells outside the agent slice run unchanged.
 
-The kernel charges actual use to the combined slice. Idle tools leave their
-unused capacity available, so quick commands such as `git diff --check` can
-run alongside builds. The same limit applies to every shell regardless of
-its command line. If several tools grow together, the slice can reach
-`MemoryHigh` and reclaim memory or reach `MemoryMax` and trigger an OOM
-kill before any one tool reaches its own limit. Reduce build parallelism or
-move work to another worker if that happens.
+Tools have no individual `MemoryHigh` or `MemoryMax`. Converge lifts the old
+memory cap from running tool scopes without restarting them. Each tool still
+has a 512 MiB swap limit and `OOMPolicy=stop`. A large build can exhaust the
+shared budget and affect other work. If a scope cannot be created, the
+wrapper reports `AGENT_TOOL_REFUSED` and exits with status 75.
 
-An unreadable policy or a missing or unlimited agent slice stops the launch
-with `AGENT_TOOL_REFUSED` and exit 75. Use a terminal to inspect the slice
-and run `homelab converge` to restore the policy. The launcher never retries
-outside the bounded scope.
+Tools start immediately with the project's own parallelism settings. Older
+scripts can still run `homelab-heavy [--memory large] COMMAND`. It executes
+the command directly. Existing processes retain their environment until they
+exit. New commands receive no queue functions or build settings from homelab.
 
-A tool scope has no `MemoryHigh`: a tool above that line that cannot reclaim
-is throttled by the kernel for hours instead of being killed, a hang an agent
-cannot tell from work, so it is killed at its cap and told why. Each
-agent scope (`t3code-*.scope`) has the same `MemoryHigh` below its
-`MemoryMax` (`agentMemoryHighTiers`, `agentMemoryMax`).
-
-No agent, tool or detached job has a CPU quota: a quota holds work back while
-cores are idle. The order is kept by weight, which only counts when a core is
-wanted twice: the T3 server, SSH and Tailscale have a `CPUWeight` of 1000 and
-all agents together `agentSlice.weight` (50). Each agent, tool and detached job
-has an equal weight below that, so one large build does not crowd out the rest. A tool starts with as many
-parallel jobs as `agentCpu.toolJobsPercentOfCores` of the cores divided by the
-running agents, to bound the memory of a build; an agent may ask for more.
-Heavy tools still queue for a slot, and a hot worker admits one at a time.
-The clock ceiling (`docs/quiet-operation.md`) bounds the heat.
+Agents, tools and detached jobs can use every idle CPU. Under contention
+the T3 server, SSH and Tailscale have a CPU weight of 1000 and all agents
+together have `agentSlice.weight` (50). Each agent, tool and detached job
+has an equal weight within that slice.
 
 The reclaim line of an agent scope follows the size of the worker: the last
 tier of `agentMemoryHighTiers` the worker's memory reaches (22% below 24 GiB,
@@ -677,63 +649,15 @@ worker of a size, change `agentMemoryHighTiers` in
 
 A tool that is killed for memory is reported to the
 agent, which reads one of these lines on its stderr, and the kill is recorded in
-`~/.local/state/personal/agent-oom.ndjson` (time, program name and cap, never the
+`~/.local/state/personal/agent-oom.ndjson` (time, program name and outcome, never the
 arguments):
 
 - `AGENT_TOOL_OOM_KILLED`: the scope recorded a kernel OOM kill. The line
-  names the tool and the cap. Start fewer
+  names the tool. Start fewer
   parallel jobs (`TURBO_CONCURRENCY`, `gradle --max-workers`, `bun test --concurrency`)
   and run it again.
 - `AGENT_TOOL_KILLED`: the tool ended with SIGKILL or status 137 without
   evidence of an OOM kill. The scope may already have been collected.
-
-The tool also starts with defaults for its parallelism, from the cores its quota
-allows shared by the agents that run (`TURBO_CONCURRENCY`, `UV_THREADPOOL_SIZE`,
-and `-Dorg.gradle.workers.max` in `GRADLE_OPTS`); a value the agent set is kept.
-
-Known heavy tools (`heavyTools.names`: gradle, turbo, tsc, biome, `bun test`,
-ansible-playbook, the build, test, check and clippy of cargo, `go build`,
-`go test`, vitest, jest, `docker build` and the build, test and publish of
-dotnet) are sent through a worker-wide queue by exported shell
-functions, and `homelab-heavy COMMAND ...` queues any other command. There is
-one slot per `heavyTools.coresPerSlot` cores. A tool that finds no slot, or a
-worker whose CPU or I/O pressure is above `heavyTools.pressureThreshold`
-percent, waits in the queue and says so instead of failing or hanging:
-
-- `HEAVY_QUEUED`: the tool waits for a slot (how many are busy).
-- `HEAVY_WAITING`: repeated every `heavyTools.reportEverySeconds`.
-- `HEAVY_ADMITTED`: the slot was taken after the wait named.
-- `HEAVY_QUEUE_TIMEOUT`: exit 75 without starting the tool. Retry later. The
-  same command run again from the same directory within ten minutes keeps its
-  place, and the line says how often in a row it was refused.
-- `HEAVY_MEMORY`, `HEAVY_MEMORY_UNCHANGED`: whether `--memory` raised the cap.
-
-Jobs are admitted in the order they came. Pressure holds a job for
-`heavyTools.maxPressureWaitSeconds` at most: work outside the queue can keep
-it up for hours, so after that only the slots and the temperature limit it. A
-dev server or a watch mode (`heavyTools.watches`, such as `tsc --watch` or
-`turbo dev`) takes no slot, because it would hold it for its whole life.
-
-`homelab-heavy --memory large COMMAND` gives one build a higher memory cap
-than `agentTool.memoryMiB`: the size `heavyTools.namedMemoryMiB` declares for
-that name (16 GiB for `large`). The cap of the tool's scope is raised when the
-job is admitted, and only if the worker and every slice above it have that
-much left. Otherwise the tool starts under the usual cap and is told so.
-
-Only a call through a configured Bash function or `homelab-heavy` takes a
-slot. The slot lasts for that invocation and covers its nested commands.
-Use `homelab-heavy` explicitly for scripts or paths such as `./gradlew`.
-
-Defaults in `resourceSafety` in `ansible/ubuntu/policy.json`: one slot per
-16 logical CPUs (minimum one), CPU or I/O PSI `some avg10` above 35% blocks
-starts, normal tool quota 25% of cores (at least one CPU). At 84°C, new scopes
-get at most two CPUs and one default build job. Only one heavy slot total may
-be occupied, including older high-numbered slots. Recovery requires 78°C or
-less. A missing CPU sensor retains the last thermal state for this login,
-initially normal. `HEAVY_HOT` reports outside workloads present, not proof of
-causation. Containers, emulators and terminals can keep heating the worker;
-the queue neither moves nor stops them. Existing scopes retain their quotas.
-`worker:agent-oom` reports what the kernel killed inside agent scopes.
 
 ### Manual worker maintenance
 
@@ -776,9 +700,7 @@ to the existing 24 hour recovery deadline. Use it when running a rollout from
 a T3 session. The flag survives worker-to-manager hand-off.
 
 Convergence removes stale Codex scope property overrides and reloads the user
-manager without restarting providers. Existing provider processes load the new
-shell policy on their next launch; drain their turns before recycling a shared
-provider. Do not restart T3 while relying on an agent inside it. Confirm a new
+manager without restarting providers. Each new agent Bash command reads the installed hook. Do not restart T3 while relying on an agent inside it. Confirm a new
 shell command's `/proc/self/cgroup` names a `homelab-tool-*.scope` before resuming
 heavy work. The isolation covers Bash shell tools; explicit alternative shells
 and non-shell native operations are outside that hook. Keep those separately
@@ -790,9 +712,9 @@ agent named itself (`systemd-run --user --unit=NAME`) is placed in
 own, because a full development stack needs more than one agent may use. A call
 to `/usr/bin/systemd-run` by its path, or with its own `--slice`, escapes this;
 `worker:unbudgeted-units` names what holds 2 GiB or more outside the budget. `worker:pressure-events` reports
-kernel shared-provider OOM kills as well as pressure guard and oomd activity.
+kernel shared-provider OOM kills, sustained pressure and oomd activity.
 
 Run `HOMELAB_TEST_SYSTEMD=1 python3 -B -m unittest discover -s
 ansible/ubuntu/tests -p test_agent_tool.py` on a Linux development worker for a
-small disposable-scope check of arguments, exit status, cancellation, runaway
-containment and provider survival. No production unit is stopped by that check.
+small disposable-scope check of arguments, exit status, cancellation, shared
+memory and provider survival. No production unit is stopped by that check.
