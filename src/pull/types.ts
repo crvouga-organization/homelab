@@ -144,6 +144,16 @@ const WorkerStatusSchema = z.object({
   lastVerifiedRevision: revisionField.optional(),
   checks: z.array(CheckSchema).max(MAX_CONVERGENCE_CHECKS),
   failureCode: z.string().optional(),
+  /** Set by a worker that waits for the canary of a newer deployment: which
+   * one, and when it last looked. The rest is still its last own report.
+   */
+  waiting: z
+    .object({
+      deploymentId: sha256Field,
+      canary: nodeIdField,
+      at: isoTimeField,
+    })
+    .optional(),
 });
 
 const LocalPullStateSchema = z.object({

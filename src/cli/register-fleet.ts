@@ -354,6 +354,10 @@ function registerState({ program, complete }: Registration) {
       '--restore',
       'Replace this machine’s copy with the bucket’s version'
     )
+    .option(
+      '--github-token',
+      'Store the fleet’s shared GitHub token: asks for it on the terminal with hidden input, verifies its login and scopes, stores it in the secrets provider and signs every worker in with it'
+    )
     .option('--yes', 'With --restore: discard changes the bucket does not hold')
     .option(
       '--timestamp <time>',

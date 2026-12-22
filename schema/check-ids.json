@@ -628,6 +628,14 @@
       }
     },
     {
+      "id": "github:token-store",
+      "meaning": "state --github-token verified the fleet GitHub token, stored it in the secrets provider and read it back.",
+      "severity": "required",
+      "repair": {
+        "manual": "converge signs every node in to GitHub from the stored github-token (a worker retries every ten minutes); a token that is missing, expired or short of a scope or organisation needs a person to issue a new one."
+      }
+    },
+    {
       "id": "github:workflow",
       "meaning": "check-github completed clone, branch, commit, push, pull request, checks and comment on the sandbox repository.",
       "severity": "required",

@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 536 codes; 117 need a person.
+There are 541 codes; 120 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -269,10 +269,14 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 - **Meaning:** A node is not signed in to GitHub from the stored `github-token`, or the token belongs to another login. See [GitHub on every node](github.md).
 - **Confirm:** The `worker:github-sync` and `github:*` checks of `homelab check --workers`; on the node, `gh auth status`.
-- **Fix:** Put a valid token for `worker.githubLogin` in the store as `github-token`, then run `homelab converge` (a worker also retries every ten minutes).
+- **Fix:** Run `homelab state --github-token` in a terminal on the manager, or put a valid token for `worker.githubLogin` in the store as `github-token` yourself and run `homelab converge` (a worker also retries every ten minutes).
 - **Escalate:** A missing login or a token issued for another account needs a person to declare the login or issue a new token.
 
 - `GITHUB_LOGIN_MISMATCH`: github login mismatch. **Needs a person.**
+- `GITHUB_TOKEN_MALFORMED`: what was typed at `homelab state --github-token` is not a token; nothing was sent or stored. Repeat the command and paste the token. **Needs a person.**
+- `GITHUB_TOKEN_NOT_STORED`: the secrets provider refused the token `homelab state --github-token` verified. Give `worker.vaultUser` write access to the document that holds `github-token`, or make the secrets directory writable, and repeat it. **Needs a person.**
+- `GITHUB_TOKEN_READ_BACK_MISMATCH`: the secrets provider took the token and returned another value or none, so no worker was told to use it. Look for another writer of that document, or a login that may write but not read it, then repeat `homelab state --github-token`. **Needs a person.**
+- `GITHUB_SIGN_IN_UNCONFIRMED`: the token is stored, but a worker did not answer or did not say whether it signed in. It signs in by itself within ten minutes of being back; `homelab check --workers` confirms it.
 - `GITHUB_LOGIN_UNDECLARED`: github login undeclared. **Needs a person.**
 - `GITHUB_SIGN_IN_FAILED`: github sign in failed.
 - `GITHUB_TOKEN_MISSING`: github token missing.
@@ -567,6 +571,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `SECRET_READ_BLOCKED`: secret read blocked: the check needed a secret its machine could not read, because the machine is not logged in to Vault or Vault does not answer it. It is not a fault of that check: fix the check its summary names, then run `homelab converge`. On the manager that is `manager:vault-renewal`, which says `VAULT_LOGIN_REQUIRED` or `VAULT_UNREACHABLE`; on a worker it is `worker:vault-renewal`, which says `UNATTENDED_VAULT_IDENTITY_REQUIRED` or `VAULT_UNREACHABLE`. Every check that needs a secret answers this way: on the manager the hub's account, tunnel, viewer and backups, a notification target, the tailnet control plane's credential, and the GitHub token; on a worker the GitHub token (`worker:github-sync`, `github:sync`, `github:token-current`). **Needs a person.**
 - `UNATTENDED_VAULT_IDENTITY_REQUIRED`: unattended vault identity required: Vault answers the worker, and the worker holds no session, or one that is not a renewable periodic token with enough lifetime left for the renewal timer. `homelab converge` delivers the worker's issued token; `homelab replace --id ID --apply --yes` issues a new one. A Vault that does not answer the worker is `VAULT_UNREACHABLE` instead.
 - `VAULT_LOGIN_EXPIRY_PENDING`: vault login expiry pending: the manager's login ends within a day and renewal cannot extend it, because Vault renews a token only up to its maximum lifetime or the token is not renewable. Log the manager in again before then; see [Authentication](authentication.md#rotation-and-failure). **Needs a person.**
+- `VAULT_SESSION_NOT_REVOKED`: the Vault session `homelab state --github-token` opened could not be revoked. Its token was never saved and ends at its own TTL; to end it now, revoke the leases of `auth/userpass/login` for `worker.vaultUser` in Vault.
 - `VAULT_LOGIN_REQUIRED`: vault login required. **Needs a person.**
 - `VAULT_RENEWAL_FAILING`: vault renewal failing: the last run of the renewal job failed (a worker's `personal-worker-auth.service`, the manager's `dev.homelab.vault-renew`), and the login lapses unless a renewal succeeds.
 - `VAULT_RENEWAL_MISSING`: vault renewal missing: the manager's renewal job is not loaded. Run `homelab converge` on the manager.
@@ -815,7 +820,7 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `PULL_NEVER_REPORTED`: the bucket has no report for the worker. Run targeted converge on the manager to bootstrap it.
 - `PULL_VERIFICATION_STALE`: more than two drift verification intervals have passed. Check worker connectivity and the timer journal. On the manager run `homelab converge --node ID` to reinstall the declared timer over SSH.
 - `FLEET_MANAGER_SSH_AUTH_FAILED`: the manager answered SSH and rejected authentication. Bootstrap directly from the fleet project on the macOS manager with `homelab converge`. Restore authorized SSH access for subsequent hand-offs.
-- `SCHEDULE_RELEASE_INSTALL_FAILED`: the following schedule could not install the latest GitHub Release; `src/release-install.ts` refused it with one of the `RELEASE_*` codes below, which running it by hand prints. The installed release is unchanged, and the next tick retries.
+- `SCHEDULE_RELEASE_INSTALL_FAILED`: the following schedule could not ask GitHub for the latest release or could not install it (`gh release view` on the manager tells which); `src/release-install.ts` refused it with one of the `RELEASE_*` codes below, which running it by hand prints. The installed release is unchanged, and the next tick retries.
 - `SCHEDULE_RELEASE_INVALID`: the staged package lacks valid release provenance or a usable entry point. Restore the pinned schedule from the project with `homelab converge --schedule enable --apply --yes`.
 - `RELEASE_USAGE`: the release installer was started without `--name`, `--prefix` and `--version`, or the package names no GitHub `repository` in package.json. Run it as `homelab converge --schedule follow` or `enable` starts it.
 - `RELEASE_VERSION_INVALID`: the version asked for is neither `X.Y.Z` nor `latest`. Ask for a published version.
@@ -825,7 +830,7 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `RELEASE_ATTESTATION_FAILED`: `gh attestation verify` did not prove the tarball was built by the source repository's `release.yml`. Nothing was unpacked. An old `gh` without attestation support fails this too (`gh attestation --help`); otherwise treat the release as untrusted and report it. **Needs a person.**
 - `RELEASE_UNPACK_FAILED`: the verified tarball did not unpack to `homelab-X.Y.Z/` with a package.json. The installed release is unchanged; report the release.
 - `RELEASE_DEPENDENCIES_FAILED`: `bun install --frozen-lockfile --production --ignore-scripts` failed in the unpacked release: no network to the package registry, or a lockfile Bun refuses. The installed release is unchanged and the next tick retries.
-- `RELEASE_INSTALL_FAILED`: the verified release could not be moved to `node_modules/` in the schedule's runtime. The previous release was put back. Check the permissions and free space of `~/.local/share/personal/fleet/manager/runtime`.
+- `RELEASE_INSTALL_FAILED`: the verified release could not be moved to `node_modules/` in the schedule's runtime. The previous release was put back. Check the permissions and free space of `~/.local/share/personal/fleet/manager/runtime`, or `followed` beside it for a schedule that follows releases.
 - `SCHEDULE_RELEASE_CONVERGE_FAILED`: inspect the candidate's converge report in the schedule log. Correct the reported failure and retry, or enable the pinned schedule from the project.
 - `DEPLOYMENT_BUCKET_NOT_CONFIGURED`: no storage bucket is configured under `state` in `fleet.json`, so no deployment could be published for pull-based workers. Configure `state` in `fleet.json` and rerun converge. **Needs a person.**
 - `DEPLOYMENT_PUBLISH_FAILED`: uploading the revision bundle, deployment manifest or current pointer to the fleet bucket failed. Verify bucket credentials and connectivity with `homelab state`, then rerun converge.

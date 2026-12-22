@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { currentPlatform } from '../platform';
 import type { Platform } from '../platform/types';
 import { PACKAGE_ROOT, packageInfo, type PackageInfo } from '../package-info';
+import { INSTALL_TIMEOUT_MS } from '../release-install';
 import {
   readHistory,
   recordSchedule,
@@ -358,7 +359,7 @@ async function enableSchedule(
   const prefix = join(root, 'runtime');
   const installed = await run(
     installReleaseCommand(prefix, published.name, published.version),
-    { timeoutMs: 300_000 }
+    { timeoutMs: INSTALL_TIMEOUT_MS }
   );
   if (!installed.ok)
     return required(
@@ -402,7 +403,7 @@ async function enableSchedule(
       revision: input.revision,
       summary:
         input.action === 'follow'
-          ? 'Each scheduled run installs and verifies the latest published release before converging.'
+          ? 'Each scheduled run converges with the newest published release, which it installs and verifies once.'
           : 'Manager schedule uses one exact package and approved revision. Linux user scheduling requires lingering; macOS LaunchAgent requires the manager user session. Inspect status and logs; boot acceptance is separate.',
     },
   };

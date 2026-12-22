@@ -99,6 +99,9 @@ export class RulesWorld extends World {
   failure: Error | undefined;
   workflow: Workflow | undefined;
   workflowSteps: WorkflowStep[] = [];
+  published = '';
+  /** What the step of a workflow asked GitHub's CLI for. */
+  asked: string[] = [];
   script = '';
   packed: string[] = [];
   output = '';
@@ -2197,5 +2200,61 @@ Then(
       github: { event: { schedule: cron } },
     });
     expect(pins).toEqual([pin]);
+  }
+);
+
+// ── The latest release ───────────────────────────────────────────────────
+
+Given('the published releases are {string}', (world, tags: string) => {
+  world.published = tags.split(' ').join('\n');
+});
+
+/** The step as the workflow holds it, with stand-ins for git and gh. */
+When(
+  "the {string} workflow's {string} step finishes {string}",
+  async (world, name: string, step: string, tag: string) => {
+    const script = Object.values((await workflow(name)).jobs)
+      .flatMap((entry) => entry.steps ?? [])
+      .find((entry) => entry.name === step)!.run!;
+    const directory = mkdtempSync(join(tmpdir(), 'homelab-release-step-'));
+    world.defer(() => rmSync(directory, { recursive: true, force: true }));
+    const asked = join(directory, 'asked');
+    const stand = (command: string, body: string) =>
+      writeFileSync(join(directory, command), `#!/bin/sh\n${body}\n`, {
+        mode: 0o755,
+      });
+    stand('git', 'echo same');
+    stand(
+      'gh',
+      [
+        `echo "$*" >> '${asked}'`,
+        '[ "$2" = view ] && exit 1',
+        '[ "$2" = list ] && printf "%s\\n" "$PUBLISHED"',
+        'exit 0',
+      ].join('\n')
+    );
+    writeFileSync(join(directory, 'bundle'), '');
+    const ran = Bun.spawnSync(['bash', '-e', '-c', script], {
+      env: {
+        PATH: `${directory}:/usr/bin:/bin`,
+        PUBLISHED: world.published,
+        TAG: tag,
+        DIR: directory,
+        TARBALL: 'homelab.tar.gz',
+        BUNDLE: join(directory, 'bundle'),
+      },
+    });
+    expect(ran.stderr.toString()).toBe('');
+    expect(ran.exitCode).toBe(0);
+    world.asked = readFileSync(asked, 'utf8').trim().split('\n');
+  }
+);
+
+Then(
+  'it publishes {string} with {string}',
+  (world, tag: string, flag: string) => {
+    expect(world.asked.at(-1)).toBe(
+      `release edit ${tag} --draft=false ${flag}`
+    );
   }
 );

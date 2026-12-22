@@ -28,6 +28,17 @@ const REMEDIES: Record<Exclude<GithubCode, 'GITHUB_OK'>, string> = {
     'gh refused to store the validated token. Inspect gh on this node (gh auth status); nothing was copied from another machine.',
 };
 
+/** What the sign-in job said it came to, from the line it printed. */
+export function signInCode(stdout: string): GithubCode | undefined {
+  try {
+    const line: unknown = JSON.parse(stdout.trim().split('\n').pop()!);
+    const found = (line as { code?: unknown }).code;
+    return CODES.find((code) => code === found);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Runs this node's GitHub sign-in job once and reports what it came to. A
  * failure fails the sync: a node that cannot reach GitHub as the fleet login
  * is not ready for an agent.
@@ -46,12 +57,7 @@ export async function convergeGithub(
     ['bun', 'bootstrap/worker-github.ts', ...(node ? ['--node', node] : [])],
     { cwd: root, timeoutMs: 240_000 }
   );
-  let code: GithubCode | undefined;
-  try {
-    const line: unknown = JSON.parse(result.stdout.trim().split('\n').pop()!);
-    const found = (line as { code?: unknown }).code;
-    if (CODES.includes(found as GithubCode)) code = found as GithubCode;
-  } catch {}
+  const code = signInCode(result.stdout);
   if (code === 'GITHUB_OK')
     return {
       id: 'github:sync',

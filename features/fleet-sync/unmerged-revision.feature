@@ -38,6 +38,15 @@ Feature: The fleet moves only to a revision on the default branch of the source 
       When the manager's copy of the source repository is asked whether the default branch holds the commit "pins"
       Then the answer is "merged"
 
+    Scenario: A copy whose first clone was killed asks for the default branch
+      A clone killed after it wrote its origin does not know the default
+      branch, and Git before 2.48 does not learn it from a fetch. The anchor
+      then refused every release.
+      Given the manager has its own copy of the source repository
+      And that copy does not know the default branch, and a fetch does not tell it
+      When the manager's copy of the source repository is asked whether the default branch holds the commit "released"
+      Then the answer is "merged"
+
     Scenario: A revision known to be on the default branch needs no network
       The schedule converges the fleet while the source repository is away.
       Given the manager has its own copy of the source repository

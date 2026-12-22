@@ -160,6 +160,18 @@ class Stamps:
         except OSError:
             return None
 
+    def keep(self, names):
+        """Removes the fingerprint of every worktree that is gone."""
+        if not self.directory:
+            return
+        kept = {self._file(name).name for name in names}
+        try:
+            for file in self.directory.iterdir():
+                if re.fullmatch('[0-9a-f]{32}', file.name) and file.name not in kept:
+                    file.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     def set(self, name, value):
         if not self.directory:
             return
@@ -235,6 +247,7 @@ def main():
     stamps = Stamps(None if options.dry_run else options.state)
     paths = [str(path) for root in options.root
              for path in worktrees(Path(root).expanduser(), options.max_depth)]
+    stamps.keep([*paths, 'cursor'])
     visited = 0
     for path in resume(paths, stamps):
         # Every run makes progress: the first worktree is always taken.

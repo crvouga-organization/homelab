@@ -205,7 +205,13 @@ jobs:
             # shellcheck disable=SC2086
             gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file "$DIR/notes.md" $assets
           fi
-          gh release edit "$TAG" --draft=false --latest
+          # A re-run can finish an earlier release after a later one is out:
+          # the latest release is the highest version, not the last to finish.
+          published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+          newest=$(printf '%s\n' "$published" "$TAG" | sort -V | tail -n 1)
+          latest=false
+          if [ "$newest" = "$TAG" ]; then latest=true; fi
+          gh release edit "$TAG" --draft=false --latest="$latest"
   # A failed job is work to queue: one open issue, closed by the next
   # green run of that same job. A run that releases nothing, because CI
   # on main did not pass, skips pack and leaves any open issue as it is.

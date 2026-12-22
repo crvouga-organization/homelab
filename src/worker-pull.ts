@@ -77,10 +77,19 @@ async function anchorJobs(
   }
 }
 
+/** Ends the process once what it printed is written out. A request the bucket
+ * never answered would otherwise keep it, and the operation lock with it.
+ */
+export async function endRun(): Promise<never> {
+  await new Promise((done) => process.stdout.write('', done));
+  process.exit();
+}
+
 if (import.meta.main) {
   await main().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : 'pull failed';
     process.stderr.write(`homelab-worker-pull: ${message}\n`);
     process.exitCode = 1;
   });
+  await endRun();
 }

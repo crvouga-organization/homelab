@@ -108,6 +108,28 @@ Feature: Workers automatically pull the approved deployment from the bucket
       Then the reconcile outcome is "deferred-canary"
       And no local commands ran during the reconcile
 
+    Scenario Outline: A worker that waits for the canary is <state> <hours> hours after its last look
+      It waits as designed for as long as the canary does not converge, and its
+      last verification grows old. Its timer stopping is still noticed.
+      Given a pull bucket and a worker "worker-two"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
+      And worker "worker-two" has already reconciled at "2026-12-01T10:00:00Z"
+      And the manager published revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" with canary "worker-one"
+      And worker "worker-two" waited for the canary at "2026-12-01T14:00:00Z"
+      And worker "worker-two" waited for the canary at "2026-12-01T14:58:00Z"
+      And worker "worker-two" waited for the canary at "2026-12-01T15:00:00Z"
+      When the timer has stopped and the overview for "worker-two" is inspected at "<time>"
+      Then the pull overview counts are:
+        | worker     | state   |
+        | worker-two | <state> |
+      And worker "worker-two" reported status "converged" for revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      And the report of worker "worker-two" was verified at "2026-12-01T10:00:00.000Z"
+
+      Examples:
+        | hours | time                 | state   |
+        | 2     | 2026-12-01T17:00:00Z | pending |
+        | 3     | 2026-12-01T18:00:00Z | stale   |
+
     Scenario Outline: Other workers defer when the canary verification is <reason>
       Given a pull bucket and a worker "worker-two"
       And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with canary "worker-one"
@@ -338,6 +360,40 @@ Feature: Workers automatically pull the approved deployment from the bucket
       And worker "worker-two" reconciles
       And worker "worker-two" reported status "converged" for revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
+    Scenario Outline: With <newest> converged, a tick that finds <published> published installs <installs> and converges with <converged>
+      A release already here is not downloaded again. What GitHub calls the
+      latest moves back when a release is deleted or an earlier one is
+      finished late, and the fleet does not follow it there.
+      Given a pull bucket
+      And the following schedule ticks with published version "<newest>" at revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      When the following schedule ticks with published version "<published>" at revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      Then the tick installed <installs>
+      And the tick converged with version "<converged>"
+
+      Examples:
+        | newest | published | installs        | converged |
+        | 1.9.0  | 1.9.0     | nothing         | 1.9.0     |
+        | 1.10.0 | 1.9.0     | nothing         | 1.10.0    |
+        | 1.9.0  | 1.10.0    | version "1.10.0" | 1.10.0   |
+
+    Scenario: The release the schedule was installed with is not downloaded, nor gone back from
+      Given a pull bucket
+      And the schedule was installed from release "1.5.0" at revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      When the following schedule ticks with published version "1.4.0" at revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      Then the tick installed nothing
+      And the tick converged with version "1.5.0"
+
+    Scenario: What a killed install left behind goes with the next one
+      Given a pull bucket
+      And an install of the following schedule was killed
+      When the following schedule ticks with published version "1.1.0" at revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      Then nothing of the killed install is left
+
+    Scenario: The installer always ends before the schedule stops waiting for it
+      The installer downloads, verifies, unpacks and installs dependencies,
+      and removes what it staged only when it ends by itself.
+      Then the schedule waits for an install longer than 4 steps of 300 seconds
+
     Scenario: A failed install preserves the verified deployment for recovery
       Given a pull bucket
       And the following schedule ticks with published version "1.1.0" at revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -351,3 +407,26 @@ Feature: Workers automatically pull the approved deployment from the bucket
       And worker "worker-one" reported "failed" for the current deployment
       When the manager checks worker "worker-one" without waiting
       Then the no-wait pull check reports failure "BASELINE_FAILED"
+
+  Rule: A bucket that does not answer ends the pull
+
+    A request that hangs held the operation lock until the unit's limit of 65
+    minutes ended it.
+
+    Scenario Outline: To <request> fails once the deadline has passed
+      Given a bucket that takes requests and never answers, with a deadline of 200 milliseconds
+      When a worker asks it to <request>
+      Then the request fails, saying "The bucket did not answer within 0.2 s"
+
+      Examples:
+        | request          |
+        | read a document  |
+        | read a bundle    |
+        | write a document |
+        | write a bundle   |
+        | list objects     |
+
+    Scenario: The pull agent exits although a request is still open
+      Given a bucket that takes requests and never answers, with a deadline of 200 milliseconds
+      When a process ends its pull the way the agent does, after a request to it failed
+      Then the process is gone within 10 seconds

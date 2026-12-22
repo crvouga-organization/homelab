@@ -4,7 +4,14 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseDefinition } from '../definition';
 import { FleetUsageError } from '../errors';
-import { definitionSource, installedPath, fleetJson } from '../fleet-config';
+import { parseConfig } from '../config';
+import {
+  definitionSource,
+  fleet,
+  installedPath,
+  fleetJson,
+} from '../fleet-config';
+import { storeSharedToken } from '../github/shared-token';
 import { PACKAGE_ROOT, packageInfo } from '../package-info';
 import { makeReport, renderReport, reportExitCode } from '../report';
 import { runCommand } from '../runner';
@@ -47,7 +54,9 @@ import {
   type Standing,
   type StateContext,
 } from '../state/sync';
-import type { Check, Runner } from '../types';
+import { parseWorkerStates } from '../state/workers';
+import { terminalSignIn, type SignIn } from '../secrets-store';
+import type { Check, FleetNode, Runner } from '../types';
 import type { CommandOutcome } from './contracts';
 
 export interface FleetStateOptions {
@@ -62,6 +71,7 @@ export interface FleetStateOptions {
   example?: boolean;
   push?: boolean;
   restore?: boolean;
+  githubToken?: boolean;
   yes?: boolean;
   timestamp?: string;
   takeOver?: boolean;
@@ -79,6 +89,10 @@ export interface FleetStateServices {
    * neither checked nor taken.
    */
   holder?: string | null;
+  /** Shows the operator a line before a question. */
+  say?: (text: string) => void;
+  /** A sign-in on the operator's terminal (`--github-token`). */
+  signIn?: SignIn;
 }
 
 function terminalAsk(
@@ -115,6 +129,7 @@ const ACTIONS = [
   'example',
   'push',
   'restore',
+  'githubToken',
 ] as const;
 type Action = (typeof ACTIONS)[number];
 
@@ -122,7 +137,7 @@ function action(options: FleetStateOptions): Action | 'status' {
   const chosen = ACTIONS.filter((name) => options[name]);
   if (chosen.length > 1)
     throw new FleetUsageError(
-      'Choose one of --init, --import, --export, --example, --push or --restore.'
+      'Choose one of --init, --import, --export, --example, --push, --restore or --github-token.'
     );
   const settings = ['bucket', 'endpoint', 'region', 'prefix', 'directory'];
   if (options.timestamp !== undefined && chosen[0] !== 'restore')
@@ -549,6 +564,47 @@ async function restore(
   });
 }
 
+/** The workers whose sign-in follows a stored token: enrolled, not parked. */
+function signedInWorkers(database: string): FleetNode[] {
+  const roster = readDocument(database, 'roster');
+  if (roster === null) return [];
+  const parked = parseWorkerStates(readDocument(database, 'workers')).workers;
+  return parseConfig(JSON.parse(roster)).nodes.filter(
+    (node) => !parked[node.id]?.parkedAt
+  );
+}
+
+async function githubToken(
+  services: FleetStateServices
+): Promise<CommandOutcome> {
+  const data = makeReport(
+    'state',
+    await storeSharedToken(fleet, {
+      run: services.run,
+      home: services.home,
+      ask: services.ask,
+      say: services.say ?? ((text) => process.stderr.write(`${text}\n`)),
+      signIn: services.signIn ?? terminalSignIn,
+      now: () => new Date(),
+      nodes: signedInWorkers(
+        databasePath(stateRoot(services.env, services.home))
+      ),
+    })
+  );
+  return {
+    exitCode: reportExitCode(data, false),
+    data,
+    text: [
+      renderReport(data),
+      ...(data.nodes[0]?.checks[0]?.status === 'pass'
+        ? [
+            'The manager adopts the token at its next converge. Revoke the old token only once github:token-current passes on every node.',
+          ]
+        : []),
+    ].join('\n'),
+  };
+}
+
 const DEFAULTS = (options: FleetStateOptions): FleetStateServices => ({
   run: runCommand,
   env: process.env,
@@ -571,6 +627,7 @@ export async function fleetState(
   if (chosen === 'export') return exportDefinition(services);
   if (chosen === 'example') return exampleDefinition();
   if (chosen === 'restore') return restore(options, services);
+  if (chosen === 'githubToken') return githubToken(services);
   const target = context(services);
   if (chosen === 'push')
     return report(services, { standing: await push(target) });

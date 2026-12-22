@@ -80,11 +80,20 @@ export interface InstallInput {
   run?: (command: string[], cwd: string) => boolean;
 }
 
+/** How long one command of an install may take, and an install at most: it
+ * downloads, verifies, unpacks and installs dependencies. Whoever starts the
+ * installer waits longer than all of them, so it always ends by itself and
+ * removes what it staged.
+ */
+const STEP_TIMEOUT_MS = 300_000;
+const STEPS = 4;
+export const INSTALL_TIMEOUT_MS = STEPS * STEP_TIMEOUT_MS + 60_000;
+
 function defaultRun(command: string[], cwd: string): boolean {
   const result = spawnSync(command[0]!, command.slice(1), {
     cwd,
     stdio: 'ignore',
-    timeout: 300_000,
+    timeout: STEP_TIMEOUT_MS,
   });
   return !result.error && result.status === 0;
 }

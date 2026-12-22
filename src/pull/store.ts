@@ -43,12 +43,60 @@ export interface PullStore {
   delete: (key: string) => Promise<void>;
 }
 
+/** How long the bucket has to answer: a request that hangs would hold the
+ * operation lock until the unit's own limit ends the run.
+ */
+export interface StoreDeadlines {
+  /** One small document, or whether an object is there. */
+  documentMs: number;
+  /** One bundle, or a listing of many pages. */
+  bundleMs: number;
+}
+const DEADLINES: StoreDeadlines = { documentMs: 60_000, bundleMs: 600_000 };
+
 /** Creates a PullStore for the configured S3 or directory bucket. */
-export function pullStore(bucket: Bucket | null): PullStore | null {
+export function pullStore(
+  bucket: Bucket | null,
+  deadlines: StoreDeadlines = DEADLINES
+): PullStore | null {
   if (!bucket) return null;
   return bucket.kind === 'directory'
     ? directoryPullStore(bucket.path)
-    : s3PullStore(bucket);
+    : bounded(s3PullStore(bucket), deadlines);
+}
+
+/** Bun's S3 client takes no deadline and cannot be cancelled, so a request
+ * that passed it is left behind: a process that ends must exit explicitly.
+ */
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`The bucket did not answer within ${ms / 1000} s`));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function bounded(
+  store: PullStore,
+  { documentMs, bundleMs }: StoreDeadlines
+): PullStore {
+  return {
+    exists: (key) => within(documentMs, store.exists(key)),
+    readText: (key) => within(documentMs, store.readText(key)),
+    readBytes: (key) => within(bundleMs, store.readBytes(key)),
+    writeText: (...args) => within(documentMs, store.writeText(...args)),
+    writeBytes: (...args) => within(bundleMs, store.writeBytes(...args)),
+    list: (prefix) => within(bundleMs, store.list(prefix)),
+    delete: (key) => within(documentMs, store.delete(key)),
+  };
 }
 
 function directoryPullStore(root: string): PullStore {
