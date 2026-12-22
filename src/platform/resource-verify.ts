@@ -114,6 +114,78 @@ async function ancestorTasks(
   return undefined;
 }
 
+/** The slices and the service above every agent slice, with the limits
+ * homelab declares none of there. A limit left by `systemctl set-property` on
+ * one of them holds for everything below it, so the declared budget is never
+ * reached: the worker reclaims, swaps or leaves cores idle with room to
+ * spare. What homelab does declare on them is measured by other probes. */
+const UNDECLARED = [
+  'MemoryHigh',
+  'MemoryMax',
+  'MemorySwapMax',
+  'CPUQuotaPerSecUSec',
+  'AllowedCPUs',
+];
+const ancestors = (): [string, string, boolean, string[]][] => {
+  const uid = userInfo().uid;
+  const cpu = ['CPUQuotaPerSecUSec', 'AllowedCPUs'];
+  return [
+    [
+      'user.slice',
+      'user.slice',
+      false,
+      UNDECLARED.filter((name) => name !== 'MemoryMax'),
+    ],
+    ['the user slice', `user-${uid}.slice`, false, UNDECLARED],
+    ['the user service', `user@${uid}.service`, false, UNDECLARED],
+    ['app.slice', 'app.slice', true, cpu],
+    ['app-t3code.slice', 'app-t3code.slice', true, UNDECLARED],
+  ];
+};
+const SET_PROPERTY: Record<string, string> = {
+  CPUQuotaPerSecUSec: 'CPUQuota',
+};
+
+async function ancestorLimits(
+  run: Runner
+): Promise<[string, string] | undefined> {
+  const shown = await Promise.all(
+    ancestors().map(async ([label, unit, user, properties]) => ({
+      label,
+      unit,
+      properties,
+      result: await run([
+        'systemctl',
+        ...(user ? ['--user'] : []),
+        'show',
+        `--property=${[...properties, 'DropInPaths'].join(',')}`,
+        '--',
+        unit,
+      ]),
+    }))
+  );
+  for (const { label, properties, result } of shown) {
+    if (!result.ok)
+      return limitFailure(
+        `The limits of ${label} could not be read from systemd`
+      );
+    for (const property of properties) {
+      const value = new RegExp(`^${property}=(.*)$`, 'm')
+        .exec(result.stdout)?.[1]
+        ?.trim();
+      if (!value || value === 'infinity') continue;
+      const name = SET_PROPERTY[property] ?? property;
+      const file = new RegExp(`(/[\\w@./-]+/50-${name}(?:Scale)?\\.conf)`).exec(
+        result.stdout
+      )?.[1];
+      return limitFailure(
+        `${label} has a ${name} homelab does not declare (${/^[\w .,-]{1,60}$/.test(value) ? value : 'unavailable'}${file ? `, from ${file}` : ''}), which overrides the budget of every agent below it`
+      );
+    }
+  }
+  return undefined;
+}
+
 async function applicationSwap(
   run: Runner,
   limits: AgentSliceLimits
@@ -486,6 +558,7 @@ const agentSliceBounded: Probe = async (run) => {
     mismatch ??
     (await applicationSwap(run, limits)) ??
     (await ancestorTasks(run, limits)) ??
+    (await ancestorLimits(run)) ??
     serverSlices(run, mib, limits)
   );
 };
@@ -845,6 +918,68 @@ export async function pressureEvents(run: Runner): Promise<Check> {
           },
         }
       : {}),
+  };
+}
+
+/** Units an agent, or something it started, runs outside the agent budget: no
+ * limit homelab declares counts what they use. A unit is named here once it
+ * holds enough memory to matter. They keep running where they are until they
+ * end; the next one is placed in the budget by the drop-ins and by
+ * `/usr/local/bin/systemd-run`. */
+export async function unbudgetedUnits(run: Runner): Promise<Check> {
+  const id = 'worker:unbudgeted-units';
+  const floor = policy.resourceSafety.unbudgetedUnitMiB;
+  const shown = await run([
+    'systemctl',
+    '--user',
+    'show',
+    '--property=Id,Slice,Transient,MemoryCurrent',
+    '*.service',
+    '*.scope',
+  ]);
+  if (!shown.ok)
+    return {
+      id,
+      status: 'warn',
+      summary: 'The units of the user manager could not be read.',
+    };
+  const large = shown.stdout
+    .trim()
+    .split(/\n\s*\n/)
+    .map((block) =>
+      Object.fromEntries(
+        block.split('\n').map((line) => {
+          const at = line.indexOf('=');
+          return [line.slice(0, at), line.slice(at + 1).trim()];
+        })
+      )
+    )
+    .filter(
+      (unit) =>
+        unit['Transient'] === 'yes' &&
+        !/^app-t3code-agents(?:-[^/]*)?\.slice$/.test(unit['Slice'] ?? '') &&
+        !unit['Id']?.startsWith('t3code-')
+    )
+    .map((unit) => ({
+      name: (unit['Id'] ?? '').replace(/[^\w.@:-]/g, ''),
+      mib: Math.floor(Number(unit['MemoryCurrent']) / MIB),
+    }))
+    .filter((unit) => unit.mib >= floor)
+    .sort((a, b) => b.mib - a.mib);
+  if (!large.length)
+    return {
+      id,
+      status: 'pass',
+      summary: `No detached unit outside the agent budget holds ${floor} MiB or more.`,
+    };
+  return {
+    id,
+    status: 'warn',
+    summary: `UNITS_OUTSIDE_AGENT_BUDGET: ${large.map((unit) => `${unit.name} (${unit.mib} MiB)`).join(', ')}`,
+    remedy: {
+      action:
+        'These detached units count towards no declared limit, so they can stall every agent beside them. Stop the ones nobody needs with "systemctl --user stop NAME", and start the others again: a unit an agent starts now is placed in the agent budget.',
+    },
   };
 }
 

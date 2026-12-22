@@ -103,13 +103,21 @@ def tool_name(argv):
     return 'the tool'
 
 
+OOM_LOG_BYTES = 256 * 1024
+
+
 def record_oom(kind, tool, cap_mib):
     """Leave a line the user and `worker:agent-oom` can read: when, what, how
     big. The command's arguments are never recorded."""
     state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'personal'
     try:
         state.mkdir(parents=True, exist_ok=True)
-        with (state / 'agent-oom.ndjson').open('a') as log:
+        path = state / 'agent-oom.ndjson'
+        if path.exists() and path.stat().st_size > OOM_LOG_BYTES:
+            # Keep the newer half; the check reads one day.
+            kept = path.read_text().splitlines(keepends=True)
+            path.write_text(''.join(kept[len(kept) // 2:]))
+        with path.open('a') as log:
             log.write(json.dumps(dict(t=int(time.time()), kind=kind, tool=tool, capMiB=cap_mib)) + '\n')
     except OSError:
         pass
@@ -204,6 +212,11 @@ def run_tool(policy, root, argv):
         # A collected scope may already be gone. Never infer OOM from SIGKILL alone.
         events = read_events(root / unit / 'memory.events')
         tool = tool_name(argv)
+        try:
+            # homelab-heavy --memory may have raised it.
+            budget = int((root / unit / 'memory.max').read_text())
+        except (OSError, ValueError):
+            pass
         message = oom_message(events, budget // MIB, tool)
         sys.stderr.write(message + '\n')
         record_oom(message.split(':', 1)[0], tool, budget // MIB)

@@ -2,6 +2,7 @@ import { expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
+import type { DataTable } from '../../support/gherkin';
 import { machines } from './world';
 
 const { Then } = machines;
@@ -12,6 +13,8 @@ interface Task {
   name?: string;
   'ansible.builtin.copy'?: { dest: string; content?: string };
   loop?: unknown;
+  vars?: Record<string, unknown>;
+  when?: unknown;
 }
 
 /** The text a resources.yml task writes to the file that ends with `suffix`. */
@@ -117,20 +120,56 @@ Then('the per-user task cap sits above the agent slices', () => {
   expect(specific?.content).toContain(
     'TasksMax={{ resourceSafety.agentSlice.userTasksMax }}'
   );
-  const play = readFileSync(join(UBUNTU, 'tasks/resources.yml'), 'utf8');
-  expect(play).toContain(
-    '/etc/systemd/system.control/user-{{ development_uid }}.slice.d/50-TasksMax.conf'
-  );
-  expect(play).toContain(
-    '/etc/systemd/system.control/user-{{ development_uid }}.slice.d/50-TasksMaxScale.conf'
-  );
 });
+
+Then(
+  'converge removes these properties set on the slices and service above the agents:',
+  (_world, table: DataTable) => {
+    const tasks = parse(
+      readFileSync(join(UBUNTU, 'tasks/resources.yml'), 'utf8')
+    ) as Task[];
+    const task = tasks.find(
+      (entry) => entry.name === 'Remove stale limits above the agent slices'
+    );
+    expect(task?.vars?.['units']).toEqual([
+      'user.slice',
+      'user-{{ development_uid }}.slice',
+      'user@{{ development_uid }}.service',
+    ]);
+    for (const [property] of table.raw())
+      expect(task?.vars?.['limits']).toContain(property);
+    const restored = tasks.find((entry) =>
+      entry.name?.startsWith('Restore declared properties for aggregate')
+    );
+    const pattern = /app-t3code\\+\.slice\\+\.d\/50-(\S+?)\\+\.conf\$/.exec(
+      String(restored?.when)
+    )?.[1];
+    for (const [property] of table.raw())
+      expect(new RegExp(`^${pattern}$`).test(property!)).toBe(true);
+  }
+);
+
+Then(
+  'these detached units join the agent slice:',
+  (_world, table: DataTable) => {
+    expect(
+      (policy()['detachedUnits'] as { prefix: string; type: string }[]).map(
+        (unit) => `${unit.prefix}-.${unit.type.toLowerCase()}`
+      )
+    ).toEqual(table.raw().map(([name]) => name!));
+    expect(
+      written(
+        '{{ item.prefix }}-.{{ item.type | lower }}.d/60-personal-fleet.conf'
+      ).split('\n')
+    ).toContain('Slice=app-t3code-agents.slice');
+  }
+);
 
 Then(
   'the scopes of detached builds are slowed and bounded the same way',
   () => {
     const lines = written(
-      'run-.{{ item | lower }}.d/60-personal-fleet.conf'
+      '{{ item.prefix }}-.{{ item.type | lower }}.d/60-personal-fleet.conf'
     ).split('\n');
     expect(lines).toContain('MemoryHigh={{ worker_agent_memory_high }}');
     expect(lines.some((line) => line.startsWith('CPUQuota='))).toBe(true);
