@@ -68,6 +68,13 @@ another worker only when the origin explicitly refused admission before
 dispatch. It streams successful responses directly and includes the same
 model discovery and selected-node metadata as the manager gateway.
 
+Open the gateway's hostname in a browser for a page to try the models by hand.
+It lists the ready models and machines, streams the answer, and shows which
+machine answered, how long the first word took and the generation speed. The
+page is public and calls the same API as any client: without
+`ALLOW_ANONYMOUS` it asks for the API key. It keeps the key and the chat only
+until the tab is closed or reloaded.
+
 Stage on a temporary Cloudflare hostname. Check discovery, streaming, and
 non-streaming chat against each worker before routing the production hostname
 to the Cloudflare Worker. Once production traffic uses the Cloudflare Worker,
