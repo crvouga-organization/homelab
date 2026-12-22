@@ -219,7 +219,8 @@ same three steps:
    the downloaded database and compare it with the local copy. A damaged
    document page prevents replacement even when the version is readable.
 2. **Change** the local copy, on top of the bucket's version.
-3. **Upload**, then download again. The change counts only once a restore from
+3. **Upload**, after the same `quick_check` of the local copy, then download
+   again. The change counts only once a restore from
    the bucket returns it.
 
 `converge` does step 1 before it reads the configuration and step 3 after
@@ -248,6 +249,14 @@ bucket wins: export what you still need, then `--restore --yes`.
 The same holds for a copy that was deleted and written anew while the bucket
 did not answer. It starts from nothing, so it is `diverged`, never
 `local-ahead`, and does not replace what the bucket holds.
+
+A local copy SQLite can no longer read is no reason to stop either: it counts
+as no copy, so the next command that changes the state, `converge` included,
+and `state --restore`, `--push` or `--init` replace it with the bucket's
+version. A change only that copy held is lost with it. When the bucket does
+not answer or holds nothing, the command is refused and the file is left as
+it is. A copy whose version can still be read but whose pages are damaged is
+never uploaded; `state --restore --yes` replaces it.
 
 An unreachable bucket does not block `converge`. The fleet converges, the
 report warns, and the next command uploads what is pending.
@@ -336,7 +345,8 @@ the bucket, not to replacing another manager: while one holds the lease in the
 bucket's current version, the restore stops with `FLEET_MANAGER_LEASE_HELD`
 before it changes anything, and `--take-over` overrides it. When the current
 version cannot be read, its lease cannot either, and the lease in this
-machine's copy (the last one it saw) decides instead.
+machine's copy (the last one it saw) decides instead. When that copy is damaged
+too, the restore needs `--take-over`.
 
 Litestream is pinned in `mise.toml` and installed the first time it is used.
 The manager is the only machine that runs it.
@@ -369,6 +379,11 @@ written, and nothing in it changes: install the `homelab` version the fleet
 runs.
 
 ## Local command locking
+
+A command that compares or changes the fleet state waits up to two minutes for
+another one that is using it, in the order they came within one process, and is
+refused only after that. The lock of a whole `converge` run is another one: a
+second `converge` is refused at once.
 
 The CLI holds an exclusive SQLite transaction in `sync.guard.sqlite` beside
 `sync.lock` while a manager operation runs. This file holds no fleet data;

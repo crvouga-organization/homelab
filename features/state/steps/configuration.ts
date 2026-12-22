@@ -12,7 +12,7 @@ import {
 } from '../../../src/fleet-config';
 import { actAsOperator, isOperator } from '../../../src/state/operator';
 import { databasePath } from '../../../src/state/paths';
-import { readDocument, writeDocument } from '../../../src/state/store';
+import { storedDefinition, writeDocument } from '../../../src/state/store';
 import { exampleFleet } from './common';
 import { EXAMPLE, WHO, act, phrase, state } from './world';
 
@@ -92,7 +92,7 @@ Given(
 );
 
 Given('the process is the homelab CLI', (world) => {
-  actAsOperator((root) => readDocument(databasePath(root), 'definition'));
+  actAsOperator((root) => storedDefinition(databasePath(root)));
   world.defer(() => actAsOperator(null));
 });
 Given('the process is passed no fleet.json of its own', (world) => {

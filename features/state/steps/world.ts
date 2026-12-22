@@ -33,6 +33,10 @@ export class Manager {
   holder: string | null = null;
   /** Take the lease from another manager. */
   takeOver = false;
+  /** How long its commands wait for another one; the product's own limit
+   * unless a scenario says so.
+   */
+  lockWaitMs: number | undefined;
   /** The manager's clock, when a scenario moves it. */
   clock: Date | undefined;
   constructor(
@@ -58,6 +62,7 @@ export class Manager {
       holder: this.holder,
       takeOver: this.takeOver,
       ...(clock ? { now: () => clock } : {}),
+      ...(this.lockWaitMs === undefined ? {} : { lockWaitMs: this.lockWaitMs }),
     };
   }
   /** For the functions that are given an environment and no home directory:
