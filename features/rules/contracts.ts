@@ -133,21 +133,17 @@ When('history reads a history of two runs', (world) => {
     ['2026-11-01T10:00:00Z', false],
     ['2026-11-01T11:00:00Z', true],
   ] as const)
-    appendRun(
-      {
-        startedAt: finished,
-        finishedAt: finished,
-        durationMs: 1000,
-        trigger: 'operator',
-        revision: null,
-        ok,
-        exitCode: ok ? 0 : 1,
-        failing: ok ? [] : ['ssh:timeout'],
-        notReady: ok ? [] : ['worker-one'],
-      },
-      process.env,
-      now
-    );
+    appendRun({
+      startedAt: finished,
+      finishedAt: finished,
+      durationMs: 1000,
+      trigger: 'operator',
+      revision: null,
+      ok,
+      exitCode: ok ? 0 : 1,
+      failing: ok ? [] : ['ssh:timeout'],
+      notReady: ok ? [] : ['worker-one'],
+    });
   outputs.set(world, fleetReport({ since: '1d' }, process.env, now).data);
 });
 

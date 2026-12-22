@@ -96,8 +96,7 @@ Given('a fleet state of its own, holding no history', (world) => {
 });
 
 Given('converge recorded these runs:', (_world, table: DataTable) => {
-  for (const row of table.hashes())
-    appendRun(runFrom(row), process.env, new Date(row['finished']!));
+  for (const row of table.hashes()) appendRun(runFrom(row));
 });
 
 Given(
@@ -105,11 +104,7 @@ Given(
   (_world, count: number, last: string) => {
     for (let index = count - 1; index >= 0; index -= 1) {
       const finished = new Date(Date.parse(last) - index * 60_000);
-      appendRun(
-        runFrom({ finished: finished.toISOString(), ok: 'yes' }),
-        process.env,
-        finished
-      );
+      appendRun(runFrom({ finished: finished.toISOString(), ok: 'yes' }));
     }
   }
 );
@@ -134,9 +129,7 @@ When(
         { startedAt: new Date(started), finishedAt: new Date(finished) },
         'schedule',
         exitCode
-      ),
-      process.env,
-      new Date(finished)
+      )
     );
   }
 );
@@ -144,11 +137,7 @@ When(
 When(
   'converge records a run that finished at {string}',
   (_world, finished: string) => {
-    appendRun(
-      runFrom({ finished, ok: 'yes' }),
-      process.env,
-      new Date(finished)
-    );
+    appendRun(runFrom({ finished, ok: 'yes' }));
   }
 );
 
@@ -482,15 +471,11 @@ Given(
       if (result)
         workers[worker!] =
           result === 'applied' ? { applied: revision } : { failed: result };
-    appendRun(
-      {
-        ...runFrom({ finished: finished.toISOString(), ok: 'yes' }),
-        revision,
-        workers,
-      },
-      process.env,
-      finished
-    );
+    appendRun({
+      ...runFrom({ finished: finished.toISOString(), ok: 'yes' }),
+      revision,
+      workers,
+    });
   }
 );
 

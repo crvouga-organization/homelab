@@ -100,6 +100,22 @@ Given(
 );
 
 Given(
+  'that copy does not know the default branch, and a fetch does not tell it',
+  (world) => {
+    const node = manager(world);
+    git(
+      node,
+      node.cache,
+      'symbolic-ref',
+      '--delete',
+      'refs/remotes/origin/HEAD'
+    );
+    // What Git before 2.48 does; a later one reads this setting.
+    git(node, node.cache, 'config', 'remote.origin.followRemoteHEAD', 'never');
+  }
+);
+
+Given(
   "the manager's copy of the source repository is a clone of another repository",
   (world) => {
     // The repository that held the fleet's code before it moved.

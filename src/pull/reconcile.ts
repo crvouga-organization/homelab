@@ -488,6 +488,35 @@ function parseConvergeOutput(stdout: string): Check[] | null {
   }
 }
 
+/** Says that this worker waits for the canary as designed, so the watch does
+ * not take its silence for a worker that is gone. Its last report stays as it
+ * was: nothing was verified. Renewed once a drift interval, and never a
+ * reason for the pull itself to fail.
+ */
+async function reportWaiting(
+  options: ReconcileOptions,
+  deploymentId: string,
+  canary: string,
+  timing: RunTiming
+): Promise<void> {
+  const now = timing.now();
+  try {
+    const last = await readWorkerStatus(options.store, options.node);
+    if (!last) return;
+    const { waiting } = last;
+    const age = waiting ? now.getTime() - Date.parse(waiting.at) : Infinity;
+    const every = options.driftCheckIntervalMs ?? DEFAULT_DRIFT_CHECK_MS;
+    if (waiting?.deploymentId === deploymentId && age >= 0 && age < every)
+      return;
+    await writeWorkerStatus(options.store, {
+      ...last,
+      waiting: { deploymentId, canary, at: now.toISOString() },
+    });
+  } catch {
+    // The next look says it.
+  }
+}
+
 async function checkGates(
   options: ReconcileOptions,
   manifest: WorkerDeploymentManifest,
@@ -529,6 +558,7 @@ async function checkGates(
       canaryStatus.ok &&
       !staleVerification(canaryStatus.verifiedAt, timing.now());
     if (!canaryReady) {
+      await reportWaiting(options, manifest.id, manifest.canary, timing);
       return {
         action: 'deferred-canary',
         deploymentId: manifest.id,

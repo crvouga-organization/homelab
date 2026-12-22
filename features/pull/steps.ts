@@ -2,6 +2,7 @@ import { waitForPulledWorker } from '../../src/cli/fleet-sync-remote';
 import { syncProgress } from '../../src/cli/fleet-sync-progress';
 import type { WorkerDeployment } from '../../src/manager-sync';
 import { followRelease } from '../../src/scheduled-release';
+import { INSTALL_TIMEOUT_MS } from '../../src/release-install';
 import { expect } from 'bun:test';
 import {
   existsSync,
@@ -63,6 +64,11 @@ export class PullWorld extends World {
   cleanRevisions = new Set<string>();
   installFails = false;
   convergeFails = false;
+  schedule?: { kept: string; own: string };
+  tick?: { installed: string[]; converged: string[] };
+  hung?: { port: number; deadlineMs: number };
+  requestFailure?: unknown;
+  process?: { exited: boolean; output: string };
 
   ensureBucket(): PullStore {
     if (!this.store) {
@@ -200,30 +206,59 @@ export async function publishHelper(
   });
 }
 
+/** A release as the installer puts it under a prefix. */
+function placeRelease(prefix: string, version: string, revision: string): void {
+  const root = join(prefix, 'node_modules/homelab');
+  mkdirSync(root, { recursive: true });
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({
+      name: 'homelab',
+      version,
+      gitHead: revision,
+      bin: 'cli.mjs',
+    })
+  );
+  writeFileSync(join(root, 'cli.mjs'), '');
+}
+
+/** One manager's schedule: the release it was installed from, and the newest
+ * one it keeps. */
+function schedule(world: PullWorld): { kept: string; own: string } {
+  if (!world.schedule) {
+    const root = mkdtempSync(join(tmpdir(), 'homelab-schedule-'));
+    world.defer(() => rmSync(root, { recursive: true, force: true }));
+    world.schedule = { kept: join(root, 'followed'), own: join(root, 'own') };
+  }
+  return world.schedule;
+}
+
+Given(
+  'the schedule was installed from release {string} at revision {string}',
+  (world, version: string, revision: string) => {
+    placeRelease(schedule(world).own, version, revision);
+  }
+);
+
+Given('an install of the following schedule was killed', (world) => {
+  mkdirSync(join(schedule(world).kept, '.release-killed', 'download'), {
+    recursive: true,
+  });
+});
+
 When(
   'the following schedule ticks with published version {string} at revision {string}',
   async (world, version: string, revision: string) => {
-    world.releaseFailure = await followRelease(
-      'homelab',
-      async (args, stage) => {
+    world.tick = { installed: [], converged: [] };
+    const { tick } = world;
+    world.releaseFailure = await followRelease('homelab', {
+      ...schedule(world),
+      latest: () => Promise.resolve(version),
+      execute: async (args, stage) => {
         if (stage === 'install') {
           expect(args[args.indexOf('--name') + 1]).toBe('homelab');
-          expect(args.at(-1)).toBe('latest');
-          const root = join(
-            args[args.indexOf('--prefix') + 1]!,
-            'node_modules/homelab'
-          );
-          mkdirSync(root, { recursive: true });
-          writeFileSync(
-            join(root, 'package.json'),
-            JSON.stringify({
-              name: 'homelab',
-              version,
-              gitHead: revision,
-              bin: 'cli.mjs',
-            })
-          );
-          writeFileSync(join(root, 'cli.mjs'), '');
+          tick.installed.push(args.at(-1)!);
+          placeRelease(args[args.indexOf('--prefix') + 1]!, version, revision);
           return true;
         }
         expect(args.slice(2)).toEqual([
@@ -238,24 +273,48 @@ When(
         const manifest = JSON.parse(
           readFileSync(join(args[1]!, '../package.json'), 'utf8')
         );
+        tick.converged.push(manifest.version);
         await publishHelper(world, manifest.gitHead, {
           restartBusy: !args.includes('--no-restart-busy'),
         });
         return true;
-      }
-    );
+      },
+    });
     expect(world.releaseFailure).toBeNull();
   }
 );
 
+Then(
+  /^the tick installed (?:nothing|version "([^"]+)")$/,
+  (world, version?: string) => {
+    expect(world.tick!.installed).toEqual(version ? [version] : []);
+  }
+);
+
+Then('the tick converged with version {string}', (world, version: string) => {
+  expect(world.tick!.converged).toEqual([version]);
+});
+
+Then('nothing of the killed install is left', (world) => {
+  expect(readdirSync(schedule(world).kept)).toEqual(['node_modules']);
+});
+
+Then(
+  'the schedule waits for an install longer than {int} steps of {int} seconds',
+  (_world, steps: number, seconds: number) => {
+    expect(INSTALL_TIMEOUT_MS).toBeGreaterThan(steps * seconds * 1000);
+  }
+);
+
 When('the next release installation fails', async (world) => {
-  world.releaseFailure = await followRelease(
-    'homelab',
-    async (_args, stage) => {
+  world.releaseFailure = await followRelease('homelab', {
+    ...schedule(world),
+    latest: () => Promise.resolve('99.0.0'),
+    execute: (_args, stage) => {
       expect(stage).toBe('install');
-      return false;
-    }
-  );
+      return Promise.resolve(false);
+    },
+  });
 });
 
 Then('the published deployment preserves busy T3 turns', async (world) => {
@@ -728,4 +787,109 @@ Then('the pull report includes the current hub observation', (world) => {
   expect(world.pullReport?.checks).toEqual(
     expect.arrayContaining(world.hubChecks)
   );
+});
+
+Given(
+  'worker {string} waited for the canary at {string}',
+  async (world, id: string, iso: string) => {
+    const outcome = await reconcileWorker({
+      node: id,
+      home: world.ensureWorker(id),
+      store: world.ensureBucket(),
+      run: world.fakeRunner(),
+      now: () => new Date(iso),
+    });
+    expect(outcome.action).toBe('deferred-canary');
+  }
+);
+
+Then(
+  'the report of worker {string} was verified at {string}',
+  async (world, id: string, iso: string) => {
+    const status = await readWorkerStatus(world.ensureBucket(), id);
+    expect(status?.verifiedAt).toBe(iso);
+  }
+);
+
+// ── A bucket that does not answer ────────────────────────────────────────
+
+Given(
+  'a bucket that takes requests and never answers, with a deadline of {int} milliseconds',
+  (world, deadlineMs: number) => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      idleTimeout: 0,
+      fetch: () => new Promise<Response>(() => undefined),
+    });
+    world.defer(() => server.stop(true));
+    world.hung = { port: server.port!, deadlineMs };
+  }
+);
+
+const hungBucket = (port: number) => ({
+  kind: 's3' as const,
+  bucket: 'fleet',
+  prefix: 'state',
+  endpoint: `http://127.0.0.1:${port}`,
+  accessKeyId: 'example',
+  secretAccessKey: 'example',
+});
+
+const REQUESTS: Record<string, (store: PullStore) => Promise<unknown>> = {
+  'read a document': (store) => store.readText('a.json'),
+  'read a bundle': (store) => store.readBytes('a.bundle'),
+  'write a document': (store) => store.writeText('a.json', '{}'),
+  'write a bundle': (store) => store.writeBytes('a.bundle', new Uint8Array(9)),
+  'list objects': (store) => store.list('bundles/'),
+};
+
+When(
+  /^a worker asks it to (read a document|read a bundle|write a document|write a bundle|list objects)$/,
+  async (world, request: string) => {
+    const { port, deadlineMs } = world.hung!;
+    const store = pullStore(hungBucket(port), {
+      documentMs: deadlineMs,
+      bundleMs: deadlineMs,
+    })!;
+    world.requestFailure = await REQUESTS[request]!(store).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+  }
+);
+
+Then('the request fails, saying {string}', (world, text: string) => {
+  expect(world.requestFailure).toBeInstanceOf(Error);
+  expect((world.requestFailure as Error).message).toBe(text);
+});
+
+When(
+  'a process ends its pull the way the agent does, after a request to it failed',
+  async (world) => {
+    const { port, deadlineMs } = world.hung!;
+    const src = join(import.meta.dir, '../../src');
+    const script = `
+      import { pullStore } from ${JSON.stringify(join(src, 'pull/store.ts'))};
+      import { endRun } from ${JSON.stringify(join(src, 'worker-pull.ts'))};
+      const store = pullStore(${JSON.stringify(hungBucket(port))}, { documentMs: ${deadlineMs}, bundleMs: ${deadlineMs} });
+      await store.readText('a.json').catch((error) => console.log(error.message));
+      await endRun();`;
+    const child = Bun.spawn([process.execPath, '-e', script], {
+      stdout: 'pipe',
+      stderr: 'inherit',
+    });
+    const killed = setTimeout(() => child.kill('SIGKILL'), 10_000);
+    const output = await new Response(child.stdout).text();
+    await child.exited;
+    clearTimeout(killed);
+    world.process = { exited: child.signalCode === null, output };
+  }
+);
+
+Then('the process is gone within 10 seconds', (world) => {
+  expect(world.process).toEqual({
+    exited: true,
+    output: `The bucket did not answer within ${world.hung!.deadlineMs / 1000} s\n`,
+  });
 });

@@ -115,6 +115,26 @@ const DEFAULT_BRANCH = 'refs/remotes/origin/HEAD';
  */
 export type Ancestry = 'merged' | 'unmerged' | 'unverified' | 'mismatched';
 
+/** Whether the copy names the remote's default branch, asking the remote when
+ * it does not. A first clone that was killed after its origin was written
+ * leaves a copy without it, and Git before 2.48 does not add it on a fetch.
+ */
+async function knowsDefaultBranch(
+  source: string,
+  run: Runner
+): Promise<boolean> {
+  const branch = await run(
+    ['git', 'rev-parse', '--verify', '--quiet', `${DEFAULT_BRANCH}^{commit}`],
+    { cwd: source }
+  );
+  if (branch.ok) return true;
+  const set = await run(['git', 'remote', 'set-head', 'origin', '--auto'], {
+    cwd: source,
+    timeoutMs: 120_000,
+  });
+  return set.ok;
+}
+
 /** Asks the manager's own copy of the source repository, never the directory
  * converge was started in: a checkout there may be on any branch. A
  * revision the copy already knows to be on the default branch stays on it,
@@ -141,11 +161,8 @@ export async function defaultBranchHolds(
     cwd: source,
     timeoutMs: 120_000,
   });
-  const branch = await run(
-    ['git', 'rev-parse', '--verify', '--quiet', `${DEFAULT_BRANCH}^{commit}`],
-    { cwd: source }
-  );
-  if (!fetched.ok || !branch.ok) return 'unverified';
+  if (!fetched.ok || !(await knowsDefaultBranch(source, run)))
+    return 'unverified';
   return (await held()) ? 'merged' : 'unmerged';
 }
 

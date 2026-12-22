@@ -1,7 +1,7 @@
 Feature: Every converge run is kept in a history, and history says how reliable it is
   The history is a document in the fleet state, so it goes to the bucket with
   the rest and survives the manager. It keeps check IDs and machine names
-  only, and is capped by age and by count.
+  only, and is capped by count.
 
   Background:
     Given a fleet state of its own, holding no history
@@ -152,14 +152,14 @@ Feature: Every converge run is kept in a history, and history says how reliable 
     Then the history holds 500 runs
     And the oldest run in the history finished at "2026-11-01T01:42:00Z"
 
-  Scenario: The history forgets runs older than 90 days
+  Scenario: One run with the clock far ahead forgets no earlier run
     Given converge recorded these runs:
       | finished             | ok  |
-      | 2026-07-01T10:00:00Z | yes |
-      | 2026-09-01T10:00:00Z | yes |
-    When converge records a run that finished at "2026-11-01T10:00:00Z"
-    Then the history holds 2 runs
-    And the oldest run in the history finished at "2026-09-01T10:00:00Z"
+      | 2026-10-30T10:00:00Z | yes |
+      | 2026-10-31T10:00:00Z | yes |
+    When converge records a run that finished at "2027-11-01T10:00:00Z"
+    Then the history holds 3 runs
+    And the oldest run in the history finished at "2026-10-30T10:00:00Z"
 
   Rule: A revision the last run already rolled out needs no worker to prove it first
 

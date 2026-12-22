@@ -1,5 +1,11 @@
 import { expect } from 'bun:test';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import type { DataTable } from '../../support/gherkin';
@@ -169,6 +175,18 @@ Given(
     writeFileSync(join(worktree, 'README.md'), 'changed\n');
   }
 );
+
+Given(
+  'the worktree of the branch {string} is removed',
+  (world, branch: string) => {
+    rmSync(join(place(world).root, 'project', branch), { recursive: true });
+  }
+);
+
+Then('the guard remembers {int} worktree', (world, count: number) => {
+  // One more file says where the last run stopped.
+  expect(readdirSync(place(world).state)).toHaveLength(count + 1);
+});
 
 Then(
   'the guard skipped the worktree because it is {string}',

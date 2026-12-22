@@ -44,13 +44,11 @@ export interface History {
   lastApplied?: Record<string, { revision: string; at: string }>;
 }
 
-/** The history is capped twice: by age and by count, so the document stays
- * far below the fleet state's limit on one document.
+/** The history is capped by count, so the document stays far below the fleet
+ * state's limit on one document. Never by age: one run with the clock far
+ * ahead would forget every run before it.
  */
-export const HISTORY_DAYS = 90;
 export const HISTORY_RUNS = 500;
-
-const DAY_MS = 86_400_000;
 
 const revisionField = z.string().regex(/^[a-f0-9]{40}$/);
 
@@ -143,19 +141,7 @@ function writeHistory(history: History, env: NodeJS.ProcessEnv): void {
   );
 }
 
-/** Keeps the runs of the last HISTORY_DAYS days, and at most HISTORY_RUNS. */
-export function capped(runs: SyncRun[], now: Date): SyncRun[] {
-  const oldest = now.getTime() - HISTORY_DAYS * DAY_MS;
-  return runs
-    .filter((run) => Date.parse(run.finishedAt) >= oldest)
-    .slice(-HISTORY_RUNS);
-}
-
-export function appendRun(
-  run: SyncRun,
-  env = process.env,
-  now = new Date()
-): History {
+export function appendRun(run: SyncRun, env = process.env): History {
   const history = readHistory(env);
   const lastApplied = { ...history.lastApplied };
   for (const [id, evidence] of Object.entries(run.workers ?? {}))
@@ -164,7 +150,7 @@ export function appendRun(
   const next = {
     ...history,
     ...(Object.keys(lastApplied).length ? { lastApplied } : {}),
-    runs: capped([...history.runs, run], now),
+    runs: [...history.runs, run].slice(-HISTORY_RUNS),
   };
   writeHistory(next, env);
   return next;
