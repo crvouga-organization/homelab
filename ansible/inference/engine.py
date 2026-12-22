@@ -309,7 +309,7 @@ class Engine:
             args.extend(["--spec-type", "draft-mtp"])
         # How much of a prompt is read at once: more is faster on a GPU, takes
         # more memory, and is how long an abandoned prompt still runs.
-        batch = s.get("batch", 512 if device.startswith("Vulkan") else None)
+        batch = s.get("batch", 512 if cpu or device.startswith("Vulkan") else None)
         if batch:
             args.extend(["--batch-size", str(batch), "--ubatch-size", str(batch)])
         return args
@@ -331,8 +331,9 @@ class Engine:
                 "--ctx-size", str(s["context"] * s["slots"])]
         if s.get("draft") == "mtp":
             args.extend(["--spec-type", "mtp"])
-        if s.get("batch"):
-            args.extend(["--batch-size", str(s["batch"]), "--ubatch-size", str(s["batch"])])
+        # Its default of 2048 kept a slot for half a minute after the client left.
+        batch = str(s.get("batch", 256))
+        args.extend(["--batch-size", batch, "--ubatch-size", batch])
         return args
 
     def _command(self):

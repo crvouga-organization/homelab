@@ -82,6 +82,7 @@ class Running(unittest.TestCase):
             self.assertEqual(args[args.index("--model") + 1], root + "/weights-00001-of-00002.gguf")
             self.assertEqual(args[args.index("--ctx-size") + 1], "1024")
             self.assertEqual(args[args.index("--spec-type") + 1], "mtp")
+            self.assertEqual(args[args.index("--batch-size") + 1], "256")
             self.assertIn("--unshare-net", args)
         with patch.object(engine, "_can_isolate", return_value=False), self.assertRaises(ValueError):
             instance._ik()

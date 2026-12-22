@@ -290,7 +290,7 @@ guess the next tokens and the model keeps those it agrees with, so the output is
 the same. It helps code more than prose: measure it.
 
 Optional `batch` is how many prompt tokens are read at once (32 to 4096,
-512 on Vulkan). A coding agent sends long prompts, and a larger batch reads
+512 on Vulkan and on a CPU, 256 for `ik_llama.cpp`). A coding agent sends long prompts, and a larger batch reads
 them faster on a GPU: measure it. It needs more device memory, and an
 abandoned prompt still runs to the end of its batch.
 
