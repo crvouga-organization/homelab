@@ -10,7 +10,13 @@ import { onboarding } from '../onboard';
 import { makeReport, renderReport, reportExitCode } from '../report';
 import { runCommand } from '../runner';
 import schema from '../../schema/roster.schema.json';
-import type { FleetConfig, FleetNode, NodeReport, Runner } from '../types';
+import type {
+  Check,
+  FleetConfig,
+  FleetNode,
+  NodeReport,
+  Runner,
+} from '../types';
 import type { CommandOutcome } from './contracts';
 import type { Settings } from './settings';
 import { capabilities, timeout, validateOptions } from './options';
@@ -26,13 +32,17 @@ import { connection } from '../state/connection';
 import { readHistory } from '../state/history';
 import { withUsage } from '../worker-activity';
 import { activeNodes, appendUsage } from './worker-usage-report';
+import type { FleetDefinition } from '../definition';
 import { fleet, secret } from '../fleet-config';
 import { appendTailnetLeftovers } from '../tailnet-cleanup';
 import { fleetTailnetControl, type TailnetControl } from '../tailnet-control';
 import { packageInfo } from '../package-info';
 import { managerRuns } from './fleet-sync-checkout';
 import { existsSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { hostId, roleOf } from '../topology';
+import { workerReadiness } from '../worker-readiness';
 
 export interface FleetServices {
   readInferenceMetrics?: () => Promise<string>;
@@ -43,6 +53,11 @@ export interface FleetServices {
    * check says nothing about them.
    */
   tailnet?: () => Promise<TailnetControl | null>;
+  /** The id of this machine, what a worker measures about itself, and the
+   * fleet both belong to (this one when absent). */
+  host?: string;
+  definition?: FleetDefinition;
+  readiness?: (run: Runner, id: string) => Promise<Check[]>;
   /** The commit the running package names; absent or null in a checkout. */
   revision?: string | null;
   /** Where the manager keeps its fleet-owned checkout of each revision. */
@@ -53,6 +68,8 @@ const SERVICES: FleetServices = {
   run: runCommand,
   source: probeSource,
   tailnet: () => fleetTailnetControl(fleet.tailnet, secret),
+  host: process.env['HOMELAB_NODE']?.trim() || hostId(hostname()),
+  readiness: workerReadiness,
   revision: packageInfo().revision,
   runs: managerRuns(),
 };
@@ -70,6 +87,8 @@ export async function executeFleet(
     return placementCommand(command, options, settings, services);
   if (['repair', 'repairs'].includes(command))
     return executeRepairCommand(command, options, settings, services);
+  const worker = checkedWorker(command, options, services);
+  if (worker) return checkThisWorker(worker, options, services);
   if (['discover', 'health'].includes(command))
     return executeTailnet(command, options, settings, services);
   if (command === 'schema') return result(schema);
@@ -84,6 +103,52 @@ export async function executeFleet(
     { ...settings, missingRoster: !roster },
     services
   );
+}
+
+/** The worker this machine is, when it was asked to check. Everything `check`
+ * says of a fleet is measured from the manager: a worker holds neither its SSH
+ * aliases nor its pinned host keys, and would measure itself as the manager.
+ */
+function checkedWorker(
+  command: string,
+  options: CliOptions,
+  { host, definition = fleet }: FleetServices
+): string | null {
+  const everyWorker = command === 'health' && !options.tailnet;
+  if (command !== 'doctor' && !everyWorker) return null;
+  if (!host || roleOf(definition, host) !== 'worker') return null;
+  // The anchor watches the fleet in the manager's place.
+  if (everyWorker && definition.anchor === host) return null;
+  if (everyWorker || namesOthers(options))
+    throw new FleetUsageError(
+      `CHECK_NEEDS_MANAGER: this machine is the worker ${host}, and the fleet is checked from its manager. Run this there, or run homelab check without a scope to check this worker.`
+    );
+  return host;
+}
+
+const namesOthers = (options: CliOptions): boolean =>
+  Boolean(options.all || options.node?.length || options.require);
+
+async function checkThisWorker(
+  id: string,
+  options: CliOptions,
+  { run, readiness }: FleetServices
+): Promise<CommandOutcome> {
+  if (!readiness) throw new Error('No worker measurements were supplied.');
+  const report = {
+    ...makeReport('doctor', [{ node: id, checks: await readiness(run, id) }]),
+    coverage: {
+      scope: 'local',
+      manager: false,
+      configuredNodesTested: [id],
+      note: 'This worker only. The rest of the fleet is checked from the manager.',
+    },
+  };
+  return {
+    exitCode: reportExitCode(report, options.strict === true),
+    data: report,
+    text: renderReport(report),
+  };
 }
 
 async function dashboardCommand(

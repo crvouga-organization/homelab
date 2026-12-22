@@ -31,6 +31,48 @@ Feature: check checks the manager and its workers without changing them
     And the check "fleet:roster" has the status "fail"
     And no probe was bundled for workers
 
+  Rule: A worker checks itself and leaves the fleet to the manager
+    A worker holds neither the SSH aliases nor the pinned host keys of the
+    manager, so from there every other worker looks unreachable, and the worker
+    itself was measured twice: once as itself and once as the manager.
+
+    Background:
+      Given homelab runs on the machine "worker-one"
+
+    Scenario Outline: check on a worker measures that worker, under its own name
+      When the operator runs "<command>"
+      Then it exits with 0
+      And the report covers exactly "worker-one"
+      And the check "worker:sudo" of "worker-one" says "worker-one measured itself."
+      And in the answer, "coverage.manager" is false
+      And no probe was bundled for workers
+
+      Examples:
+        | command               |
+        | homelab check         |
+        | homelab check --local |
+
+    Scenario Outline: A fleet-wide check is refused on a worker and says where to run it
+      When the operator runs "<command>"
+      Then it is refused with "CHECK_NEEDS_MANAGER: this machine is the worker worker-one"
+      And no probe was bundled for workers
+
+      Examples:
+        | command                         |
+        | homelab check --all             |
+        | homelab check --node worker-two |
+        | homelab check --workers         |
+
+    Scenario: The anchor watches every worker in the manager's place
+      Given the fleet declares the anchor "worker-one"
+      When the operator runs "homelab check --workers"
+      Then it is not refused for running on a worker
+
+    Scenario: The declared manager still checks the fleet
+      Given homelab runs on the machine "manager-one"
+      When the operator runs "homelab check --local --require none"
+      Then the report covers exactly "manager"
+
   Rule: From the published package, everything is measured against the fleet-owned checkout of the commit it names
     The installed package holds no Git history and no bun.lock, and the
     repository around it is the operator's project. converge makes a

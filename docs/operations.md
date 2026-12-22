@@ -44,6 +44,7 @@ homelab workers --onboard --node dev-linux --json
 homelab check --json                       # manager + all roster nodes
 homelab check --node dev-linux --json
 homelab check --local --json               # no roster/SSH needed
+# on a worker, check measures that worker; fleet-wide scopes are refused
 homelab repair --node dev-linux --repair workspace --json   # plan only
 homelab repair --node dev-linux --repair workspace --apply --yes --json
 ```
