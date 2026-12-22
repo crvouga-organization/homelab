@@ -45,13 +45,25 @@ const variants = z
     onnx: bundle.optional(),
   })
   .refine((value) => value.mlx || value.onnx, 'at least one native variant');
+const gguf = z.strictObject({
+  url: location('\\.gguf'),
+  sha256,
+  bytes: size.min(4),
+});
 const artifact = z.union([
-  z.strictObject({
-    url: location('\\.gguf'),
-    sha256,
-    bytes: size.min(4),
-    variants: variants.optional(),
-  }),
+  gguf
+    .extend({
+      // The other files of a model that is published in several.
+      shards: z.array(gguf).min(1).max(31).optional(),
+      variants: variants.optional(),
+    })
+    .refine((pin) => {
+      const files = [pin, ...(pin.shards ?? [])];
+      return (
+        new Set(files.map((file) => file.sha256)).size === files.length &&
+        new Set(files.map((file) => file.url.match(revision)?.[0])).size === 1
+      );
+    }, 'distinct shards from one repository revision'),
   z.strictObject({ variants }),
 ]);
 
@@ -146,7 +158,8 @@ function downloads(
   const engine = instance.engine ?? 'auto';
   const files: [string, number][] = [];
   if ((engine === 'auto' || engine === 'llama.cpp') && 'url' in pin)
-    files.push([pin.sha256, pin.bytes]);
+    for (const { sha256, bytes } of [pin, ...(pin.shards ?? [])])
+      files.push([sha256, bytes]);
   const variant = nativeVariant(instance, backend);
   if (variant && (engine === 'auto' || engine === variant)) {
     const bundle = pin.variants?.[variant];

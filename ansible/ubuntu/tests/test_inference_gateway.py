@@ -83,7 +83,8 @@ class Nodes(unittest.TestCase):
         self.node.paths.clear()
         with patch.object(node.artifacts, "fetch", side_effect=OSError), patch.object(node.artifacts, "remove") as remove:
             self.node.reconcile()
-            remove.assert_not_called()
+            # The other alias uses the same file, so it is kept.
+            remove.assert_called_once_with({"sha256": "small"}, {"small"})
         self.assertEqual(self.node.failures, {"large"})
         with self.assertRaises(node.Busy):
             self.node.acquire("large")

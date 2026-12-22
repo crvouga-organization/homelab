@@ -38,10 +38,16 @@ def gguf(**fields):
         if isinstance(value, str):
             out += struct.pack("<I", 8) + text(value)
         elif isinstance(value, list):
-            out += struct.pack("<IIQ", 9, 4, len(value)) + struct.pack(f"<{len(value)}I", *value)
+            kind, form = (7, "?") if isinstance(value[0], bool) else (4, "I")
+            out += struct.pack("<IIQ", 9, kind, len(value)) + struct.pack(f"<{len(value)}{form}", *value)
         else:
             out += struct.pack("<II", 4, value)
     return out + text("tokenizer.ggml.tokens") + b"never read"
+
+
+def repository(files):
+    return dict(sha=COMMIT, siblings=[
+        dict(rfilename=name, size=PIN["bytes"], lfs=dict(sha256=digest * 64)) for name, digest in files.items()])
 
 
 class Opener:
@@ -67,13 +73,22 @@ class LiveNode:
 
 class Resolving(unittest.TestCase):
     def test_a_file_is_pinned_to_its_current_commit_and_digest(self):
-        opener = Opener(dict(sha=COMMIT, siblings=[dict(
-            rfilename="quant/Coder-Q4.gguf", size=PIN["bytes"], lfs=dict(sha256=PIN["sha256"]))]))
+        opener = Opener(repository({"quant/Coder-Q4.gguf": "b"}))
         self.assertEqual(control.resolve(SOURCE, opener), PIN)
         self.assertEqual(opener.url, "https://huggingface.co/api/models/example/models?blobs=true")
         with self.assertRaises(control.Refused) as caught:
             control.resolve("example/models/other.gguf", opener)
         self.assertEqual(caught.exception.code, "SOURCE_NOT_FOUND")
+
+    def test_any_shard_stands_for_the_whole_split_model(self):
+        names = [f"Big-{n:05}-of-00003.gguf" for n in (1, 2, 3)]
+        opener = Opener(repository(dict(zip(names, "bcd"))))
+        pin = control.resolve("example/models/" + names[1], opener)
+        self.assertEqual([f["sha256"][0] for f in artifacts.pieces(pin)], ["b", "c", "d"])
+        spec = control.placement({}, pin, settings(), dict(devices=["Vulkan0"]), 1 << 30)
+        self.assertEqual(spec["model"], "big")
+        with self.assertRaises(control.Refused):
+            control.resolve("example/models/" + names[1], Opener(repository({names[1]: "b"})))
 
     def test_only_a_file_of_a_public_repository_is_looked_up(self):
         for source in (None, "", "example/models", "https://example.org/a/b.gguf", "a/../b.gguf",
@@ -87,34 +102,40 @@ class Resolving(unittest.TestCase):
         for fields, size in ((shape, 2 * 32 * 4 * 3),
                              (dict(shape, x__attention__head_count_kv=2), 2 * 32 * 2 * 3),
                              (dict(shape, x__attention__head_count_kv=[2, 0, 1]), 2 * 32 * 3),
+                             (dict(shape, x__attention__recurrent_layers=[True, False]), 2 * 32 * 4),
                              (dict(shape, x__attention__key_length=8, x__attention__value_length=4), 2 * 12 * 4 * 3)):
             opener = Opener(gguf(**fields))
-            self.assertEqual(control.kv_bytes(PIN, opener), size)
+            self.assertEqual(control.measure(PIN, opener), (PIN["bytes"], size))
         self.assertEqual(opener.url.get_header("Range"), "bytes=0-1048575")
         for data in (b"", b"GGUF", b"<html>", gguf(general__architecture="x"), gguf(**shape)[:60]):
-            self.assertIsNone(control.kv_bytes(PIN, Opener(data)))
+            self.assertEqual(control.measure(PIN, Opener(data)), (PIN["bytes"], None))
+
+    def test_a_table_read_from_disk_takes_no_memory(self):
+        name = artifacts.LAZY.encode()
+        table = b"GGUF" + struct.pack("<IQQQ", 3, 1, 0, len(name)) + name
+        self.assertEqual(control.measure(PIN, Opener(table)), (0, None))
 
     def test_a_placement_defaults_to_the_device_and_the_size_of_the_file(self):
         config = settings()
         hardware = dict(devices=["Vulkan0"], cpu=12)
-        spec = control.placement({}, PIN, config, hardware, 32768)
+        spec = control.placement({}, PIN, config, hardware, PIN["bytes"], 32768)
         self.assertEqual((spec["model"], spec["device"], spec["memoryMiB"], spec["batch"]),
                          ("coder-q4", "Vulkan0", 2048 + 1024 + control.OVERHEAD, 1024))
         # The cache size is an upper bound: it never exceeds the budget.
-        self.assertEqual(control.placement({}, PIN, config, hardware, 1 << 20)["memoryMiB"], 8192)
+        self.assertEqual(control.placement({}, PIN, config, hardware, PIN["bytes"], 1 << 20)["memoryMiB"], 8192)
         with self.assertRaises(control.Refused) as caught:
-            control.placement({}, dict(PIN, bytes=8000 << 20), config, hardware)
+            control.placement({}, PIN, config, hardware, 8000 << 20)
         self.assertEqual(caught.exception.code, "MODEL_TOO_LARGE")
-        spec = control.placement(dict(device="cpu", context=4096, name="c"), PIN, config, hardware)
+        spec = control.placement(dict(device="cpu", context=4096, name="c"), PIN, config, hardware, 0)
         self.assertEqual((spec["model"], spec["threads"], spec["context"]), ("c", 6, 4096))
         self.assertNotIn("batch", spec)
         for request, code in ((dict(memoryMiB=8193), "MODEL_TOO_LARGE"), (dict(context="9"), "INVALID_PLACEMENT"),
                               (dict(device="CUDA0"), "INVALID_PLACEMENT"), (dict(threads=True), "INVALID_PLACEMENT")):
             with self.subTest(request), self.assertRaises(control.Refused) as caught:
-                control.placement(request, PIN, config, hardware)
+                control.placement(request, PIN, config, hardware, 0)
             self.assertEqual(caught.exception.code, code)
         with self.assertRaises(control.Refused) as caught:
-            control.placement({}, PIN, config, {})
+            control.placement({}, PIN, config, {}, 0)
         self.assertEqual(caught.exception.code, "NO_DEVICE")
 
 
@@ -130,7 +151,7 @@ class Controlling(unittest.TestCase):
         self.enterContext(patch.object(nodes, "memory", return_value=(32000, 20000)))
         self.enterContext(patch.object(nodes, "admission_memory", return_value=20000))
         self.enterContext(patch.object(control, "resolve", return_value=dict(PIN)))
-        self.enterContext(patch.object(control, "kv_bytes", return_value=None))
+        self.enterContext(patch.object(control, "measure", return_value=(PIN["bytes"], None)))
         disk = self.enterContext(patch.object(control.shutil, "disk_usage"))
         disk.return_value.free = 1 << 40
         self.disk = disk
@@ -180,7 +201,7 @@ class Controlling(unittest.TestCase):
         config, catalog = settings(), {"small": {"sha256": "small"}, "coder": {"sha256": "c" * 64}}
         with patch.object(artifacts, "remove") as remove:
             self.assertEqual(control.restore(config, catalog, self.path), set())
-        remove.assert_called_once_with(PIN)
+        remove.assert_called_once_with(PIN, {"small", "c" * 64})
         self.assertEqual(len(config["models"]), 1)
 
     def test_an_unreadable_record_never_stops_the_origin(self):
@@ -221,11 +242,13 @@ class Controlling(unittest.TestCase):
         self.router.sessions["first"].refresh()
         self.assertEqual(self.entry("coder")["downloadedBytes"], 7)
         self.ask("add", source=SOURCE, name="twin")
-        with patch.object(artifacts, "remove") as remove:
-            self.ask("remove", model="coder")
-            remove.assert_not_called()
-            self.ask("remove", model="twin")
-            remove.assert_called_once_with(PIN)
+        path = self.root / "models" / PIN["sha256"]
+        path.parent.mkdir()
+        path.touch()
+        self.ask("remove", model="coder")
+        self.assertTrue(path.exists())
+        self.ask("remove", model="twin")
+        self.assertFalse(path.exists())
         with self.assertRaises(nodes.Removed):
             report(8)
 

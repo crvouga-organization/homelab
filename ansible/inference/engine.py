@@ -222,6 +222,7 @@ class Engine:
         if not cpu and not re.fullmatch(r"(?:Vulkan|CUDA|MTL)[0-9]+", device):
             raise ValueError("expected one device ID")
         args = [sys.executable, "-I", __file__]
+        shards = [str(path) for path in s.get("shards", [])]
         if self._router:
             # One preset per scope preserves the per-model CPU and memory caps.
             # Use a fixed path in the INI, independent of the user's home path.
@@ -229,11 +230,16 @@ class Engine:
             weights = root / "weights.gguf"
             weights.symlink_to(self.path.resolve())
             preset = root / "models.ini"
-            preset.write_text(f'version = 1\n[{s["model"]}]\nmodel = {weights}\n')
+            lines = ["version = 1", f'[{s["model"]}]', f"model = {weights}"]
+            if shards:
+                lines.append("shard = " + ",".join(shards))
+            preset.write_text("\n".join(lines) + "\n")
             args.extend([*ISOLATE, SERVER, "--models-preset", preset, "--models-max", "1",
                          "--no-models-autoload"])
         else:
             args.extend([SERVER, "--model", self.path, "--alias", s["model"]])
+            if shards:
+                args.extend(["--shard", ",".join(shards)])
         args.extend(["--host", self._socket, "--offline", "--verbosity", "4", "--no-ui",
                      "--no-agent", "--no-mmproj", "--fit", "off", "--cache-ram", "0",
                      # Some models resume a chat from snapshots, tens of MiB each. The
@@ -250,8 +256,11 @@ class Engine:
             args.extend(["--no-op-offload", "--no-kv-offload"])
         if device.startswith("Vulkan"):
             # Avoid paging weights into an already full shared-memory GPU budget.
-            args.extend(["--load-mode", "none", "--lazy-mode", "off", "--no-repack",
-                         "--no-warmup"])
+            # A split model may keep a table of many GiB that is read row by
+            # row: that needs the mapping, and only the rows stay in memory.
+            args.extend(["--load-mode", "mmap", "--lazy-mode", "auto"] if shards else
+                        ["--load-mode", "none", "--lazy-mode", "off"])
+            args.extend(["--no-repack", "--no-warmup"])
         # How much of a prompt is read at once: more is faster on a GPU, takes
         # more memory, and is how long an abandoned prompt still runs.
         batch = s.get("batch", 512 if device.startswith("Vulkan") else None)

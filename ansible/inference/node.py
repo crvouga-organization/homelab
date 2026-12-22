@@ -80,10 +80,9 @@ class Node:
                 known.pop(model, None)
             for group in (self.partial, self.rejected, self.failures, self.unavailable):
                 group.discard(model)
-            shared = any(self.catalog[other].get("sha256") == pin["sha256"]
-                         for other, spec in self.specs.items() if spec["state"] != "absent")
-        if not shared:
-            artifacts.remove(pin)
+            keep = {digest for other, spec in self.specs.items() if spec["state"] != "absent"
+                    for digest in artifacts.digests(self.catalog[other])}
+        artifacts.remove(pin, keep)
 
     def progress(self, model, pin):
         def report(done):
@@ -101,7 +100,10 @@ class Node:
                 continue
             pin = catalog[model]
             for name in variants.candidates(spec, pin, self.config["backend"]):
-                wanted.add(pin["sha256"] if name == "llama.cpp" else variants.digest(pin["variants"][name]))
+                if name == "llama.cpp":
+                    wanted |= artifacts.digests(pin)
+                else:
+                    wanted.add(variants.digest(pin["variants"][name]))
         for model, spec in specs.items():
             if model in self.paths and model not in self.partial:
                 continue
@@ -109,8 +111,8 @@ class Node:
             base = {k: v for k, v in pin.items() if k != "variants"}
             try:
                 if spec["state"] == "absent":
-                    if base and base["sha256"] not in wanted:
-                        artifacts.remove(base)
+                    if base:
+                        artifacts.remove(base, wanted)
                     for files in pin.get("variants", {}).values():
                         if variants.digest(files) not in wanted:
                             variants.remove(files)
@@ -185,7 +187,9 @@ class Node:
         if device != "cpu" and hardware()["deviceFreeMiB"].get(device, 0) < spec["memoryMiB"]:
             raise Busy()
         simple = bool(self.catalog[spec["model"]].get("variants")) and not spec["tools"]
-        engine = Engine(dict(spec, engine=name, simple=simple), paths[name])
+        pin = self.catalog[spec["model"]]
+        shards = artifacts.locations({k: v for k, v in pin.items() if k != "variants"})[1:] if "shards" in pin else []
+        engine = Engine(dict(spec, engine=name, simple=simple, shards=shards), paths[name])
         try:
             engine.start()
             if memory()[1] < self.config["reserveMiB"]:

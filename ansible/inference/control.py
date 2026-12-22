@@ -60,8 +60,11 @@ def place(spec, node):
     return spec
 
 
-def header(stream):
-    """Yield the metadata of a GGUF file, up to its tokenizer."""
+def header(data):
+    """The metadata of a GGUF file up to its tokenizer, and the only tensor of
+    a file that has one."""
+    stream = io.BytesIO(data)
+
     def read(form):
         return struct.unpack("<" + form, stream.read(struct.calcsize("<" + form)))[0]
 
@@ -80,38 +83,57 @@ def header(stream):
 
     if stream.read(4) != b"GGUF" or read("I") not in (2, 3):
         raise ValueError("not a GGUF file")
-    read("Q")
+    tensors = read("Q")
+    fields = {}
     for _ in range(min(read("Q"), 4096)):
         key = text()
         if key.startswith("tokenizer."):
-            return
-        yield key, value(read("I"))
+            return fields, None
+        fields[key] = value(read("I"))
+    return fields, text() if tensors == 1 else None
 
 
-def kv_bytes(pin, opener=None):
-    """The most KV cache one token takes, from the header of the remote file.
+def cache_bytes(fields):
+    """The most KV cache one token takes. Some layers of some models keep less."""
+    fields = {k.removeprefix(fields["general.architecture"] + "."): v for k, v in fields.items()}
+    heads = fields["attention.head_count"]
+    layers = fields["block_count"]
+    if "attention.recurrent_layers" in fields:
+        layers = fields["attention.recurrent_layers"].count(False)
+    kv = fields.get("attention.head_count_kv", heads)
+    size = [fields.get(f"attention.{part}_length") or fields["embedding_length"] // max(
+        heads if isinstance(heads, list) else [heads]) for part in ("key", "value")]
+    return 2 * sum(size) * (sum(kv) if isinstance(kv, list) else kv * layers)
 
-    Some layers of some models keep less, so this is an upper bound. None when
-    the header cannot be read.
-    """
+
+def measure(pin, opener=None):
+    """The bytes of a remote model that stay in memory, and those one token of
+    context adds: None when the header of the file does not say."""
     opener = opener or urllib.request.build_opener(artifacts._Redirects())
-    try:
-        request = urllib.request.Request(pin["url"], headers={"Range": "bytes=0-1048575"})
-        with opener.open(request, timeout=30) as response:
-            fields = dict(header(io.BytesIO(response.read(1 << 20))))
-        fields = {k.removeprefix(fields["general.architecture"] + "."): v for k, v in fields.items()}
-        heads = fields["attention.head_count"]
-        layers = fields["block_count"]
-        kv = fields.get("attention.head_count_kv", heads)
-        size = [fields.get(f"attention.{part}_length") or fields["embedding_length"] // max(
-            heads if isinstance(heads, list) else [heads]) for part in ("key", "value")]
-        return 2 * sum(size) * (sum(kv) if isinstance(kv, list) else kv * layers)
-    except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error, ZeroDivisionError):
-        return None
+    resident, cache = 0, None
+    for index, file in enumerate(artifacts.pieces(pin)):
+        try:
+            request = urllib.request.Request(file["url"], headers={"Range": "bytes=0-1048575"})
+            with opener.open(request, timeout=30) as response:
+                fields, only = header(response.read(1 << 20))
+        except (OSError, ValueError, IndexError, struct.error):
+            fields, only = {}, None
+        # The engine reads the rows of this table from disk as it needs them.
+        if only != artifacts.LAZY:
+            resident += file["bytes"]
+        if not index:
+            try:
+                cache = cache_bytes(fields)
+            except (KeyError, TypeError, ValueError, AttributeError, ZeroDivisionError):
+                pass
+    return resident, cache
 
 
 def resolve(source, opener=None):
-    """Pin OWNER/REPOSITORY/FILE.gguf to the commit and digest it has now."""
+    """Pin OWNER/REPOSITORY/FILE.gguf to the commit and digest it has now.
+
+    One shard of a split model stands for all of them.
+    """
     if not isinstance(source, str) or len(source) > 1024:
         raise Refused("INVALID_SOURCE")
     match = re.fullmatch(rf"({artifacts.SEGMENT}/{artifacts.SEGMENT})/((?:{artifacts.SEGMENT}/)*"
@@ -130,24 +152,27 @@ def resolve(source, opener=None):
         raise Refused("SOURCE_UNREACHABLE") from None
     try:
         files = {f["rfilename"]: f for f in data["siblings"]}
-        if name not in files:
-            raise Refused("SOURCE_NOT_FOUND")
-        pin = dict(url=f"https://huggingface.co/{repository}/resolve/{data['sha']}/{name}",
-                   sha256=files[name]["lfs"]["sha256"], bytes=files[name]["size"])
-        artifacts._model(pin)
+        split = re.fullmatch(r"(.+)-[0-9]{5}-of-([0-9]{5})\.gguf", name)
+        names = [f"{split[1]}-{n:05}-of-{split[2]}.gguf" for n in range(1, min(int(split[2]), 32) + 1)
+                 ] if split else [name]
+        first, *shards = [dict(url=f"https://huggingface.co/{repository}/resolve/{data['sha']}/{name}",
+                               sha256=files[name]["lfs"]["sha256"], bytes=files[name]["size"])
+                          for name in names]
+        pin = dict(first, shards=shards) if shards else first
+        artifacts.pieces(pin)
     except (KeyError, TypeError, ValueError):
         raise Refused("SOURCE_NOT_FOUND") from None
     return pin
 
 
-def placement(request, pin, node, hardware, kv=None):
+def placement(request, pin, node, hardware, resident, kv=None):
     """Fill in what the request leaves open from the file and the machine."""
     chosen = {k: request[k] for k in ("device", *RANGES) if request.get(k) is not None}
     devices = hardware.get("devices") or []
     if "device" not in chosen and node["backend"] != "cpu" and not devices:
         raise Refused("NO_DEVICE")
     device = chosen.get("device", "cpu" if node["backend"] == "cpu" else devices[0])
-    stem = pin["url"].rsplit("/", 1)[1].removesuffix(".gguf")
+    stem = re.sub(r"(-[0-9]{5}-of-[0-9]{5})?\.gguf$", "", pin["url"].rsplit("/", 1)[1])
     spec = dict(model=request.get("name") or stem[:64].lower(), engine="llama.cpp", device=device,
                 slots=1, context=32768, idleSeconds=900, tools=True, state="serve",
                 threads=min(8, max(1, (hardware.get("cpu") or 2) // 2)) if device == "cpu" else 4,
@@ -156,7 +181,7 @@ def placement(request, pin, node, hardware, kv=None):
         spec["batch"] = 1024
     spec = place({**spec, **chosen}, node)
     if "memoryMiB" not in chosen:
-        least = (pin["bytes"] >> 20) + OVERHEAD
+        least = (resident >> 20) + OVERHEAD
         if least > node["budgetMiB"]:
             raise Refused("MODEL_TOO_LARGE")
         # The cache is an upper bound, so the whole budget may well be enough.
@@ -179,10 +204,9 @@ def restore(node, catalog, path=RUNTIME):
     names = set()
     for spec, pin in pairs:
         try:
-            artifacts._model(pin)
+            artifacts.pieces(pin)
             if place(spec, node)["model"] in catalog:
-                if all(pin["sha256"] != other.get("sha256") for other in catalog.values()):
-                    artifacts.remove(pin)
+                artifacts.remove(pin, {d for other in catalog.values() for d in artifacts.digests(other)})
                 continue
         except (Refused, OSError, ValueError, KeyError, TypeError):
             continue
@@ -232,7 +256,7 @@ class Control:
                     idleSeconds=spec["idleSeconds"], cached=bool(state.get("cached")),
                     loaded=bool(state.get("loaded")), active=state.get("active", 0),
                     failed=bool(state.get("failed") or state.get("startFailed")),
-                    bytes=pin.get("bytes", 0), downloadedBytes=state.get("downloadedBytes", 0),
+                    bytes=sum(file.get("bytes", 0) for file in [pin, *pin.get("shards", [])]), downloadedBytes=state.get("downloadedBytes", 0),
                     tokensPerSecond=self.router.metrics[self.name, name]["tokensPerSecond"])
                 if name in self.runtime:
                     # What fleet.json needs to keep this model for good.
@@ -282,12 +306,13 @@ class Control:
             raise Refused("INVALID_PLACEMENT")
         pin = resolve(request.get("source"))
         spec = placement(request, pin, self.session.node, self.session.status.get("hardware", {}),
-                         kv_bytes(pin))
+                         *measure(pin))
         name = spec["model"]
         if name in self.router.catalog:
             raise Refused("MODEL_EXISTS")
-        known = {other.get("sha256") for other in self.router.catalog.values()}
-        if pin["sha256"] not in known and shutil.disk_usage(artifacts.ROOT).free < pin["bytes"] + SPARE:
+        known = {digest for other in self.router.catalog.values() for digest in artifacts.digests(other)}
+        size = sum(file["bytes"] for file in artifacts.pieces(pin) if file["sha256"] not in known)
+        if size and shutil.disk_usage(artifacts.ROOT).free < size + SPARE:
             raise Refused("DISK_FULL")
         with self.router.lock:
             self.router.catalog[name] = pin
