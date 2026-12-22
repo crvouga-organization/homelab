@@ -16,7 +16,7 @@ import {
   publishDeployment,
   pullStore,
   readCurrentPointer,
-  readWorkerStatus,
+  readWorkerReport,
   waitForWorkers,
   writeWorkerStatus,
   type PublishResult,
@@ -677,7 +677,7 @@ export async function waitForPulledWorker(
 ): Promise<WorkerDeployment | null> {
   let prior;
   try {
-    prior = await readWorkerStatus(store, node.id);
+    prior = await readWorkerReport(store, node.id, manifest.config);
   } catch {
     return {
       node: node.id,
@@ -718,6 +718,7 @@ export async function waitForPulledWorker(
   ui.progress.step(node.id, 'Waiting for worker to pull deployment');
   const waited = await waitForWorkers(store, manifest.id, [node.id], {
     timeoutMs: ui.waitTimeoutMs,
+    configuration: manifest.config,
   });
   const reported = waited.get(node.id);
   if (!reported) {

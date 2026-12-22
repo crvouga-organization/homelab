@@ -20,6 +20,7 @@ Feature: Every reader of a secret answers a blocked read the same way
       | src/account-password.ts          | is blocked through the shared answer      |
       | src/auth-checks.ts               | is answered by the reader it hands it to  |
       | src/cli/fleet-node-lifecycle.ts  | is blocked through the shared answer      |
+      | src/cli/fleet-node-rename.ts     | is blocked through the shared answer      |
       | src/cli/fleet-node-seed.ts       | is blocked through the shared answer      |
       | src/cli/fleet-sync-manager.ts    | is answered by the reader it hands it to  |
       | src/cli/fleet-sync-remote.ts     | is answered by the reader it hands it to  |

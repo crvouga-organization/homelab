@@ -466,7 +466,15 @@ and leaves a tombstone in the fleet state), then delete its entry and run
 `converge`. To put a fresh machine in place of a worker under the same id,
 run `npx @crvouga/homelab replace --id ID --host-key "TYPE BASE64" --apply
 --yes` and then `converge --node ID`; the manager's T3 pairs with the new
-machine's T3 by itself, with no code to copy. A run scoped with `--node` records only the
+machine's T3 by itself, with no code to copy.
+
+To give a worker another id, set its new `id` and `"renamedFrom": "OLD"` in
+`fleet.json` and run `npx @crvouga/homelab rename --from OLD --to NEW --apply
+--yes`. The worker takes the new id with its next pull; run the command once
+more then to finish. It can be interrupted at any step and run again
+([how it works](docs/worker-contract.md#another-id-for-a-worker)).
+
+A run scoped with `--node` records only the
 revision of the workers it covered; the fleet's applied revision moves with a
 full `converge`.
 

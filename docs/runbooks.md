@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 540 codes; 120 need a person.
+There are 551 codes; 124 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -610,6 +610,16 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - **Fix:** For WORKER_BUSY wait for the turns to end, or repeat `homelab park` with `--force`. For a failed hook, run the command `fleet.json` names under `parking` by hand with the worker ID, then repeat. For WORKER_RESUME_FAILED follow the sync report and run `homelab converge --node ID`. For T3_LINK_UNLINK_FAILED remove the link in the manager's T3 (Settings, Connections). For T3_LINK_PAIRING_FAILED follow the remedy, which names why the link was refused (Linked environments off in the T3 policy, the manager's T3 not running, a worker T3 that did not mint a code), then run `homelab converge --node ID`: it pairs a replaced worker until it is paired.
 - **Escalate:** A record retirement that keeps failing at the same step: follow that step's own runbook.
 
+- `RENAME_BUCKET_UNREADABLE`: the deployment the workers pull could not be read, so nothing was renamed. Restore access to the bucket (`homelab state`), then run `homelab rename` again.
+- `RENAME_ID_IN_USE`: `fleet.json`, the roster or Vault has another machine under the new id. Retire that one first, or choose another id. **Needs a person.**
+- `RENAME_MANAGER_HOST_NAME`: the manager does not call itself by the new id yet. Run `sudo scutil --set LocalHostName NEW` on it, then run `homelab rename` there again. **Needs a person.**
+- `RENAME_NOT_DECLARED`: a project's `fleet.json` has to say the rename first: the new `id` with `renamedFrom` on the worker, or the manager's new `id`. The remedy says what to write. **Needs a person.**
+- `RENAME_NOT_ENROLLED`: neither id is in the roster, so there is nothing to rename. Remove `renamedFrom` and run `homelab converge`.
+- `RENAME_PENDING`: a warning: the worker has not reported under its new id yet. Its next pull takes it; then run `homelab rename` again to finish.
+- `RENAME_RELEASE_NOT_DEPLOYED`: the workers run another homelab release than the one renaming, which may not know renames. Run `homelab converge` with this release first.
+- `RENAME_SECRET_MISSING`: the fleet keeps a secret once per machine and has none under the new id. Store it there too, then run `homelab rename` again. **Needs a person.**
+- `RENAME_TOKEN_NOT_DELIVERED`: the worker is not seen to use its new Vault token, so the old one was not revoked. Bring the worker back (`homelab check --workers`), then run `homelab rename` again.
+- `RENAME_WORKER_PARKED`: a parked worker cannot be told its new id. Run `homelab resume` for it first.
 - `T3_LINK_PAIRING_FAILED`: t3 link pairing failed: the manager's T3 could not pair with a replaced worker's new T3 environment. The pairing code never appears in a report.
 - `T3_LINK_UNLINK_FAILED`: t3 link unlink failed.
 - `WORKER_ACTIVITY_UNREADABLE`: worker activity unreadable. **Needs a person.**
@@ -632,6 +642,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `CONTAINER_WATCHDOG_UNOBSERVED`: container watchdog unobserved.
 - `FLEET_CONFIGURATION_COPY_CHANGED`: fleet configuration copy changed: `~/.config/homelab/fleet.json` on the machine was edited by hand, and is not replaced until the edit is kept or discarded. **Needs a person.**
 - `FLEET_CONNECTION_REQUIRED`: fleet connection required.
+- `FLEET_RENAME_PENDING`: `fleet.json` gives a worker another id and the fleet still has it under the old one, so the converge changed nothing. Run the `homelab rename` the remedy prints, then `homelab converge`.
 - `FLEET_MANAGER_ENROLLMENT_REQUIRED`: fleet manager enrollment required. **Needs a person.**
 - `FLEET_MANAGER_LOCKED`: fleet manager locked.
 - `FLEET_MANAGER_UNREACHABLE`: fleet manager unreachable.

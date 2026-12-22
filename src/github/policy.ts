@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { FleetUsageError } from '../errors';
 import type { FleetDefinition } from '../definition';
+import { currentId } from '../../bootstrap/worker-renames';
 
 /** How the fleet signs in to GitHub, from the optional `github` block of its
  * fleet configuration. The fleet login itself is `worker.githubLogin`.
@@ -151,8 +152,11 @@ export function githubPolicy(definition: FleetDefinition): GithubPolicy {
 /** The manager when `node` is not a declared worker. */
 export function githubNode(
   definition: FleetDefinition,
-  node?: string
+  named?: string
 ): GithubNode {
+  // The sign-in job names the machine by its host name, which a rename of the
+  // worker leaves as it is.
+  const node = named === undefined ? named : currentId(definition, named);
   const policy = githubPolicy(definition);
   const fleetLogin = definition.worker?.githubLogin ?? null;
   if (node !== undefined && definition.workers.some((w) => w.id === node))

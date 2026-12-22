@@ -276,7 +276,9 @@ the fleet's shared Vault user on the worker's own terminal happens only with
 Vault does not answer reports `VAULT_UNREACHABLE` instead and is given no
 token and no prompt: neither would log it in.
 `homelab retire --id ID --apply --yes` revokes a worker's token by
-its accessor and removes its document and policy.
+its accessor and removes its document and policy. `homelab rename` issues the
+worker a token under its new id, and revokes the old one the same way only
+after the worker itself answered with the new token's accessor.
 
 From then on the node's `personal-worker-auth` timer renews that token and its
 `personal-worker-github` timer keeps its GitHub sign-in current
@@ -444,7 +446,11 @@ one on the machine it runs on, and homelab pins no agent CLI.
 declared in playbooks: `t3-policy.yml` stages the managed policy and restarts
 a running T3 that has not loaded it, `t3-headless.yml` installs the pinned
 server, retires the desktop app a worker ran before and starts the server, and `t3-route.yml` publishes the
-private tailnet route when port 443 has no owner. The TypeScript around them
+private tailnet route when port 443 has no owner. Tailscale keeps a route
+under the name the machine had when it was published, so after a tailnet name
+changed the same route is published again for the current one, at the next
+converge or pull. The old entry stays in `tailscale serve status`; nothing
+reaches it. The TypeScript around them
 only refuses conflicts and reports what it observes afterwards. Each sync also
 prunes old revision checkouts on the worker, keeping two: the new one and the
 one T3 launches from, or the most recent other when they are the same.

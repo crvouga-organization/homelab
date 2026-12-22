@@ -189,6 +189,41 @@ the restarts and slow probes of `worker:t3-stability` over a week of normal
 agent load against its week before. If the watchdog still restarts the server,
 the cause is not the desktop stack, and #496 and #497 are what remain.
 
+## Another id for a worker
+
+A worker's id is in the configuration, the roster, the enrollment, its pinned
+host key, its Vault token and its own pull unit. `homelab rename --from OLD
+--to NEW` moves them without enrolling the machine again; it is a preview
+until `--apply --yes`.
+
+1. The project's `fleet.json` declares it: the worker has its new `id` and
+   `"renamedFrom": "OLD"`, and `canary`, `anchor` and the like name the new
+   id. A configuration kept in the fleet state only is changed by the command.
+   Until the rename is carried out `homelab converge` stops with
+   `FLEET_RENAME_PENDING`.
+2. Configuration, roster, enrollment and host key change in one change of the
+   fleet state.
+3. The deployment in the bucket is published again with the new configuration,
+   at the revision the workers have. It names the canary by the old id, so the
+   worker still takes it, and converging it rewrites the worker's pull unit
+   (`HOMELAB_NODE`) to the new id.
+4. The worker gets a Vault token under the new id over SSH. The old token is
+   revoked once the worker answered that it is logged in with the new one. A
+   worker that is off keeps the old one, and the command says so.
+5. When the worker has reported under its new id, running the command again
+   removes the report under the old one and finishes.
+
+Every step looks before it acts: after an interruption run the same command
+again. `renamedFrom` can stay. The machine's host name is not changed, and a
+secret kept once per machine (a GitHub token with `github.credential`
+`per-node`, an inference origin's tokens) must be stored under the new id
+first; the copy under the old id is left for you to remove. A parked worker is
+resumed before it is renamed.
+
+The manager is known by the name the machine gives itself: set that first
+(`sudo scutil --set LocalHostName NEW`), then `manager.id`, then run the
+command on the manager and `homelab converge` after it.
+
 ## The class of a machine
 
 The probe records each worker's class before anything is installed

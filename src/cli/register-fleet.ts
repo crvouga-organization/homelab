@@ -29,6 +29,11 @@ import {
   type NodeSeedOptions,
 } from './fleet-node-seed';
 import {
+  fleetNodeRename,
+  renameServices,
+  type NodeRenameOptions,
+} from './fleet-node-rename';
+import {
   fleetNodeReplace,
   fleetNodeRetire,
   lifecycleServices,
@@ -549,6 +554,23 @@ function registerLifecycle({ program, defaults, complete }: Registration) {
     )
     .option('--yes', 'Confirm an explicitly requested --apply operation')
     .action(action('retire'));
+  named(
+    program,
+    'rename',
+    'Give a worker (or the manager) another id without losing it; writes need --apply --yes'
+  )
+    .requiredOption('--from <name>', 'The id the machine has now')
+    .requiredOption('--to <name>', 'The id it is to have')
+    .option(
+      '--apply',
+      'Change the fleet state, the deployment, Vault and the hub; requires --yes'
+    )
+    .option('--yes', 'Confirm an explicitly requested --apply operation')
+    .action(async (_options, command: Command) => {
+      const options = command.optsWithGlobals<NodeRenameOptions & CliOptions>();
+      const settings = await withSettings(defaults, options);
+      complete(await fleetNodeRename(options, renameServices(settings.config)));
+    });
   const parking =
     (name: 'park' | 'resume') =>
     async (_options: unknown, command: Command) => {

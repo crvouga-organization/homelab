@@ -1,3 +1,4 @@
+import { renameWorker } from '../../../bootstrap/worker-renames';
 import { expect } from 'bun:test';
 import { leftoverControl } from './leftovers';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
@@ -143,6 +144,13 @@ async function dispatch(
 Given('homelab runs on the machine {string}', (world, id: string) => {
   machine(world).host = id;
 });
+
+Given(
+  'the fleet renamed the worker {string} to {string}',
+  (world, from: string, to: string) => {
+    machine(world).definition = renameWorker(fleet, { from, to });
+  }
+);
 
 Given('the fleet declares the anchor {string}', (world, id: string) => {
   machine(world).definition = { ...fleet, anchor: id };

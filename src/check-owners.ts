@@ -144,6 +144,8 @@ export const CHECK_OWNERS: CheckOwner[] = [
       'Whether a device tagged as a worker belongs to the fleet is the operator’s choice: declare it, or remove it from the tailnet.',
   },
   // Whether a worker runs is the operator's choice (park).
+  { pattern: 'rename:*', manual: DECLARATION },
+  { pattern: 'worker:renamed', manual: EVIDENCE },
   { pattern: 'worker:idle', manual: PARKING },
   { pattern: 'worker:park*', manual: PARKING },
   { pattern: 'worker:auto-park', manual: PARKING },

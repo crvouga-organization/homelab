@@ -1,16 +1,22 @@
 import { userInfo } from 'node:os';
 import { runLockedCommand as runCommand } from './runner';
+import { currentId } from '../bootstrap/worker-renames';
+import { fleet } from './fleet-config';
 import { isRevision } from './machine/state';
 import { convergeLinux } from './node-converge-linux';
 import { T3_RESTART_MODES } from './platform/t3-service';
 import type { Check } from './types';
 
-/** Internal remote entry, run on a worker only. The manager owns the operation
- * lock and source selection; this installs no pull daemon or timer. Never
- * prints child output. Workers are Linux.
+/** What the command line asks for. A renamed worker still starts this under its
+ * old id: everything it is given from here on, its pull unit included, has the
+ * one the configuration declares.
  */
-async function main(): Promise<Check[]> {
-  const [node, revision, t3Restart = 'restart-busy'] = process.argv.slice(2);
+export function requested(argv: string[]): {
+  node: string;
+  revision: string;
+  restartBusy: boolean;
+} {
+  const [node, revision, t3Restart = 'restart-busy'] = argv;
   if (
     !node ||
     !/^[a-z][a-z0-9-]{0,62}$/.test(node) ||
@@ -18,6 +24,19 @@ async function main(): Promise<Check[]> {
     !(T3_RESTART_MODES as readonly string[]).includes(t3Restart)
   )
     throw new Error();
+  return {
+    node: currentId(fleet, node),
+    revision,
+    restartBusy: t3Restart === 'restart-busy',
+  };
+}
+
+/** Internal remote entry, run on a worker only. The manager owns the operation
+ * lock and source selection; this installs no pull daemon or timer. Never
+ * prints child output. Workers are Linux.
+ */
+async function main(): Promise<Check[]> {
+  const { node, revision, restartBusy } = requested(process.argv.slice(2));
   const root = process.cwd();
   const head = await runCommand(['git', 'rev-parse', 'HEAD']);
   if (!head.ok || head.stdout.trim() !== revision) throw new Error();
@@ -34,7 +53,7 @@ async function main(): Promise<Check[]> {
       {
         node,
         revision,
-        restartBusy: t3Restart === 'restart-busy',
+        restartBusy,
         ...(encoded
           ? { clientSettings: Buffer.from(encoded, 'base64').toString('utf8') }
           : {}),

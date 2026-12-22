@@ -40,6 +40,18 @@ Feature: Each worker's Vault token is its own
     Then the earlier token of "worker-one" no longer authenticates
     And the token of "worker-two" still authenticates
 
+  Scenario: A worker says which token it uses without giving it away
+    A rename revokes the old token only once the worker answers with the
+    accessor of the new one.
+    When "worker-one" is asked which token it is logged in with
+    Then it answers with the accessor in its own document
+
+  Scenario: Revoking a token that is gone already is no failure
+    An interrupted rename or retirement does it twice.
+    Given the token of "worker-one" was revoked and its document is still there
+    When the manager revokes the token of "worker-one"
+    Then the earlier token of "worker-one" no longer authenticates
+
   Scenario: The fleet's GitHub token is stored beside the other shared secrets, in a session of its own
     Given Vault has the user "fleet-user", who may write the fleet mount
     When "fleet-user" stores the GitHub token "TOKEN_N_PRIVATE_0009" through Vault

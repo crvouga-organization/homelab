@@ -4,6 +4,7 @@ import pWaitFor from 'p-wait-for';
 import { atomicWriteFile } from './atomic-write';
 import { pruneDeployments } from './prune';
 import type { Bucket } from '../state/bucket';
+import { idsOf } from '../../bootstrap/worker-renames';
 import {
   buildDeploymentManifest,
   bundleObjectKey,
@@ -245,7 +246,10 @@ export async function publishDeployment(
       spec.bundleBytes,
       'application/octet-stream'
     );
-  const manifest = buildDeploymentManifest({ ...spec, bundleSha256 }, now);
+  const manifest = buildDeploymentManifest(
+    { ...(await addressed(store, spec)), bundleSha256 },
+    now
+  );
   const manifestKey = manifestObjectKey(manifest.id);
   const existingManifest = parseDeploymentManifest(
     await store.readText(manifestKey)
@@ -275,6 +279,70 @@ export async function publishDeployment(
     () => false
   );
   return { manifest, pointer, bundleUploaded, pruned };
+}
+
+/** A deployment that names its workers by the ids they answer to. A renamed
+ * worker compares the manifest with the id it was last converged under, and
+ * the release it runs may know nothing of renames: as the canary it is named
+ * by the old id until it has reported under the new one, and a list names it
+ * by both.
+ */
+async function addressed<
+  T extends Pick<
+    DeploymentSpec,
+    'config' | 'canary' | 'parkedWorkers' | 'targetWorkers'
+  >,
+>(store: PullStore, spec: T): Promise<T> {
+  const both = (ids: string[]) => [
+    ...new Set(ids.flatMap((id) => idsOf(spec.config, id))),
+  ];
+  const [to, from] = spec.canary ? idsOf(spec.config, spec.canary) : [];
+  const canary =
+    to && from && !(await readWorkerStatus(store, to).catch(() => null))
+      ? from
+      : to;
+  return {
+    ...spec,
+    parkedWorkers: both(spec.parkedWorkers),
+    ...(spec.targetWorkers ? { targetWorkers: both(spec.targetWorkers) } : {}),
+    ...(canary ? { canary } : {}),
+  };
+}
+
+/** Publishes the current deployment again with another configuration: the
+ * same revision, from the bundle that is in the bucket. Null when there is no
+ * whole deployment to start from. A running agent turn is kept.
+ */
+export async function republishConfiguration(
+  store: PullStore,
+  config: string,
+  now = new Date()
+): Promise<PublishResult | null> {
+  const pointer = await readCurrentPointer(store);
+  const manifest =
+    pointer && (await readDeploymentManifest(store, pointer.deploymentId));
+  const bundleBytes = manifest && (await store.readBytes(manifest.bundleKey));
+  if (!bundleBytes || sha256Hex(bundleBytes) !== manifest.bundleSha256)
+    return null;
+  return publishDeployment(
+    store,
+    {
+      revision: manifest.revision,
+      sourceRepository: manifest.sourceRepository,
+      config,
+      ...(manifest.clientSettings === undefined
+        ? {}
+        : { clientSettings: manifest.clientSettings }),
+      restartBusy: false,
+      allowMiseDowngrade: false,
+      parkedWorkers: manifest.parkedWorkers,
+      ...(manifest.canary ? { canary: manifest.canary } : {}),
+      ...(pointer.pinned ? { pinned: true } : {}),
+      bundleBytes,
+      bundleSha256: manifest.bundleSha256,
+    },
+    now
+  );
 }
 
 export const readCurrentPointer = async (
@@ -308,6 +376,24 @@ export const readWorkerStatus = async (
   return value;
 };
 
+/** A worker's latest report under any id it goes by in `configuration`, as
+ * the report of the declared one: a renamed worker reports under its old id
+ * until its pull has rewritten it.
+ */
+export async function readWorkerReport(
+  store: PullStore,
+  node: string,
+  configuration: unknown
+): Promise<WorkerPullStatus | null> {
+  const reports = await Promise.all(
+    idsOf(configuration, node).map((id) => readWorkerStatus(store, id))
+  );
+  const latest = reports
+    .flatMap((report) => report ?? [])
+    .sort((a, b) => Date.parse(b.verifiedAt) - Date.parse(a.verifiedAt))[0];
+  return latest ? { ...latest, node } : null;
+}
+
 export async function writeWorkerStatus(
   store: PullStore,
   status: WorkerPullStatus
@@ -323,6 +409,8 @@ export interface WaitOptions {
   timeoutMs?: number;
   pollIntervalMs?: number;
   canary?: string;
+  /** The configuration deployed, which says who was renamed. */
+  configuration?: string;
   onStatus?: (node: string, status: WorkerPullStatus) => void;
 }
 
@@ -345,7 +433,11 @@ export async function waitForWorkers(
       const fetched = await Promise.all(
         pendingNodes.map(async (node) => ({
           node,
-          status: await readWorkerStatus(store, node).catch(() => null),
+          status: await readWorkerReport(
+            store,
+            node,
+            options.configuration
+          ).catch(() => null),
         }))
       );
       let canaryFailed = false;
