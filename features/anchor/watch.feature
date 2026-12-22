@@ -63,6 +63,17 @@ Feature: The anchor watches the fleet
       | worker-one |         |
       | worker-two |         |
 
+  Scenario: A parked worker that was switched off long ago is not watched either
+    A machine that is off reports nothing, so its last report grows stale.
+    Given the manager published the commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with "worker-one" parked
+    And "worker-two" reported the deployment converged at "2026-12-20T11:55:00Z"
+    And the tailnet does not see "worker-one"
+    When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+    Then the watcher finds these failing checks:
+      | worker     | failing |
+      | worker-one |         |
+      | worker-two |         |
+
   Scenario Outline: It watches every 15 minutes: woken <later>, it <does>
     Given the pull agent of "worker-two" woke at "2026-12-20T12:00:00Z"
     When the pull agent of "worker-two" wakes at "<later>"
