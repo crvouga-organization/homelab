@@ -70,8 +70,10 @@ model discovery and selected-node metadata as the manager gateway.
 
 Open the gateway's hostname in a browser for a page to try the models by hand.
 It lists the ready models and machines, streams the answer, and shows which
-machine answered, how long the first word took and the generation speed. The
-page is public and calls the same API as any client: without
+machine answered, how long the first word took, and how many tokens were read
+and written at what speed. "Demo tools" offers the model a clock, a calculator
+and made-up weather, runs what it calls in the page and shows each call with
+its result; the placement needs `tools: true`. The page is public and calls the same API as any client: without
 `ALLOW_ANONYMOUS` it asks for the API key. It keeps the key and the chat only
 until the tab is closed or reloaded.
 

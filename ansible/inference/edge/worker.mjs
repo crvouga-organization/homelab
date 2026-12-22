@@ -28,6 +28,8 @@ button:disabled, select:disabled { opacity: .5; cursor: default; }
 main { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 article { white-space: pre-wrap; overflow-wrap: anywhere; }
 .user { align-self: end; max-width: 85%; padding: 8px 12px; border-radius: 12px; background: var(--own); }
+.call { font: 14px/1.5 ui-monospace, monospace; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; }
+.check { display: flex; flex: none; gap: 6px; align-items: center; padding: 10px 0; }
 details, .facts, #status { color: var(--soft); font-size: 14px; }
 #status { min-height: 1.5em; margin: 0; }
 [hidden] { display: none; }
@@ -38,6 +40,7 @@ details, .facts, #status { color: var(--soft); font-size: 14px; }
 <label>Model<select id="model"></select></label>
 <label>Machine<select id="node"></select></label>
 <label id="keybox" hidden>API key<input id="key" type="password" autocomplete="off"></label>
+<label class="check" title="Offer the model a clock, a calculator and made-up weather"><input id="tools" type="checkbox">Demo tools</label>
 <button id="refresh" type="button">Refresh</button>
 <button id="clear" type="button">New chat</button>
 </header>
@@ -51,6 +54,34 @@ details, .facts, #status { color: var(--soft); font-size: 14px; }
 <script nonce="NONCE">
 const $ = (id) => document.getElementById(id);
 const newline = String.fromCharCode(10);
+const text = { type: 'string' };
+const number = { type: 'number' };
+// Run here in the page, so that a tool call can be seen from end to end.
+const tools = {
+  get_time: {
+    description: 'Get the current date and time in a time zone',
+    parameters: { timezone: { ...text, description: 'IANA name, such as Europe/Oslo' } },
+    run: ({ timezone }) => ({ time: new Date().toLocaleString('en-GB', { timeZone: timezone, dateStyle: 'full', timeStyle: 'long' }) }),
+  },
+  calculate: {
+    description: 'Calculate with two numbers',
+    parameters: { a: number, operation: { ...text, enum: ['add', 'subtract', 'multiply', 'divide'] }, b: number },
+    run: ({ a, operation, b }) => ({ result: { add: a + b, subtract: a - b, multiply: a * b, divide: a / b }[operation] }),
+  },
+  get_weather: {
+    description: 'Get the current weather in a city',
+    parameters: { city: text },
+    run: ({ city }) => ({ city, celsius: 7, sky: 'light rain', note: 'made up by the test page' }),
+  },
+};
+const offered = Object.entries(tools).map(([name, tool]) => ({
+  type: 'function',
+  function: {
+    name,
+    description: tool.description,
+    parameters: { type: 'object', properties: tool.parameters, required: Object.keys(tool.parameters) },
+  },
+}));
 let models = [];
 let messages = [];
 let running = null;
@@ -83,7 +114,7 @@ async function problem(reply) {
     400: 'The request was refused. The chat may be longer than the model can read: start a new one.',
     401: 'An API key is needed.',
     429: 'Every machine with this model is busy. Try again in a moment.',
-    503: 'No machine has room for this model right now.',
+    503: 'No machine has room for this model right now' + ($('tools').checked ? ', or it is not set up for tools.' : '.'),
   }[reply.status];
   return new Error(hint || 'The gateway answered ' + reply.status + '.');
 }
@@ -103,7 +134,7 @@ async function refresh() {
 function busy(on) {
   $('send').hidden = on;
   $('stop').hidden = !on;
-  for (const id of ['model', 'node', 'refresh', 'clear']) $(id).disabled = on;
+  for (const id of ['model', 'node', 'tools', 'refresh', 'clear']) $(id).disabled = on;
 }
 async function* events(body) {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
@@ -119,9 +150,19 @@ async function* events(body) {
     }
   }
 }
-async function ask(text) {
+function rate(count, speed) {
+  return count + ' tokens' + (speed ? ' at ' + speed.toFixed(1) + '/s' : '');
+}
+function use(call) {
+  try {
+    return JSON.stringify(tools[call.function.name].run(JSON.parse(call.function.arguments)));
+  } catch (failure) {
+    return JSON.stringify({ error: failure.message });
+  }
+}
+// One request and its streamed reply, as the message to keep in the chat.
+async function complete(history) {
   const chat = $('chat');
-  const own = add(chat, 'article', 'user', text);
   const turn = add(chat, 'section');
   const thinking = add(turn, 'details');
   thinking.hidden = true;
@@ -135,24 +176,34 @@ async function ask(text) {
     $('status').textContent = 'Waiting for the first word, ' + seconds() + '. A model that is not loaded yet takes longer.';
   }, 200);
   const target = $('node').value;
+  const calls = [];
   let first = '';
-  let speed = '';
-  running = new AbortController();
-  busy(true);
-  own.scrollIntoView();
+  let cut = '';
+  let timings = null;
   try {
     const reply = await fetch('/v1/chat/completions', {
       method: 'POST',
       signal: running.signal,
       headers: { 'Content-Type': 'application/json', ...headers(), ...(target && { 'X-Homelab-Node': target }) },
-      body: JSON.stringify({ model: $('model').value, stream: true, messages: [...messages, { role: 'user', content: text }] }),
+      body: JSON.stringify({ model: $('model').value, stream: true, messages: history, ...($('tools').checked && { tools: offered }) }),
     });
     if (!reply.ok) throw await problem(reply);
     const node = reply.headers.get('X-Homelab-Node');
+    const report = () => {
+      const parts = [node];
+      if (first) parts.push('first word after ' + first);
+      if (timings) {
+        const cached = timings.cache_n ? ' (and ' + timings.cache_n + ' from cache)' : '';
+        parts.push('total ' + seconds());
+        if (timings.prompt_n) parts.push('read ' + rate(timings.prompt_n, timings.prompt_per_second) + cached);
+        if (timings.predicted_n) parts.push('wrote ' + rate(timings.predicted_n, timings.predicted_per_second));
+      }
+      facts.textContent = parts.join(' · ') + cut;
+    };
     for await (const event of events(reply.body)) {
       if (event.error) throw new Error('The machine stopped: ' + event.error.message);
       const delta = event.choices?.[0]?.delta || {};
-      if (!first && (delta.content || delta.reasoning_content)) {
+      if (!first && (delta.content || delta.reasoning_content || delta.tool_calls)) {
         first = seconds();
         clearInterval(clock);
         $('status').textContent = '';
@@ -163,18 +214,46 @@ async function ask(text) {
         thought.textContent += delta.reasoning_content;
       }
       if (delta.content) answer.textContent += delta.content;
-      if (event.choices?.[0]?.finish_reason === 'length') speed += ' · stopped at the length limit';
-      if (event.timings) speed += ' · ' + event.timings.predicted_per_second.toFixed(1) + ' tokens/s';
-      facts.textContent = node + (first && ' · first word after ' + first) + speed;
+      for (const part of delta.tool_calls || []) {
+        const call = (calls[part.index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
+        call.id = part.id || call.id;
+        call.function.name += part.function?.name || '';
+        call.function.arguments += part.function?.arguments || '';
+      }
+      if (event.choices?.[0]?.finish_reason === 'length') cut = ' · stopped at the length limit';
+      if (event.timings) timings = event.timings;
+      report();
       if (follow) chat.scrollTop = chat.scrollHeight;
     }
-    messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer.textContent });
+    return { role: 'assistant', content: answer.textContent, ...(calls.length && { tool_calls: calls }) };
+  } finally {
+    clearInterval(clock);
+  }
+}
+async function ask(question) {
+  const chat = $('chat');
+  add(chat, 'article', 'user', question).scrollIntoView();
+  const added = [{ role: 'user', content: question }];
+  running = new AbortController();
+  busy(true);
+  try {
+    for (let round = 0; added.at(-1).role !== 'assistant' || added.at(-1).tool_calls; round++) {
+      if (round === 6) throw new Error('Stopped: the model kept calling tools.');
+      const message = await complete([...messages, ...added]);
+      added.push(message);
+      for (const call of message.tool_calls || []) {
+        const result = use(call);
+        added.push({ role: 'tool', tool_call_id: call.id, content: result });
+        add(chat, 'article', 'call', call.function.name + ' ' + call.function.arguments + newline + '→ ' + result);
+      }
+      chat.scrollTop = chat.scrollHeight;
+    }
+    messages.push(...added);
     $('status').textContent = '';
   } catch (failure) {
     $('status').textContent = failure.name === 'AbortError' ? 'Stopped. This turn is not part of the chat.' : failure.message;
-    if (!answer.textContent && !$('text').value) $('text').value = text;
+    if (added.length === 1 && !$('text').value) $('text').value = question;
   } finally {
-    clearInterval(clock);
     running = null;
     busy(false);
     $('text').focus();
