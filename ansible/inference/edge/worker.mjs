@@ -148,11 +148,34 @@ async function chat(request, models, { body, limit }) {
         b.tokensPerSecond - a.tokensPerSecond ||
         a.tie - b.tie
     );
+  // A worker that restarts, or whose engine does not start, fails a request the
+  // client has seen nothing of. One other worker gets it then, and no more: a
+  // prompt that breaks its engine must not reach every worker.
+  let failure;
   for (const { origin, reclaim } of candidates) {
-    const reply = await dispatch(request, origin, body, reclaim === true);
-    if (reply) return reply;
+    const { reply, outcome } = await dispatch(
+      request,
+      origin,
+      body,
+      reclaim === true
+    );
+    if (outcome === 'refused') continue;
+    if (outcome === 'answered' || failure || request.signal?.aborted)
+      return reply;
+    failure = reply;
   }
-  return error(429, 'All eligible placements are busy');
+  return failure ?? error(429, 'All eligible placements are busy');
+}
+
+// What a refusal means for the next worker. Any 5xx may come from the worker or
+// from the tunnel before it, but after a timeout another would take as long.
+function outcomeOf({ status, headers }) {
+  if (
+    [429, 503].includes(status) &&
+    headers.get('X-Homelab-Admission') === 'rejected'
+  )
+    return 'refused';
+  return status >= 500 && ![504, 524].includes(status) ? 'failed' : 'answered';
 }
 
 async function dispatch(request, origin, body, reclaim) {
@@ -172,33 +195,38 @@ async function dispatch(request, origin, body, reclaim) {
       signal: request.signal,
     });
   } catch {
-    return error(502, 'Origin connection interrupted');
-  }
-  if (
-    [429, 503].includes(reply.status) &&
-    reply.headers.get('X-Homelab-Admission') === 'rejected'
-  ) {
-    await reply.body?.cancel();
-    return null;
+    return {
+      outcome: 'failed',
+      reply: error(502, 'Origin connection interrupted'),
+    };
   }
   if (!reply.ok) {
     await reply.body?.cancel();
-    return error(
-      [400, 413, 429, 503].includes(reply.status) ? reply.status : 502,
-      'Origin rejected the request'
-    );
+    return {
+      outcome: outcomeOf(reply),
+      reply: error(
+        [400, 413, 429, 503].includes(reply.status) ? reply.status : 502,
+        'Origin rejected the request'
+      ),
+    };
   }
   if (reply.headers.get('X-Homelab-Node') !== origin.id) {
     await reply.body?.cancel();
-    return error(502, 'Unexpected origin response');
+    return {
+      outcome: 'answered',
+      reply: error(502, 'Unexpected origin response'),
+    };
   }
-  return new Response(reply.body, {
-    headers: {
-      ...responseHeaders,
-      'Content-Type': body.stream ? 'text/event-stream' : 'application/json',
-      'X-Homelab-Node': origin.id,
-    },
-  });
+  return {
+    outcome: 'answered',
+    reply: new Response(reply.body, {
+      headers: {
+        ...responseHeaders,
+        'Content-Type': body.stream ? 'text/event-stream' : 'application/json',
+        'X-Homelab-Node': origin.id,
+      },
+    }),
+  };
 }
 
 async function route(request, env, fetchOrigin) {
