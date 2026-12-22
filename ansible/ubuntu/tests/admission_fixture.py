@@ -16,13 +16,14 @@ def verify():
     assert marker.strip() == 'homelab-disposable-vm'
     root = Path('/usr/local/lib/personal-fleet-agent-tool')
     policy = json.loads((root / 'agent-tool-policy.json').read_text())
-    command = 'cd /sys/fs/cgroup"$(cut -c4- /proc/self/cgroup)" && cat memory.max ../memory.max cpu.max memory.events'
+    command = 'cd /sys/fs/cgroup"$(cut -c4- /proc/self/cgroup)" && cat memory.max ../memory.max cpu.max cpu.weight memory.events'
     result = subprocess.check_output(['systemd-run', '--user', '--scope', '--quiet', '--collect',
                                       '--slice=app-t3code-agents.slice', '--', 'env', 'BASH_ENV=' + str(root / 'agent-tool.bash'),
                                       '/bin/bash', '-lc', command], text=True, timeout=20)
-    memory, parent, cpu, *events = result.splitlines()
+    memory, parent, cpu, weight, *events = result.splitlines()
     assert int(memory) == min(int(parent) // 2, policy['memoryMiB'] * 1048576)
     assert cpu.split()[0] == 'max', cpu
+    assert weight == '100', weight
     assert 'oom_kill 0' in events
     heavy = runpy.run_path(str(root / 'heavy.py'))
     with TemporaryDirectory() as temporary, ExitStack() as stack:

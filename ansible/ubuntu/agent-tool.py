@@ -175,6 +175,8 @@ def run_tool(policy, root, argv):
         # A per-tool MemoryHigh can leave a build stalled in reclaim for hours.
         '--property=MemoryMax=' + str(budget),
         '--property=MemorySwapMax=' + str(policy['swapMiB']) + 'M',
+        # Its own CPU share beside the other tools and agents; not a cap.
+        '--property=CPUWeight=100',
         '--property=OOMPolicy=stop', '--property=IOAccounting=yes',
         '--property=TimeoutStopSec=10s',
         '--', '/bin/bash', *argv], env=env, close_fds=False)
