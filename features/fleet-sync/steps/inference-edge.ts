@@ -110,6 +110,12 @@ Given(
   }
 );
 
+Given('the Cloudflare gateway requires an API key', (world) => {
+  const { options } = edges.get(world)!;
+  options['ALLOW_ANONYMOUS'] = 'false';
+  options['CLIENT_TOKEN'] = 'k'.repeat(32);
+});
+
 async function send(world: FleetSyncWorld, request: Request) {
   const edge = edges.get(world)!;
   const entrypoint = '../../../ansible/inference/edge/worker.mjs';
@@ -140,6 +146,30 @@ When(
   'the Cloudflare gateway receives a model discovery request',
   async (world) => {
     await send(world, new Request('https://gateway.example.org/v1/models'));
+  }
+);
+
+When('a browser opens the Cloudflare gateway', async (world) => {
+  await send(world, new Request('https://gateway.example.org/'));
+});
+
+Then(
+  'the Cloudflare gateway answers with a page that runs only its own script',
+  async (world) => {
+    const response = edges.get(world)!.response!;
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toBe(
+      'text/html; charset=utf-8'
+    );
+    const policy = response.headers.get('Content-Security-Policy')!;
+    const nonce = /script-src 'nonce-([^']+)'/.exec(policy)?.[1];
+    const html = await response.text();
+    const scripts = [...html.matchAll(/<script([^>]*)>([^]*?)<\/script>/g)];
+    expect(scripts.map(([, attributes]) => attributes)).toEqual([
+      ` nonce="${nonce}"`,
+    ]);
+    // The script is text to every other check, so prove that it parses.
+    new Bun.Transpiler({ loader: 'js' }).transformSync(scripts[0]![2]!);
   }
 );
 
