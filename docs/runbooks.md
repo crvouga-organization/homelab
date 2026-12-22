@@ -113,7 +113,7 @@ There are 553 codes; 124 need a person.
 - `WORKTREE_REAPER_INACTIVE`: run `homelab converge` to restore the worker’s worktree cleanup timer.
 - `WORKTREE_REAPER_FAILED`: inspect `journalctl -u personal-fleet-worktree-reaper.service` on the worker. An unknown result means the reaper could not verify worktree ownership.
 - `PRESSURE_GUARD_INACTIVE`: the pressure guard has stopped.
-- `PRESSURE_GUARD_WRITABLE` means the pressure monitor lacks verified read-only cgroup access. Run `homelab converge` and check for `ProtectControlGroups=yes` on `personal-fleet-pressure-guard.service`.
+- `PRESSURE_GUARD_WRITABLE`: the pressure monitor lacks verified read-only cgroup access. Run `homelab converge` and check for `ProtectControlGroups=yes` on `personal-fleet-pressure-guard.service`.
 - `DISK_GUARD_INACTIVE`: the disk guard has stopped.
 - `DISK_GC_TIMER_MISSING`: the disk GC timer is missing, stopped or disabled.
 - `DISK_GC_MEMORY_POLICY_STALE`: the effective collector memory limit differs from the bounded Git-maintenance budget in the Ubuntu policy. Run `homelab converge` and inspect service drop-ins if it remains different; the old 512 MiB limit cannot complete representative large-repository maintenance.
