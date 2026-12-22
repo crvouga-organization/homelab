@@ -117,6 +117,24 @@ Feature: The bucket is the source of truth and a manager's copy is disposable
       When manager "a" compares its copy with the bucket
       Then it reports "bucket-ahead"
 
+    Scenario: A bucket that went back to an older version wins, and the newer copy is kept
+      Another manager may have restored the older version on purpose, or the
+      provider may have lost the newer one. Nothing here can tell which.
+      Given the bucket was copied as it is now
+      And manager "a" changed the configuration to "newer"
+      And the bucket went back to that copy
+      When manager "a" refreshes its copy
+      Then the refresh reports "in-sync" and a replaced copy
+      And the fleet state of manager "a" holds the configuration "from a"
+      And the copy manager "a" set aside holds the configuration "newer"
+
+    Scenario: A copy replaced by a newer version is not kept
+      Given manager "b" refreshed its copy
+      And manager "a" changed the configuration to "newer"
+      When manager "b" refreshes its copy
+      Then the refresh reports "in-sync" and a replaced copy
+      And manager "b" set no copy aside
+
     Scenario: A stale manager's next change starts from the bucket's version
       Given manager "b" refreshed its copy
       And manager "b" changed the configuration to "from b"
