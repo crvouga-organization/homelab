@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
@@ -7,6 +8,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { z } from 'zod';
 import { FleetUsageError } from '../errors';
 import { FleetLockError } from '../machine/lock-error';
@@ -21,8 +23,10 @@ import { databasePath, replicatedPath, stateRoot } from './paths';
 import { managerHolder } from './holder';
 import {
   StateNewerError,
+  StateUnreadableError,
   readHead,
   readLease,
+  unlessDamaged,
   verifiedHead,
   writeLease,
   type Head,
@@ -42,6 +46,8 @@ export interface StateContext {
   /** Take the lease from another manager before it expired. */
   takeOver?: boolean;
   now?: () => Date;
+  /** How long to wait for another command that uses the state. */
+  lockWaitMs?: number;
 }
 
 export function stateContext(
@@ -182,15 +188,20 @@ interface Observation {
   remote: Remote | null;
 }
 
+/** The version of this copy; a damaged copy holds none. */
+const localHead = (database: string): Head | null =>
+  unlessDamaged(() => readHead(database));
+
 function readLocalHead(
   database: string,
   tolerateCorrupt: boolean
 ): Head | null {
+  if (!tolerateCorrupt) return localHead(database);
   try {
-    return tolerateCorrupt ? verifiedHead(database) : readHead(database);
+    return verifiedHead(database);
   } catch (error) {
-    if (tolerateCorrupt && !(error instanceof StateNewerError)) return null;
-    throw error;
+    if (error instanceof StateNewerError) throw error;
+    return null;
   }
 }
 
@@ -215,27 +226,73 @@ async function observe(
   return { standing: compare(local, remote.head, replicated), local, remote };
 }
 
-/** One homelab command at a time compares or changes the state. Downloads a
- * killed command left behind are removed while nothing else can be using one.
+/** A change uploads and reads back, which takes up to a minute when the
+ * bucket is slow: a second command outwaits a slow one, and a lock whose
+ * owner was never recorded, before it gives up.
  */
-async function locked<T>(
-  root: string,
+const LOCK_WAIT_MS = 120_000;
+const LOCK_POLL_MS = 100;
+
+/** The last command of this process in line for each state directory. */
+const lines = new Map<string, Promise<unknown>>();
+/** The state directory whose lock the running code holds. */
+const holding = new AsyncLocalStorage<string>();
+
+/** Commands of one process take their turns in the order they came. */
+function inTurn<T>(root: string, operation: () => Promise<T>): Promise<T> {
+  const turn = (lines.get(root) ?? Promise.resolve()).then(operation);
+  lines.set(
+    root,
+    turn.catch(() => undefined)
+  );
+  return turn;
+}
+
+/** Takes the lock, again and again while another process holds it and there
+ * is time left. The operation itself is never started twice.
+ */
+async function takingLock<T>(
+  { root, lockWaitMs = LOCK_WAIT_MS }: StateContext,
   operation: () => Promise<T>
 ): Promise<T> {
-  try {
-    return await withMachineLock(root, async () => {
+  const until = performance.now() + lockWaitMs;
+  let started = false;
+  while (true)
+    try {
+      return await withMachineLock(root, () => {
+        started = true;
+        return holding.run(root, operation);
+      });
+    } catch (error) {
+      if (started || !(error instanceof FleetLockError)) throw error;
+      if (performance.now() >= until)
+        throw new FleetUsageError(
+          'Another homelab command is using the fleet state. Wait for it to finish, then retry.'
+        );
+      await pause(LOCK_POLL_MS);
+    }
+}
+
+/** One homelab command at a time compares or changes the state; the next one
+ * waits for it. Only converge's own lock refuses at once. Downloads a killed
+ * command left behind are removed while nothing else can be using one.
+ */
+async function locked<T>(
+  context: StateContext,
+  operation: () => Promise<T>
+): Promise<T> {
+  const { root } = context;
+  // It would wait for itself.
+  if (holding.getStore() === root)
+    throw new Error('The fleet state is already locked by this command.');
+  return inTurn(root, () =>
+    takingLock(context, () => {
       for (const name of readdirSync(root))
         if (INCOMING.test(name))
           rmSync(join(root, name), { recursive: true, force: true });
       return operation();
-    });
-  } catch (error) {
-    if (error instanceof FleetLockError)
-      throw new FleetUsageError(
-        'Another homelab command is using the fleet state. Wait for it to finish, then retry.'
-      );
-    throw error;
-  }
+    })
+  );
 }
 
 /** Replaces a stale copy with the bucket's version and records a copy that
@@ -283,6 +340,9 @@ async function upload(
   const database = databasePath(context.root);
   const head = readHead(database);
   if (!head) return 'empty';
+  // A readable version says nothing of the pages behind it: a damaged copy
+  // must not become the bucket's current one.
+  verifiedHead(database);
   // A bucket with no history starts from a full copy, not from where the
   // uploads to another bucket stopped.
   if (seed) rmSync(bookkeeping(database), { recursive: true, force: true });
@@ -323,7 +383,7 @@ function settle(context: StateContext, before: Standing): Promise<Standing> {
 
 /** Read-only: compares this copy with the bucket and changes neither. */
 export function standing(context: StateContext): Promise<Standing> {
-  return locked(context.root, async () => {
+  return locked(context, async () => {
     const observation = await observe(context, false);
     if (observation.remote?.status === 'present')
       discard(observation.remote.file);
@@ -338,22 +398,24 @@ export interface Refreshed {
 }
 
 /** Brings this copy up to the bucket before it is read or changed. Never
- * uploads, and never replaces a copy that has changes of its own.
+ * uploads, and never replaces a copy that has changes of its own. A damaged
+ * copy is replaced; it is refused only when the bucket has nothing to
+ * replace it with.
  */
 export function refresh(context: StateContext): Promise<Refreshed> {
-  return locked(context.root, async () => {
+  return locked(context, async () => {
     const database = databasePath(context.root);
-    const before = readHead(database)?.id;
+    const before = localHead(database)?.id;
     const standing = await observed(context, false);
     return { standing, replaced: readHead(database)?.id !== before };
   });
 }
 
-/** True when this copy has changes the bucket is not known to hold. Reads
- * local files only.
+/** True when this copy has changes the bucket is not known to hold. A damaged
+ * copy has none that could be kept. Reads local files only.
  */
 export function pending(context: StateContext): boolean {
-  const head = readHead(databasePath(context.root));
+  const head = localHead(databasePath(context.root));
   return Boolean(
     context.bucket &&
     head &&
@@ -363,7 +425,7 @@ export function pending(context: StateContext): boolean {
 
 /** Replaces this copy with the bucket's version, whatever this copy holds. */
 export function pull(context: StateContext): Promise<Standing> {
-  return locked(context.root, () => observed(context, true));
+  return locked(context, () => observed(context, true));
 }
 
 /** Replaces this copy with the version the bucket held at `timestamp`, then
@@ -389,11 +451,11 @@ export function pullAt(
     throw new FleetUsageError(
       'No bucket is configured, so there is no earlier version to restore.'
     );
-  return locked(context.root, async () => {
+  return locked(context, async () => {
     const database = databasePath(context.root);
     const current = await fetchRemote({ ...context, bucket });
     try {
-      const held = leaseIn(
+      const held = heldBefore(
         context,
         current.status === 'present' ? current.file : database
       );
@@ -423,12 +485,29 @@ export function pullAt(
   });
 }
 
+/** The lease in the way of replacing the bucket's version. When the last
+ * copy that could name its holder is damaged, only `--take-over` says that
+ * no other manager is at work.
+ */
+function heldBefore(context: StateContext, file: string): Lease | null {
+  if (!context.holder || context.takeOver) return null;
+  try {
+    return leaseIn(context, file);
+  } catch (error) {
+    if (error instanceof StateUnreadableError && error.damaged)
+      throw new FleetUsageError(
+        "Neither the bucket's current version nor this machine's copy can be read, so it is not known whether another manager holds the fleet state. Nothing was changed. Repeat with --take-over once no other manager is in use."
+      );
+    throw error;
+  }
+}
+
 /** Uploads this copy's changes, only when the bucket has not moved since
  * this copy last matched it. A copy with no changes of its own is brought up
  * to the bucket instead; a diverged one is left alone and reported.
  */
 export function push(context: StateContext): Promise<Standing> {
-  return locked(context.root, async () => {
+  return locked(context, async () => {
     const before = await observed(context, false);
     return ['unpublished', 'local-ahead'].includes(before)
       ? settle(context, before)
@@ -512,7 +591,7 @@ export function mutateState<T>(
   // when another manager owns the lease. Never call change or upload then.
   onHeld?: (lease: Lease) => T
 ): Promise<{ value: T; standing: Standing }> {
-  return locked(context.root, async () => {
+  return locked(context, async () => {
     const before = await observed(context, false);
     const held = leaseConflict(context);
     if (held && onHeld) return { value: onHeld(held), standing: before };

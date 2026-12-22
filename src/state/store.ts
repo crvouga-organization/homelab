@@ -108,9 +108,28 @@ function migrate(db: Database): void {
   }
 }
 
-function unreadable(): FleetUsageError {
-  return new FleetUsageError(
-    'The fleet state database cannot be read. It is a local copy: run homelab state --restore to replace it from the bucket.'
+/** The database is there and cannot be read. `damaged` says SQLite found it
+ * broken, so nothing in it can be kept; without it something else is in the
+ * way (permissions, a full disk) and the content may be whole.
+ */
+export class StateUnreadableError extends FleetUsageError {
+  constructor(
+    message: string,
+    readonly damaged: boolean
+  ) {
+    super(message);
+  }
+}
+
+const damage = (error: unknown): boolean =>
+  /^SQLITE_(CORRUPT|NOTADB)/.test(
+    String((error as { code?: unknown } | null)?.code)
+  );
+
+function unreadable(damaged: boolean): StateUnreadableError {
+  return new StateUnreadableError(
+    'The fleet state database cannot be read. It is a local copy: run homelab state --restore to replace it from the bucket.',
+    damaged
   );
 }
 
@@ -128,7 +147,7 @@ function reading<T>(file: string, read: (db: Database) => T): T | null {
     return read(db);
   } catch (error) {
     if (error instanceof FleetUsageError) throw error;
-    throw unreadable();
+    throw unreadable(damage(error));
   } finally {
     db?.close();
   }
@@ -209,6 +228,25 @@ export function readHead(file: string): Head | null {
   return reading(file, (db) => (tables(db) ? currentHead(db) : null));
 }
 
+/** What `read` finds in a local copy, or null when that copy is damaged: it
+ * is disposable, so a damaged one counts as none and never blocks the command
+ * that replaces it.
+ */
+export function unlessDamaged<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof StateUnreadableError && error.damaged) return null;
+    throw error;
+  }
+}
+
+/** The stored configuration, for a command that is still finding out where
+ * the bucket is.
+ */
+export const storedDefinition = (file: string): string | null =>
+  unlessDamaged(() => readDocument(file, 'definition'));
+
 /** A readable head alone says nothing about the pages holding the documents.
  * Check those too before trusting a download or keeping a copy on restore.
  */
@@ -218,7 +256,7 @@ export function verifiedHead(file: string): Head | null {
       !tables(db) ||
       db.query('PRAGMA quick_check(1)').values()[0]?.[0] !== 'ok'
     )
-      throw unreadable();
+      throw unreadable(true);
     return currentHead(db);
   });
 }
