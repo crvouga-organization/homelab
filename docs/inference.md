@@ -516,7 +516,7 @@ of 256, 1024 and 2048. A context of 65,536 with a batch of 2048 did not fit.
 Qwen4 35B A3B (UD-IQ2_XS, 12,954,108,000 bytes plus its 11,520,258,240-byte
 lookup shard) is the better coding model that fits the same machine. With `batch`
 1024, `mtp` and a 40,960-token slot it settled at 14.4 GiB of the 15.5 GiB limit
-after 13 long chats and hang-ups; with 65,536 tokens at 15.0 GiB, which leaves
+after 13 requests of up to 3,000 tokens and hang-ups; with 65,536 tokens at 15.0 GiB, which leaves
 little to spare, and a limit of 14.9 GiB got it killed. It read a
 10,471-token prompt at 89 tokens/s. On the same two prompts, a file edit and new
 code, single runs generated:
