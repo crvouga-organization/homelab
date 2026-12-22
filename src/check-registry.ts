@@ -164,7 +164,7 @@ export function reportedCheckIds(
  * in from it that has none of its own. */
 export const CHECK_MEANINGS: Record<string, string> = {
   'anchor:watch':
-    'The anchor watched the fleet lately, so the heartbeat reaches the bucket.',
+    'The anchor watched the fleet lately, stored the heartbeat and delivered its notifications.',
   'anchor:releases':
     'The anchor looks for new releases, and its last look did not fail.',
   'worker:online': 'The tailnet sees the worker.',
@@ -178,6 +178,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'auth:worker-token':
     "A worker has a Vault token of its own that only it and the manager can read, or a retired worker's token is revoked.",
   'beszel:access': 'The monitoring dashboard answers privately.',
+  'beszel:alerts': 'The monitoring hub holds the declared alerts.',
   'beszel:api':
     "The monitoring hub's API answers this account for this machine.",
   'beszel:backup': "The monitoring hub's data is backed up.",
@@ -579,6 +580,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
 export const ADVISORY_CHECKS = [
   'tool:harness-owner-missing',
   'tool:harness-path-shadowed',
+  'beszel:alerts',
   'beszel:leftover',
   'github:rate-limit',
   'manager:docker',

@@ -4,6 +4,8 @@
 # agent turn runs or ran recently, and an upgrade is never cut off. The script
 # and the idle probe it asks run from a copy outside every revision, because a
 # synced revision is pruned and the unit must not name a file that is gone.
+# updates.rebootWhileBusy in fleet.json (fleet_reboot_while_busy) lets it end
+# agent turns once the reboot has waited updates.idleReboot.deadlineDays.
 - name: Create the directory of the installed worker scripts
   ansible.builtin.file:
     path: /usr/local/lib/personal-fleet
@@ -36,7 +38,9 @@
         Description=Reboot the worker to finish updates while it runs no agent turn
         [Service]
         Type=oneshot
-        ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet/idle-reboot.py --t3-idle /usr/local/lib/personal-fleet/t3-idle.py --state {{ development_home }}/.t3/userdata/statev2.sqlite --idle-minutes {{ updates.idleReboot.idleMinutes }} --min-uptime-minutes {{ updates.idleReboot.minUptimeMinutes }} --operation-lock {{ development_home }}/.local/share/personal/fleet/remote-operation.lock --busy-unit homelab-tailscale-upgrade.service
+        RuntimeDirectory=personal-fleet-idle-reboot
+        RuntimeDirectoryPreserve=yes
+        ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet/idle-reboot.py --t3-idle /usr/local/lib/personal-fleet/t3-idle.py --state {{ development_home }}/.t3/userdata/statev2.sqlite --idle-minutes {{ updates.idleReboot.idleMinutes }} --min-uptime-minutes {{ updates.idleReboot.minUptimeMinutes }} --since /run/personal-fleet-idle-reboot/since --deadline-days {{ updates.idleReboot.deadlineDays }}{{ ' --reboot-while-busy' if fleet_reboot_while_busy | default(false) | bool else '' }} --operation-lock {{ development_home }}/.local/share/personal/fleet/remote-operation.lock --busy-unit homelab-tailscale-upgrade.service
         TimeoutStartSec=5min
     - dest: /etc/systemd/system/personal-fleet-idle-reboot.timer
       content: |

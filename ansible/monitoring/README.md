@@ -162,22 +162,37 @@ A legacy JSON `identity`/`password` value is still accepted. The manager's exist
 Vault credential must renew unattended. Superuser credentials are not distributed
 to nodes or needed for enrollment. Revocation produces action-required results.
 
+## Declared alerts
+
+Every converge gives each enrolled machine the alerts in `policy.json`, as the
+fleet account (`src/monitoring/alerts.ts`), and reads them back as
+`beszel:alerts`. It writes only what differs. A declared alert changed in the UI
+is set back: change `policy.json` instead. An alert that is not declared, or
+that belongs to another account, is never changed or deleted, and one that is no
+longer declared stays until a person removes it.
+
+- Beszel holds one threshold per alert name and account, so there is no second,
+  critical temperature.
+- `abovePerThread` is multiplied by the CPU threads the agent reports, because
+  the hub compares a load average with an absolute number.
+- The temperature alert is silent on a machine whose agent reports no sensor.
+- Drive wear is not a hub alert. The agent stays unprivileged and `smartctl`
+  runs as root in the worker check `worker:drive-health`.
+
 ## Settings kept only in the hub's UI
 
-Beszel keeps network monitors, alert rules and backup settings in its own data,
-set in its UI. homelab does not write them: there is no reconciler and no
+Beszel keeps network monitors, further alert rules and backup settings in its
+own data, set in its UI. homelab does not write them: there is no reconciler and no
 endpoint beyond the stock API (`features/monitoring/stock-api.feature`). They
 are preserved by the hub's backups. Set them once, as the fleet account:
 
 - **Network monitors.** Add them per system from that system's page. Probe from
   a few chosen origins (for example the manager to each worker) rather than an
   all-to-all mesh, so a failed check names a path you can reason about.
-- **Alerts.** Prefer sustained thresholds over instant ones: CPU, memory and
-  disk above a level for several minutes, disk capacity, a system going offline,
-  and temperatures where the sensor is actually reported. Set disk capacity
-  alerts to 85% used to match the worker warning on disks up to 1706 GiB;
-  on larger disks use the 256 GiB free warning floor from the worker policy. Do not add a
-  notification destination until one you are allowed to use exists.
+- **Further alerts.** The [declared ones](#declared-alerts) need no setup. Any
+  other alert is yours and is never touched. Prefer sustained thresholds over
+  instant ones. Do not add a notification destination until one you are allowed
+  to use exists.
 - **T3 restart counts.** The pinned Beszel agent reads
   a fixed set of metrics and has no input for custom ones, so the restarts
   of T3 per 24 hours are not shown next to CPU, memory and pressure there.

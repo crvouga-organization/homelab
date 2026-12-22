@@ -8,20 +8,32 @@ personal-fleet-connectivity-watchdog.timer.
 A remote worker with no physical console access can lose connectivity when
 tailscaled wedges, NetworkManager drops Wi-Fi or DHCP, or a NIC/Wi-Fi driver
 freezes while the kernel stays alive. This watchdog escalates in two bounded
-stages and never acts on an unauthenticated node:
+stages, only on evidence of a fault on the worker itself, and never acts on an
+unauthenticated node:
 
   1. Online (`BackendState == "Running"` and `Self.Online == true`): clears any
-     recorded outage and exits 0.
+     recorded outage and the count of reboots, and exits 0.
   2. Unauthenticated (`NeedsLogin`, `NeedsMachineAuth`, `NoState`): clears any
      recorded outage and exits 0; auth state is never fixed by restarting or
      rebooting.
-  3. Offline for at least `--restart-after-minutes`: restarts `tailscaled`
-     (and, when no default route exists, restarts the active network manager).
-     Repeats at most once per `--restart-after-minutes` window.
-  4. Still offline for at least `--reboot-after-minutes` AND uptime is at least
+  3. Not online, but `tailscale status` answers and a default route exists:
+     nothing here is known to be broken, so this only says so. `Self.Online`
+     is whether tailscaled has a map poll open to the coordination server, and
+     nothing else: Tailscale 1.106.4 sets it from `health.GetInPollNetMap`
+     (ipn/ipnlocal/local.go, ipn/ipnstate/ipnstate.go), and ends a poll that
+     heard nothing for 120 seconds (control/controlclient/direct.go). It is
+     false for as long as the coordination server or the way to it is down,
+     while connections to peers go on working. A restart would end those.
+  4. No default route, or `tailscale status` itself failing, for at least
+     `--restart-after-minutes`: restarts `tailscaled` (and, when no default
+     route exists, restarts the active network manager). Repeats at most once
+     per `--restart-after-minutes` window.
+  5. The same for at least `--reboot-after-minutes` AND uptime is at least
      `--min-uptime-minutes` (and not inside a container): reboots the worker so
-     wedged network hardware or drivers come back cleanly. The minimum uptime
-     prevents reboot loops during prolonged upstream outages.
+     wedged network hardware or drivers come back cleanly. Every reboot that
+     did not bring the worker online doubles the wait before the next one, up
+     to `--reboot-backoff-max-minutes`. `--reboots` keeps that count, and must
+     be a file that survives a reboot; `--state` must be one that does not.
 """
 import argparse
 import json
@@ -87,19 +99,23 @@ def clear_state(path):
 
 
 def tailscale_state(command):
-    """Return ('online', ...), ('unauthenticated', ...), or ('offline', ...)."""
+    """Return ('online', ...), ('unauthenticated', ...), ('unreachable', ...)
+    when tailscaled answers without being online, or ('failed', ...) when it
+    does not answer."""
     try:
         result = subprocess.run(
             command, capture_output=True, text=True, timeout=15
         )
     except (OSError, subprocess.SubprocessError) as error:
-        return ('offline', f'tailscale status failed: {error.__class__.__name__}')
+        return ('failed', f'tailscale status failed: {error.__class__.__name__}')
     if result.returncode != 0:
-        return ('offline', f'tailscale status exited {result.returncode}')
+        return ('failed', f'tailscale status exited {result.returncode}')
     try:
         payload = json.loads(result.stdout)
     except ValueError:
-        return ('offline', 'tailscale status returned unreadable JSON')
+        return ('failed', 'tailscale status returned unreadable JSON')
+    if not isinstance(payload, dict):
+        return ('failed', 'tailscale status returned unreadable JSON')
     backend = str(payload.get('BackendState') or '')
     if backend in UNAUTHENTICATED_STATES:
         return ('unauthenticated', f'tailscale BackendState={backend}')
@@ -107,7 +123,7 @@ def tailscale_state(command):
     online = isinstance(self_node, dict) and self_node.get('Online') is True
     if backend == 'Running' and online:
         return ('online', 'tailscale Running and Online')
-    return ('offline', f'tailscale BackendState={backend or "unknown"} Online={online}')
+    return ('unreachable', f'tailscale BackendState={backend or "unknown"} Online={online}')
 
 
 def has_default_route(ip_command):
@@ -119,11 +135,28 @@ def has_default_route(ip_command):
                 text=True,
                 timeout=5,
             )
-            if result.returncode == 0 and result.stdout.strip():
+            # A route whose link lost its carrier stays listed, as "linkdown".
+            if result.returncode == 0 and any(
+                line.strip() and 'linkdown' not in line.split()
+                for line in result.stdout.splitlines()
+            ):
                 return True
         except (OSError, subprocess.SubprocessError):
             continue
     return False
+
+
+def read_reboots(path):
+    """How many reboots in a row did not bring the worker online."""
+    count = load_state(path).get('reboots')
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return 0
+    return count
+
+
+def reboot_wait_minutes(first, longest, reboots):
+    # The exponent is bounded: past it the longest wait applies anyway.
+    return max(first, min(first * 2 ** min(reboots, 32), longest))
 
 
 def is_container(detect_virt_command):
@@ -186,6 +219,8 @@ def main():
     parser.add_argument('--state', required=True)
     parser.add_argument('--restart-after-minutes', type=float, required=True)
     parser.add_argument('--reboot-after-minutes', type=float, required=True)
+    parser.add_argument('--reboots', required=True)
+    parser.add_argument('--reboot-backoff-max-minutes', type=float, required=True)
     parser.add_argument('--min-uptime-minutes', type=float, required=True)
     parser.add_argument('--uptime', default=UPTIME_PATH)
     parser.add_argument('--now', type=float, default=None)
@@ -208,8 +243,22 @@ def main():
     status, detail = tailscale_state(args.tailscale_status_command)
     if status in ('online', 'unauthenticated'):
         clear_state(args.state)
+        # Only being online ends a run of reboots: tailscaled can say NoState
+        # for a moment after each of them.
+        if status == 'online':
+            clear_state(args.reboots)
         say(f'Healthy ({status}): {detail}.')
         return 0
+    routed = has_default_route(args.ip_command)
+    if status == 'unreachable' and routed:
+        clear_state(args.state)
+        say(
+            f'Not connected to the coordination server ({detail}), and nothing on '
+            'this worker is known to be broken: leaving it alone.'
+        )
+        return 0
+    if not routed:
+        detail = f'no default route, {detail}'
 
     state = load_state(args.state)
     first_offline = moment(state.get('firstOfflineAt'), now)
@@ -218,7 +267,11 @@ def main():
         state = {'firstOfflineAt': first_offline, 'lastRestartAt': None}
 
     offline_minutes = (now - first_offline) / 60.0
-    if offline_minutes >= args.reboot_after_minutes:
+    reboots = read_reboots(args.reboots)
+    reboot_after = reboot_wait_minutes(
+        args.reboot_after_minutes, args.reboot_backoff_max_minutes, reboots
+    )
+    if offline_minutes >= reboot_after:
         uptime_minutes = read_uptime_minutes(args.uptime)
         if uptime_minutes < args.min_uptime_minutes:
             save_state(args.state, state)
@@ -234,6 +287,12 @@ def main():
             )
             return 0
         clear_state(args.state)
+        try:
+            save_state(args.reboots, {'reboots': reboots + 1})
+        except OSError as error:
+            # A disk that cannot be written is one more reason to reboot, and
+            # the minimum uptime still bounds how often.
+            say(f'The count of reboots could not be kept: {error.__class__.__name__}.')
         say(
             f'Offline for {int(offline_minutes)}m ({detail}) with uptime {int(uptime_minutes)}m: rebooting.'
         )

@@ -137,6 +137,27 @@ export function transitions(
   return { notifications, memory: { version: 1, heartbeatAt: at, nodes } };
 }
 
+/** What to remember when nobody took some of the notifications: about those,
+ * only what was known before, so the next run finds the same change again.
+ */
+export function withoutUndelivered(
+  memory: WatchMemory,
+  previous: WatchMemory | null,
+  undelivered: Notification[]
+): WatchMemory {
+  const kept: WatchMemory = { ...memory, nodes: { ...memory.nodes } };
+  for (const { event, node } of undelivered) {
+    if (event === 'revision-changed') {
+      if (previous?.revision) kept.revision = previous.revision;
+      continue;
+    }
+    const before = previous?.nodes[node];
+    if (before) kept.nodes[node] = before;
+    else delete kept.nodes[node];
+  }
+  return kept;
+}
+
 function repeatDue(
   before: WatchMemory['nodes'][string] | undefined,
   now: Date,

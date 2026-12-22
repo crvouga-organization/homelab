@@ -154,7 +154,21 @@ A worker reboots itself for them: `personal-fleet-idle-reboot.timer`
 been up for `updates.idleReboot.minUptimeMinutes`, no package transaction runs
 and T3 has run no agent turn for `idleMinutes`. A worker that is never idle
 keeps its reboot pending, and `worker:reboot-pending` fails after
-`rebootPendingFailDays`.
+`rebootPendingFailDays`. Once a reboot has waited
+`updates.idleReboot.deadlineDays` since the first update that required it, the
+check says that it waits for a decision: a reboot ends running agent turns.
+With `"updates": { "rebootWhileBusy": true }` in `fleet.json` (off by default)
+an overdue worker reboots even while a turn runs or T3 cannot say whether one
+does, and never during a package transaction or a fleet operation.
+
+A worker also reboots itself when its own networking is broken:
+`personal-fleet-connectivity-watchdog.timer`
+(`ansible/ubuntu/connectivity-watchdog.py`) acts only when the worker has no
+default route or `tailscaled` does not answer. Being cut off from the
+coordination server is not such a fault. Each reboot in a row that did not
+bring the worker online doubles the wait before the next one, from
+`rebootAfterMinutes` to at most `rebootBackoffMaxMinutes`.
+
 `homelab converge --maintenance-reboot` reboots each worker that has one
 pending: one at a time, the canary first, only while it runs no agent turn
 (`--force` ends them), through `ansible/ubuntu/reboot.yml`. Each worker is
@@ -291,6 +305,11 @@ the secret provider like any other:
 | --------- | -------------------- | -------------------------------------------------------------------- |
 | `webhook` | `notify-webhook-url` | A JSON POST: `source`, `event`, `node`, `checks` (check IDs), `text` |
 | `ntfy`    | `notify-ntfy-url`    | A text POST to the topic URL                                         |
+
+A notification that no target took is sent again by the next run. When one
+target took it and another did not, the failing check says so and nothing is
+sent again. In a fleet with an anchor `anchor:watch` fails while the last watch
+could not notify.
 
 A notification carries node and check IDs only; `revision-changed` adds
 `revision` (`approved`, `replaced`, and `selectedBy` in the fixed words of the

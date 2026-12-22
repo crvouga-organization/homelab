@@ -21,7 +21,11 @@ import {
   type WorkerDeploymentManifest,
 } from '../pull/types';
 import { installRelease, sourceRepository } from '../release-install';
-import { bundleRevision, type RevisionBundle } from '../revision-bundle';
+import {
+  bundleRevision,
+  sweepTransferBundles,
+  type RevisionBundle,
+} from '../revision-bundle';
 import type { Runner } from '../types';
 import { failedLook, type ReleaseRecord } from './record';
 
@@ -198,6 +202,9 @@ export async function laterRevision(
     : null;
 }
 
+/** Writing a bundle is stopped long before this. */
+const ABANDONED_BUNDLE_MS = 60 * 60 * 1000;
+
 /** GitHub's releases of the repository this package names, and the anchor's
  * own clone of the fleet's source repository under `root`.
  */
@@ -209,6 +216,7 @@ export function githubReleases(root: string, run: Runner): ReleaseSource {
     verify: (version) =>
       Promise.resolve(verifiedRevision(repository ?? '', version)),
     bundle: async (revision) => {
+      await sweepTransferBundles(root, ABANDONED_BUNDLE_MS);
       // The guard converge has: the fleet runs merged revisions only.
       if ((await defaultBranchHolds(root, revision, run)) !== 'merged')
         return { code: 'FLEET_REVISION_UNMERGED' };

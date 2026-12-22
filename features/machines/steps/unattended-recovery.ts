@@ -11,10 +11,13 @@ interface WatchdogFixture {
   stateFile: string;
   logFile: string;
   uptimeFile: string;
+  rebootsFile: string;
   now: number;
   backendState: string;
   online: boolean;
-  hasRoute: boolean;
+  route: string;
+  answers: boolean;
+  said: string;
   inContainer: boolean;
   actions: string[];
 }
@@ -30,10 +33,13 @@ async function ensureFixture(world: MachinesWorld): Promise<WatchdogFixture> {
     stateFile: join(dir, 'state.json'),
     logFile: join(dir, 'actions.log'),
     uptimeFile: join(dir, 'uptime'),
+    rebootsFile: join(dir, 'reboots.json'),
     now: 1_700_000_000,
     backendState: 'Running',
     online: true,
-    hasRoute: true,
+    route: 'default via 192.0.2.1 dev eth0',
+    answers: true,
+    said: '',
     inContainer: false,
     actions: [],
   };
@@ -77,8 +83,38 @@ Given(
 
 Given('the worker has no default route', async (world) => {
   const f = await ensureFixture(world);
-  f.hasRoute = false;
+  f.route = '';
 });
+
+Given(
+  'the default route of the worker is {string}',
+  async (world, flag: string) => {
+    const f = await ensureFixture(world);
+    f.route = `default via 192.0.2.1 dev eth0 ${flag}`;
+  }
+);
+
+Given('Tailscale does not answer', async (world) => {
+  const f = await ensureFixture(world);
+  f.answers = false;
+});
+
+Given(
+  'the connectivity watchdog rebooted the worker {int} times in a row',
+  async (world, reboots: number) => {
+    const f = await ensureFixture(world);
+    if (reboots > 0)
+      await writeFile(f.rebootsFile, JSON.stringify({ reboots }));
+  }
+);
+
+Given(
+  'the count of reboots of the connectivity watchdog is unreadable',
+  async (world) => {
+    const f = await ensureFixture(world);
+    await writeFile(f.rebootsFile, '{"reboots": "many"');
+  }
+);
 
 Given('the worker runs inside a container', async (world) => {
   const f = await ensureFixture(world);
@@ -108,7 +144,7 @@ When(
     const tsCmd = await writeScript(
       f.dir,
       'tailscale-status.sh',
-      `printf '%s' '${tailscalePayload}'`
+      f.answers ? `printf '%s' '${tailscalePayload}'` : 'exit 1'
     );
     const systemctlCmd = await writeScript(
       f.dir,
@@ -120,7 +156,7 @@ exit 1`
     const ipCmd = await writeScript(
       f.dir,
       'ip.sh',
-      f.hasRoute ? 'echo "default via 192.0.2.1 dev eth0"' : 'exit 0'
+      f.route ? `echo "${f.route}"` : 'exit 0'
     );
     const virtCmd = await writeScript(
       f.dir,
@@ -148,6 +184,10 @@ exit 1`
         '5',
         '--reboot-after-minutes',
         '30',
+        '--reboots',
+        f.rebootsFile,
+        '--reboot-backoff-max-minutes',
+        '1440',
         '--min-uptime-minutes',
         '60',
         '--uptime',
@@ -168,6 +208,7 @@ exit 1`
       { stdout: 'pipe', stderr: 'pipe' }
     );
     expect(proc.exitCode).toBe(0);
+    f.said = proc.stdout.toString();
     const raw = await readFile(f.logFile, 'utf8').catch(() => '');
     f.actions = raw
       .split('\n')
@@ -195,3 +236,17 @@ Then('the connectivity watchdog reboots the worker', (world) => {
   const f = fixtures.get(world);
   expect(f?.actions).toContain('reboot');
 });
+
+Then('the connectivity watchdog says {string}', (world, text: string) => {
+  expect(fixtures.get(world)?.said).toContain(text);
+});
+
+Then(
+  'the connectivity watchdog counts {int} reboots in a row',
+  async (world, reboots: number) => {
+    const raw = await readFile(fixtures.get(world)!.rebootsFile, 'utf8').catch(
+      () => '{"reboots":0}'
+    );
+    expect(JSON.parse(raw)).toEqual({ reboots });
+  }
+);

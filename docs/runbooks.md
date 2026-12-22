@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 532 codes; 117 need a person.
+There are 536 codes; 117 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -151,7 +151,7 @@ There are 532 codes; 117 need a person.
 - `INODES_EXHAUSTED`: the worker's file system has almost no free inodes: every new file fails although bytes are free. The hourly disk collector removes idle dependency trees and worktrees under pressure; delete them by hand when it has not.
 - `PACKAGE_BELOW_PIN`: a package is missing or older than the version `ansible/ubuntu/policy.json` pins. Run `homelab converge`, which installs the pinned version.
 - `PACKAGE_NEWER_THAN_PIN`: an unattended update moved a package past its pin. It is kept: a warning, never undone. The pin is raised in homelab when the snapshot moves.
-- `REBOOT_PENDING`: installed updates apply only after a reboot; it fails once the reboot has waited longer than `rebootPendingFailDays`. Reboot the worker when no agent turn is running, then confirm it with `homelab check --workers`.
+- `REBOOT_PENDING`: installed updates apply only after a reboot; it fails once the reboot has waited longer than `rebootPendingFailDays`. Past `updates.idleReboot.deadlineDays` it says the reboot waits for your decision: `updates.rebootWhileBusy` in `fleet.json` lets an overdue worker reboot while an agent turn runs. Reboot the worker when no agent turn is running, then confirm it with `homelab check --workers`.
 - `UPDATES_NOT_INSTALLING`: updates Ubuntu offers are pending and unattended-upgrades has not run for longer than `updates.pendingFailDays` in `ansible/ubuntu/policy.json`, so the worker no longer keeps itself up to date. Run `homelab converge --node NODE`, which declares the unattended-upgrades policy and the apt timers, then read `journalctl -u apt-daily-upgrade` on the worker.
 - `UPDATES_UNMEASURED`: `apt-get -s dist-upgrade` did not answer on the worker, so its pending updates are unknown. Run it on the worker; a package manager that does not answer needs repair first (see Ubuntu packages).
 - `WORKER_MANIFEST_DRIFT`: something was installed, removed or changed on the worker outside converge; the check lists the differences. Rebuild the worker with `homelab replace`, or ask for the change to be declared in homelab. **Needs a person.**
@@ -480,6 +480,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `BESZEL_AGENT_KEY_REJECTED`: beszel agent key rejected.
 - `BESZEL_AGENT_LOG_UNAVAILABLE`: beszel agent log unavailable.
 - `BESZEL_AGENT_TOKEN_REJECTED`: beszel agent token rejected.
+- `BESZEL_ALERTS_PENDING`: a warning: the hub has not received the machine's CPU thread count yet, so its load alert could not be set; the other alerts were. Run `homelab converge` again once `beszel:freshness` passes.
+- `BESZEL_ALERTS_UNSET`: a warning: the alerts `ansible/monitoring/policy.json` declares could not be set or read back on the hub. Confirm that the hub answers and that the fleet account may access the system, then run `homelab converge`.
 - `BESZEL_API_UNAVAILABLE`: beszel api unavailable.
 - `BESZEL_API_UNVERIFIED`: beszel api unverified.
 - `BESZEL_AUTH_REQUIRED`: beszel auth required.
@@ -676,6 +678,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - The canary of a release the anchor publishes is the declared canary, else the first worker, that has reported within two drift checks; a worker that is switched off and not parked is passed over.
 
 - `ANCHOR_WATCH_STALE`: the anchor has not watched the fleet lately, so nobody is notified and no heartbeat is stored. It is off, offline or its pull agent does not run.
+- `ANCHOR_WATCH_FAILING`: the anchor watched the fleet, and a part of the watch itself failed; the check names which. `notify:*`: no address could be read for a target, or it did not take a notification. Check that it answers with `homelab notify --test`, and run `homelab converge`, which grants the anchor the secret. A notification no target took is sent again at the next watch; one that another target took is not. `watch:heartbeat`: the anchor could not write to the bucket.
 - `ANCHOR_RELEASES_STALE`: the anchor follows releases and has not looked for one lately. The fleet keeps the revision it runs.
 - `ANCHOR_RELEASE_LOOKUP_FAILED`: GitHub did not name the newest release: no network, `gh` is not signed in on the anchor, or the repository has no release. The next look tries again.
 - `ANCHOR_RELEASE_FAILED`: a look for a release ended without a reason of its own, usually because the bucket did not answer. The next look tries again.
@@ -830,6 +833,7 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `WORKER_PULL_FAILED`: the worker pulled the published deployment and reported a blocking convergence failure. Inspect the worker's reported checks or `journalctl -u homelab-worker-pull`.
 - `PULL_MANIFEST_INVALID`: the published deployment manifest in the bucket was missing or failed digest verification. Republish with `homelab converge` on the manager.
 - `PULL_CONFIG_DIGEST_MISMATCH`: the fleet configuration text did not match its SHA-256 digest in the manifest. Republish with `homelab converge` on the manager.
+- `DEPLOYMENT_PRUNE_FAILED`: the deployment was published, but older ones could not be removed from the bucket: a warning, and the bucket keeps growing. Give the bucket credentials permission to list and delete objects; the next publication removes what is left.
 - `PULL_BUNDLE_MISSING`: the content-addressed Git bundle for the approved revision was not found in the bucket. Republish with `homelab converge` on the manager.
 - `PULL_BUNDLE_DIGEST_MISMATCH`: the downloaded revision bundle failed SHA-256 verification. Republish with `homelab converge` on the manager.
 - `PULL_GIT_INIT_FAILED`: initializing the fleet-owned revision directory on the worker failed. Check disk space and permissions under `~/.local/share/personal/fleet/revisions`.

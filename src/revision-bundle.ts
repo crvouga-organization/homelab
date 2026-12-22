@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, stat, unlink } from 'node:fs/promises';
+import { readFile, readdir, rm, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Runner } from './types';
 
@@ -14,6 +14,23 @@ const SNAPSHOT_BUNDLE = [
   '{ printf \'# v2 git bundle\\n%s refs/personal-fleet/%s\\n\\n\' "$1" "$1"',
   'printf \'%s\\n\' "$objects" | git pack-objects --stdout -q; } >"$2"',
 ].join('\n');
+
+/** Removes the bundles killed runs left in `root`: `bundleRevision` removes
+ * its own in a `finally`, which such a run never reaches. A caller that does
+ * not hold the lock of `root` names the age at which none can be in use.
+ */
+export async function sweepTransferBundles(
+  root: string,
+  olderThanMs = 0
+): Promise<void> {
+  for (const name of await readdir(root).catch(() => [] as string[])) {
+    if (!/^transfer-[0-9a-f-]+\.bundle$/.test(name)) continue;
+    const path = join(root, name);
+    const info = olderThanMs ? await stat(path).catch(() => null) : null;
+    if (info && Date.now() - info.mtimeMs < olderThanMs) continue;
+    await rm(path, { force: true });
+  }
+}
 
 export interface RevisionBundle {
   revision: string;

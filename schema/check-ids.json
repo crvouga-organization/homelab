@@ -12,7 +12,7 @@
     },
     {
       "id": "anchor:watch",
-      "meaning": "The anchor watched the fleet lately, so the heartbeat reaches the bucket.",
+      "meaning": "The anchor watched the fleet lately, stored the heartbeat and delivered its notifications.",
       "severity": "required",
       "repair": {
         "manual": "The anchor does this work by itself each time its pull agent wakes: bring the machine back, or name another anchor and converge."
@@ -150,6 +150,14 @@
       "id": "beszel:agent-version",
       "meaning": "The hub observes the pinned release on the connected agent.",
       "severity": "required",
+      "repair": {
+        "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
+      }
+    },
+    {
+      "id": "beszel:alerts",
+      "meaning": "The monitoring hub holds the declared alerts.",
+      "severity": "advisory",
       "repair": {
         "manual": "The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge."
       }

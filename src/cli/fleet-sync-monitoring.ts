@@ -5,6 +5,7 @@ import { fleet } from '../fleet-config';
 import { hubUrl, roleOf } from '../topology';
 import { discoverTailnet } from '../tailscale';
 import { fleetIdentity, hubAccess } from '../monitoring/hub-access';
+import { ensureAlerts } from '../monitoring/alerts';
 import { enrollBeszel } from '../monitoring/enroll';
 import { verifyBeszel } from '../monitoring/beszel';
 import { installRemoteAgent } from '../monitoring/remote';
@@ -42,17 +43,21 @@ export function synchronizeMonitoringWith(
 }
 export const synchronizeMonitoring = synchronizeMonitoringWith();
 
-/** Pull workers cannot attest to what the private hub actually received. */
-export async function verifyPulledMonitoring(
+/** Pull workers cannot attest to what the private hub actually received, and
+ * hold no login that could set their alerts there: the manager does both.
+ */
+export async function convergePulledMonitoring(
   node: string,
   definition: FleetDefinition,
-  run: Runner
+  run: Runner,
+  dependencies: MonitoringDependencies = {}
 ): Promise<Check[]> {
   if (definition.services.monitoring.enabled === false) return [];
   try {
     const hub = hubUrl(definition);
-    const access = await hubAccess(hub, run);
-    return (await verifyBeszel(hub, node, access.request)).checks;
+    const access = await (dependencies.access ?? hubAccess)(hub, run);
+    const { checks } = await verifyBeszel(hub, node, access.request);
+    return [...checks, await ensureAlerts(access.request, node)];
   } catch (error) {
     return unavailable(errorCode(error));
   }
@@ -103,7 +108,11 @@ export async function enrollManagerMonitoring(
       access.request,
       dependencies.sampleDeadlineMs ?? 90_000
     );
-    return [...checks, ...evidence.checks];
+    return [
+      ...checks,
+      ...evidence.checks,
+      await ensureAlerts(access.request, manager.id),
+    ];
   } catch (error) {
     return unavailable(errorCode(error));
   }
@@ -136,7 +145,11 @@ async function enrollWorker(
     access.request,
     context.sampleDeadlineMs ?? 90_000
   );
-  return [...checks, ...evidence.checks];
+  return [
+    ...checks,
+    ...evidence.checks,
+    await ensureAlerts(access.request, node.id),
+  ];
 }
 
 const PASSTHROUGH = [

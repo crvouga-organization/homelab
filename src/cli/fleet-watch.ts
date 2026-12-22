@@ -7,6 +7,7 @@ import {
   parseMemory,
   revisionChange,
   transitions,
+  withoutUndelivered,
   type Notification,
   type NotifyConfig,
   type WatchMemory,
@@ -94,8 +95,29 @@ function revisionSeen(
   };
 }
 
+/** Sends each notification to every target. `undelivered` are the ones no
+ * target took; a fleet that names no target has none.
+ */
+async function sendAll(
+  { notify, secrets, send }: FleetWatchServices,
+  notifications: Notification[]
+): Promise<{ checks: Check[]; undelivered: Notification[] }> {
+  if (!notify) return { checks: [unconfigured('warn')], undelivered: [] };
+  const checks: Check[] = [];
+  const undelivered: Notification[] = [];
+  for (const notification of notifications) {
+    const sent = await deliver(notify, notification, secrets, send);
+    checks.push(...sent);
+    if (!sent.some((check) => check.status === 'pass'))
+      undelivered.push(notification);
+  }
+  return { checks, undelivered };
+}
+
 /** Compares the fleet's health and its approved revision with the previous
- * run and notifies on transitions only. `--test` sends one test notification
+ * run and notifies on transitions only. A notification no target took is
+ * tried again by the next run; one that some target took is not, or that
+ * target would get it at every run. `--test` sends one test notification
  * and nothing else.
  */
 export async function fleetWatch(
@@ -134,22 +156,27 @@ export async function fleetWatch(
   const notifications = [...seen.notifications, ...health.notifications];
   const memory = { ...health.memory, ...seen.remembered };
   checks.push(...pullChecks(pullStatus));
-  if (notify) {
-    for (const notification of notifications)
-      checks.push(
-        ...(await deliver(
-          notify,
-          notification,
-          services.secrets,
-          services.send
-        ))
-      );
-  } else {
-    checks.push(unconfigured('warn'));
-  }
+  const sent = await sendAll(services, notifications);
+  checks.push(...sent.checks);
   if (services.autoPark) checks.push(...(await services.autoPark(reports)));
-  checks.push(await heartbeat(services.store, JSON.stringify(memory)));
+  checks.push(
+    await heartbeat(
+      services.store,
+      JSON.stringify(withoutUndelivered(memory, previous, sent.undelivered))
+    )
+  );
   return outcome(checks, notifications, revision, pullStatus);
+}
+
+/** The failing checks of the watch itself: somebody was not notified, or the
+ * heartbeat was not stored. What it found of a worker is that worker's.
+ */
+export function watchFailures({ data }: CommandOutcome): string[] {
+  const { checks } = data as { checks: Check[] };
+  const failing = checks.filter(
+    ({ id, status }) => status === 'fail' && /^(notify|watch):/.test(id)
+  );
+  return [...new Set(failing.map(({ id }) => id))];
 }
 
 function pullChecks(pullStatus: FleetPullOverview | null): Check[] {

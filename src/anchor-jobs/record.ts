@@ -27,6 +27,8 @@ const JobsSchema = z.object({
   version: z.literal(1),
   node: z.string(),
   watchedAt: time.optional(),
+  /** The checks of the last watch itself that failed. */
+  watchFailing: z.array(z.string()).optional(),
   releases: z
     .object({
       checkedAt: time,
@@ -177,16 +179,28 @@ export async function anchorJobChecks(
       }),
     ];
   }
-  const watch: Check = anchorWatches(jobs, definition, now)
-    ? {
-        id: 'anchor:watch',
-        status: 'pass',
-        summary: `The anchor last watched the fleet at ${jobs!.watchedAt}.`,
-      }
+  const watch = anchorWatches(jobs, definition, now)
+    ? lastWatch(definition.anchor, jobs!)
     : failure('anchor:watch', 'ANCHOR_WATCH_STALE', {
         action: `The anchor ${definition.anchor} has not watched the fleet lately, so nobody is notified and no heartbeat is stored. Check that it is on, then read journalctl -u homelab-worker-pull there. A fleet that has just named it needs one converge first.`,
       });
   return [watch, releasesCheck(jobs, schedule, definition, now)];
+}
+
+/** An anchor that watches and cannot say what it found is no watch. */
+function lastWatch(
+  anchor: string | undefined,
+  { watchedAt, watchFailing = [] }: AnchorJobs
+): Check {
+  if (watchFailing.length)
+    return failure('anchor:watch', 'ANCHOR_WATCH_FAILING', {
+      action: `The anchor ${anchor} watched the fleet at ${watchedAt}, and these checks of the watch failed: ${watchFailing.join(', ')}. A notification nobody took is tried again at the next watch. For notify:*, check that the target answers (homelab notify --test on the manager) and run converge, which grants the anchor the secret with its address; for watch:heartbeat, check the bucket credentials of the anchor.`,
+    });
+  return {
+    id: 'anchor:watch',
+    status: 'pass',
+    summary: `The anchor last watched the fleet at ${watchedAt}.`,
+  };
 }
 
 function releasesCheck(

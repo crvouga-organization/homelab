@@ -207,7 +207,18 @@ export interface FleetDefinition {
   /** How the disk GC of every node treats what is on its disk. */
   softwarePolicy?: 'latest-supported';
   storage?: StoragePolicy;
+  updates?: UpdatesPolicy;
 }
+/** rebootWhileBusy: a worker whose reboot for updates has waited longer than
+ * `updates.idleReboot.deadlineDays` (ansible/ubuntu/policy.json) reboots even
+ * while it runs an agent turn. Absent or false, it waits until it is idle. */
+export interface UpdatesPolicy {
+  rebootWhileBusy?: boolean;
+}
+/** Whether an overdue reboot for updates may end agent turns. */
+export const rebootsWhileBusy = (
+  definition: Pick<FleetDefinition, 'updates'>
+): boolean => definition.updates?.rebootWhileBusy === true;
 /** disposable: every node disk is a cache (work lives on remotes and in the
  * WIP guard's recovery refs), so the disk GC keeps far less, far sooner
  * (docs/ubuntu-sync.md). Absent or false, the default policy. */
@@ -462,6 +473,16 @@ function storage(value: unknown): StoragePolicy {
     disposable: disposable as boolean,
     ...(target === undefined ? {} : { targetUsedPercent: target as number }),
   };
+}
+function updates(value: unknown): UpdatesPolicy {
+  const path = '$.updates';
+  const fields = object(value, path);
+  keys(fields, ['rebootWhileBusy'], path);
+  const rebootWhileBusy = fields['rebootWhileBusy'];
+  if (rebootWhileBusy === undefined) return {};
+  if (typeof rebootWhileBusy !== 'boolean')
+    fail(`${path}.rebootWhileBusy`, 'true or false', rebootWhileBusy);
+  return { rebootWhileBusy: rebootWhileBusy as boolean };
 }
 function parking(value: unknown): ParkingPolicy {
   const path = '$.parking';
@@ -831,6 +852,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
       'parking',
       'softwarePolicy',
       'storage',
+      'updates',
     ],
     '$'
   );
@@ -930,7 +952,13 @@ function operations(
   fields: Record<string, unknown>
 ): Pick<
   FleetDefinition,
-  'github' | 'parking' | 'tailnet' | 'storage' | 'nativeSsh' | 'softwarePolicy'
+  | 'github'
+  | 'parking'
+  | 'tailnet'
+  | 'storage'
+  | 'updates'
+  | 'nativeSsh'
+  | 'softwarePolicy'
 > {
   return {
     // Version parity is not optional: a fleet that sets the field gets the
@@ -963,6 +991,9 @@ function operations(
     ...(fields['storage'] === undefined
       ? {}
       : { storage: storage(fields['storage']) }),
+    ...(fields['updates'] === undefined
+      ? {}
+      : { updates: updates(fields['updates']) }),
     ...tailnet(fields['tailnet']),
   };
 }
