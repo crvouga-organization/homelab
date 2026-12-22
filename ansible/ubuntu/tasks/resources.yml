@@ -239,7 +239,7 @@
     owner: root
     group: root
     mode: '0644'
-  loop: [agent-tool.py, agent-tool.bash, maintenance.py]
+  loop: [agent-tool.py, agent-tool.bash, maintenance.py, admission.py]
 - name: Install manual preview-first worker maintenance without a timer
   ansible.builtin.copy:
     dest: /usr/local/bin/homelab-maintenance
@@ -256,6 +256,15 @@
     owner: root
     group: root
     mode: '0755'
+- name: Install cooperative foreground job admission
+  ansible.builtin.copy:
+    dest: /usr/local/bin/homelab-admit
+    owner: root
+    group: root
+    mode: '0755'
+    content: |
+      #!/bin/sh
+      exec /usr/bin/python3 -I -B /usr/local/lib/personal-fleet-agent-tool/admission.py "$@"
 - name: Keep existing scripts and exported shell functions working without the queue
   ansible.builtin.copy:
     dest: /usr/local/bin/homelab-heavy
@@ -281,7 +290,7 @@
     owner: root
     group: root
     mode: '0644'
-    content: "{{ {'swapMiB': resourceSafety.agentTool.swapMiB, 'pressureJobs': resourceSafety.agentTool.pressureJobs, 'maintenance': resourceSafety.maintenance} | to_nice_json }}"
+    content: "{{ {'swapMiB': resourceSafety.agentTool.swapMiB, 'pressureJobs': resourceSafety.agentTool.pressureJobs, 'admission': resourceSafety.admission, 'maintenance': resourceSafety.maintenance} | to_nice_json }}"
 # Transient scopes keep the old launcher’s MemoryMax across daemon-reload.
 # Leave running jobs and their other properties alone. A scope can exit mid-scan.
 - name: Lift the old memory cap on running shell tools

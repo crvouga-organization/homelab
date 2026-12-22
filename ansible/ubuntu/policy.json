@@ -428,6 +428,14 @@
       "peakWarnMiB": 512,
       "randomizedDelaySeconds": 120
     },
+    "admission": {
+      "reserveMiB": 1024,
+      "reserveDiskMiB": 4096,
+      "pressurePercent": 20,
+      "hostCpuPercent": 95,
+      "maxWaiting": 16,
+      "maxWaitSeconds": 300
+    },
     "agentTool": {
       "swapMiB": 512,
       "providerReserveMiB": 1024,

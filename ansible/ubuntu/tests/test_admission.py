@@ -1,0 +1,153 @@
+"""Real foreground exec and races, with disposable capacity and runtime data."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+SOURCE = Path(__file__).parents[1]
+SPEC = importlib.util.spec_from_file_location('admission', SOURCE / 'admission.py')
+A = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(A)
+POLICY = json.loads((SOURCE / 'policy.json').read_text())['resourceSafety']['admission']
+DEMAND = dict(cpus=1, memoryMiB=2048, diskMiB=1)
+SAMPLE = dict(hostMiB=16384, cgroupMiB=3072, cpus=4, diskMiB=8192,
+              hostPSI=dict(cpu=80, memory=0, io=0), cgroupPSI=dict(cpu=4, memory=0, io=0))
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux worker')
+class Admission(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.directory = self.root / 'runtime'
+
+    def launch(self, wait=0):
+        # Each project has a separate cwd. Hold the winner open until released.
+        cwd = Path(tempfile.mkdtemp(dir=self.root))
+        script = """
+import sys, json
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import admission
+admission.capacity = lambda: json.loads(sys.argv[2])
+print('ready', flush=True)
+input()
+sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])))
+"""
+        command = "import os; print('running', flush=True); input(); os._exit(23)"
+        child = subprocess.Popen([sys.executable, '-IBc', script, str(SOURCE), json.dumps(SAMPLE),
+                                  json.dumps(POLICY), str(self.directory), '--wait', str(wait),
+                                  '--kind', 'test', '--', sys.executable, '-IBc', command, 'private'],
+                                 cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+        self.addCleanup(child.communicate, timeout=5)
+        self.assertEqual(self.line(child), 'ready')
+        return child
+
+    def line(self, child):
+        self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+        return child.stdout.readline().strip()
+
+    def release(self, child):
+        child.stdin.write('\n')
+        child.stdin.flush()
+
+    def test_two_projects_race_then_a_waiter_recovers_after_abrupt_exit(self):
+        contenders = [self.launch(), self.launch()]
+        for child in contenders:
+            self.release(child)
+        outcomes = [self.line(child) for child in contenders]
+        self.assertCountEqual(outcomes, ['running', ''])
+        winner = contenders[outcomes.index('running')]
+        loser = contenders[outcomes.index('')]
+        self.assertEqual(loser.wait(timeout=5), 75)
+        self.assertNotIn('private', loser.stderr.read())
+        waiter = self.launch(wait=4)
+        self.release(waiter)
+        until = time.monotonic() + 3
+        while time.monotonic() < until:
+            jobs = A.live(self.directory / 'jobs')
+            if len(jobs) == 2:
+                break
+            time.sleep(0.02)
+        self.assertEqual([(j['pid'], j['waiting']) for j in jobs],
+                         [(winner.pid, False), (waiter.pid, True)])
+        self.assertNotIn('private', (self.directory / 'jobs').read_text())
+        self.release(winner)
+        self.assertEqual(winner.wait(timeout=5), 23)
+        self.assertEqual(self.line(waiter), 'running')
+        self.release(waiter)
+        self.assertEqual(waiter.wait(timeout=5), 23)
+        self.assertEqual(A.live(self.directory / 'jobs'), [])
+
+    def test_reused_pid_and_partial_update_do_not_consume_capacity(self):
+        self.directory.mkdir(mode=0o700)
+        pid = os.getpid()
+        row = dict(pid=pid, start=A.process(pid)['start'] - 1, kind='build', waiting=False, **DEMAND)
+        path = self.directory / 'jobs'
+        path.write_text(json.dumps([row]))
+        (self.directory / 'pending').write_text('[')
+        with patch.object(A, 'capacity', return_value=SAMPLE):
+            self.assertEqual(A.attempt(self.directory, POLICY, DEMAND, 'test', True, 0)['jobs'], [])
+            self.assertEqual(json.loads(path.read_text()), [row])
+            self.assertEqual(A.attempt(self.directory, POLICY, DEMAND, 'test', False, 0)['reasons'], [])
+        self.assertEqual([job['kind'] for job in A.live(path)], ['test'])
+
+    def test_pressure_queue_limit_and_timeout(self):
+        hot = dict(SAMPLE, cgroupPSI=dict(cpu=20, memory=23, io=30))
+        with patch.object(A, 'capacity', return_value=hot):
+            result = A.attempt(self.directory, POLICY, DEMAND, 'build', True, 0)
+            self.assertFalse(self.directory.exists())
+            self.assertEqual(result['reasons'], ['cgroupPSI.cpu', 'cgroupPSI.memory', 'cgroupPSI.io'])
+            full = A.attempt(self.directory, dict(POLICY, maxWaiting=0), DEMAND, 'test', False, 1)
+            self.assertEqual(full['reasons'], ['queueFull'])
+            with patch.object(A.time, 'monotonic', side_effect=[0, 0, 1]), \
+                    patch.object(A.time, 'sleep') as sleep, patch.object(A.os, 'execvp') as launch:
+                self.assertEqual(A.main(['--wait', '1', '--', 'private'], POLICY, self.directory), 75)
+                sleep.assert_called_once()
+                launch.assert_not_called()
+
+    def test_parallel_jobs_share_cpu_and_scratch_even_with_memory_to_spare(self):
+        sample = dict(SAMPLE, cgroupMiB=None, cpus=2)
+        running = dict(DEMAND, waiting=False, diskMiB=4096)
+        self.assertEqual(A.report(POLICY, sample, [running], dict(DEMAND, diskMiB=0))['reasons'], [])
+        self.assertEqual(A.report(POLICY, sample, [running], dict(DEMAND, cpus=2))['reasons'],
+                         ['cpus', 'diskMiB'])
+        sample['diskMiB'] = 4095
+        self.assertEqual(A.report(POLICY, sample, [], dict(DEMAND, diskMiB=0))['reasons'], ['diskMiB'])
+
+    def test_parent_reclaim_quota_and_pressure_bound_an_unlimited_leaf(self):
+        root = self.root / 'groups'
+        (root / 'parent/job').mkdir(parents=True)
+        (self.root / 'self').mkdir()
+        (self.root / 'self/cgroup').write_text('0::/parent/job')
+        (self.root / 'meminfo').write_text('MemAvailable: 8388608 kB')
+        (self.root / 'pressure').mkdir()
+        for key in ('cpu', 'memory', 'io'):
+            (self.root / 'pressure' / key).write_text('some avg10=1.00')
+        for unit in (root / 'parent', root / 'parent/job'):
+            (unit / 'memory.high').write_text('max')
+            (unit / 'memory.max').write_text('max')
+            (unit / 'memory.current').write_text(str(1024 * A.MIB))
+            (unit / 'cpu.max').write_text('max 100000')
+            for key in ('cpu', 'memory', 'io'):
+                (unit / (key + '.pressure')).write_text('some avg10=7\nfull avg10=2')
+        (root / 'parent/memory.high').write_text(str(3072 * A.MIB))
+        (root / 'parent/memory.max').write_text(str(4096 * A.MIB))
+        (root / 'parent/cpu.max').write_text('100000 100000')
+        (root / 'parent/io.pressure').write_text('some avg10=32')
+        sample = A.capacity(self.root, root)
+        self.assertEqual((sample['cpus'], sample['cgroupMiB']), (1, 2048))
+        self.assertEqual(sample['cgroupPSI'], dict(cpu=2, memory=7, io=32))
+        self.assertEqual(A.report(POLICY, sample, [], DEMAND)['reasons'], ['memoryMiB', 'cgroupPSI.io'])
+        (root / 'parent/io.pressure').write_text('some avg10=nan')
+        with self.assertRaises(ValueError):
+            A.capacity(self.root, root)

@@ -716,6 +716,67 @@ T3 owns thread settlement, admission and placement. Clients must consume
 `homelab check --placement --json` before a new turn and retry if capacity
 changes. Existing sessions stay where they started.
 
+## Worker job admission
+
+After converge, projects can opt in at the outermost heavy foreground
+command. Have the build use the parallelism you request. For example, from
+the checkout on an Ubuntu worker run
+
+```sh
+homelab-admit --status --cpus 2 --memory-mib 4096 --disk-mib 1024
+homelab-admit --kind build --cpus 2 --memory-mib 4096 --disk-mib 1024 --wait 30 -- cargo build -j 2
+```
+
+All cooperating projects under the development account share one budget,
+including separate checkouts. Defaults are one CPU, 2048 MiB RAM, zero
+additional scratch MiB and no wait. Choose a peak estimate for the whole
+process tree. These are reservations. Enforcement stays with the worker's
+existing cgroups. Direct commands, older `homelab-heavy` calls and ordinary
+shell tools continue to start independently. Avoid nesting reservations.
+Keep the command in the foreground until its children finish. Detached
+children outlive the reservation.
+
+T3 still selects environments and admits turns. Keep using
+`homelab check --placement --json` for that decision. For an authorized
+heavy command, run the wrapper in its intended worker scope and directory.
+The read-only JSON status is a snapshot for that request. Only the wrapper
+can reserve the measured capacity. It rechecks under a lock and either
+executes the command with its original arguments, environment, streams and
+exit status or reports a launcher failure. On exit 75 with the launcher's
+`ADMISSION_DEFERRED` or `ADMISSION_UNAVAILABLE` JSON on stderr, wait or
+resample eligible workers for independent work. A command can itself exit 75. Never replay a started job based on its exit code alone. Keep explicit
+targets and existing sessions in place.
+
+The worker admits up to 16 waiting requests for up to 300 seconds each.
+Requests retry with jitter starting at 50–100 ms and backing off to five
+seconds. The lock is nonblocking and contenders can time out too. There is
+no FIFO guarantee. A smaller job can fit while a large job waits. A missing
+measurement or unreadable reservation file fails closed. Retry after the
+worker's runtime directory, cgroup controllers and pressure data are available.
+
+Status includes the measured `sample`, remaining `available` budget, blocking
+`reasons` and live `jobs`. Attribute reservations using the foreground PID,
+kernel start ticks and `--kind` (build, test, analysis, dev or other).
+RSS and cumulative CPU seconds describe that process alone. The report
+excludes command lines, repository paths and environment values.
+
+- Memory is limited by host availability and the smallest remaining
+  `memory.high` or `memory.max` along the caller's cgroup ancestry. CPU
+  capacity uses affinity and whole CPUs within ancestor quotas. Disk uses
+  the working filesystem. Leave 1024 MiB RAM and 4096 MiB disk free, then
+  subtract all running requests. This conservative estimate can count
+  already consumed memory and disk twice, even across scopes or mounts.
+- The worker defers at 20% ten-second memory or I/O `some` PSI on the host
+  or any ancestor, 20% cgroup CPU `full` or 95% host CPU `some`. Ordinary
+  CPU contention can leave some threads waiting while others make progress.
+  See `resourceSafety.admission` in `ansible/ubuntu/policy.json`.
+- The private directory under `/run/user/$UID/homelab-admit` holds only
+  volatile reservations. The launcher atomically replaces the list before
+  exec. Every reader ignores exited processes, zombies and reused PIDs by
+  checking kernel start ticks. The next write drops stale entries. No
+  timer, heartbeat or age limit can evict a live job. Do not remove the
+  directory while jobs are active.
+
 ## Manual worker maintenance
 
 Run as the development user during an idle window, never with sudo. No timer

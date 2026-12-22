@@ -165,8 +165,11 @@ required tools and job compatibility yourself before choosing a worker. Keep
 active worktrees, edits, secrets, device jobs and architecture-specific builds
 where they are. No new access, agent or data transfer is authorized.
 
-See [worker admission and manual maintenance](docs/ubuntu-sync.md#manual-worker-maintenance)
-for the preview and recovery procedure.
+For heavy foreground jobs, projects on the same worker can share a budget
+with `homelab-admit --kind test --cpus 2 --memory-mib 4096 --wait 30 -- bun test`.
+See [worker job admission](docs/ubuntu-sync.md#worker-job-admission) for the
+local status and retry contract and [manual maintenance](docs/ubuntu-sync.md#manual-worker-maintenance)
+for preview and recovery.
 
 ## Inference
 
