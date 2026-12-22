@@ -40,6 +40,7 @@ Feature: An agent that uses too much is slowed first and killed last
     when somebody else wants the core, so T3 and SSH stay quick without one.
     Then no agent slice, agent scope, detached job or shell tool has a CPU quota
     And the T3 server has a higher CPU weight than all agents together
+    And every agent scope, detached job and shell tool has a CPU share of its own
 
   Scenario: A shell tool is killed at its cap, not slowed into a hang
     A tool scope with no swap left that is throttled above memory.high stalls
