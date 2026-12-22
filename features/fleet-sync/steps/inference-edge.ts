@@ -163,13 +163,19 @@ Then(
     );
     const policy = response.headers.get('Content-Security-Policy')!;
     const nonce = /script-src 'nonce-([^']+)'/.exec(policy)?.[1];
-    const html = await response.text();
-    const scripts = [...html.matchAll(/<script([^>]*)>([^]*?)<\/script>/g)];
-    expect(scripts.map(([, attributes]) => attributes)).toEqual([
-      ` nonce="${nonce}"`,
-    ]);
+    const nonces: (string | null)[] = [];
+    let source = '';
+    await new HTMLRewriter()
+      .on('script', {
+        element: (script) => void nonces.push(script.getAttribute('nonce')),
+        text: (chunk) => void (source += chunk.text),
+      })
+      .transform(response)
+      .text();
+    expect(nonces).toEqual([nonce!]);
     // The script is text to every other check, so prove that it parses.
-    new Bun.Transpiler({ loader: 'js' }).transformSync(scripts[0]![2]!);
+    expect(source).toContain('/v1/chat/completions');
+    new Bun.Transpiler({ loader: 'js' }).transformSync(source);
   }
 );
 
