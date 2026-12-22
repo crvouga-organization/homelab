@@ -87,9 +87,18 @@ def main():
     return run_tool(policy, Path('/sys/fs/cgroup' + prefix + managed), sys.argv[1:])
 
 
+def build_defaults(policy, env, marker=Path('/run/personal-fleet-pressure-guard/active')):
+    # Only new commands inherit these defaults. Explicit project settings win.
+    if policy.get('pressureJobs') and marker.is_file():
+        for key in ('CARGO_BUILD_JOBS', 'CMAKE_BUILD_PARALLEL_LEVEL', 'TURBO_CONCURRENCY',
+                    'RAYON_NUM_THREADS', 'GOMAXPROCS'):
+            env.setdefault(key, str(policy['pressureJobs']))
+
+
 def run_tool(policy, root, argv):
     env = os.environ.copy()
     env.pop('BASH_ENV', None)
+    build_defaults(policy, env)
     unit = 'homelab-tool-' + os.urandom(16).hex() + '.scope'
     inherited = inheritable_fds()
     child = subprocess.Popen([

@@ -29,7 +29,7 @@ What it deletes:
   * entries of each --expire DIR=HOURS directory nothing was written in for
     that long, never one a process runs in (agents' scratch space);
   * whole directories of the host /var/tmp matching a --scratch pattern
-    (verification runs, mktemp directories, agent session scratchpads) that
+    (verification runs, agent session scratchpads) that
     the worker owns, nothing changed for --scratch-hours and no process uses;
   * whole children of each --cache-root directory (~/.cache, and
     ~/Library/Caches on macOS) beyond --home-cache-mib, oldest first;
@@ -200,8 +200,10 @@ def git_dir(checkout):
     if is_real_dir(dot_git):
         return dot_git
     try:
+        if not stat.S_ISREG(os.lstat(dot_git).st_mode):
+            return None
         text = Path(dot_git).read_text()
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     if not text.startswith('gitdir:'):
         return None
@@ -307,7 +309,7 @@ def busy_roots(proc, lsof=False):
     try:
         pids = [p for p in os.listdir(proc) if p.isdigit()]
     except OSError:
-        return roots
+        return None
     for pid in pids:
         try:
             roots.add(os.readlink(os.path.join(proc, pid, 'cwd')))
@@ -359,6 +361,13 @@ def remove(path, dry_run):
     return size
 
 
+def git_operation(gdir):
+    admin = Path(gdir)
+    return any(admin.glob('*.lock')) or any((admin / name).exists() for name in (
+        'locked', 'MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD',
+        'rebase-apply', 'rebase-merge', 'sequencer', 'BISECT_START', 'gc.pid'))
+
+
 def collect_checkouts(home, idle_seconds, max_depth, busy, now, dry_run):
     roots = busy()
     if roots is None:
@@ -370,7 +379,7 @@ def collect_checkouts(home, idle_seconds, max_depth, busy, now, dry_run):
         if gdir is None:
             log(event='checkout_skipped', checkout=checkout, reason='no_git_dir')
             continue
-        if in_use(checkout, roots) or now - git_activity(checkout, gdir) < idle_seconds:
+        if in_use(checkout, roots) or git_operation(gdir) or now - git_activity(checkout, gdir) < idle_seconds:
             continue
         dirs = ignored(checkout, candidates(checkout))
         if not dirs:
@@ -648,12 +657,14 @@ def collect_worktrees(root, idle_seconds, busy, now, dry_run, disposable=False,
     freed = 0
     for worktree in worktrees:
         gdir = git_dir(worktree)
-        if gdir is None or in_use(worktree, roots):
+        if gdir is None or in_use(worktree, roots) or in_use(gdir, roots):
             continue
         if os.path.lexists(os.path.join(gdir, 'locked')):
             # `git worktree lock`: someone keeps it, and Git refuses to
             # remove it. Asking again every run only costs the work below.
             log(event='worktree_kept', worktree=worktree, reason='locked')
+            continue
+        if git_operation(gdir):
             continue
         done = retired(worktree) if disposable and worktree not in stale else None
         if not done:
@@ -662,6 +673,7 @@ def collect_worktrees(root, idle_seconds, busy, now, dry_run, disposable=False,
         latest = last_activity(worktree, gdir, [])
         if latest is None or (not done and now - latest < idle_seconds):
             continue
+        recovered = False
         reason = unsaved_work(worktree)
         if reason == 'unpushed' and done == 'deleted' and pushed.get(worktree) and \
                 pushed[worktree] == git_line(worktree, ['rev-parse', 'HEAD']):
@@ -669,6 +681,7 @@ def collect_worktrees(root, idle_seconds, busy, now, dry_run, disposable=False,
             reason = None
         if reason in ('uncommitted', 'unpushed') and disposable:
             if saved_in_recovery_ref(worktree, node, latest, reason == 'uncommitted'):
+                recovered = True
                 log(event='worktree_saved', worktree=worktree, reason=reason)
                 reason = None
             else:
@@ -676,14 +689,23 @@ def collect_worktrees(root, idle_seconds, busy, now, dry_run, disposable=False,
         if reason:
             log(event='worktree_kept', worktree=worktree, reason=reason)
             continue
+        # Ignored local data such as an environment file isn't in a WIP ref.
+        ignored_files = run_git(worktree, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'])
+        if ignored_files is None or ignored_files.returncode or ignored_files.stdout:
+            continue
         size = size_of(worktree)
         if not dry_run:
             common = run_git(worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
             if common is None or common.returncode != 0:
                 continue
+            current = busy()
+            if (current is None or in_use(worktree, current) or in_use(gdir, current)
+                    or git_operation(gdir) or git_operation(common.stdout.decode().strip())):
+                continue
             try:
                 out = managed_git(
-                    GIT + ['--git-dir', common.stdout.decode().strip(), 'worktree', 'remove', '--force', worktree],
+                    GIT + ['--git-dir', common.stdout.decode().strip(), 'worktree', 'remove',
+                           *(['--force'] if recovered else []), worktree],
                     timeout=600)
             except (OSError, subprocess.TimeoutExpired):
                 # One worktree that cannot be removed never ends the run.
@@ -1299,29 +1321,32 @@ def scratch_candidates(root, patterns, uid):
     return sorted(set(found))
 
 
-def latest_change(fd):
-    """The newest write to a directory or anything in it, without following
-    links or crossing into another filesystem. Not atime: reading a directory,
-    as this walk does, would keep it forever."""
+def stale_bytes(fd, cutoff):
+    """Refuse incomplete walks, nested checkouts, mounts and foreign entries."""
     top = os.fstat(fd)
-    newest = top.st_mtime
-    for _, dirs, files, current in os.fwalk('.', dir_fd=fd):
-        if os.fstat(current).st_dev != top.st_dev:
-            dirs.clear()
-            continue
+    size = 0
+
+    def failed(error):
+        raise error
+
+    for _, dirs, files, current in os.fwalk('.', dir_fd=fd, onerror=failed):
+        info = os.fstat(current)
+        if (info.st_dev != top.st_dev or info.st_uid != top.st_uid or info.st_mtime >= cutoff
+                or '.git' in dirs or '.git' in files):
+            return None
         for name in dirs + files:
-            try:
-                item = os.stat(name, dir_fd=current, follow_symlinks=False)
-            except OSError:
-                continue
-            newest = max(newest, item.st_mtime)
-    return newest
+            item = os.stat(name, dir_fd=current, follow_symlinks=False)
+            if item.st_uid != top.st_uid or item.st_dev != top.st_dev or item.st_mtime >= cutoff:
+                return None
+            if item.st_nlink == 1 and not stat.S_ISDIR(item.st_mode):
+                size += item.st_blocks * 512
+    return size
 
 
-def collect_scratch(root, busy, cutoff, patterns, dry_run):
+def collect_scratch(root, busy, cutoff, patterns, dry_run, entries=None):
     """Removes whole agent scratch directories (--scratch PATTERN) nothing has
-    changed since cutoff and no process uses: a verification run, a mktemp
-    directory, an agent session's scratchpad. Only the worker user removes them."""
+    changed since cutoff and no process uses: a verification run or an agent
+    session's scratchpad. Only the worker user removes them."""
     if busy is None or not patterns:
         return 0
     uid = os.getuid()
@@ -1329,7 +1354,7 @@ def collect_scratch(root, busy, cutoff, patterns, dry_run):
         raise ValueError('agent scratch must be collected as the worker user')
     freed = 0
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    for relative in scratch_candidates(root, patterns, uid):
+    for relative in scratch_candidates(root, patterns, uid) if entries is None else entries:
         if any(p == relative or p.startswith(relative + "/") for p in busy):
             continue
         parent_path, name = os.path.split(os.path.join(root, relative))
@@ -1340,10 +1365,12 @@ def collect_scratch(root, busy, cutoff, patterns, dry_run):
         try:
             fd = os.open(name, flags, dir_fd=parent)
             try:
-                if os.fstat(fd).st_dev != os.fstat(parent).st_dev or latest_change(fd) >= cutoff:
+                info = os.fstat(fd)
+                if info.st_uid != uid or info.st_dev != os.fstat(parent).st_dev:
                     continue
-                size = sum(os.stat(f, dir_fd=current, follow_symlinks=False).st_blocks * 512
-                           for _, _, files, current in os.fwalk('.', dir_fd=fd) for f in files)
+                size = stale_bytes(fd, cutoff)
+                if size is None:
+                    continue
                 if not os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False)):
                     continue
             finally:
@@ -1351,7 +1378,8 @@ def collect_scratch(root, busy, cutoff, patterns, dry_run):
             if not dry_run:
                 shutil.rmtree(name, dir_fd=parent)
             freed += size
-            log(event='scratch_expired', path=relative, mib=size // MIB, dry_run=dry_run)
+            if entries is None:
+                log(event='scratch_expired', mib=size // MIB, dry_run=dry_run)
         except (OSError, ValueError):
             continue
         finally:
@@ -1390,11 +1418,51 @@ def open_files(proc, lsof=False):
                         opened.add(os.path.realpath(os.readlink(fd.path)))
                     except FileNotFoundError:
                         continue
-            except FileNotFoundError:
+                with open(os.path.join(proc, pid, 'maps'), 'rb') as maps:
+                    for line in maps:
+                        fields = line.rstrip(b'\n').split(None, 5)
+                        if len(fields) == 6 and b'/tmp_pack_' in fields[5]:
+                            opened.add(os.fsdecode(fields[5]))
+            except (FileNotFoundError, ProcessLookupError):
                 continue
     except OSError:
         return None
     return opened
+
+
+def expire_packs(common, opened, cutoff, dry, limit=None, uid=None):
+    """An ordinary reader of a finished pack needn't pin abandoned downloads."""
+    directory = common / 'objects/pack'
+    if not directory.is_dir() or directory.resolve() != directory or git_operation(common):
+        return 0, 0
+    if any(path.startswith(str(directory / 'tmp_pack_')) for path in opened):
+        return 0, 0
+    count = size = 0
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        owner = os.fstat(fd).st_uid
+        if uid is not None and owner != uid:
+            return 0, 0
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if limit is not None and count >= limit:
+                    break
+                if not re.fullmatch(r'tmp_pack_[a-zA-Z0-9]+', entry.name):
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != owner
+                        or info.st_mtime >= cutoff or git_operation(common)):
+                    continue
+                current = os.stat(entry.name, dir_fd=fd, follow_symlinks=False)
+                if not os.path.samestat(info, current) or current.st_mtime_ns != info.st_mtime_ns:
+                    continue
+                if not dry:
+                    os.unlink(entry.name, dir_fd=fd)
+                size += info.st_blocks * 512
+                count += 1
+    finally:
+        os.close(fd)
+    return count, size
 
 
 def collect_git_temps(checkouts, opened, cutoff, dry_run):
@@ -1413,24 +1481,9 @@ def collect_git_temps(checkouts, opened, cutoff, dry_run):
         if not common or common in seen or not is_real_dir(common):
             continue
         seen.add(common)
-        directory = os.path.join(common, 'objects', 'pack')
-        if not is_real_dir(os.path.join(common, 'objects')) or not is_real_dir(directory):
-            continue
         try:
-            entries = list(os.scandir(directory))
-            if any(Path(common).glob('*.lock')):
-                continue
-            if any(p.startswith(os.path.realpath(directory) + '/') for p in opened):
-                continue
-            for entry in entries:
-                if not entry.name.startswith('tmp_pack_') or not entry.is_file(follow_symlinks=False):
-                    continue
-                info = entry.stat(follow_symlinks=False)
-                if info.st_mtime >= cutoff:
-                    continue
-                freed += info.st_size
-                if not dry_run:
-                    os.unlink(entry.path)
+            _, size = expire_packs(Path(common), opened, cutoff, dry_run)
+            freed += size
         except OSError:
             log(event='git_temp_unobserved')
     return freed
@@ -1439,6 +1492,7 @@ def collect_git_temps(checkouts, opened, cutoff, dry_run):
 def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument('--home', required=True)
+    parser.add_argument('--worker-grace-minutes', type=int)
     parser.add_argument('--git-temp-hours', type=float)
     parser.add_argument('--fetch-max-mib', type=int)
     parser.add_argument('--path', action='append', default=[])
@@ -1509,7 +1563,24 @@ def main(argv):
     cache_roots = args.cache_root or ['.cache']
 
     def busy():
-        return busy_roots(args.proc, args.lsof)
+        if not args.worker_grace_minutes:
+            return busy_roots(args.proc, args.lsof)
+        references = open_temp_paths(home, args.proc, home)
+        if references is None:
+            return None
+        roots = {os.path.join(home, item) for item in references}
+        # Query the user-owned database as the worker user. Unknown protects
+        # every managed checkout, even on a disposable worker.
+        root = os.path.join(home, '.t3/worktrees')
+        try:
+            command_line = [sys.executable, '-I', '-B', '/usr/local/lib/personal-fleet-worktree-reaper.py',
+                            '--list-settled', '--home', home, '--grace-minutes', str(args.worker_grace_minutes)]
+            settled = json.loads(subprocess.check_output(as_user(command_line, args.user, home), timeout=10,
+                                                         stderr=subprocess.DEVNULL))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            settled = []
+        roots.update(set(linked_worktrees(root)) - set(settled))
+        return roots
 
     if args.user_caches_only:
         temporary = staging = 0

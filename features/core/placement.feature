@@ -46,3 +46,17 @@ Feature: New T3 work can choose a worker with spare capacity
     And the fleet configuration sets "manager.placement" to {"worker":"worker-one","architecture":"aarch64","memoryGiB":12}
     When placement for "worker-one" sees the preferred worker report "availablemb=11000" and a healthy alternative
     Then their placement decisions are "queue"
+
+  Scenario Outline: A pinned worker without a placement preference still needs headroom
+    Given the example fleet configuration
+    When placement for "worker-one" sees the preferred worker report "<sample>" and a healthy alternative
+    Then their placement decisions are "queue"
+
+    Examples:
+      | sample             |
+      | memorypressure=20  |
+      | iopressure=21      |
+      | iopressure=unknown |
+      | availablemb=8191   |
+      | diskmb=20479       |
+      | cpupressure=20     |

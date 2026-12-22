@@ -14,6 +14,7 @@ else
     echo "platform=$(uname -s)/$(uname -m)"
     awk '/^MemAvailable:/{print "availablemb=" int($2/1024)}' /proc/meminfo
     awk '/^some /{split($2,a,"="); print "iopressure=" a[2]}' /proc/pressure/io
+    awk '/^some /{split($2,a,"="); print "memorypressure=" a[2]}' /proc/pressure/memory
     for chip in /sys/class/hwmon/hwmon*; do
       case "$(cat "$chip/name" 2>/dev/null)" in
         k10temp|zenpower|coretemp|cpu_thermal|soc_thermal) cat "$chip"/temp*_input 2>/dev/null ;;

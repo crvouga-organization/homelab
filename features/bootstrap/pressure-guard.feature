@@ -12,6 +12,12 @@ Feature: The worker reports pressure without stopping active work
     Then all workloads survive
     And it makes 1 settled-worktree cleanup request
 
+  Scenario: Sustained I/O pressure requests cleanup even with available memory
+    Given host memory PSI is 0 percent
+    When the guard samples host I/O PSI "80,80,80,80,80" every 10 seconds with threshold 50, duration 30 and cooldown 120
+    Then all workloads survive
+    And it makes 1 settled-worktree cleanup request
+
   Scenario: A brief memory stall leaves worktree cleanup to the timer
     Given host memory PSI is 80 percent
     When the guard samples host I/O PSI "0,0,0" every 10 seconds with threshold 50, duration 30 and cooldown 120

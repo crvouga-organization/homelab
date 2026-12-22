@@ -177,7 +177,7 @@ Feature: The disk GC removes only what a node can rebuild
 
     @linux
     Scenario: Agent scratch in the host temporary directory goes a day after its last change
-      Verification runs, mktemp directories and agent session scratchpads are
+      Verification runs and agent session scratchpads are
       left behind by agents and can hold hundreds of gigabytes. A whole
       directory goes once nothing in it changed for the scratch age and no
       process uses it; anything else in /var/tmp keeps the older rule.
@@ -193,7 +193,7 @@ Feature: The disk GC removes only what a node can rebuild
       And a file in "verify-run-recent" changed 0.5 hours ago
       When the disk GC runs
       Then the cache child "host-tmp/verify-run-stale" is removed
-      And the cache child "host-tmp/tmp.AbC123" is removed
+      And the cache child "host-tmp/tmp.AbC123" is kept
       And the cache child "host-tmp/claude-{uid}/-home-project/session-old" is removed
       But the cache child "host-tmp/verify-run-recent" is kept
       And the cache child "host-tmp/verify-run-open" is kept

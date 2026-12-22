@@ -98,6 +98,11 @@ def attribution(proc, group, root):
         return None
     args = (proc / 'cmdline').read_bytes().rstrip(b'\0').split(b'\0')
     exe = Path(os.readlink(proc / 'exe'))
+    if exe.name == 'git' or exe.name.startswith('git-'):
+        return None
+    # tty_nr in /proc/PID/stat. Even a detached tool can have acquired a tty.
+    if int((proc / 'stat').read_text().rsplit(')', 1)[-1].split()[4]):
+        return None
     cwd = Path(os.readlink(proc / 'cwd').removesuffix(' (deleted)'))
     return attribute_paths(args, exe, cwd, root)
 
@@ -309,7 +314,7 @@ def scope_processes(agent_tree, cgroups):
             continue
 
 
-def reap(evidence, members, procfs, root, term_seconds, report):
+def reap(evidence, members, procfs, root, term_seconds, report, limit=None):
     boot_time = next(int(line.split()[1]) for line in (procfs / 'stat').read_text().splitlines()
                      if line.startswith('btime '))
     ticks = os.sysconf('SC_CLK_TCK')
@@ -317,6 +322,9 @@ def reap(evidence, members, procfs, root, term_seconds, report):
         pending = []
         seen = set()
         for pid, group in members:
+            if limit and len(pending) >= limit:
+                report['limited'] = True
+                break
             if pid in seen:
                 continue
             seen.add(pid)
@@ -354,14 +362,19 @@ def reap(evidence, members, procfs, root, term_seconds, report):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--home', type=Path, required=True)
+    parser.add_argument('--list-settled', action='store_true')
     parser.add_argument('--agent-tree', type=Path)
+    parser.add_argument('--pressure-grace-minutes', type=int)
+    parser.add_argument('--max-processes', type=int)
     parser.add_argument('--macos', action='store_true')
     parser.add_argument('--grace-minutes', type=int, required=True)
-    parser.add_argument('--term-seconds', type=int, required=True)
+    parser.add_argument('--term-seconds', type=int)
     args = parser.parse_args()
-    if not args.macos and args.agent_tree is None:
+    if not args.macos and not args.list_settled and args.agent_tree is None:
         parser.error('--agent-tree is required on Linux')
-    if min(args.grace_minutes, args.term_seconds) <= 0:
+    if not args.macos and args.pressure_grace_minutes and Path('/run/personal-fleet-pressure-guard/active').is_file():
+        args.grace_minutes = args.pressure_grace_minutes
+    if args.grace_minutes <= 0 or (not args.list_settled and (args.term_seconds or 0) <= 0):
         parser.error('positive grace periods required')
     state = args.home / '.t3/userdata/statev2.sqlite'
     root = args.home / '.t3/worktrees'
@@ -370,12 +383,15 @@ def main():
         identity = state.stat()
         with closing(sqlite3.connect(state.as_uri() + '?mode=ro', uri=True)) as db:
             evidence = Evidence(db, root, args.grace_minutes, state, identity)
+            if args.list_settled:
+                print(json.dumps([str(tree) for tree in evidence.eligible()]))
+                return 0
             if evidence.eligible():
                 if args.macos:
                     reap_macos(evidence, MacInspector(), root, args.term_seconds, report)
                 else:
                     reap(evidence, scope_processes(args.agent_tree, Path('/sys/fs/cgroup')),
-                         Path('/proc'), root, args.term_seconds, report)
+                         Path('/proc'), root, args.term_seconds, report, args.max_processes)
     except (OSError, ValueError, sqlite3.Error):
         report['unknown'] = True
     report['worktrees'] = sorted(report['worktrees'])

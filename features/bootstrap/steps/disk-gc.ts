@@ -284,8 +284,6 @@ Given(
       '--scratch',
       'verify-run-*',
       '--scratch',
-      'tmp.*',
-      '--scratch',
       'claude-{uid}/*/*'
     );
   }

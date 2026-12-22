@@ -138,6 +138,26 @@ class Reaper(unittest.TestCase):
             close.assert_called_once_with(456)
         return report
 
+    def test_git_and_controlling_terminals_are_spared(self):
+        (self.pid / 'exe').unlink()
+        (self.pid / 'exe').symlink_to('/usr/bin/git')
+        self.assertIsNone(self.owner())
+        (self.pid / 'exe').unlink()
+        (self.pid / 'exe').symlink_to('/usr/bin/node')
+        (self.pid / 'stat').write_text('123 (node) S 1 2 3 100 ' + '0 ' * 16)
+        self.assertIsNone(self.owner())
+
+    def test_one_pass_never_exceeds_the_process_budget(self):
+        report = {'term': [], 'kill': [], 'worktrees': set()}
+        with patch.object(REAPER.os, 'pidfd_open', create=True, return_value=456) as acquire, \
+             patch.object(REAPER.os, 'close'), \
+             patch.object(REAPER.signal, 'pidfd_send_signal', create=True):
+            REAPER.reap(self.evidence, [(123, self.group), (124, self.group)],
+                        self.proc, self.root, 0, report, limit=1)
+        self.assertTrue(report['limited'])
+        self.assertEqual(report['term'], [123])
+        acquire.assert_called_once_with(123)
+
     def test_process_born_after_settlement_is_spared(self):
         (self.proc / 'stat').write_text('btime 4000000000\n')
         self.assertEqual(self.signals(lambda _: None, lambda *_: self.fail('unexpected signal'))['term'], [])

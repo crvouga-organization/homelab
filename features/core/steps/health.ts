@@ -324,6 +324,10 @@ When(
           'runnable=1',
           'load=1',
           'cpupressure=1',
+          'iopressure=1',
+          'memorypressure=1',
+          'availablemb=24576',
+          'diskmb=40960',
           'memfree=85',
           'memtotalmb=32768',
           'epoch=' + String(1000 - age),
@@ -359,13 +363,14 @@ Given(
 When(
   'placement for {string} sees the preferred worker report {string} and a healthy alternative',
   async (world, scope: string, sample: string) => {
-    const preference = parseDefinition(world.written).manager.placement!;
-    const nodes = [preference.worker, 'worker-b']
+    const preference = parseDefinition(world.written).manager.placement;
+    const primary = preference?.worker ?? 'worker-one';
+    const nodes = [primary, 'worker-b']
       .filter((id) => scope === 'all' || id === scope)
       .map((id) => ({ ...NODE, id, ssh: id }));
     let now = world.clock ?? 1000000;
     const run: Runner = async (command) => {
-      const preferred = command.includes(preference.worker);
+      const preferred = command.includes(primary);
       if (preferred && sample === 'offline') return failed();
       if (!preferred && world.waitedMs) {
         await new Promise<void>((done) => setImmediate(done));
@@ -379,6 +384,7 @@ When(
         'runnable=1',
         'cpupressure=1',
         'iopressure=1',
+        'memorypressure=1',
         'availablemb=24576',
         'memfree=75',
         'memtotalmb=32768',
