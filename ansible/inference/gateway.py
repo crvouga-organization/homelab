@@ -279,7 +279,9 @@ class Handler(BaseHTTPRequestHandler):
                 body["max_tokens"] = min(2048, context // 2 if native else context - 1)
             action = "targeted-chat" if target is not None else "chat"
             self.dispatched = True
-            chunks = router.sessions[name].rpc(action, model, body)
+            session = router.sessions[name]
+            cold = not session.status.get("models", {}).get(model, {}).get("loaded")
+            chunks = session.rpc(action, model, body)
             # A failed or interrupted generation is never replayed on another node.
             sample = bytearray()
             if not stream:
@@ -293,6 +295,14 @@ class Handler(BaseHTTPRequestHandler):
                 chunks = (json.dumps(result).encode(),)
             for chunk in chunks:
                 if not self.started:
+                    if cold:
+                        # The last sample predates this start and whatever it
+                        # evicted. Measure before the reservation ends, or the
+                        # next request is offered room that is already taken.
+                        try:
+                            session.refresh()
+                        except Failure:
+                            pass  # The monitor samples again.
                     self.send_response(200)
                     self.send_header("X-Homelab-Node", name)
                     self.send_header("Content-Type", "text/event-stream" if stream else "application/json")

@@ -156,6 +156,39 @@ class Routing(unittest.TestCase):
             self.assertFalse(self.router.ready(("first", "small"), targeted=True))
         self.assertTrue(self.router.ready(("first", "small")))
 
+    def test_a_cold_start_is_measured_before_its_reply_ends(self):
+        # Without it the next request for another model was offered the room
+        # the first one had just filled, and the node refused it.
+        session = self.router.sessions["first"]
+        large = dict(session.node["models"][0], model="large")
+        session.node["models"].append(large)
+        self.router.routes["first", "large"] = large
+        session.status["models"]["large"] = {"cached": True, "loaded": False}
+        warm = json.loads(json.dumps(session.status))
+        warm["models"]["large"]["loaded"] = True
+        reply = b'{"choices": []}'
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+            server.router = self.router
+            server.token, server.admin = b"Bearer client", None
+            with ThreadPoolExecutor(1) as pool, patch.object(
+                    session, "rpc", side_effect=[[reply], [json.dumps(warm).encode()], [reply]]) as rpc:
+                pool.submit(server.serve_forever, 0.01)
+                try:
+                    for _ in range(2):
+                        conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                        conn.request("POST", "/v1/chat/completions", json.dumps({"model": "large"}),
+                                     {"Authorization": "Bearer client", "X-Homelab-Node": "first"})
+                        with conn.getresponse() as response:
+                            self.assertEqual(response.status, 200)
+                            response.read()
+                        conn.close()
+                        self.assertFalse(self.router.ready(("first", "small")))
+                finally:
+                    server.shutdown()
+        # Only the cold start pays for a sample.
+        self.assertEqual([c.args[0] for c in rpc.call_args_list],
+                         ["targeted-chat", "status", "targeted-chat"])
+
     def test_unload_releases_budget_before_the_next_request(self):
         session = self.router.sessions["first"]
         large = dict(session.node["models"][0], model="large")
@@ -356,8 +389,9 @@ class Routing(unittest.TestCase):
                     with patch.object(self.router, "ready", side_effect=lambda key, *, targeted=False: targeted):
                         self.assertIs(request("GET", "/status")[2]["models"][0]["reclaim"], True)
                         self.assertEqual(request("POST", route)[:2], (503, "rejected"))
-                        with patch.object(self.router.sessions["first"], "rpc",
-                                          return_value=iter([b'{"choices": []}'])) as rpc:
+                        with patch.object(self.router.sessions["first"], "refresh"), patch.object(
+                                self.router.sessions["first"], "rpc",
+                                return_value=iter([b'{"choices": []}'])) as rpc:
                             self.assertEqual(request("POST", route, reclaim=True)[0], 200)
                         self.assertEqual(rpc.call_args.args[0], "targeted-chat")
                     with patch.object(self.router.sessions["first"], "rpc", side_effect=gateway.Failure(503)):
