@@ -73,7 +73,7 @@ class Guard:
             largest = largest_consumer(args)
             if largest:
                 print(json.dumps(dict(event='largest_consumer', io=io, memory=memory, cpu=cpu, **largest)), flush=True)
-        if memory_due and now >= self.next_reaper_request:
+        if (memory_due or io_due or cpu_due) and now >= self.next_reaper_request:
             # The timer and guard start the same oneshot. systemd serializes them
             # and runs the cleanup with the worker account's access to local T3.
             self.next_reaper_request = now + args.cooldown

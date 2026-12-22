@@ -24,7 +24,6 @@ export async function workerPlacement(
     join(PACKAGE_ROOT, 'ansible/net/remote-probe.sh'),
     'utf8'
   );
-  const { pressurePercent } = { ...policy.placementDefaults, ...preference };
   const responses = await mapBounded(nodes, async (node) => {
     const result = await run([...sshArgs(node), 'sh -s -- placement'], {
       input: probe,
@@ -43,7 +42,19 @@ export async function workerPlacement(
     const sample = parseProbe(output);
     const { ncpu, load, cpuPressure, runnable, epoch, memFreePct } = sample;
     const environmentId = verifiedEnvironment(output, node.t3EnvironmentId);
-    const base = { node: node.id, environmentId };
+    const base = {
+      node: node.id,
+      environmentId,
+      load,
+      runnable,
+      cpuPressure,
+      memFreePct,
+      ioPressure: sample.ioPressure,
+      memoryPressure: sample.memoryPressure,
+      availableMb: sample.availableMb,
+      diskMb: sample.diskMb,
+      temperatureC: sample.temperature,
+    };
     if (
       !ncpu ||
       load === undefined ||
@@ -57,22 +68,13 @@ export async function workerPlacement(
       return { ...base, slots: 0, reason: 'telemetry unavailable or stale' };
     if (!environmentId)
       return { ...base, slots: 0, reason: 'T3 environment unavailable' };
-    const reason = capacityRefusal(preference, sample, output);
+    const reason = capacityRefusal(preference, sample, output, cpuPressure);
     if (reason) return { ...base, slots: 0, reason };
-    const slots = spareSlots(
-      { ncpu, load, runnable, memFreePct, cpuPressure },
-      sample,
-      pressurePercent
-    );
+    const slots = spareSlots({ ncpu, load, runnable, memFreePct }, sample);
     return {
       ...base,
       slots,
       reason: slots ? 'available' : 'capacity exhausted',
-      load,
-      runnable,
-      cpuPressure,
-      memFreePct,
-      temperatureC: sample.temperature,
     };
   });
   const total = candidates.reduce((sum, c) => sum + c.slots, 0);
@@ -95,16 +97,20 @@ export async function workerPlacement(
 function capacityRefusal(
   preference: ManagerDefinition['placement'],
   sample: HealthSample,
-  output: string
+  output: string,
+  cpuPressure: number
 ) {
-  if (!preference) return;
   const limits = { ...policy.placementDefaults, ...preference };
-  if (!output.split('\n').includes(`platform=Linux/${preference.architecture}`))
+  if (
+    preference &&
+    !output.split('\n').includes(`platform=Linux/${preference.architecture}`)
+  )
     return 'incompatible OS or architecture';
   if (
     sample.availableMb === undefined ||
     sample.diskMb === undefined ||
-    sample.ioPressure === undefined
+    sample.ioPressure === undefined ||
+    sample.memoryPressure === undefined
   )
     return 'incomplete capacity sample';
   if (
@@ -113,7 +119,7 @@ function capacityRefusal(
   )
     return 'insufficient available memory or disk';
   if (
-    Math.max(sample.cpuPressure ?? 100, sample.ioPressure) >=
+    Math.max(cpuPressure, sample.ioPressure, sample.memoryPressure) >=
     limits.pressurePercent
   )
     return 'worker under pressure';
@@ -128,13 +134,8 @@ function spareSlots(
     load,
     runnable,
     memFreePct,
-    cpuPressure,
-  }: Record<
-    'ncpu' | 'load' | 'runnable' | 'memFreePct' | 'cpuPressure',
-    number
-  >,
-  sample: ReturnType<typeof parseProbe>,
-  pressurePercent: number
+  }: Record<'ncpu' | 'load' | 'runnable' | 'memFreePct', number>,
+  sample: HealthSample
 ) {
   const { agentLimitHeld, agentScopes } = sample;
   return Math.max(
@@ -142,7 +143,6 @@ function spareSlots(
     Math.min(
       Math.floor(ncpu - Math.max(load, runnable)),
       supportedSessions((memFreePct * (sample.memTotalMb ?? 0)) / 100),
-      cpuPressure >= pressurePercent ? 0 : ncpu,
       agentLimitHeld === undefined
         ? ncpu
         : (declaredFromKernel(String(agentLimitHeld)) ?? 0) -

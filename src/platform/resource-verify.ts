@@ -288,6 +288,18 @@ const guardsRunning: Probe = async (run) => {
       'WORKTREE_REAPER_FAILED',
       'Inspect journalctl -u personal-fleet-worktree-reaper.service for the last cleanup result.',
     ];
+  const sweep = await run([
+    'systemctl',
+    'show',
+    'personal-fleet-worker-sweep.service',
+    '--property=Result',
+    '--value',
+  ]);
+  if (!sweep.ok || sweep.stdout.trim() !== 'success')
+    return [
+      'WORKER_SWEEP_FAILED',
+      'Inspect journalctl -u personal-fleet-worker-sweep.service for inventory failures or timeouts.',
+    ];
   const timer = await run([
     'systemctl',
     'is-enabled',

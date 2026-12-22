@@ -155,7 +155,9 @@ other fields show the defaults. `converge` manages a marked block in the
 manager's Codex and Claude instructions; removing the object removes that
 block. The preference breaks ties before weighted sampling. It never overrides
 `--node`. The probe checks Linux, architecture, available RAM, free home disk,
-CPU and I/O pressure and reported CPU temperature. No sensor means no heat
+CPU, memory and I/O pressure and reported CPU temperature. Even without
+a preferred worker the default capacity and temperature limits apply. Missing
+pressure, memory or disk readings disqualify a worker. No sensor means no heat
 reading, not proof of cooling. Offline workers, samples older than 30 seconds
 and incompatible workers lose eligibility; `candidates` explains why. If none
 qualify, wait. This is advice, not routing: verify the exact project revision,
@@ -333,8 +335,12 @@ must have old terminal evidence, with no pending or unknown runs. The shared
 `resourceSafety.worktreeReaper` policy in `ansible/ubuntu/policy.json` sets the
 schedule, settlement grace and delay between SIGTERM and SIGKILL.
 
-Workers restrict cleanup to agent cgroups and use PID handles. On the macOS
-manager, cleanup only considers the user's orphan processes (parent PID 1)
+Workers restrict cleanup to agent cgroups and use PID handles. Every five
+minutes they also [reclaim abandoned worker data](docs/ubuntu-sync.md#worker-cleanup)
+and shorten idle periods under pressure. Projects can start a foreground
+stack with `homelab-dev bun run dev` to reject a second start in that checkout.
+
+On the macOS manager, cleanup only considers the user's orphan processes (parent PID 1)
 without a controlling terminal. Provider processes are excluded. The process
 must predate settlement; identity, attribution and thread evidence are checked
 again before each signal. A live shell's children are spared, but a deliberately

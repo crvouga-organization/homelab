@@ -193,10 +193,11 @@ declarative owner: T3 service lifecycle and Beszel enrollment tokens.
 | T3 worker app               | the pinned server as the lingering user unit `t3code-headless.service` is the only T3 process, started at boot with no session waited for and `Restart=always`; `personal-worker-recovery` runs a copy of `t3-health.sh` installed in `/usr/local/lib/personal-fleet` every minute: it reports a conflicting upstream `t3code.service`, starts a stopped managed service after `reset-failed`, restarts a managed service whose local API missed three checks, and restarts one on another release than the installed one or with a deferred policy restart once it runs no agent turn; administrator policy | not a worker                                                                                                                        |
 | Singleton services          | never; clients of the manager's services only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | every singleton runs here: Beszel hub (`ansible/monitoring`)                                                                        |
 
-Under sustained host memory pressure the guard starts the same worktree reaper
+Under sustained memory, I/O or agent CPU pressure the guard starts the same worktree reaper
 as the five-minute timer. The reaper reads the local T3 thread and run
 projections, including deleted threads. Every thread sharing a worktree must
-have been settled or deleted for at least 30 minutes. The reaper signals
+have been settled or deleted for at least 30 minutes, or 10 minutes under
+sustained pressure. Each run targets at most 256 processes. The reaper signals
 individual processes that were already running there before settlement and
 checks ownership again before escalating to SIGKILL. It skips provider daemons
 and leaves processes running when it cannot establish ownership.
@@ -501,7 +502,7 @@ installation still awaiting handoff. GC keeps two homelab checkouts under
 `fleet/current` points at and the most recently used other, never one a
 process runs in. Entries of `~/.t3/scratch` nothing was written in for 24
 hours go (`diskGcExpireHours`). Whole agent scratch directories in the host
-`/var/tmp` (`verify-run-*`, `tmp.*` and agent session scratchpads under
+`/var/tmp` (`verify-run-*` and agent session scratchpads under
 `claude-<uid>/`; `diskGcScratch`) go once nothing in them was written for
 24 hours, never one a process uses; the rest of `/var/tmp` keeps its
 `varTmpAge`. Idle worktrees qualify sooner under pressure
@@ -612,10 +613,13 @@ has a 512 MiB swap limit and `OOMPolicy=stop`. A large build can exhaust the
 shared budget and affect other work. If a scope cannot be created, the
 wrapper reports `AGENT_TOOL_REFUSED` and exits with status 75.
 
-Tools start immediately with the project's own parallelism settings. Older
+Tools start immediately. During sustained pressure, new managed shell tools
+default Cargo, CMake, Turbo, Rayon and Go to two parallel jobs or threads.
+Explicit environment settings win. These hints cannot limit unrelated tools
+or coordinate simultaneous starts across projects. Older
 scripts can still run `homelab-heavy [--memory large] COMMAND`. It executes
 the command directly. Existing processes retain their environment until they
-exit. New commands receive no queue functions or build settings from homelab.
+exit.
 
 Agents, tools and detached jobs can use every idle CPU. Under contention
 the T3 server, SSH and Tailscale have a CPU weight of 1000 and all agents
@@ -659,7 +663,60 @@ arguments):
 - `AGENT_TOOL_KILLED`: the tool ended with SIGKILL or status 137 without
   evidence of an OOM kill. The scope may already have been collected.
 
-### Manual worker maintenance
+### Worker cleanup
+
+The five-minute worktree timer also starts `personal-fleet-worker-sweep.service`.
+The pressure guard requests both services after 30 seconds at 50% full memory,
+I/O or agent CPU stalls, at most once every two minutes. The sweep uses the
+shorter ages while that marker exists or when free disk or inodes fall below
+the worker GC thresholds. The regular collector still handles Docker, package
+stores, nested build output and the disposable fleet recovery policy.
+
+| Worker sweep target                                          | Normal idle age | Under pressure |
+| ------------------------------------------------------------ | --------------- | -------------- |
+| Unopened Git `tmp_pack_*` files                              | 1 hour          | 20 minutes     |
+| Bun Chrome profiles, verification and Claude session scratch | 6 hours         | 2 hours        |
+| Ignored top-level dependency and build caches                | 24 hours        | 4 hours        |
+| Clean T3 worktrees with remote-reachable HEAD                | 72 hours        | 12 hours       |
+
+The sweep checks working directories, executables, file descriptors, mapped
+files and Chrome profile arguments before dropping privileges to the worker
+account. If inspection fails it leaves everything alone. The snapshot can
+race a new open. An open temporary pack protects the entire store. An open
+completed pack alone does not. Both `/tmp` and `/var/tmp` qualify for named
+scratch under `diskGcScratch` and numeric `bun-chrome-PID-N` profiles with a
+Default directory and no surviving owner PID. Generic `tmp.*` directories
+follow the operating system's aging policy.
+
+T3 cleanup requires old terminal evidence for every owner. Cache cleanup
+covers ignored `node_modules`, `.turbo`, `.next`, `.vite` and `.parcel-cache`
+in linked T3 and Claude worktrees. Claude has no T3 settlement evidence,
+so the sweep leaves its worktrees registered and uses age and process evidence
+only for those rebuildable caches. Keep personal data outside generated
+directories. The sweep uses ordinary Git removal for clean T3 worktrees,
+preserves branches and skips locked, dirty, untracked, ignored or unique work.
+The regular worker collector also requires settled T3 evidence and preserves
+ignored local data. Its existing disposable policy can still retire work saved
+in a recovery ref.
+
+Each pass samples up to 64 trees and 64 scratch candidates per temporary
+directory and removes up to 64 packs. It has 180 seconds, half a CPU, idle I/O
+priority and the GC memory budget. Inspect
+`journalctl -u personal-fleet-worker-sweep.service` for aggregate file counts,
+estimated allocated bytes by category, pressure and inspection failures.
+The hourly GC report covers its own pass separately.
+
+Projects can launch a foreground server with `homelab-dev bun run dev`.
+The advisory directory lock rejects a second participating launch in the
+same checkout with exit 75. Keep the command in the foreground and preserve
+the lock descriptor. Direct starts and separate checkouts are independent.
+The reaper can stop dev servers and their attributed helpers after settlement.
+A matching command name, age or high resource use alone never qualifies.
+T3 owns thread settlement, admission and placement. Clients must consume
+`homelab check --placement --json` before a new turn and retry if capacity
+changes. Existing sessions stay where they started.
+
+## Manual worker maintenance
 
 Run as the development user during an idle window, never with sudo. No timer
 runs this helper. It is independent of process reaping and existing disk GC.

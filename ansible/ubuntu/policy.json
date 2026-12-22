@@ -331,6 +331,8 @@
     },
     "worktreeReaper": {
       "graceMinutes": 30,
+      "pressureGraceMinutes": 10,
+      "maxProcesses": 256,
       "termSeconds": 5,
       "intervalMinutes": 5
     },
@@ -388,7 +390,18 @@
     },
     "diskGcScratch": {
       "hours": 24,
-      "patterns": ["verify-run-*", "tmp.*", "claude-{uid}/*/*"]
+      "patterns": ["verify-run-*", "claude-{uid}/*/*"]
+    },
+    "workerSweep": {
+      "budgetSeconds": 180,
+      "maxEntries": 64,
+      "pressurePackMinutes": 20,
+      "scratchHours": 6,
+      "pressureScratchHours": 2,
+      "cacheHours": 24,
+      "pressureCacheHours": 4,
+      "treeHours": 72,
+      "pressureTreeHours": 12
     },
     "diskGcReport": "/var/lib/personal-fleet-disk-gc/report.json",
     "diskGcIntervalMinutes": 60,
@@ -417,7 +430,8 @@
     },
     "agentTool": {
       "swapMiB": 512,
-      "providerReserveMiB": 1024
+      "providerReserveMiB": 1024,
+      "pressureJobs": 2
     }
   },
   "clock": {

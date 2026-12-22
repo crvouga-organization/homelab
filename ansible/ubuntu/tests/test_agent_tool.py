@@ -28,7 +28,7 @@ class ToolScope(unittest.TestCase):
         policy = dict(self.policy, memoryMiB=8192, heavy={'names': ['bun test']})
         for env in ({}, {'CARGO_BUILD_JOBS': '13', 'GRADLE_OPTS': '-Xmx2g'}):
             with patch.dict(os.environ, dict(env, BASH_ENV='hook'), clear=True), \
-                 patch.object(signal, 'signal'), patch.object(subprocess, 'Popen') as start:
+                 patch.object(TOOL, 'build_defaults'), patch.object(signal, 'signal'), patch.object(subprocess, 'Popen') as start:
                 start.return_value.wait.return_value = 23
                 argv = ['-lc', 'bun test']
                 self.assertEqual(TOOL.run_tool(policy, self.root, argv), 23)
@@ -40,6 +40,18 @@ class ToolScope(unittest.TestCase):
                 self.assertEqual(args[-2:], argv)
                 self.assertIs(start.call_args.kwargs['close_fds'], False)
                 self.assertEqual(start.call_args.kwargs['env'], env)
+
+    def test_pressure_defaults_respect_explicit_parallelism_and_old_policies(self):
+        marker = self.root / 'active'
+        env = {'CARGO_BUILD_JOBS': '1'}
+        TOOL.build_defaults(self.policy, env, marker)
+        self.assertEqual(env, {'CARGO_BUILD_JOBS': '1'})
+        marker.touch()
+        TOOL.build_defaults({}, env, marker)
+        self.assertEqual(env, {'CARGO_BUILD_JOBS': '1'})
+        TOOL.build_defaults(self.policy, env, marker)
+        self.assertEqual(env, dict(CARGO_BUILD_JOBS='1', CMAKE_BUILD_PARALLEL_LEVEL='2',
+                                   TURBO_CONCURRENCY='2', RAYON_NUM_THREADS='2', GOMAXPROCS='2'))
 
     def test_the_record_of_kills_does_not_grow_without_end(self):
         with patch.dict(os.environ, {'XDG_STATE_HOME': str(self.root)}), patch.object(TOOL, 'OOM_LOG_BYTES', 400):

@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 553 codes; 124 need a person.
+There are 554 codes; 124 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -111,6 +111,7 @@ There are 553 codes; 124 need a person.
 - `OOMD_INACTIVE`: systemd-oomd has stopped.
 - `AGENT_PRESSURE_KILL_ENABLED`: the worker user service, an aggregate slice or an active thread slice still enables pressure killing, or its policy could not be measured. Run `homelab converge`; it migrates existing slices and their property overrides without restarting agents. Inspect higher-priority drop-ins if it persists.
 - `WORKTREE_REAPER_INACTIVE`: run `homelab converge` to restore the worker’s worktree cleanup timer.
+- `WORKER_SWEEP_FAILED`: the short cleanup pass failed. Inspect `journalctl -u personal-fleet-worker-sweep.service` for a timeout or incomplete process inventory. Restore access to host process evidence and run `homelab converge` to restore the service. The next timer retries.
 - `WORKTREE_REAPER_FAILED`: inspect `journalctl -u personal-fleet-worktree-reaper.service` on the worker. An unknown result means the reaper could not verify worktree ownership.
 - `PRESSURE_GUARD_INACTIVE`: the pressure guard has stopped.
 - `PRESSURE_GUARD_WRITABLE`: the pressure monitor lacks verified read-only cgroup access. Run `homelab converge` and check for `ProtectControlGroups=yes` on `personal-fleet-pressure-guard.service`.
