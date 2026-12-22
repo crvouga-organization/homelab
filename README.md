@@ -174,7 +174,9 @@ Declare models and resource budgets under `services.inference` and run
 on loopback through existing fleet SSH sessions. Optionally publish chat and
 model discovery through [Cloudflare Tunnel](docs/inference.md#publish-through-cloudflare-tunnel).
 A cached model uses no
-inference process until it is requested. The dashboard includes availability,
+inference process until it is requested. `homelab models` lists, loads, unloads,
+adds and removes models on a running worker
+[without a converge](docs/inference.md#change-models-without-a-converge). The dashboard includes availability,
 resource use, engine choice and request metrics. With multiple compatible
 artifacts the first load benchmarks the eligible engines. Choose an explicit
 engine when a particular runtime or quantization is required.

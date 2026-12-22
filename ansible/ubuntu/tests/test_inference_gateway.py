@@ -4,6 +4,8 @@ import http.client
 import json
 from pathlib import Path
 import sys
+import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -12,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).parents[2] / "inference"))
 import gateway
 import node
 import origin
+import session as session_module
 sys.path.pop(0)
 
 
@@ -43,6 +46,16 @@ class Nodes(unittest.TestCase):
                 self.node.acquire("large")
         self.engine.start.assert_not_called()
 
+    def test_a_slot_that_is_being_cancelled_is_waited_for(self):
+        self.engine.chat.return_value = [b"ok"]
+        stream = self.node.run("chat", "small", {})
+        next(stream)
+        timer = threading.Timer(0.1, stream.close)
+        timer.start()
+        self.assertEqual(list(self.node.run("chat", "small", {})), [b"ok"])
+        timer.join()
+
+    @patch.object(node, "SLOT_WAIT", 0)
     def test_active_slot_blocks_stop_and_second_load_then_expires(self):
         self.hardware.return_value["deviceFreeMiB"] = {"Vulkan0": 4096}
         self.engine.chat.return_value = [b"ok"]
@@ -61,13 +74,27 @@ class Nodes(unittest.TestCase):
         self.engine.close.assert_called_once()
         self.assertFalse(self.node.engines)
 
+    def test_a_cancelled_call_never_starts_or_is_hung_up(self):
+        call = node.Call()
+        call.cancel()
+        self.assertEqual(list(self.node.run("chat", "small", {}, call)), [])
+        self.engine.chat.assert_not_called()
+        self.assertEqual(self.node.active["small"], 0)
+        hung_up = []
+        call.started(lambda: hung_up.append("late"))
+        running = node.Call()
+        running.started(lambda: hung_up.append("running"))
+        running.cancel()
+        self.assertEqual(hung_up, ["late", "running"])
+
     def test_shared_cache_and_download_failure(self):
         self.node.specs["small"]["state"] = "absent"
         self.node.catalog["large"] = self.node.catalog["small"]
         self.node.paths.clear()
         with patch.object(node.artifacts, "fetch", side_effect=OSError), patch.object(node.artifacts, "remove") as remove:
             self.node.reconcile()
-            remove.assert_not_called()
+            # The other alias uses the same file, so it is kept.
+            remove.assert_called_once_with({"sha256": "small"}, {"small"})
         self.assertEqual(self.node.failures, {"large"})
         with self.assertRaises(node.Busy):
             self.node.acquire("large")
@@ -86,6 +113,10 @@ class Nodes(unittest.TestCase):
         self.assertEqual(list(self.node.run("targeted-chat", "large", {})), [b"ok"])
         self.engine.close.assert_called_once()
         self.assertEqual(list(self.node.engines), ["large"])
+
+
+def replies(*chunks):
+    yield from chunks
 
 
 class Routing(unittest.TestCase):
@@ -171,7 +202,8 @@ class Routing(unittest.TestCase):
             server.router = self.router
             server.token, server.admin = b"Bearer client", None
             with ThreadPoolExecutor(1) as pool, patch.object(
-                    session, "rpc", side_effect=[[reply], [json.dumps(warm).encode()], [reply]]) as rpc:
+                    session, "rpc", side_effect=[replies(reply), replies(json.dumps(warm).encode()),
+                                                 replies(reply)]) as rpc:
                 pool.submit(server.serve_forever, 0.01)
                 try:
                     for _ in range(2):
@@ -188,6 +220,107 @@ class Routing(unittest.TestCase):
         # Only the cold start pays for a sample.
         self.assertEqual([c.args[0] for c in rpc.call_args_list],
                          ["targeted-chat", "status", "targeted-chat"])
+
+    def stream(self, rpc, read):
+        session = self.router.sessions["first"]
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+            server.router = self.router
+            server.token, server.admin = b"Bearer client", None
+            with ThreadPoolExecutor(1) as pool, patch.object(session, "rpc", side_effect=rpc), \
+                    patch.object(session, "refresh") as refresh:
+                pool.submit(server.serve_forever, 0.01)
+                conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                try:
+                    conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small", "stream": True}),
+                                 {"Authorization": "Bearer client", "X-Homelab-Node": "first"})
+                    with conn.getresponse() as response:
+                        read(response, refresh)
+                finally:
+                    conn.close()
+                    server.shutdown()
+
+    def test_a_silent_start_keeps_the_stream_open_without_splitting_events(self):
+        def rpc(*args, beat):
+            self.assertEqual(beat, gateway.LOOK)
+            yield from (b"", b'data: {"a"', b"", b": 1}\n\n", b"")
+            raise gateway.Failure(502)
+
+        def read(response, refresh):
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.getheader("X-Homelab-Node"), "first")
+            self.assertEqual(response.read(), b': waiting\n\ndata: {"a": 1}\n\n: waiting\n\n'
+                             b'data: {"error": {"message": "Bad Gateway", "code": 502}}\n\n')
+            refresh.assert_called_once()
+
+        with patch.object(gateway, "BEAT", 0):
+            self.stream(rpc, read)
+
+    def test_a_client_that_leaves_while_the_model_is_silent_ends_the_generation(self):
+        for stream in (True, False):
+            waiting, ended = threading.Event(), threading.Event()
+
+            def rpc(*args, beat):
+                try:
+                    while True:
+                        waiting.set()
+                        time.sleep(0.01)
+                        yield b""
+                finally:
+                    ended.set()
+
+            with self.subTest(stream=stream), gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+                server.router, server.token, server.admin = self.router, b"Bearer client", None
+                with ThreadPoolExecutor(1) as pool, patch.object(self.router.sessions["first"], "rpc", side_effect=rpc):
+                    pool.submit(server.serve_forever, 0.01)
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                    conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small", "stream": stream}),
+                                 {"Authorization": "Bearer client", "X-Homelab-Node": "first"})
+                    self.assertTrue(waiting.wait(3))
+                    self.assertFalse(ended.wait(0.1))
+                    conn.close()
+                    self.assertTrue(ended.wait(3))
+                    server.shutdown()
+
+    def test_a_client_that_leaves_ends_the_generation_and_its_reservation(self):
+        ended = threading.Event()
+
+        def rpc(*args, beat):
+            try:
+                while True:
+                    yield b"data: {}\n\n"
+                    time.sleep(0.01)
+            finally:
+                self.assertEqual(self.router.metrics["first", "small"]["active"], 1)
+                ended.set()
+
+        def read(response, refresh):
+            response.read(10)
+            response.close()
+
+        self.stream(rpc, read)
+        self.assertTrue(ended.wait(3))
+
+    def test_an_unread_reply_is_cancelled_on_the_node(self):
+        script = ("import json, sys\nsys.stdin.readline()\nkey = json.loads(sys.stdin.readline())[0]\n"
+                  "print(json.dumps([key, 'b2s=', None]), flush=True)\n"
+                  "later = json.loads(sys.stdin.readline())\n"
+                  "print(json.dumps([key, None, None]), flush=True)\n"
+                  "open(sys.argv[1], 'w').write(json.dumps(later[:2] == [key, 'cancel']))\n")
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory) / "result"
+            session = self.router.sessions["first"]
+            with patch.object(session_module, "command",
+                              return_value=[sys.executable, "-c", script, str(result)]):
+                chunks = session.rpc("chat", "small", {}, beat=0.05)
+                while next(chunks) != b"ok":
+                    pass
+                self.assertEqual(next(chunks), b"")
+                chunks.close()
+                for _ in range(300):
+                    if result.exists() and result.read_text():
+                        break
+                    time.sleep(0.01)
+            self.assertEqual(result.read_text(), "true")
 
     def test_unload_releases_budget_before_the_next_request(self):
         session = self.router.sessions["first"]
@@ -328,7 +461,8 @@ class Routing(unittest.TestCase):
             server.hostname = "llm.example.org"
             server.allow_anonymous = True
             for session in self.router.sessions.values():
-                self.enterContext(patch.object(session, "rpc", return_value=[b'{"cho', b'ices":[]}']))
+                self.enterContext(patch.object(
+                    session, "rpc", side_effect=lambda *_, **__: replies(b'{"cho', b'ices":[]}')))
             headers = {"Host": server.hostname, "X-Forwarded-Proto": "https"}
             chat = json.dumps({"model": "small", "messages": [{"role": "user", "content": "Hello"}]})
             with ThreadPoolExecutor(1) as pool:
@@ -391,7 +525,7 @@ class Routing(unittest.TestCase):
                         self.assertEqual(request("POST", route)[:2], (503, "rejected"))
                         with patch.object(self.router.sessions["first"], "refresh"), patch.object(
                                 self.router.sessions["first"], "rpc",
-                                return_value=iter([b'{"choices": []}'])) as rpc:
+                                return_value=replies(b'{"choices": []}')) as rpc:
                             self.assertEqual(request("POST", route, reclaim=True)[0], 200)
                         self.assertEqual(rpc.call_args.args[0], "targeted-chat")
                     with patch.object(self.router.sessions["first"], "rpc", side_effect=gateway.Failure(503)):

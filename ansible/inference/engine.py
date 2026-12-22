@@ -1,6 +1,6 @@
 """Private llama.cpp model management and OpenAI chat within each placement's budget."""
 import atexit
-from functools import cache
+from functools import cache, partial
 import http.client
 import json
 import os
@@ -16,6 +16,9 @@ import threading
 import time
 
 SERVER = Path(__file__).parent / "bin" / "llama-server"
+# Built by ikllama.py. This file also runs alone, so it imports no sibling.
+IK = "ik_llama.cpp"
+IK_SERVER = Path(__file__).parent / "ik" / "llama-server"
 LINUX = sys.platform == "linux"
 MIB = 1 << 20
 # A private PID namespace makes the kernel reap the router and its children
@@ -139,6 +142,45 @@ def _supervise():
                 return
 
 
+def _relay(path, port, command):
+    """Serve a TCP-only server on a Unix socket, inside its private network."""
+    def pump(source, target):
+        try:
+            while data := source.recv(65536):
+                target.sendall(data)
+        except OSError:
+            pass
+        # Either side leaving ends both: a client that hangs up must stop the
+        # generation it asked for.
+        for end in (source, target):
+            _hang_up(end)
+
+    def connect(client):
+        with client:
+            try:
+                upstream = socket.create_connection(("127.0.0.1", port), 5)
+            except OSError:
+                return  # Still loading.
+            with upstream:
+                upstream.settimeout(None)
+                back = threading.Thread(target=pump, args=(upstream, client), daemon=True)
+                back.start()
+                pump(client, upstream)
+                back.join()
+
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL) as server, socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(path)
+        listener.listen(64)
+        listener.settimeout(1)
+        while server.poll() is None:
+            try:
+                client, _ = listener.accept()
+            except TimeoutError:
+                continue
+            client.settimeout(None)
+            threading.Thread(target=connect, args=(client,), daemon=True).start()
+
+
 class _Connection(http.client.HTTPConnection):
     def __init__(self, path, timeout):
         super().__init__("localhost", timeout=timeout)
@@ -148,6 +190,13 @@ class _Connection(http.client.HTTPConnection):
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(self.timeout)
         self.sock.connect(self.path)
+
+
+def _hang_up(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # The reply has ended.
 
 
 FIELDS = set("""model messages stream stream_options max_tokens max_completion_tokens temperature
@@ -215,6 +264,7 @@ class Engine:
         if not cpu and not re.fullmatch(r"(?:Vulkan|CUDA|MTL)[0-9]+", device):
             raise ValueError("expected one device ID")
         args = [sys.executable, "-I", __file__]
+        shards = [str(path) for path in s.get("shards", [])]
         if self._router:
             # One preset per scope preserves the per-model CPU and memory caps.
             # Use a fixed path in the INI, independent of the user's home path.
@@ -222,13 +272,21 @@ class Engine:
             weights = root / "weights.gguf"
             weights.symlink_to(self.path.resolve())
             preset = root / "models.ini"
-            preset.write_text(f'version = 1\n[{s["model"]}]\nmodel = {weights}\n')
+            lines = ["version = 1", f'[{s["model"]}]', f"model = {weights}"]
+            if shards:
+                lines.append("shard = " + ",".join(shards))
+            preset.write_text("\n".join(lines) + "\n")
             args.extend([*ISOLATE, SERVER, "--models-preset", preset, "--models-max", "1",
                          "--no-models-autoload"])
         else:
             args.extend([SERVER, "--model", self.path, "--alias", s["model"]])
+            if shards:
+                args.extend(["--shard", ",".join(shards)])
         args.extend(["--host", self._socket, "--offline", "--verbosity", "4", "--no-ui",
                      "--no-agent", "--no-mmproj", "--fit", "off", "--cache-ram", "0",
+                     # Some models resume a chat from snapshots, tens of MiB each. The
+                     # default of 32 outgrows the memory limit during a long chat.
+                     "--ctx-checkpoints", "8",
                      "--threads", str(s["threads"]), "--parallel", str(s["slots"]),
                      "--ctx-size", str(s["context"] * s["slots"]), "--no-kv-unified",
                      "--poll", "0", "--no-context-shift", "--split-mode", "none",
@@ -240,8 +298,42 @@ class Engine:
             args.extend(["--no-op-offload", "--no-kv-offload"])
         if device.startswith("Vulkan"):
             # Avoid paging weights into an already full shared-memory GPU budget.
-            args.extend(["--load-mode", "none", "--lazy-mode", "off", "--no-repack",
-                         "--no-warmup", "--batch-size", "512", "--ubatch-size", "512"])
+            # A split model may keep a table of many GiB that is read row by
+            # row: that needs the mapping, and only the rows stay in memory.
+            args.extend(["--load-mode", "mmap", "--lazy-mode", "auto"] if shards else
+                        ["--load-mode", "none", "--lazy-mode", "off"])
+            args.extend(["--no-repack", "--no-warmup"])
+        if s.get("draft") == "mtp":
+            # The model's own extra layers guess the next tokens, and it keeps
+            # those it would have written itself.
+            args.extend(["--spec-type", "draft-mtp"])
+        # How much of a prompt is read at once: more is faster on a GPU, takes
+        # more memory, and is how long an abandoned prompt still runs.
+        batch = s.get("batch", 512 if cpu or device.startswith("Vulkan") else None)
+        if batch:
+            args.extend(["--batch-size", str(batch), "--ubatch-size", str(batch)])
+        return args
+
+    def _ik(self):
+        s = self.spec
+        if s["device"] != "cpu" or not _can_isolate():
+            raise ValueError("expected an isolated CPU placement")
+        # It finds the shards of a model by the name of the first.
+        files = [self.path, *s.get("shards", [])]
+        names = [Path(self._directory.name) / (f"weights-{n:05}-of-{len(files):05}.gguf" if files[1:] else "weights.gguf")
+                 for n in range(1, len(files) + 1)]
+        for name, file in zip(names, files):
+            name.symlink_to(Path(file).resolve())
+        args = [sys.executable, "-I", __file__, *ISOLATE, sys.executable, "-I", __file__, "--relay", self._socket,
+                "8080", IK_SERVER, "--model", names[0], "--alias", s["model"], "--host", "127.0.0.1",
+                "--port", "8080", "--jinja", "--cache-ram", "0", "--ctx-checkpoints", "8",
+                "--threads", str(s["threads"]), "--parallel", str(s["slots"]),
+                "--ctx-size", str(s["context"] * s["slots"])]
+        if s.get("draft") == "mtp":
+            args.extend(["--spec-type", "mtp"])
+        # Its default of 2048 kept a slot for half a minute after the client left.
+        batch = str(s.get("batch", 256))
+        args.extend(["--batch-size", batch, "--ubatch-size", batch])
         return args
 
     def _command(self):
@@ -249,6 +341,8 @@ class Engine:
         name = s.get("engine", "llama.cpp")
         if name == "llama.cpp":
             args = self._llama()
+        elif name == IK:
+            args = self._ik()
         else:
             if name not in ("mlx", "onnx") or s["slots"] != 1 or s["tools"]:
                 raise ValueError("invalid native placement")
@@ -386,7 +480,8 @@ class Engine:
         finally:
             conn.close()
 
-    def chat(self, body):
+    def chat(self, body, started=lambda abort: None):
+        """Stream one reply. `started` receives a function that ends it early."""
         payload = _payload(body, self.spec["model"])
         with self._lock:
             if not self._process or self._process.poll() is not None:
@@ -395,6 +490,9 @@ class Engine:
             self._active += 1
         try:
             conn.request("POST", "/v1/chat/completions", payload, {"Content-Type": "application/json"})
+            # The server stops generating when its client goes away. The socket
+            # outlives http.client's own reference to it during the reply.
+            started(partial(_hang_up, conn.sock))
             with conn.getresponse() as response:
                 if 400 <= response.status < 500:
                     raise ValueError("chat rejected")
@@ -439,4 +537,7 @@ class Engine:
 
 
 if __name__ == "__main__":
-    _supervise()
+    if sys.argv[1] == "--relay":
+        _relay(sys.argv[2], int(sys.argv[3]), sys.argv[4:])
+    else:
+        _supervise()

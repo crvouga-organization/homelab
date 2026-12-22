@@ -45,19 +45,33 @@ const variants = z
     onnx: bundle.optional(),
   })
   .refine((value) => value.mlx || value.onnx, 'at least one native variant');
+const gguf = z.strictObject({
+  url: location('\\.gguf'),
+  sha256,
+  bytes: size.min(4),
+});
 const artifact = z.union([
-  z.strictObject({
-    url: location('\\.gguf'),
-    sha256,
-    bytes: size.min(4),
-    variants: variants.optional(),
-  }),
+  gguf
+    .extend({
+      // The other files of a model that is published in several.
+      shards: z.array(gguf).min(1).max(31).optional(),
+      variants: variants.optional(),
+    })
+    .refine((pin) => {
+      const files = [pin, ...(pin.shards ?? [])];
+      return (
+        new Set(files.map((file) => file.sha256)).size === files.length &&
+        new Set(files.map((file) => file.url.match(revision)?.[0])).size === 1
+      );
+    }, 'distinct shards from one repository revision'),
   z.strictObject({ variants }),
 ]);
 
 const model = z.strictObject({
   model: alias,
-  engine: z.enum(['auto', 'llama.cpp', 'mlx', 'onnx']).optional(),
+  engine: z
+    .enum(['auto', 'llama.cpp', 'ik_llama.cpp', 'mlx', 'onnx'])
+    .optional(),
   device: z.string().regex(/^(?:cpu|(?:Vulkan|CUDA|MTL)(?:0|[1-9][0-9]?))$/),
   slots: z.int().min(1).max(128),
   context: z.int().min(1).max(1048576),
@@ -66,6 +80,9 @@ const model = z.strictObject({
   tools: z.boolean(),
   state: z.enum(['cached', 'serve', 'absent']),
   idleSeconds: z.int().min(0).max(86400),
+  batch: z.int().min(32).max(4096).optional(),
+  // Speculative decoding with the extra layers the model brings itself.
+  draft: z.literal('mtp').optional(),
 });
 
 const node = z.strictObject({
@@ -137,6 +154,14 @@ function nativeVariant(
   return undefined;
 }
 
+function runsGguf(
+  { engine = 'auto', device }: z.infer<typeof model>,
+  backend: z.infer<typeof node>['backend']
+): boolean {
+  if (engine === 'ik_llama.cpp') return device === 'cpu' && backend !== 'metal';
+  return engine === 'auto' || engine === 'llama.cpp';
+}
+
 function downloads(
   instance: z.infer<typeof model>,
   backend: z.infer<typeof node>['backend'],
@@ -144,8 +169,9 @@ function downloads(
 ): [string, number][] {
   const engine = instance.engine ?? 'auto';
   const files: [string, number][] = [];
-  if ((engine === 'auto' || engine === 'llama.cpp') && 'url' in pin)
-    files.push([pin.sha256, pin.bytes]);
+  if ('url' in pin && runsGguf(instance, backend))
+    for (const { sha256, bytes } of [pin, ...(pin.shards ?? [])])
+      files.push([sha256, bytes]);
   const variant = nativeVariant(instance, backend);
   if (variant && (engine === 'auto' || engine === variant)) {
     const bundle = pin.variants?.[variant];

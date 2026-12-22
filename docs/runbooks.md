@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 551 codes; 124 need a person.
+There are 553 codes; 124 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -724,6 +724,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `INFERENCE_ORIGIN_CREDENTIALS_REQUIRED`: a worker has an inference placement but no origin or tunnel credential, neither installed nor readable with its own login. Declare `inference-origin-token` and `inference-tunnel-token` ([inference](inference.md#cloudflare-worker-gateway)) and let that worker's login read them, then converge again. **Needs a person.**
 - `INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE`: the inference origin or its tunnel did not install or does not stay up on this worker. Read `journalctl --user -u homelab-inference-origin` and `journalctl -u homelab-inference-tunnel` there and check free disk, then converge again.
 - `INFERENCE_ORIGIN_RETIREMENT_FAILED`: a worker without an inference placement still runs its origin. Stop both services on it, then converge again.
+- `ORIGIN_UNAVAILABLE`: `homelab models` reached the worker, but its inference origin did not answer: it is stopped, starting, or from a release without runtime control. Read `systemctl --user status homelab-inference-origin` there, then converge again.
+- `WORKER_UNREACHABLE`: `homelab models` could not open an SSH session to the worker. Follow the remedy it prints; `homelab check --node WORKER` measures the same connection.
 - `MANAGER_SCHEDULE_OFF`: the manager's schedule is off, paused or was never turned on, so nothing keeps the fleet converged. Turn it on from the project that pins homelab, on the manager: `homelab converge --schedule enable --apply --yes`. **Needs a person.**
 - `MANAGER_WATCH_INTERVAL_INVALID`: manager watch interval invalid: `manager.schedule.watchMinutes` is outside 5 to 1440.
 - `MANAGER_JOB_LOG_OVERSIZED`: logs of the scheduled jobs grew past twice the size newsyslog rotates them at, so it is not rotating them. Check that it runs with the command the remedy prints and read `/var/log/system.log` for its errors.

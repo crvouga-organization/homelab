@@ -971,7 +971,9 @@ export async function unbudgetedUnits(run: Runner): Promise<Check> {
       (unit) =>
         unit['Transient'] === 'yes' &&
         !/^app-t3code-agents(?:-[^/]*)?\.slice$/.test(unit['Slice'] ?? '') &&
-        !unit['Id']?.startsWith('t3code-')
+        !unit['Id']?.startsWith('t3code-') &&
+        // A model runs with the limits of its placement (engine.py).
+        !unit['Id']?.startsWith('homelab-inference-')
     )
     .map((unit) => ({
       name: (unit['Id'] ?? '').replace(/[^\w.@:-]/g, ''),

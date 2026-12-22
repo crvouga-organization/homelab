@@ -432,6 +432,33 @@
                     "minimum": 4,
                     "maximum": 137438953472
                   },
+                  "shards": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 31,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "maxLength": 2048,
+                          "pattern": "^https://huggingface\\.co/[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*/resolve/[0-9a-f]{40}/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.gguf$"
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "bytes": {
+                          "type": "integer",
+                          "minimum": 4,
+                          "maximum": 137438953472
+                        }
+                      },
+                      "required": ["url", "sha256", "bytes"],
+                      "additionalProperties": false
+                    }
+                  },
                   "variants": {
                     "type": "object",
                     "minProperties": 1,
@@ -525,7 +552,13 @@
                           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
                         },
                         "engine": {
-                          "enum": ["auto", "llama.cpp", "mlx", "onnx"]
+                          "enum": [
+                            "auto",
+                            "llama.cpp",
+                            "ik_llama.cpp",
+                            "mlx",
+                            "onnx"
+                          ]
                         },
                         "device": {
                           "type": "string",
@@ -560,6 +593,12 @@
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 86400
+                        },
+                        "draft": { "const": "mtp" },
+                        "batch": {
+                          "type": "integer",
+                          "minimum": 32,
+                          "maximum": 4096
                         }
                       },
                       "required": [

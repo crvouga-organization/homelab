@@ -188,7 +188,8 @@ Feature: A worker's memory and disk guards are measured where they run
 
   Scenario: Detached units outside the agent budget are named, the largest first
     T3's own units, a unit in the agent budget, a unit a service manager
-    file declares and a small one are not named.
+    file declares, a model, which has limits of its own, and a small one are
+    not named.
     Given the command "systemctl --user show --property=Id,Slice,Transient,MemoryCurrent *.service *.scope" prints:
       """
       Id=app-org.chromium.Chromium-7.scope
@@ -220,6 +221,11 @@ Feature: A worker's memory and disk guards are measured where they run
       Slice=app.slice
       Transient=no
       MemoryCurrent=21474836480
+
+      Id=homelab-inference-0123456789abcdef01234567.scope
+      Slice=app.slice
+      Transient=yes
+      MemoryCurrent=16106127360
       """
     When the detached units of the worker are inspected
     Then the check warns

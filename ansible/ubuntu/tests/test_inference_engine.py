@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SPEC = importlib.util.spec_from_file_location("engine", Path(__file__).parents[2] / "inference/engine.py")
 engine = importlib.util.module_from_spec(SPEC)
@@ -184,6 +184,31 @@ class InferenceEngine(unittest.TestCase):
         ]:
             with self.subTest(update=update), self.assertRaises(ValueError):
                 list(instance.chat(dict(BODY, **update)))
+
+    def test_batch_follows_the_placement_and_is_small_by_default_on_vulkan_and_cpu(self):
+        for device, batch, expected in (("Vulkan0", None, "512"), ("Vulkan0", 2048, "2048"),
+                                        ("cpu", 1024, "1024"), ("cpu", None, "512")):
+            spec = dict(MODEL, device=device, **({"batch": batch} if batch else {}))
+            args = engine.Engine(spec, Path("12"))._llama()
+            for flag in ("--batch-size", "--ubatch-size"):
+                self.assertEqual(args[args.index(flag) + 1] if flag in args else None, expected)
+
+    def test_only_a_placement_that_asks_drafts(self):
+        args = engine.Engine(dict(MODEL, draft="mtp"), Path("12"))._llama()
+        self.assertEqual(args[args.index("--spec-type") + 1], "draft-mtp")
+        self.assertNotIn("--spec-type", engine.Engine(MODEL, Path("12"))._llama())
+
+    def test_shards_are_named_and_mapped_so_a_table_can_stay_on_disk(self):
+        for device, mode in (("Vulkan0", "mmap"), ("cpu", None)):
+            args = engine.Engine(dict(MODEL, device=device, shards=[Path("34"), Path("56")]), Path("12"))._llama()
+            self.assertEqual(args[args.index("--shard") + 1], "34,56")
+            self.assertEqual(args[args.index("--load-mode") + 1] if "--load-mode" in args else None, mode)
+        with tempfile.TemporaryDirectory() as root:
+            instance = engine.Engine(dict(MODEL, shards=[Path("34")]), Path("12"))
+            instance._router, instance._directory = True, Mock()
+            instance._directory.name = root
+            self.assertNotIn("--shard", instance._llama())
+            self.assertIn("shard = 34\n", (Path(root) / "models.ini").read_text())
 
     def test_linux_scope(self):
         with patch.object(engine, "LINUX", True):

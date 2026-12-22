@@ -41,6 +41,31 @@ Feature: A fleet can declare immutable models and where to run them
     When the fleet configuration is judged by the schema and by the parser
     Then both accept it
 
+  Scenario: A placement may say how much of a prompt is read at once
+    Given the fleet configuration sets "services.inference.nodes.worker-one.models.0.batch" to 2048
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
+  Scenario: A placement may draft with the layers its model brings
+    Given the fleet configuration sets "services.inference.nodes.worker-one.models.0.draft" to "mtp"
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
+  Scenario: A model published in several files names each of them
+    Given the fleet configuration sets "services.inference.catalog.tiny.shards" to [{"url": "https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/quant/tiny-2.gguf", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "bytes": 4096}]
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
+  Scenario Outline: The files of one model are distinct and of one revision
+    Given the fleet configuration sets "services.inference.catalog.tiny.shards" to [{"url": "https://huggingface.co/example/tiny/resolve/<revision>/quant/tiny-2.gguf", "sha256": "<digest>", "bytes": 4096}]
+    When the fleet configuration is read
+    Then it is refused
+
+    Examples:
+      | revision | digest |
+      | dddddddddddddddddddddddddddddddddddddddd | cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc |
+      | aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb |
+
   Scenario Outline: Only pinned downloads and bounded, literal settings are accepted
     Given the fleet configuration sets "services.inference.<field>" to <value>
     When the fleet configuration is judged by the schema and by the parser
@@ -51,6 +76,7 @@ Feature: A fleet can declare immutable models and where to run them
       | catalog.tiny.url                      | "https://huggingface.co/example/tiny/resolve/main/tiny.gguf"                                             |
       | catalog.tiny.url                      | "https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/../tiny.gguf"      |
       | catalog.tiny.url                      | "https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{{ lookup }}.gguf" |
+      | catalog.tiny.shards                   | []        |
       | catalog.tiny.sha256                   | "bad"                                                                                                    |
       | catalog.tiny.bytes                    | 137438953473                                                                                             |
       | catalog                               | {"__proto__":{}}                                                                                         |
@@ -67,6 +93,7 @@ Feature: A fleet can declare immutable models and where to run them
       | nodes.worker-one.models.0.tools       | "true"                                                                                                   |
       | nodes.worker-one.models.0.state       | "run"                                                                                                    |
       | nodes.worker-one.models.0.idleSeconds | -1                                                                                                       |
+      | nodes.worker-one.models.0.batch       | 16                                                                                                       |
       | token                                 | "forbidden"                                                                                              |
 
   Scenario Outline: The fleet must know the node, catalog model and backend device

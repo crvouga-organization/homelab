@@ -27,6 +27,13 @@ function execution(entry: CommandSpec) {
       preview: 'homelab state --json',
       note: 'Each flag is one explicit action on this manager’s fleet state. JSON selects output format; it does not prevent writes.',
     };
+  if (entry.mutation && entry.id.startsWith('models '))
+    return {
+      default: 'apply',
+      authorization: 'command-invocation',
+      preview: 'homelab models --json',
+      note: 'Each flag is one explicit action on one running inference worker. JSON selects output format; it does not prevent the change.',
+    };
   if (entry.mutation)
     return {
       default: 'preview',

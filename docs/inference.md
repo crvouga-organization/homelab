@@ -74,6 +74,64 @@ to the Cloudflare Worker. Once production traffic uses the Cloudflare Worker,
 apply the fleet configuration to retire the old manager gateway. Verify
 production requests with the old listener and connector stopped.
 
+## Connect a chat UI
+
+The gateway serves no UI. Give any app that takes an OpenAI-compatible URL the
+address of the gateway followed by `/v1`, and the API key if it asks for one. An
+app that calls the API from a web page of its own is blocked by the browser: the
+gateway sends no CORS headers.
+
+Open WebUI calls it from its server. It adds about 30 tools of its own to every
+request, some 10,000 tokens, and a placement with a smaller context refuses
+that. Start it with this to leave them out and to show the speed of each reply:
+
+```sh
+DEFAULT_MODEL_METADATA='{"capabilities":{"builtin_tools":false,"usage":true}}'
+```
+
+## Change models without a converge
+
+A worker with an inference origin loads a model on its first request and
+unloads it after `idleSeconds`, under memory pressure, or to make room for
+another. Nothing has to be loaded by hand. `homelab models` does so anyway, and
+also adds and removes models, on the running origin: no converge, no restart, no
+interrupted generation. It works from any machine that reaches the worker over
+the fleet's SSH; on the worker itself `--node` may be left out.
+
+```sh
+homelab models                                   # what every worker serves, and its state
+homelab models --node worker-one --load coder    # before the first request
+homelab models --node worker-one --unload coder  # free its memory; a request loads it again
+homelab models --node worker-one --name coder \
+  --add OWNER/REPOSITORY/FILE.gguf               # download and serve another model
+homelab models --node worker-one --remove coder  # stop serving it, delete its file
+```
+
+`--add` takes one GGUF file of a public Hugging Face repository. The worker looks
+up its commit, size and SHA-256 now, and downloads and verifies exactly that. The
+model appears in `/v1/models` of the gateway when it is ready. Defaults come from
+the file and the machine: the GPU if there is one, one slot, 32768 tokens of
+context and tools allowed. The memory limit is the size of the file, of the cache
+for that context as the header of the file describes it, and 2560 MiB, or the
+whole budget when that is less. A smaller limit leaves room for other models:
+set it once `homelab models` has shown that the model works.
+`--context`, `--memory`, `--device`, `--engine`, `--threads`, `--batch`, `--idle`
+and `--no-draft` change them. Any one file of a split model stands for all of
+them. The budget in `fleet.json` still holds: a model that needs more than
+`budgetMiB` is refused, and so is a download that leaves less than 20 GiB of
+free disk. Models download one after another. A refused or failed change leaves
+nothing behind, so the same command can be repeated.
+
+`fleet.json` stays the record. A model added this way survives a restart, a
+converge and a release, and is gone when the worker is replaced. To keep it for good,
+copy the `placement` and `artifact` that `homelab models --json` prints into
+`models` and `catalog`; the declaration then takes the name over. A declared
+model can be loaded and unloaded, not removed.
+
+The origin takes these requests on a Unix socket in its private directory,
+which only the worker's own account can open. Neither the tunnel nor the public
+API reaches it, so no client can load, add or remove anything.
+
 ## Manager gateway
 
 The manager exposes OpenAI text chat at `http://127.0.0.1:11435/v1`.
@@ -127,7 +185,8 @@ Use the same version of that file as the installed package.
 }
 ```
 
-For another model use a public, single-file GGUF. Read the upstream model
+To try a model first, [add it to a running worker](#change-models-without-a-converge).
+For another model use a public GGUF. Read the upstream model
 card and license. The Hugging Face API at
 `https://huggingface.co/api/models/OWNER/REPOSITORY?blobs=true` lists the
 commit in `sha` and artifact metadata in `siblings`. Use the file's
@@ -151,7 +210,7 @@ is excluded when the manager reconverges.
 | Discover hardware     | Give the node a backend and empty `models`, converge, inspect `/metrics`                                                                                 |
 | Cache without serving | Set `state` to `cached` and converge                                                                                                                     |
 | Enable on demand      | Set `state` to `serve` and converge                                                                                                                      |
-| Warm or unload        | POST `/load` or `/unload` with administrator access and a node ID                                                                                        |
+| Warm or unload        | [`homelab models`](#change-models-without-a-converge); on a manager gateway POST `/load` or `/unload` with administrator access and a node ID            |
 | Stop serving          | Change to `cached` and converge. Unloading alone allows a later request to reload                                                                        |
 | Replace               | Add a second alias with the new pin, test it, switch clients, then retire the old alias                                                                  |
 | Delete                | Set `state` to `absent`, converge and confirm the worker was reached before removing the entry. Shared digests remain until the last reference is absent |
@@ -178,7 +237,7 @@ macOS. A kernel driver alone does not prove acceleration.
 ### Automatic selection
 
 Each placement accepts `engine` set to `auto` (the default), `llama.cpp`,
-`mlx` or `onnx`. Declare the allowed device, backend and artifacts in Git.
+`ik_llama.cpp`, `mlx` or `onnx`. Declare the allowed device, backend and artifacts in Git.
 The selector cannot add new downloads or change the device. A single
 compatible engine starts directly. An explicit choice requires that engine.
 
@@ -228,6 +287,29 @@ days. Changed artifacts, runtime, placement, OS release or detected hardware
 invalidate it on the next cold load. If startup fails, another eligible
 engine can start on that same device before the request is sent. Incomplete
 comparisons are retried on later cold loads.
+
+`ik_llama.cpp` is a fork of llama.cpp with faster CPU kernels, for a `cpu`
+placement of a GGUF on Ubuntu x86-64 whose network namespaces work (see below).
+It publishes no binaries: the worker fetches the commit pinned in the release
+policy and builds it for its own processor, once, in the background and at low
+priority. That takes about ten minutes, in which the model is not ready and
+`homelab models` says so. `auto` does not choose it; `homelab models --add` does
+on such a CPU. Its server listens on TCP only, so it runs in a private network
+namespace behind a relay to the same kind of Unix socket.
+
+A model published in several GGUF files is pinned by its first file, with the
+others in order under `shards`, each with its `url`, `sha256` and `bytes`. Qwen4
+keeps a 10.7 GiB lookup table in a file of its own. llama.cpp reads the rows it
+needs from disk, so that file counts towards `cacheMiB` and not `memoryMiB`.
+
+Set `draft` to `mtp` for a model that brings multi-token prediction layers. They
+guess the next tokens and the model keeps those it agrees with, so the output is
+the same. It helps code more than prose: measure it.
+
+Optional `batch` is how many prompt tokens are read at once (32 to 4096,
+512 on Vulkan and on a CPU, 256 for `ik_llama.cpp`). A coding agent sends long
+prompts, and a larger batch reads them faster on a GPU: measure it. It needs
+more device memory, and an abandoned prompt still runs to the end of its batch.
 
 Each active instance reserves `memoryMiB` within `budgetMiB`. Include
 weights, KV caches for all slots and runtime overhead. Keep `reserveMiB`
@@ -342,6 +424,11 @@ with urllib.request.urlopen(req, timeout=180) as response:
   A 404 means no compatible placement, 503 means unavailable and 429 means
   saturated. The queue holds eight requests for at most three seconds.
   Requests must fit in 1 MiB. A partial generation is never retried.
+  A stream that has nothing to send yet carries an SSE comment every ten
+  seconds, so a proxy does not close it while a model loads or reads a long
+  prompt. Use `stream: true` for those: a reply without it stays silent.
+  Closing the connection cancels the generation and frees its slot within
+  seconds, also while the model reads the prompt.
 - Administrator GET `/catalog` lists every approved artifact, including offline ones.
 - Administrator GET `/metrics` returns JSON for hardware and per-instance
   readiness, loaded state, traffic, errors, latest latency and generation
@@ -432,6 +519,62 @@ pressure stopped the test. A subsequent gateway request completed a
 not measure long-context recall or the maximum supported window.
 Keep a 5 GiB host reserve in addition to the 15 GiB instance budget. When
 available RAM falls below 20 GiB the router excludes the cold instance.
+
+### A coding agent on Ubuntu Asahi
+
+The same M2 Max served OpenCode with Qwen3.6 35B A3B (UD-IQ3_S, 13,676,723,168
+bytes) in one 40,960-token slot, `batch` 1024 and `memoryMiB` 15872. The
+agent's first request was about 12,000 tokens. It fixed a bug, wrote a test and
+ran it in 201 s: 149 s for the first reply, 20 to 30 s for each later step,
+because the slot keeps the prompt it has read. Generation ran at 20 to 25
+tokens/s. A 2,532-token prompt was read at 46, 98 and 121 tokens/s with a batch
+of 256, 1024 and 2048. A context of 65,536 with a batch of 2048 did not fit.
+
+Qwen4 35B A3B (UD-IQ2_XS, 12,954,108,000 bytes plus its 11,520,258,240-byte
+lookup shard) is the better coding model that fits the same machine. With `batch`
+1024, `mtp` and a 40,960-token slot it settled at 14.4 GiB of the 15.5 GiB limit
+after 13 requests of up to 3,000 tokens and hang-ups; with 65,536 tokens at 15.0 GiB, which leaves
+little to spare, and a limit of 14.9 GiB got it killed. It read a
+10,471-token prompt at 89 tokens/s. On the same two prompts, a file edit and new
+code, single runs generated:
+
+| Model                  | Edit, tokens/s | New code, tokens/s |
+| ---------------------- | -------------- | ------------------ |
+| Qwen4 UD-IQ2_XS        | 23.4           | 24.2               |
+| Qwen4 UD-IQ2_XS, `mtp` | 29.1           | 26.6               |
+| Qwen3.6 UD-IQ3_S       | 29.0           | 30.1               |
+
+With OpenCode, in 40,960 tokens, it read the first 12,743-token prompt and
+answered in 197 s including its start. Most later steps took 10 to 35 s.
+
+On prose `mtp` was no faster. An M2 Pro with 16 GB has 7.7 GiB for its GPU, too
+little for either; Qwen3.5 9B Q4_K_M read at 62 and generated at 14 tokens/s
+there, against 44 and 6 on eight CPU threads.
+
+Inkling 2 Mini read a 7,977-token prompt at 35 tokens/s on this GPU, and at 27
+on eight cores of a busy AMD worker. Prompt speed decides whether an agent is
+usable: measure it with a prompt of that size.
+
+### Coding models on an AMD CPU
+
+Eight threads of a Ryzen 9 9955HX that was busy with other work. The two engines
+took turns with the same prompt of about 1,800 tokens, three times each for the
+first model and twice for the second:
+
+| Model               | Engine         | Prompt tokens/s | Generated tokens/s |
+| ------------------- | -------------- | --------------- | ------------------ |
+| Qwen3.5 9B Q4_K_M   | `llama.cpp`    | 85 to 89        | 6.4 to 8.3         |
+| Qwen3.5 9B Q4_K_M   | `ik_llama.cpp` | 115 to 165      | 6.5 to 9.4         |
+| Qwen4 35B UD-IQ2_XS | `llama.cpp`    | 79 to 81        | 5.4 to 12.1        |
+| Qwen4 35B UD-IQ2_XS | `ik_llama.cpp` | 104 to 117      | 12.4 to 13.8       |
+
+`ik_llama.cpp` took 73 to 106 s to load Qwen4, `llama.cpp` 7 to 17 s. Take turns
+when you compare on a worker in use: single runs there differed by a factor of
+two for the same settings.
+
+Qwen3.6 35B A3B at UD-Q4_K_M read 248 to 272 prompt tokens/s with
+`ik_llama.cpp`, but needs 25 GiB beside everything else on the worker. When other
+work leaves less, a load answers `NO_ROOM` and the router skips the worker.
 
 ### Smaller workloads
 

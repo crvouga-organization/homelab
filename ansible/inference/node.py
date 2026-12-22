@@ -2,19 +2,51 @@
 import base64
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
 
 import artifacts
+import ikllama
 import variants
 import selection
 import native
 from engine import Engine, hardware, memory, admission_memory
 
 
+GGUF = ("llama.cpp", ikllama.NAME)
+SLOT_WAIT = 3  # Seconds.
+
+
 class Busy(Exception):
     pass
+
+
+class Removed(Exception):
+    pass
+
+
+class Call:
+    """One request, which its client may abandon before or while it generates."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cancelled = False
+        self.abort = None
+
+    def started(self, abort):
+        with self.lock:
+            self.abort = abort
+            cancelled = self.cancelled
+        if cancelled:
+            abort()
+
+    def cancel(self):
+        with self.lock:
+            self.cancelled = True
+            abort = self.abort
+        if abort:
+            abort()
 
 
 class Node:
@@ -33,24 +65,66 @@ class Node:
         self.rejected = set()
         self.failures = set()
         self.unavailable = set()
+        self.downloaded = {}
+        self.building = False
+        self.changed = threading.Event()
+
+    def add(self, spec, pin):
+        with self.lock:
+            model = spec["model"]
+            self.catalog[model] = pin
+            self.active[model] = 0
+            self.specs[model] = spec
+        self.changed.set()
+
+    def remove(self, model):
+        with self.lock:
+            self.stop(model)
+            # A download in progress notices, and ends.
+            del self.specs[model], self.active[model]
+            pin = self.catalog.pop(model)
+            for known in (self.paths, self.selected, self.scores, self.last, self.downloaded):
+                known.pop(model, None)
+            for group in (self.partial, self.rejected, self.failures, self.unavailable):
+                group.discard(model)
+        self.discard(pin)
+
+    def discard(self, pin):
+        with self.lock:
+            keep = {digest for model, spec in self.specs.items() if spec["state"] != "absent"
+                    for digest in artifacts.digests(self.catalog[model])}
+            # Under the lock, or a model added now could lose a file it shares.
+            artifacts.remove({k: v for k, v in pin.items() if k != "variants"}, keep)
+
+    def progress(self, model, pin):
+        def report(done):
+            if self.catalog.get(model) is not pin:
+                raise Removed()
+            self.downloaded[model] = done
+        return report
 
     def reconcile(self):
         wanted = set()
-        for model, spec in self.specs.items():
+        with self.lock:
+            specs, catalog = dict(self.specs), dict(self.catalog)
+        for model, spec in specs.items():
             if spec["state"] == "absent":
                 continue
-            pin = self.catalog[model]
+            pin = catalog[model]
             for name in variants.candidates(spec, pin, self.config["backend"]):
-                wanted.add(pin["sha256"] if name == "llama.cpp" else variants.digest(pin["variants"][name]))
-        for model, spec in self.specs.items():
+                if name in GGUF:
+                    wanted |= artifacts.digests(pin)
+                else:
+                    wanted.add(variants.digest(pin["variants"][name]))
+        for model, spec in specs.items():
             if model in self.paths and model not in self.partial:
                 continue
-            pin = self.catalog[model]
+            pin = catalog[model]
             base = {k: v for k, v in pin.items() if k != "variants"}
             try:
                 if spec["state"] == "absent":
-                    if base and base["sha256"] not in wanted:
-                        artifacts.remove(base)
+                    if base:
+                        artifacts.remove(base, wanted)
                     for files in pin.get("variants", {}).values():
                         if variants.digest(files) not in wanted:
                             variants.remove(files)
@@ -61,21 +135,37 @@ class Node:
                         if name in paths:
                             continue
                         try:
-                            paths[name] = (artifacts.fetch(base) if name == "llama.cpp"
+                            if name == ikllama.NAME:
+                                self.building = True
+                                try:
+                                    ikllama.install()
+                                finally:
+                                    self.building = False
+                            paths[name] = (artifacts.fetch(base, self.progress(model, pin)) if name in GGUF
                                            else variants.fetch(pin["variants"][name]))
-                        except (OSError, ValueError, RuntimeError):
+                        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                             continue
                     if not paths:
                         raise ValueError("no compatible artifacts")
                     with self.lock:
+                        if self.catalog.get(model) is not pin:
+                            raise Removed()  # Or added again with another file.
                         self.paths[model] = paths
                         if len(paths) < len(eligible):
                             self.partial.add(model)
                         else:
                             self.partial.discard(model)
                 self.failures.discard(model)
+            except Removed:
+                # What arrived after the removal has no owner.
+                try:
+                    self.discard(pin)
+                except OSError:
+                    pass  # This thread has other models to fetch.
             except Exception:
-                self.failures.add(model)
+                with self.lock:
+                    if self.catalog.get(model) is pin:
+                        self.failures.add(model)
 
     def stop(self, model):
         with self.lock:
@@ -120,8 +210,10 @@ class Node:
         device = spec["device"]
         if device != "cpu" and hardware()["deviceFreeMiB"].get(device, 0) < spec["memoryMiB"]:
             raise Busy()
-        simple = bool(self.catalog[spec["model"]].get("variants")) and not spec["tools"]
-        engine = Engine(dict(spec, engine=name, simple=simple), paths[name])
+        pin = self.catalog[spec["model"]]
+        simple = bool(pin.get("variants")) and not spec["tools"]
+        shards = artifacts.locations({k: v for k, v in pin.items() if k != "variants"})[1:] if "shards" in pin else []
+        engine = Engine(dict(spec, engine=name, simple=simple, shards=shards), paths[name])
         try:
             engine.start()
             if memory()[1] < self.config["reserveMiB"]:
@@ -132,6 +224,12 @@ class Node:
             raise
 
     def acquire(self, model, body=None, *, targeted=False):
+        # The gateway gives a slot away as soon as it has asked to cancel its
+        # call, which ends here a moment later. A refusal would make the
+        # gateway avoid this instance for a while.
+        until = time.monotonic() + SLOT_WAIT
+        while self.active[model] >= self.specs[model]["slots"] and time.monotonic() < until:
+            time.sleep(0.02)
         with self.lock:
             s = self.specs[model]
             if model not in self.paths or s["state"] != "serve":
@@ -139,7 +237,7 @@ class Node:
             if self.active[model] >= s["slots"]:
                 raise Busy()
             paths = self.paths[model]
-            if body and not native.supports(body):
+            if body and not native.supports(body) and ikllama.NAME not in paths:
                 if "llama.cpp" not in paths:
                     raise ValueError("unsupported native request")
                 paths = {"llama.cpp": paths["llama.cpp"]}
@@ -179,11 +277,11 @@ class Node:
             self.active[model] += 1
             return self.engines[model]
 
-    def run(self, action, model, body):
+    def run(self, action, model, body, call=None):
         if action == "status":
             info = hardware()
             with self.lock:
-                result = {"hardware": info, "models": {}}
+                result = {"hardware": info, "building": self.building, "models": {}}
                 for m, s in self.specs.items():
                     engine = self.engines.get(m)
                     result["models"][m] = {
@@ -193,16 +291,23 @@ class Node:
                         "cached": m in self.paths, "failed": m in self.failures, "startFailed": m in self.unavailable,
                         "loaded": bool(engine and engine.healthy()),
                         "active": self.active[m], "slots": s["slots"],
+                        "downloadedBytes": self.downloaded.get(m, 0),
                         "stats": engine.stats() if engine else {},
                     }
             yield json.dumps(result).encode()
         elif action == "unload":
             self.stop(model)
+        elif action == "add":
+            self.add(body["placement"], body["artifact"])
+        elif action == "remove":
+            self.remove(model)
         elif action in ("load", "chat", "targeted-chat"):
             engine = self.acquire(model, body, targeted=action != "chat")
             try:
                 if action != "load":
-                    yield from engine.chat(body)
+                    call = call or Call()
+                    if not call.cancelled:
+                        yield from engine.chat(body, call.started)
             finally:
                 with self.lock:
                     self.active[model] -= 1
@@ -216,16 +321,16 @@ def main():
     policy = json.loads(sys.stdin.buffer.readline())
     node = Node(policy["node"], policy["catalog"])
     output = threading.Lock()
-    slots = threading.BoundedSemaphore(2 + sum(s["slots"] for s in node.specs.values()))
+    calls = {}
 
     def send(key, data=None, error=None):
         with output:
             print(json.dumps([key, data, error]), flush=True)
 
-    def request(key, action, model, body):
+    def request(key, action, model, body, call):
         error = None
         try:
-            for chunk in node.run(action, model, body):
+            for chunk in node.run(action, model, body, call):
                 send(key, base64.b64encode(chunk).decode())
         except Busy:
             error = 503
@@ -234,7 +339,7 @@ def main():
         except Exception:
             error = 502
         finally:
-            slots.release()
+            calls.pop(key, None)
         send(key, error=error)
 
     def maintain():
@@ -243,12 +348,13 @@ def main():
             node.expire()
 
     def downloads():
-        for delay in (60, 300, 1800):
+        delays = [60, 300, 1800]
+        while True:
+            node.changed.clear()
             node.reconcile()
-            if not node.failures and not node.partial:
-                return
-            time.sleep(delay)
-        node.reconcile()
+            retry = delays.pop(0) if delays and (node.failures or node.partial) else None
+            if node.changed.wait(retry):
+                delays = [60, 300, 1800]  # A model was added.
 
     # Do not suspend eviction during a long download.
     threading.Thread(target=downloads, daemon=True).start()
@@ -256,8 +362,13 @@ def main():
     try:
         for line in sys.stdin.buffer:
             args = json.loads(line)
-            if slots.acquire(False):
-                threading.Thread(target=request, args=args, daemon=True).start()
+            if args[1] == "cancel":
+                call = calls.get(args[0])
+                if call:
+                    call.cancel()
+            elif len(calls) < 2 + sum(s["slots"] for s in list(node.specs.values())):
+                call = calls[args[0]] = Call()
+                threading.Thread(target=request, args=(*args, call), daemon=True).start()
             else:
                 send(args[0], error=429)
     finally:

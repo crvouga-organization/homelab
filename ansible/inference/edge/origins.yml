@@ -71,9 +71,11 @@
         mode: '0600'
       loop:
         - artifacts.py
+        - control.py
         - deploy.py
         - engine.py
         - gateway.py
+        - ikllama.py
         - mlx.lock
         - mlx_adapter.py
         - native.py

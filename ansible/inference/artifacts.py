@@ -20,6 +20,8 @@ POLICY = json.loads((ROOT / "policy.json").read_text())
 GIB = 1 << 30
 BLOCK = 1 << 20
 RESERVE = 2 * GIB
+# A table of n-gram embeddings, looked up one row at a time.
+LAZY = "per_layer_token_embd.weight"
 SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 MODEL_URL = re.compile(
     rf"https://huggingface\.co/{SEGMENT}/{SEGMENT}/resolve/[0-9a-f]{{40}}/"
@@ -53,7 +55,7 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _download(url, spec, path):
+def _download(url, spec, path, progress=lambda done: None):
     remaining = spec["bytes"]
     _reserve(path.parent, remaining)
     digest = hashlib.sha256()
@@ -68,6 +70,7 @@ def _download(url, spec, path):
                 raise ValueError("artifact download exceeded limit")
             digest.update(data)
             output.write(data)
+            progress(spec["bytes"] - remaining)
     if remaining or digest.hexdigest() != spec["sha256"]:
         raise ValueError("artifact size or checksum mismatch")
 
@@ -93,25 +96,66 @@ def _gguf(path):
         return stream.read(4) == b"GGUF"
 
 
-def fetch(spec: dict) -> Path:
+def pieces(spec):
+    """The files of a GGUF pin: one, or the shards of a split model in order."""
+    shards = spec.get("shards", []) if isinstance(spec, dict) else None
+    if not isinstance(shards, list) or ("shards" in spec and not 1 <= len(shards) <= 31):
+        raise ValueError("invalid GGUF shards")
+    files = [{k: v for k, v in spec.items() if k != "shards"}, *shards]
+    for file in files:
+        _model(file)
+    if len({f["sha256"] for f in files}) != len(files) or len({f["url"].split("/")[6] for f in files}) != 1:
+        raise ValueError("expected distinct shards of one revision")
+    return files
+
+
+def digests(spec):
+    return {f["sha256"] for f in [spec, *spec.get("shards", [])] if "sha256" in f}
+
+
+def locations(spec):
+    return [_model(file) for file in pieces(spec)]
+
+
+def fetch(spec: dict, progress=lambda done: None) -> Path:
+    """The first file of a pin, once all are here. `progress` is told the bytes
+    so far, and ends the download by raising."""
+    files = pieces(spec)
+    done = 0
+    for file in files:
+        _fetch(file, lambda size, before=done: progress(before + size))
+        done += file["bytes"]
+    return _model(files[0])
+
+
+def _fetch(spec, progress):
     path = _model(spec)
     with _locked(path.parent):
+        # Only the holder of the lock stages files here, so what is left is of
+        # a download that was killed. It can be many GiB.
+        for stage in path.parent.glob("tmp*"):
+            if stage.is_dir() and not stage.is_symlink():
+                shutil.rmtree(stage, ignore_errors=True)
         if (not path.is_symlink() and path.is_file() and path.stat().st_size == spec["bytes"]
                 and _gguf(path) and _digest(path) == spec["sha256"]):
-            return path
+            return
         with tempfile.TemporaryDirectory(dir=path.parent) as stage:
             candidate = Path(stage) / "download"
-            _download(spec["url"], spec, candidate)
+            _download(spec["url"], spec, candidate, progress)
             if not _gguf(candidate):
                 raise ValueError("missing GGUF header")
             candidate.replace(path)
-    return path
 
 
-def remove(spec: dict):
-    path = _model(spec)
-    with _locked(path.parent):
-        path.unlink(missing_ok=True)
+def remove(spec: dict, keep=frozenset()):
+    """Delete the files of a pin, but for those whose digest another one uses.
+
+    It takes no lock: a download holds that until it ends, up to an hour. Who
+    removes a pin while it is fetched removes it again when the fetch is over.
+    """
+    for file in pieces(spec):
+        if file["sha256"] not in keep:
+            _model(file).unlink(missing_ok=True)
 
 
 def _archives(backend):
