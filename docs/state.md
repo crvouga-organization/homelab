@@ -245,6 +245,10 @@ another one changed the fleet is brought up to date before it can change
 anything, and if it also changed something itself it stops and says so. The
 bucket wins: export what you still need, then `--restore --yes`.
 
+The same holds for a copy that was deleted and written anew while the bucket
+did not answer. It starts from nothing, so it is `diverged`, never
+`local-ahead`, and does not replace what the bucket holds.
+
 An unreachable bucket does not block `converge`. The fleet converges, the
 report warns, and the next command uploads what is pending.
 
@@ -372,6 +376,11 @@ it is a disposable local lock, never replicated to the bucket. Its stable
 inode lets SQLite serialize commands through the operating system even while
 an abandoned `sync.lock` directory is removed. Do not unlink the guard file
 while any command is running. Process exit releases the kernel lock.
+
+A command that is killed, or a machine that loses power, leaves `sync.lock`
+behind. The next command removes it: the owner it records held the kernel
+lock, nobody holds that now, so the owner is gone, whatever process has its
+number since the reboot.
 
 The historical directory and owner marker remain, so a live command from an
 older release is still refused. Finish commands from older releases before

@@ -115,6 +115,14 @@ Given('the time was noted', async (world) => {
   await pause(5);
 });
 Given('a second passed', () => pause(1_100));
+Given(
+  'the local database of manager {string} was lost',
+  (world, name: string) => {
+    const { database } = world.manager(name);
+    for (const file of [database, `${database}-wal`, `${database}-shm`])
+      rmSync(file, { force: true });
+  }
+);
 Given('the bucket was emptied', (world) => {
   rmSync(world.remote, { recursive: true, force: true });
 });
