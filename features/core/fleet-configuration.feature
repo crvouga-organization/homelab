@@ -143,6 +143,7 @@ Feature: The fleet configuration
         | a canary is named                 | accept  | canary  | "worker-two"                                     |
         | an anchor is named                | accept  | anchor  | "worker-two"                                     |
         | the dashboard signs nobody in     | accept  | services.monitoring.autoLogin | false |
+        | a worker had another id before    | accept  | workers.1.renamedFrom | "worker-old"                       |
         | there are no workers              | accept  | workers | []                                               |
         | the bucket is a directory         | accept  | state   | {"directory":"/mnt/fleet"}                       |
         | another fleet's source is named   | accept  | source  | {"repository":"https://git.example.org/a/b.git"} |
@@ -165,6 +166,7 @@ Feature: The fleet configuration
         | a worker runs macOS              | refuse  | workers.0.os                | "macOS"                                                        |
         | a worker has an unknown setting  | refuse  | workers.0.colour            | "red"                                                          |
         | a worker id is upper case        | refuse  | workers.0.id                | "Worker"                                                       |
+        | an earlier id is upper case      | refuse  | workers.0.renamedFrom       | "Worker"                                                       |
         | the CLI proxy is named           | refuse  | services.proxy              | {"endpoint":"https://proxy.example"}                           |
         | the hub port is another          | refuse  | services.monitoring.hubPort | 8080                                                           |
         | the release is not a version     | refuse  | ubuntu.release              | "latest"                                                       |
@@ -201,6 +203,8 @@ Feature: The fleet configuration
         | change                              | field        | value         |
         | two workers share an id             | workers.1.id | "worker-one"  |
         | a worker carries the manager's id   | workers.0.id | "manager-mac" |
+        | a worker had the id another has now | workers.1.renamedFrom | "worker-one" |
+        | a worker had the id the manager has | workers.1.renamedFrom | "manager-mac" |
         | the canary is not a declared worker | canary       | "worker-nine" |
         | the anchor is not a declared worker | anchor       | "worker-nine" |
         | workers are parked by themselves, never judged idle | parking | {"autoPark":true} |

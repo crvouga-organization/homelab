@@ -96,16 +96,21 @@ export function readParked(env = process.env): Record<string, string> {
   );
 }
 
-function writeWorkerStates(states: WorkerStates, env = process.env): void {
+/** The document as it is stored. */
+export function workerStatesText(states: WorkerStates): string {
   const workers = Object.fromEntries(
     Object.entries(states.workers)
       .filter(([, entry]) => Object.keys(entry).length > 0)
       .sort(([a], [b]) => a.localeCompare(b))
   );
+  return `${JSON.stringify({ version: 1, workers }, null, 2)}\n`;
+}
+
+function writeWorkerStates(states: WorkerStates, env = process.env): void {
   writeDocument(
     databasePath(stateRoot(env)),
     'workers',
-    `${JSON.stringify({ version: 1, workers }, null, 2)}\n`
+    workerStatesText(states)
   );
 }
 

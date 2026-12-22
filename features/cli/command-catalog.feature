@@ -49,6 +49,7 @@ Feature: The command catalog
         | check-github    |
         | runners         |
         | replace         |
+        | rename          |
         | provision       |
         | park            |
         | resume          |
@@ -72,6 +73,7 @@ Feature: The command catalog
         | check-github   |
         | runners        |
         | replace        |
+        | rename         |
         | provision      |
         | park           |
         | resume         |

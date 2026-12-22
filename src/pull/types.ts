@@ -163,6 +163,8 @@ const LocalPullStateSchema = z.object({
   configSha256: sha256Field,
   verifiedAt: isoTimeField,
   convergedAt: isoTimeField.optional(),
+  /** The id the worker had in that run. */
+  node: nodeIdField.optional(),
 });
 
 /** The deployment that last failed on this worker, and how often in a row. */

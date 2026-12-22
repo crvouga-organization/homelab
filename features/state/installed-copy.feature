@@ -36,6 +36,15 @@ Feature: converge never replaces a copy of the configuration that was edited by 
       When converge runs for revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       Then the report contains "FLEET_MANAGER_ENROLLMENT_REQUIRED"
 
+    Scenario: A copy that knows a worker by the id it had before its rename is not an edit
+      An earlier revision wrote it, without a record. Nothing it says is
+      lost: the project's fleet.json says what the worker was called.
+      Given "~/.config/homelab/fleet.json" on the manager holds the example fleet
+      And "~/fleet.json" on the manager declares that "worker-two" of the example fleet was renamed "worker-new"
+      And the process runs with the fleet.json "~/fleet.json"
+      When converge runs for revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      Then the report contains "FLEET_MANAGER_ENROLLMENT_REQUIRED"
+
     Scenario: A manager with no copy yet is not stopped
       When converge runs for revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       Then the report contains "FLEET_MANAGER_ENROLLMENT_REQUIRED"

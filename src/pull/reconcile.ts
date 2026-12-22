@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicWriteFile } from './atomic-write';
 import { z } from 'zod';
+import { idsOf } from '../../bootstrap/worker-renames';
 import { CheckSchema, cleanCheck, MAX_CONVERGENCE_CHECKS } from '../protocol';
 import { blocking, type Check, type Runner } from '../types';
 import {
@@ -30,7 +31,7 @@ import {
 import {
   readCurrentPointer,
   readDeploymentManifest,
-  readWorkerStatus,
+  readWorkerReport,
   writeWorkerStatus,
   type PullStore,
 } from './store';
@@ -141,7 +142,7 @@ async function heldBack(
 }
 
 async function isFastPathUpToDate(
-  home: string,
+  { home, node }: Pick<ReconcileOptions, 'home' | 'node'>,
   deploymentId: string,
   timing: RunTiming,
   driftCheckIntervalMs: number
@@ -155,9 +156,11 @@ async function isFastPathUpToDate(
     join(configDir(home), 'fleet.json'),
     'utf8'
   ).catch(() => null);
-  return (
-    currentConfig !== null && sha256Hex(currentConfig) === local.configSha256
-  );
+  if (currentConfig === null || sha256Hex(currentConfig) !== local.configSha256)
+    return false;
+  // A renamed worker converges once more under its new id, so the bucket has
+  // a report of it by that id without waiting for the next drift check.
+  return local.node === node || idsOf(currentConfig, node).length === 1;
 }
 
 async function installWorkerConfig(
@@ -495,13 +498,14 @@ function parseConvergeOutput(stdout: string): Check[] | null {
  */
 async function reportWaiting(
   options: ReconcileOptions,
-  deploymentId: string,
+  { id: deploymentId, config }: WorkerDeploymentManifest,
   canary: string,
   timing: RunTiming
 ): Promise<void> {
   const now = timing.now();
   try {
-    const last = await readWorkerStatus(options.store, options.node);
+    // Renamed since, it goes on from the report it left under its old id.
+    const last = await readWorkerReport(options.store, options.node, config);
     if (!last) return;
     const { waiting } = last;
     const age = waiting ? now.getTime() - Date.parse(waiting.at) : Infinity;
@@ -522,7 +526,9 @@ async function checkGates(
   manifest: WorkerDeploymentManifest,
   timing: RunTiming
 ): Promise<ReconcileOutcome | null> {
-  if (manifest.parkedWorkers.includes(options.node)) {
+  const ids = idsOf(manifest.config, options.node);
+  const named = (id: string) => ids.includes(id);
+  if (manifest.parkedWorkers.some(named)) {
     const status = buildStatus({
       node: options.node,
       deploymentId: manifest.id,
@@ -545,12 +551,13 @@ async function checkGates(
     await writeWorkerStatus(options.store, status);
     return { action: 'parked', status };
   }
-  if (manifest.targetWorkers && !manifest.targetWorkers.includes(options.node))
+  if (manifest.targetWorkers && !manifest.targetWorkers.some(named))
     return { action: 'skipped-scope', deploymentId: manifest.id };
-  if (manifest.canary && manifest.canary !== options.node) {
-    const canaryStatus = await readWorkerStatus(
+  if (manifest.canary && !named(manifest.canary)) {
+    const canaryStatus = await readWorkerReport(
       options.store,
-      manifest.canary
+      manifest.canary,
+      manifest.config
     ).catch(() => null);
     const canaryReady =
       canaryStatus?.deploymentId === manifest.id &&
@@ -558,7 +565,7 @@ async function checkGates(
       canaryStatus.ok &&
       !staleVerification(canaryStatus.verifiedAt, timing.now());
     if (!canaryReady) {
-      await reportWaiting(options, manifest.id, manifest.canary, timing);
+      await reportWaiting(options, manifest, manifest.canary, timing);
       return {
         action: 'deferred-canary',
         deploymentId: manifest.id,
@@ -574,12 +581,13 @@ async function checkGates(
  */
 function convergedState(
   manifest: WorkerDeploymentManifest,
-  previous: LocalPullState | null,
+  { node, previous }: { node: string; previous: LocalPullState | null },
   finishedAt: Date
 ): LocalPullState {
   const at = finishedAt.toISOString();
   return {
     version: 1,
+    node,
     deploymentId: manifest.id,
     revision: manifest.revision,
     configSha256: manifest.configSha256,
@@ -633,7 +641,11 @@ async function runLocalConverge(
   const ok = converge.ok && !checks.some(blocking);
   const finishedAt = timing.now();
   const converged = ok
-    ? convergedState(manifest, timing.previous, finishedAt)
+    ? convergedState(
+        manifest,
+        { node: options.node, previous: timing.previous },
+        finishedAt
+      )
     : null;
   if (converged) await switchCurrentAndPrune(options.home, manifest.revision);
   else await recordFailure(options.home, manifest.id, finishedAt);
@@ -705,12 +717,7 @@ export async function reconcileWorker(
   };
   const upToDate =
     !options.force &&
-    (await isFastPathUpToDate(
-      options.home,
-      pointer.deploymentId,
-      timing,
-      driftMs
-    ));
+    (await isFastPathUpToDate(options, pointer.deploymentId, timing, driftMs));
   if (upToDate) {
     return {
       action: 'up-to-date',

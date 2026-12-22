@@ -133,6 +133,28 @@ Feature: Validating the fleet configuration
       Then it exits with 0
       And in the answer, "checks.0.summary" contains "a manager and 3 worker(s)"
 
+    Scenario: A record may say which id its worker had before a rename
+      An id fleet.json still gives to another worker cannot have been given up.
+      Given these worker records:
+        """
+        {
+          "version": 1,
+          "workers": [
+            {
+              "id": "rented-two",
+              "renamedFrom": "worker-one",
+              "tailnetName": "rented-one.tail0a1b2c.ts.net",
+              "user": "dev"
+            }
+          ]
+        }
+        """
+      And the project's fleet configuration reads worker records from the file "workers.json"
+      When the operator validates the project's fleet configuration
+      Then it exits with 1
+      And in the answer, "problem.code" is "DEFINITION_DUPLICATE"
+      And in the answer, "problem.path" is "$.workers[2].renamedFrom"
+
     Scenario: A record file that is gone holds no record
       The tool that writes it removes it with the last machine.
       Given in the project's fleet configuration, "workerRecords" is [{ "file": "gone.json" }]
@@ -173,7 +195,7 @@ Feature: Validating the fleet configuration
         | workers.0.port    | 0            | DEFINITION_INVALID   | $.workerRecords[0].workers[0].port     | a port from 1 to 65535            |
         | workers.0.hostKey | "not a key"  | DEFINITION_INVALID   | $.workerRecords[0].workers[0].hostKey  | one SSH public key, \"TYPE BASE64\" |
         | workers.0.id      | "worker-one" | DEFINITION_DUPLICATE | $.workerRecords[0].workers[0].id       | an id no other worker has         |
-        | workers.0.zone    | "a"          | DEFINITION_UNKNOWN   | $.workerRecords[0].workers[0].zone     | one of id, tailnetName, address, user, port, hostKey, t3Port, t3ConnectOrigin, labels, billing |
+        | workers.0.zone    | "a"          | DEFINITION_UNKNOWN   | $.workerRecords[0].workers[0].zone     | one of id, renamedFrom, tailnetName, address, user, port, hostKey, t3Port, t3ConnectOrigin, labels, billing |
         | workers.0.t3ConnectOrigin | "https://example.com/?token=example" | DEFINITION_INVALID | $.workerRecords[0].workers[0].t3ConnectOrigin | an HTTPS origin without credentials or a path |
         | version           | 2            | DEFINITION_INVALID   | $.workerRecords[0].version             | 1                                 |
 

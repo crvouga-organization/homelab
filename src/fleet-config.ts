@@ -8,6 +8,7 @@ import {
   parseDefinition,
   type FleetDefinition,
 } from './definition';
+import { renames, renameWorker } from '../bootstrap/worker-renames';
 import { FleetUsageError } from './errors';
 import { pinnedPath } from './pinned-path';
 import { atomicWriteFileSync } from './pull/atomic-write';
@@ -125,12 +126,24 @@ function rendered(text: string | null): string | null {
   }
 }
 
+/** A configuration's text after the renames this fleet declares now. */
+function renamedSince(text: string): string {
+  try {
+    return JSON.stringify(
+      renames(fleet).reduce<unknown>(renameWorker, JSON.parse(text))
+    );
+  } catch {
+    return text;
+  }
+}
+
 /** The path of this machine's installed copy when it holds an edit the next
  * install would lose, or null. It holds none when it is still what converge
  * last wrote (its record says so), when it says what this run would install,
  * or when it says what the fleet state records as last applied: a copy
  * written before the record existed, or by a revision that keeps none, is
- * not an edit. Reads only.
+ * not an edit. Neither is one that differs from these only by the old id of a
+ * worker renamed since. Reads only.
  */
 export function editedInstalledCopy(
   env = process.env,
@@ -142,7 +155,7 @@ export function editedInstalledCopy(
   const copy = readText(path);
   if (copy === null) return null;
   if (readText(recordPath(home))?.trim() === digest(copy)) return null;
-  const says = rendered(copy);
+  const says = rendered(renamedSince(copy));
   if (says === installedDefinition(fleet)) return null;
   const applied = rendered(stateDefinition(stateRoot(env, home)));
   return says !== null && says === applied ? null : path;

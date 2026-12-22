@@ -23,6 +23,17 @@ Feature: Each node may have a GitHub token of its own
     Then "worker-one" holds the token "TOKEN_1_PRIVATE_0001"
     And "worker-two" holds the token "TOKEN_2_PRIVATE_0002"
 
+  Scenario: A renamed worker is signed in with the token kept under its new id
+    A rename leaves the machine's host name, by which the job knows it.
+    Given the worker "worker-one" was renamed "worker-new"
+    And the store holds "TOKEN_3_PRIVATE_0003" as "github-token-worker-new"
+    And GitHub knows the token "TOKEN_3_PRIVATE_0003" as "example-user"
+    And "worker-one" is not signed in to GitHub
+    When the GitHub sign-in job runs on each of these nodes, in order:
+      | worker-one |
+    Then "worker-one" holds the token "TOKEN_3_PRIVATE_0003"
+    And the checks on "worker-one" look for the token "TOKEN_3_PRIVATE_0003"
+
   Scenario: Revoking one node's token leaves the others signed in
     Given "worker-one" is signed in with "TOKEN_1_PRIVATE_0001"
     And "worker-two" is signed in with "TOKEN_2_PRIVATE_0002"

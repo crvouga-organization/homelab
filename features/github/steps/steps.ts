@@ -2,6 +2,7 @@ import { expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
+import { renameWorker } from '../../../bootstrap/worker-renames';
 import { authCheck } from '../../../src/auth-checks';
 import { fleet } from '../../../src/fleet-config';
 import { githubChecks } from '../../../src/github/checks';
@@ -42,6 +43,13 @@ Given('the fleet login is {string}', (world, login: string) => {
   // The example configuration declares it; the scenario says which it is.
   expect(world.definition.worker?.githubLogin).toBe(login);
 });
+
+Given(
+  'the worker {string} was renamed {string}',
+  (world, from: string, to: string) => {
+    world.definition = renameWorker(world.definition, { from, to });
+  }
+);
 
 Given("the fleet's github block is:", (world, block: string) => {
   world.definition = {
@@ -161,6 +169,18 @@ async function signIn(world: GithubWorld, node: string): Promise<void> {
   });
   world.results.set(node, result);
 }
+
+Then(
+  'the checks on {string} look for the token {string}',
+  async (world, host: string, token: string) => {
+    const expected = githubCredential(
+      world.definition,
+      host,
+      await world.secret(host)
+    );
+    expect(await expected()).toBe(token);
+  }
+);
 
 When('the GitHub sign-in job runs on {string}', async (world, node: string) => {
   await signIn(world, node);

@@ -91,3 +91,41 @@ Feature: A worker's T3 is reached over a private Tailscale Serve route
     And publishing the route fails
     When the worker's private T3 route is converged
     Then the summary of the check is "T3_PRIVATE_ROUTE_REQUIRED"
+
+  Scenario: A route published for the name the machine had before is published again
+    Serve keeps the old handler, which nobody can reach any more. Taking it
+    away needs the old name; publishing adds the current one beside it.
+    Given until the route is published the command "tailscale serve status --json" prints '{"TCP":{"443":{"HTTPS":true}},"Web":{"before.fixture.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}}}}', and afterwards:
+      """
+      {
+        "TCP": { "443": { "HTTPS": true } },
+        "Web": {
+          "before.fixture.ts.net:443": {
+            "Handlers": { "/": { "Proxy": "http://127.0.0.1:3773" } }
+          },
+          "dev.fixture.ts.net:443": {
+            "Handlers": { "/": { "Proxy": "http://127.0.0.1:3773" } }
+          }
+        }
+      }
+      """
+    And publishing the route succeeds
+    When the worker's private T3 route is converged
+    Then the check passes
+    And the route was published
+
+  @ansible @slow
+  Scenario: The plays publish a route when the port has no owner, or only this route under an earlier name
+    Every play that publishes one asks the same tasks first.
+    Given a machine whose tailnet name is "dev.fixture.ts.net"
+    Then the plays publish "http://127.0.0.1:3773" on port 443 as this says:
+      | publish | Serve reports                                                                                                                                                              |
+      | yes     | nothing                                                                                                                                                                    |
+      | yes     | {}                                                                                                                                                                         |
+      | yes     | {"TCP":{"8443":{"HTTPS":true}},"Web":{"dev.fixture.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8090"}}}}}                                                      |
+      | yes     | {"TCP":{"443":{"HTTPS":true}},"Web":{"before.fixture.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}}}}                                                     |
+      | no      | {"TCP":{"443":{"HTTPS":true}},"Web":{"dev.fixture.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}}}}                                                        |
+      | no      | {"TCP":{"443":{"HTTPS":true}},"Web":{"before.fixture.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9000"}}}}}                                                     |
+      | no      | {"TCP":{"443":{"HTTPS":true}},"Web":{"before.fixture.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"},"/x":{"Path":"/srv"}}}}}                                |
+      | no      | {"TCP":{"443":{"TCPForward":"127.0.0.1:9000"}}}                                                                                                                             |
+      | no      | {"TCP":{"443":{"HTTPS":true}},"Web":{"before.fixture.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}}},"AllowFunnel":{"before.fixture.ts.net:443":true}}    |

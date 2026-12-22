@@ -1,0 +1,37 @@
+---
+# Whether this node's tailnet HTTPS port `serve_port` is free for the private
+# route to `serve_target`: sets `serve_route_free`. Imported by every play that
+# publishes a route, before it does.
+#
+# Tailscale keeps a Serve handler under the host name it was published for.
+# After the node's tailnet name changed, the old handler answers nobody and
+# no longer counts as an owner when it is exactly this route: publishing again
+# adds the current name beside it. Any other handler, a raw TCP forward or a
+# Funnel on the port stays its owner's.
+- name: Read this node's Serve configuration
+  ansible.builtin.command:
+    argv: ['{{ serve_cli }}', serve, status, --json]
+  register: serve_status
+  changed_when: false
+  check_mode: false
+- name: Read this node's current tailnet name
+  ansible.builtin.command:
+    argv: ['{{ serve_cli }}', status, --peers=false, --json]
+  register: serve_node
+  changed_when: false
+  check_mode: false
+  no_log: true
+- name: Decide whether the port is free for the declared route
+  ansible.builtin.set_fact:
+    serve_route_free: >-
+      {{ (serve_handlers | length > 0 or serve_port not in (serve_config.TCP | default({}, true)))
+         and serve_handlers | rejectattr('value.Handlers', 'equalto', serve_ours) | list | length == 0
+         and serve_handlers | selectattr('key', 'equalto', serve_name ~ ':' ~ serve_port) | list | length == 0
+         and serve_public | length == 0 }}
+  vars:
+    serve_config: "{{ serve_status.stdout | default('{}', true) | from_json }}"
+    serve_name: "{{ ((serve_node.stdout | from_json).Self.DNSName | default('', true)) | regex_replace('\\.$', '') }}"
+    serve_ours: { '/': { Proxy: '{{ serve_target }}' } }
+    serve_suffix: "{{ ':' ~ serve_port ~ '$' }}"
+    serve_handlers: "{{ serve_config.Web | default({}, true) | dict2items | selectattr('key', 'search', serve_suffix) | list }}"
+    serve_public: "{{ serve_config.AllowFunnel | default({}, true) | dict2items | selectattr('key', 'search', serve_suffix) | selectattr('value') | list }}"

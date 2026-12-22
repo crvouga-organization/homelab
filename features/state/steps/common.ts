@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
+import { renameWorker } from '../../../bootstrap/worker-renames';
 import { parseDefinition } from '../../../src/definition';
 import {
   listDocuments,
@@ -114,6 +115,20 @@ Given(
     write(
       file(world, path, name),
       readFileSync(EXAMPLE, 'utf8').replaceAll(from, to)
+    );
+  }
+);
+
+Given(
+  phrase(
+    '"([^"]+)" on ',
+    WHO,
+    ' declares that "([^"]+)" of the example fleet was renamed "([^"]+)"'
+  ),
+  (world, path: string, name: string | undefined, from: string, to: string) => {
+    write(
+      file(world, path, name),
+      JSON.stringify(renameWorker(exampleFleet(), { from, to }))
     );
   }
 );
