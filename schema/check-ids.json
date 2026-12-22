@@ -2218,7 +2218,7 @@
       "meaning": "The worker pulled the published deployment from the bucket, verified its digests and converged locally.",
       "severity": "required",
       "repair": {
-        "manual": "Workers pull the published deployment from the bucket on a timer (homelab-worker-pull.timer). Inspect journalctl -u homelab-worker-pull on the worker; it retries automatically on its next tick."
+        "manual": "Workers pull the published deployment from the bucket on a timer (homelab-worker-pull.timer). Inspect journalctl -u homelab-worker-pull on the worker; it retries by itself, waiting longer after each failure, an hour at most."
       }
     },
     {

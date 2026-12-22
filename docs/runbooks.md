@@ -798,6 +798,7 @@ To authorize every enrolled environment's agents to work with full access on eve
 - **Meaning:** The manager publishes an immutable deployment manifest, revision bundle and current pointer to the fleet bucket. Each enrolled worker polls the bucket via `homelab-worker-pull.timer`, verifies digests, converges locally and reports structured status to `workers/<node>/status.json`.
 - **Confirm:** Run `homelab converge --json` or `homelab notify --json` on the manager, or inspect `journalctl -u homelab-worker-pull` on the worker.
 - **Fix:** Ensure the fleet bucket is configured in `fleet.json` and reachable with valid credentials. On the worker, verify `~/.config/homelab/worker-bucket.json` (mode `0600`) and `homelab-worker-pull.timer`.
+- **Retry:** A worker tries a deployment that failed again by itself: one poll later, then twice as long after each failure in a row, one drift check (an hour) at most. Another deployment is tried at once. To try the same one now, run `/usr/local/lib/personal-fleet/worker-pull.sh --force` on the worker, as its account.
 - **Escalate:** If a worker repeatedly fails pull convergence after network and bucket access are restored, file an issue with the failure code and check IDs (never credentials or raw logs).
 
 - `PULL_DEPLOYMENT_READ_FAILED`: verify bucket access and the current deployment document. Republish with manager converge if the pointer is corrupt.
