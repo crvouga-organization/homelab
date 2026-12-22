@@ -12,16 +12,18 @@ import {
   publishDeployment,
   readCurrentPointer,
   readDeploymentManifest,
+  readWorkerStatus,
   type PullStore,
 } from '../pull/store';
-import type {
-  CurrentDeploymentPointer,
-  WorkerDeploymentManifest,
+import {
+  staleVerification,
+  type CurrentDeploymentPointer,
+  type WorkerDeploymentManifest,
 } from '../pull/types';
 import { installRelease, sourceRepository } from '../release-install';
 import { bundleRevision, type RevisionBundle } from '../revision-bundle';
 import type { Runner } from '../types';
-import type { ReleaseRecord } from './record';
+import { failedLook, type ReleaseRecord } from './record';
 
 type Refused = { code: string };
 
@@ -41,6 +43,8 @@ export interface ReleaseSource {
  *
  * A revision the manager chose by hand (`--revision`, `--rollback`) stands
  * until a release appears that is newer than the one it was chosen over.
+ * A release earlier than the newest one the anchor has dealt with is never
+ * offered: the fleet goes back only when a person takes it back.
  */
 export async function followReleases(
   store: PullStore,
@@ -53,15 +57,7 @@ export async function followReleases(
   const outcome =
     'code' in found ? found : await offer(store, last, { found, source, now });
   if (!('code' in outcome)) return { checkedAt, ...outcome };
-  // What the last look settled stands, so the next one tries again.
-  const { release, revision } = last ?? {};
-  return {
-    checkedAt,
-    outcome: 'failed',
-    code: outcome.code,
-    ...(release ? { release } : {}),
-    ...(revision ? { revision } : {}),
-  };
+  return failedLook(last, checkedAt, outcome.code);
 }
 
 interface Release {
@@ -80,8 +76,22 @@ async function newest(
   if (!release) return { code: 'ANCHOR_RELEASE_LOOKUP_FAILED' };
   if (last?.release === release && last.revision)
     return { release, revision: last.revision };
+  // What GitHub calls the newest release can move back: a release deleted,
+  // or an earlier one published again. The fleet never follows it there.
+  if (last?.release && last.revision && earlier(release, last.release))
+    return { release: last.release, revision: last.revision };
   const revision = await source.verify(release);
   return typeof revision === 'string' ? { release, revision } : revision;
+}
+
+/** Whether release `a` comes before release `b`: `1.9.0` before `1.10.0`. */
+function earlier(a: string, b: string): boolean {
+  const [left, right] = [a, b].map((version) => version.split('.').map(Number));
+  for (let part = 0; part < 3; part += 1) {
+    const difference = (left![part] ?? 0) - (right![part] ?? 0);
+    if (difference !== 0) return difference < 0;
+  }
+  return false;
 }
 
 /** Publishes the release unless the fleet has it or is to stay without it. */
@@ -122,7 +132,7 @@ async function publish(
     now: Date;
   }
 ): Promise<boolean> {
-  const canary = canaryOf(manifest);
+  const canary = await canaryOf(store, manifest, now);
   const current = await readCurrentPointer(store);
   if (
     current?.deploymentId !== pointer.deploymentId ||
@@ -150,13 +160,26 @@ async function publish(
   return true;
 }
 
-/** The worker converge would send a new revision to first. */
-function canaryOf(manifest: WorkerDeploymentManifest): string | undefined {
+/** The worker converge would send a new revision to first: the declared
+ * canary, else the first worker, that has reported lately. One that is
+ * switched off would hold every other worker back for good. When none has
+ * reported, the first choice stands.
+ */
+async function canaryOf(
+  store: PullStore,
+  manifest: WorkerDeploymentManifest,
+  now: Date
+): Promise<string | undefined> {
   const { canary, workers } = parseDefinition(JSON.parse(manifest.config));
   const awake = workers
     .map((worker) => worker.id)
     .filter((id) => !manifest.parkedWorkers.includes(id));
-  return canary && awake.includes(canary) ? canary : awake[0];
+  const order = canary && awake.includes(canary) ? [canary, ...awake] : awake;
+  for (const id of order) {
+    const report = await readWorkerStatus(store, id).catch(() => null);
+    if (report && !staleVerification(report.verifiedAt, now)) return id;
+  }
+  return order[0];
 }
 
 /** The published revision when it comes after `revision` in the source

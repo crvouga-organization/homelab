@@ -79,8 +79,9 @@ Feature: The schedule of a fleet with an anchor is the anchor's
       And the check "anchor:releases" <releases>
 
       Examples:
-        | case                            | state | watched              | looked               | outcome                  | watch  | releases |
-        | Both jobs run                   | on    | 2026-12-20T11:50:00Z | 2026-12-20T11:40:00Z | published                | passes | passes   |
-        | The anchor is off               | on    | 2026-12-20T09:00:00Z | 2026-12-20T09:00:00Z | published                | fails  | fails    |
-        | A release could not be verified | on    | 2026-12-20T11:50:00Z | 2026-12-20T11:40:00Z | failed                   | passes | warns    |
-        | Releases are not followed       | off   | 2026-12-20T11:50:00Z | 2026-12-20T08:00:00Z | published                | passes | skips    |
+        | case                            | state | watched              | looked               | outcome                                           | watch  | releases |
+        | Both jobs run                   | on    | 2026-12-20T11:50:00Z | 2026-12-20T11:40:00Z | published                                         | passes | passes   |
+        | The anchor is off               | on    | 2026-12-20T09:00:00Z | 2026-12-20T09:00:00Z | published                                         | fails  | fails    |
+        | A release could not be verified | on    | 2026-12-20T11:50:00Z | 2026-12-20T11:40:00Z | failed                                            | passes | warns    |
+        | Releases have failed for hours  | on    | 2026-12-20T11:50:00Z | 2026-12-20T11:40:00Z | failed as every look since "2026-12-20T03:00:00Z" | passes | fails    |
+        | Releases are not followed       | off   | 2026-12-20T11:50:00Z | 2026-12-20T08:00:00Z | published                                         | passes | skips    |

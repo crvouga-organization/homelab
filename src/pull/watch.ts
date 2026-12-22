@@ -1,4 +1,9 @@
-import { readCurrentPointer, readWorkerStatus, type PullStore } from './store';
+import {
+  readCurrentPointer,
+  readDeploymentManifest,
+  readWorkerStatus,
+  type PullStore,
+} from './store';
 
 import { staleVerification } from './types';
 
@@ -18,7 +23,8 @@ export interface FleetPullOverview {
 
 /** Reads the published current deployment and each worker's pull report from
  * the bucket so `watch` can show who has converged, failed, parked, or not
- * yet checked in.
+ * yet checked in. A worker the deployment parks is parked whatever it last
+ * reported: a machine that is switched off reports nothing.
  */
 export async function inspectPullFleet(
   store: PullStore,
@@ -27,8 +33,14 @@ export async function inspectPullFleet(
 ): Promise<FleetPullOverview | null> {
   const pointer = await readCurrentPointer(store);
   if (!pointer) return null;
+  const manifest = await readDeploymentManifest(
+    store,
+    pointer.deploymentId
+  ).catch(() => null);
+  const parked = new Set(manifest?.parkedWorkers);
   const entries = await Promise.all(
     workerIds.map(async (id): Promise<[string, WorkerPullOverview]> => {
+      if (parked.has(id)) return [id, { state: 'parked', revision: null }];
       let status;
       try {
         status = await readWorkerStatus(store, id);
