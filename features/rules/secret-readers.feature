@@ -38,6 +38,7 @@ Feature: Every reader of a secret answers a blocked read the same way
       | src/node-converge-linux.ts       | is answered by the reader it hands it to  |
       | src/node-converge-shared.ts      | is answered by the reader it hands it to  |
       | src/notify.ts                    | is blocked through the shared answer      |
+      | src/secrets-store.ts             | reports no check                          |
       | src/tailnet-cleanup.ts           | is blocked through the shared answer      |
       | src/tailnet-control.ts           | is blocked through the shared answer      |
       | src/worker-access-checks.ts      | is blocked through the shared answer      |

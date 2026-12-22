@@ -7,7 +7,7 @@ import { record } from './config';
 import { githubCredential } from './github/credential';
 import { hostId } from './topology';
 import { hostname } from 'node:os';
-import { githubSignInState } from './github/sync';
+import { githubSignInState, type GithubCode } from './github/sync';
 
 /** Inject every subprocess; never put credentials in argv, reports, or logs. */
 export async function workerAccessChecks(
@@ -33,6 +33,23 @@ const GITHUB_REMEDIES: Record<string, string> = {
     'The stored token is valid but this worker has not adopted it. Inspect the job with: journalctl --user -u personal-worker-github.service, or run converge.',
 };
 
+/** What `worker:github-sync` says for the outcome of a worker's sign-in. */
+export function workerGithubCheck(code: GithubCode): Check {
+  if (code === 'GITHUB_OK')
+    return {
+      id: 'worker:github-sync',
+      status: 'pass',
+      summary:
+        'Worker GitHub authentication matches the declared common account.',
+    };
+  return {
+    id: 'worker:github-sync',
+    status: 'fail',
+    summary: code,
+    remedy: { action: GITHUB_REMEDIES[code] ?? 'Run homelab converge.' },
+  };
+}
+
 /** GitHub sign-in is measured on its own, so a GitHub fault is never reported
  * as a fault of the secret store's renewal, and the code names the system to
  * fix. A token this worker could not read at all is not a missing token: it
@@ -55,22 +72,10 @@ async function githubSync(run: Runner, nodeId?: string): Promise<Check> {
     login,
     token: githubCredential(fleet, nodeId ?? hostId(hostname()), store),
   });
-  if (code === 'GITHUB_OK')
-    return {
-      id: 'worker:github-sync',
-      status: 'pass',
-      summary:
-        'Worker GitHub authentication matches the declared common account.',
-    };
-  const failure = {
-    id: 'worker:github-sync',
-    status: 'fail' as const,
-    summary: code,
-    remedy: { action: GITHUB_REMEDIES[code]! },
-  };
+  const check = workerGithubCheck(code);
   return code === 'GITHUB_TOKEN_MISSING'
-    ? unreadSecret(store, failure, WORKER_SECRETS_LOGIN)
-    : failure;
+    ? unreadSecret(store, { ...check, status: 'fail' }, WORKER_SECRETS_LOGIN)
+    : check;
 }
 
 const secrets = (run: Runner) =>

@@ -188,6 +188,18 @@ const IMPLIED: Record<string, string[]> = {
   user: ['read:user', 'user:email', 'user:follow'],
 };
 
+/** The scopes an `X-OAuth-Scopes` header does not cover. */
+export function missingScopes(granted: string, scopes: string[]): string[] {
+  const held = new Set(
+    granted
+      .split(',')
+      .map((scope) => scope.trim())
+      .filter(Boolean)
+      .flatMap((scope) => [scope, ...(IMPLIED[scope] ?? [])])
+  );
+  return scopes.filter((scope) => !held.has(scope));
+}
+
 async function permissions(
   run: Runner,
   scopes: string[],
@@ -206,14 +218,7 @@ async function permissions(
   const granted = response.headers['x-oauth-scopes'];
   const missing: string[] = [];
   if (scopes.length && granted !== undefined) {
-    const held = new Set(
-      granted
-        .split(',')
-        .map((scope) => scope.trim())
-        .filter(Boolean)
-        .flatMap((scope) => [scope, ...(IMPLIED[scope] ?? [])])
-    );
-    missing.push(...scopes.filter((scope) => !held.has(scope)));
+    missing.push(...missingScopes(granted, scopes));
   }
   for (const repository of repositories) {
     const result = await run(

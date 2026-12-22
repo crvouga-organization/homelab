@@ -3,6 +3,7 @@ import { ansibleAvailable } from '../support/ansible';
 import './steps/steps';
 import './steps/git-play';
 import './steps/runners';
+import './steps/shared-token';
 import { GithubWorld, github } from './steps/world';
 
 runFeatures({

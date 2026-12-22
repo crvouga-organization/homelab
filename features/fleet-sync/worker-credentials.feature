@@ -39,3 +39,17 @@ Feature: Each worker's Vault token is its own
     When the manager revokes the token of "worker-one"
     Then the earlier token of "worker-one" no longer authenticates
     And the token of "worker-two" still authenticates
+
+  Scenario: The fleet's GitHub token is stored beside the other shared secrets, in a session of its own
+    Given Vault has the user "fleet-user", who may write the fleet mount
+    When "fleet-user" stores the GitHub token "TOKEN_N_PRIVATE_0009" through Vault
+    Then the token read back is "TOKEN_N_PRIVATE_0009"
+    And "worker-one" can read the fleet's shared document
+    And the session it was stored in no longer authenticates
+    And the development server has not stored a Vault login
+
+  Scenario: A GitHub token kept in a document of its own creates that document
+    Given Vault has the user "fleet-user", who may write the fleet mount
+    And the fleet keeps the GitHub token in the document "fleet/github"
+    When "fleet-user" stores the GitHub token "TOKEN_N_PRIVATE_0009" through Vault
+    Then the token read back is "TOKEN_N_PRIVATE_0009"

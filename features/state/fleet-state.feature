@@ -1,7 +1,7 @@
 Feature: state shows the fleet state and connects it to a bucket
   `state` alone is read-only. Each flag is one explicit action on the
   manager's fleet state or its bucket: --init, --import, --export, --example,
-  --push and --restore.
+  --push, --restore and --github-token (features/github/shared-token.feature).
 
   In a command, `~` is the manager's home, `$BUCKET` is a directory that
   stands in for the bucket, and `$EXAMPLE` is the example fleet: the file
@@ -224,9 +224,32 @@ Feature: state shows the fleet state and connects it to a bucket
         | state --export                                          | holds no fleet configuration |
         | state --restore                                         | No bucket is configured      |
         | state --init --push                                     | Choose one of                |
+        | state --push --github-token                             | Choose one of                |
+        | state --github-token                                    | asks for the token on the terminal |
         | state --bucket state                              | belong to --init             |
         | state --init --endpoint https://s3.example.com          | need --bucket                |
         | state --init --bucket state --directory /tmp/fleet | not both                     |
+
+  Rule: --github-token signs in the workers the fleet state says are there
+
+    Scenario: A parked worker is not contacted
+      What is stored and how is in features/github/shared-token.feature.
+      Given the fleet state of the manager enrolls "worker-one" and "worker-two", and "worker-two" is parked
+      And the operator at the manager gives a good GitHub token and logs in to Vault
+      When the operator runs "state --github-token" on the manager
+      Then the command exits 0
+      And the report has exactly these nodes:
+        | manager-mac |
+        | worker-one  |
+      And the output contains "Revoke the old token only once github:token-current passes"
+
+    Scenario: A worker that does not answer makes the command fail
+      Given the fleet state of the manager enrolls "worker-one" and "worker-two", and "worker-two" is parked
+      And the operator at the manager gives a good GitHub token and logs in to Vault
+      But no worker answers over SSH
+      When the operator runs "state --github-token" on the manager
+      Then the command exits 1
+      And the report contains "GITHUB_SIGN_IN_UNCONFIRMED"
 
   Rule: The command is registered, documented and read-only without a flag
 
@@ -239,6 +262,7 @@ Feature: state shows the fleet state and connects it to a bucket
         | --push    |
         | --restore |
         | --import  |
+        | --github-token |
 
     Scenario: Started with no flag it reports on the state directory it was given
       The process has its own empty state directory and no bucket.

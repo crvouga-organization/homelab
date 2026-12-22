@@ -10,7 +10,8 @@ import {
 import { execute } from '../../../src/cli/program';
 import { runCommand } from '../../../src/runner';
 import { parseDefinition } from '../../../src/definition';
-import { readDocument } from '../../../src/state/store';
+import { readDocument, writeDocument } from '../../../src/state/store';
+import { Commands, failed, succeeded } from '../../support/commands';
 import type { DataTable } from '../../support/gherkin';
 import {
   EXAMPLE,
@@ -29,7 +30,10 @@ import {
 const { Given, When, Then } = state;
 
 const SWITCHES = ['init', 'export', 'example', 'push', 'restore', 'yes'];
-const CAMEL: Record<string, string> = { 'take-over': 'takeOver' };
+const CAMEL: Record<string, string> = {
+  'take-over': 'takeOver',
+  'github-token': 'githubToken',
+};
 const VALUES = [
   'bucket',
   'endpoint',
@@ -74,8 +78,70 @@ function run(
     home: manager.home,
     ask: manager.ask,
     holder: manager.holder,
+    say: () => undefined,
+    signIn: () => 'SESSION_PRIVATE_0001',
   });
 }
+
+const enrolledNode = (id: string) => ({
+  id,
+  ssh: id,
+  workspace: '/home/dev/workspace',
+  required: [],
+});
+Given(
+  'the fleet state of the manager enrolls {string} and {string}, and {string} is parked',
+  (world, first: string, second: string, parked: string) => {
+    const { database } = world.manager();
+    writeDocument(
+      database,
+      'roster',
+      JSON.stringify({
+        version: 1,
+        nodes: [enrolledNode(first), enrolledNode(second)],
+      })
+    );
+    writeDocument(
+      database,
+      'workers',
+      JSON.stringify({
+        version: 1,
+        workers: { [parked]: { parkedAt: '2026-12-01T10:00:00.000Z' } },
+      })
+    );
+  }
+);
+
+const TYPED = 'TOKEN_N_PRIVATE_0009';
+Given(
+  'the operator at the manager gives a good GitHub token and logs in to Vault',
+  (world) => {
+    const manager = world.manager();
+    manager.ask = () => Promise.resolve(TYPED);
+    manager.run = new Commands()
+      .answer('', succeeded())
+      .answer(
+        'gh api --include user',
+        succeeded(
+          'HTTP/2.0 200 OK\nX-Oauth-Scopes: repo, read:org\n\n{"login":"example-user"}'
+        )
+      )
+      .answer(/^vault kv get /, succeeded(`${TYPED}\n`))
+      .answer(/^ssh /, succeeded('{"code":"GITHUB_OK"}\n')).run;
+  }
+);
+Given('no worker answers over SSH', (world) => {
+  const manager = world.manager();
+  const { run: answered } = manager;
+  manager.run = (command, given) =>
+    command[0] === 'ssh'
+      ? Promise.resolve(failed('timed out'))
+      : answered(command, given);
+});
+Then('the report has exactly these nodes:', (world, table: DataTable) => {
+  const { nodes } = outcome(world).data as { nodes: { node: string }[] };
+  expect(nodes.map(({ node }) => node)).toEqual(table.list());
+});
 
 When(
   phrase('the operator runs "recover( --dry-run)?" on ', WHO),

@@ -97,6 +97,13 @@ export const COMMANDS: CommandSpec[] = [
       true,
     ],
     [
+      'state --github-token',
+      'Store the fleet’s shared GitHub token',
+      'In a terminal on the manager: prints a prefilled link for a new token, takes the token with hidden input, verifies its login (worker.githubLogin) and scopes (github.scopes), stores it through the secrets provider, reads it back, then signs every enrolled worker in with it.',
+      ['github', 'token', 'secret', 'vault', 'rotate', 'sign in'],
+      true,
+    ],
+    [
       'history',
       'Report how reliably converge runs',
       'Read-only: success rate, mean duration, the most frequent failing check IDs and how long each machine was not ready, from the history of converge runs kept in the fleet state. --since 30d (default), 12h or 90m.',
