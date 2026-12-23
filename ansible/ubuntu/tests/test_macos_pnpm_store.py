@@ -19,7 +19,7 @@ class MacOSStoreTest(unittest.TestCase):
                 store.mkdir(parents=True)
                 (store / 'blob').write_bytes(b'x' * 1048576)
             args = SimpleNamespace(store_cap=[('pnpm', 4)], dry_run=True, mise=None)
-            _, states = gc['prune_stores'](args, home, False)
+            _, states = gc['prune_stores'](args, home, False, False)
             self.assertEqual(states, {'v10': 'below-cap', 'Library/pnpm/store/v10': 'below-cap'})
             self.assertGreaterEqual(gc['measure'](home, [], lambda: None)['storesMiB'], 2)
             default = str(Path(home, '.local/share/pnpm/store'))

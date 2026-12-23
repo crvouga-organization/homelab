@@ -495,7 +495,9 @@ It limits Docker build cache to a share of the root disk. Under pressure it
 also prunes unused images, build cache and anonymous dangling volumes. It
 trims older children of the development user's cache directories, excluding
 the fleet, mise and package stores. pnpm, npm, Bun and uv prune their own
-stores when over budget or under pressure. `mise prune --configs` forgets
+stores when over budget or under pressure. Bun's and npm's commands empty the
+whole cache, so under budget they run only when free space or inodes are low,
+not when the disk is merely above `storage.targetUsedPercent`. `mise prune --configs` forgets
 stale config records and preserves installed tools, including any harness
 installation still awaiting handoff. GC keeps two homelab checkouts under
 `revisions/` and `manager-runs/` (`diskGcCheckoutsKept`): the one

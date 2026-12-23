@@ -224,6 +224,39 @@ Feature: The disk GC removes only what a node can rebuild
         | 1   | ran         |
         | 8   | was skipped |
 
+    Scenario Outline: A disk with <free> MiB of 100000 free and a <store> cache of 3 MiB, capped at <cap>: its command <result>
+      These commands empty the whole cache, and every worktree then downloads
+      its packages again. Above the target use alone, only the cap counts.
+      Given a stand-in for mise that records how it is run
+      And the cache "<cache>" holds 3 files of 1 MiB, written an hour apart
+      And a disk of 100000 MiB with <free> MiB free
+      When the disk GC runs with the stand-in for mise and these limits:
+        | --home-cache-mib      | 32            |
+        | --pressure-mib        | 15360         |
+        | --target-used-percent | 60            |
+        | --store-cap           | <store>=<cap> |
+      Then the package store command "<command>" <result>
+
+      Examples:
+        | store | cache              | free  | cap | command                 | result      |
+        | bun   | .bun/install/cache | 34000 | 8   | bun pm cache rm         | was skipped |
+        | npm   | .npm/_cacache      | 34000 | 8   | npm cache clean --force | was skipped |
+        | bun   | .bun/install/cache | 34000 | 1   | bun pm cache rm         | ran         |
+        | npm   | .npm/_cacache      | 34000 | 1   | npm cache clean --force | ran         |
+        | bun   | .bun/install/cache | 10000 | 8   | bun pm cache rm         | ran         |
+        | npm   | .npm/_cacache      | 10000 | 8   | npm cache clean --force | ran         |
+        | uv    | .cache/uv          | 34000 | 8   | uv cache prune          | ran         |
+
+    Scenario: A disk short of inodes empties a cache that is under its cap
+      Given a stand-in for mise that records how it is run
+      And the cache ".npm/_cacache" holds 3 files of 1 MiB, written an hour apart
+      And a disk with 102400 MiB and 1% of its inodes free
+      When the disk GC runs with the stand-in for mise and these limits:
+        | --home-cache-mib         | 32    |
+        | --pressure-inode-percent | 10    |
+        | --store-cap              | npm=8 |
+      Then the package store command "npm cache clean --force" ran
+
     Scenario Outline: A disposable fleet's Docker prune <what>
       storage.disposable in fleet.json makes every node disk a cache: what no
       container uses goes on every run.
