@@ -17,6 +17,7 @@ import time
 def inventory(proc, roots):
     """Keep only referenced paths, never emit process arguments or file names."""
     paths = set()
+    prefixes = tuple(os.fsencode(root) for root in roots)
 
     def record(path):
         path = path.removesuffix(' (deleted)')
@@ -41,10 +42,14 @@ def inventory(proc, roots):
                     record(os.readlink(fd))
                 except FileNotFoundError:
                     continue
-            for line in (process / 'maps').read_bytes().splitlines():
-                fields = line.split(None, 5)
-                if len(fields) == 6:
-                    record(os.fsdecode(fields[5]))
+            # Most mappings are anonymous or system libraries. Avoid parsing
+            # every line when none can reference a protected root.
+            maps = (process / 'maps').read_bytes()
+            if any(prefix in maps for prefix in prefixes):
+                for line in maps.splitlines():
+                    fields = line.split(None, 5)
+                    if len(fields) == 6:
+                        record(os.fsdecode(fields[5]))
             for arg in (process / 'cmdline').read_bytes().split(b'\0'):
                 if arg.startswith(b'--user-data-dir='):
                     record(os.fsdecode(arg.split(b'=', 1)[1]))
@@ -105,11 +110,13 @@ def sweep(home, temps, opened, policy, pressure, dry, gc, evidence, report):
     for root in [t3, home / '.claude/worktrees', *(repo / '.claude/worktrees' for repo in repos)]:
         if root.is_dir() and root.resolve() == root:
             trees.update(Path(path) for path in gc['linked_worktrees'](str(root)))
+    admins = {}
     for tree in trees:
         if not (tree / '.git').is_file() or (tree / '.git').is_symlink():
             continue
         admin = gc['git_dir'](str(tree))
-        if admin and Path(admin).parent.name == 'worktrees':
+        if admin and Path(admin).is_relative_to(home) and Path(admin).parent.name == 'worktrees':
+            admins[tree] = admin
             stores.add(Path(admin).parent.parent)
     for common in stores:
         try:
@@ -149,6 +156,10 @@ def sweep(home, temps, opened, policy, pressure, dry, gc, evidence, report):
 
             if (not eligible() or not physical(tree) or gc['in_use'](str(tree), opened)
                     or not (tree / '.git').is_file() or (tree / '.git').is_symlink()):
+                continue
+            # Discovery can rule out a recently used tree without starting
+            # Git. Never use that earlier lookup to authorize cleanup.
+            if tree in admins and gc['git_activity'](str(tree), admins[tree]) >= now - cache_age * 3600:
                 continue
             admin = Path(git(tree, 'rev-parse', '--absolute-git-dir').decode().strip())
             if (not admin.is_relative_to(home) or not physical(admin) or admin.parent.name != 'worktrees' or locked(admin)
