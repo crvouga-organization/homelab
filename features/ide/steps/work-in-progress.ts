@@ -1,9 +1,11 @@
 import { expect } from 'bun:test';
 import {
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -88,6 +90,44 @@ Given(
   (world, changed: string, created: string) => {
     writeFileSync(join(place(world).worktree, changed), 'changed\n');
     writeFileSync(join(place(world).worktree, created), 'new\n');
+  }
+);
+
+Given(
+  'Git needs to read {string} to verify its contents',
+  (world, file: string) => {
+    const { worktree } = place(world);
+    writeFileSync(
+      join(worktree, '.git/info/attributes'),
+      `${file} filter=record\n`
+    );
+    git(
+      worktree,
+      'config',
+      'filter.record.clean',
+      'touch .git/read-marker && cat'
+    );
+    utimesSync(join(worktree, file), 1, 1);
+  }
+);
+
+Given("Git's file read record is cleared", (world) => {
+  // The first snapshot must have run the clean filter.
+  rmSync(join(place(world).worktree, '.git/read-marker'));
+});
+
+Then('Git did not read the file contents', (world) => {
+  expect(existsSync(join(place(world).worktree, '.git/read-marker'))).toBe(
+    false
+  );
+});
+
+Given(
+  'the worktree writes {string} to {string} with a fixed timestamp',
+  (world, content: string, file: string) => {
+    const path = join(place(world).worktree, file);
+    writeFileSync(path, content);
+    utimesSync(path, 1, 1);
   }
 );
 
@@ -180,6 +220,17 @@ Given(
   'the worktree of the branch {string} is removed',
   (world, branch: string) => {
     rmSync(join(place(world).root, 'project', branch), { recursive: true });
+  }
+);
+
+Given(
+  'the remote lost {string} and the last backup is {int} hours old',
+  (world, ref: string, hours: number) => {
+    const { remote, state } = place(world);
+    git(remote, 'update-ref', '-d', ref);
+    const saved = Date.now() / 1000 - hours * 3600;
+    for (const name of readdirSync(state))
+      utimesSync(join(state, name), saved, saved);
   }
 );
 

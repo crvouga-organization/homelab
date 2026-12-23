@@ -18,16 +18,15 @@ holds the ref, the same ref is set in the repository itself, so the disk GC
 can tell that the work is saved without asking the remote. Recover with
 `git fetch origin 'refs/recovery/*:refs/recovery/*'`.
 
-A run costs about nothing when nothing changed, however many worktrees exist:
+Each run checks metadata before building a snapshot:
 
 - The snapshot is built in a copy of the worktree's own index, so Git's stat
   cache is valid and only files that changed are read and hashed. An empty
   index would make `git add --all` read every tracked file of every worktree.
-- A fingerprint (HEAD, the changed paths and their size and mtime) is kept per
-  worktree once its work is saved; a worktree whose fingerprint is unchanged
-  is skipped after one `git status`. The fingerprints are a disposable cache,
-  and a day old at most: without them every worktree is saved again, which is
-  always safe.
+- Git lists tracked and non-ignored untracked names. A fingerprint of their
+  metadata and the recovery destination lets us skip unchanged worktrees
+  without asking Git to hash files with stale index timestamps. The cache
+  expires after a day. Losing it only costs another snapshot.
 - A run has a time budget. Worktrees are taken in a stable order and the next
   run resumes after the last one that finished, so a busy worker spends a
   bounded amount of work per tick and no worktree starves.
@@ -47,6 +46,7 @@ import re
 import resource
 import shutil
 import socket
+import stat
 import subprocess
 import tempfile
 import time
@@ -65,9 +65,9 @@ def log(**event):
     print(json.dumps(event, sort_keys=True), flush=True)
 
 
-def git(path, *args, env=None):
+def git(path, *args, env=None, text=True):
     return subprocess.run(
-        [*GIT, '-C', str(path), *args], capture_output=True, text=True,
+        [*GIT, '-C', str(path), *args], capture_output=True, text=text,
         env={**os.environ, **(env or {})}, timeout=120)
 
 
@@ -88,23 +88,32 @@ def ref_part(value):
     return part or 'unnamed'
 
 
-def fingerprint(path, head):
-    """What identifies the worktree's work: HEAD, the paths that differ from it
-    and the size and mtime of each. None when Git cannot tell."""
-    status = git(path, '--no-optional-locks', 'status', '--porcelain=v1', '-z',
-                 '--untracked-files=all')
-    if status.returncode != 0:
+def fingerprint(path, head, remote, ref):
+    """Check file metadata without refreshing or trusting the real index's
+    stat cache. Even read-only status can rehash every touched file each tick."""
+    listing = git(path, 'ls-files', '-z', '--cached', '--others',
+                  '--exclude-standard', text=False)
+    if listing.returncode != 0:
         return None
-    digest = hashlib.sha256(head.encode())
-    for entry in status.stdout.split('\0'):
-        if not entry:
-            continue
-        digest.update(entry.encode(errors='surrogateescape'))
+    digest = hashlib.sha256(json.dumps([head, remote, ref]).encode())
+    root = os.fsencode(path)
+    for match in re.finditer(rb'[^\0]+', listing.stdout):
+        name = match.group()
+        digest.update(name + b'\0')
         try:
-            seen = os.lstat(os.path.join(path, entry[3:]))
-            digest.update(b'%d:%d' % (seen.st_size, seen.st_mtime_ns))
+            seen = os.lstat(os.path.join(root, name))
+        except (FileNotFoundError, NotADirectoryError):
+            digest.update(b'absent\0')
+            continue
         except OSError:
-            digest.update(b'absent')
+            return None
+        # A directory's timestamps cannot tell us if a submodule moved.
+        if stat.S_ISDIR(seen.st_mode):
+            return None
+        # ctime also catches same-size edits with a restored mtime.
+        digest.update(b'%d:%d:%d:%d:%d:%d\0' % (
+            seen.st_dev, seen.st_ino, seen.st_mode, seen.st_size,
+            seen.st_mtime_ns, seen.st_ctime_ns))
     return digest.hexdigest()
 
 
@@ -187,21 +196,24 @@ STAMP_MAX_AGE = 24 * 3600
 
 
 def guard(path, node, remote, dry_run, stamps):
-    if git(path, 'remote', 'get-url', remote).returncode != 0:
+    destination = git(path, 'remote', 'get-url', '--push', remote)
+    if destination.returncode != 0:
         return log(worktree=str(path), action='skip', reason='no-remote')
     head = git(path, 'rev-parse', '--verify', 'HEAD').stdout.strip()
-    seen = '%s %s' % (node, fingerprint(path, head)) if head else None
+    branch = git(path, 'symbolic-ref', '--quiet', '--short', 'HEAD').stdout.strip()
+    ref = 'refs/recovery/%s/%s' % (ref_part(node), ref_part(branch or 'detached-' + head[:12]))
+    seen = fingerprint(path, head, destination.stdout, ref) if head and stamps.directory else None
     if seen and stamps.get(str(path), STAMP_MAX_AGE) == seen:
         return log(worktree=str(path), action='skip', reason='unchanged')
-    head, commit = snapshot(path)
+    snapshot_head, commit = snapshot(path)
     if not commit:
         return log(worktree=str(path), action='skip', reason='no-commit')
+    if snapshot_head != head:
+        return log(worktree=str(path), action='skip', reason='head-changed')
     if commit == head and git(path, 'branch', '--remotes', '--contains', head).stdout.strip():
         if seen and not dry_run:
             stamps.set(str(path), seen)
         return log(worktree=str(path), action='skip', reason='clean')
-    branch = git(path, 'symbolic-ref', '--quiet', '--short', 'HEAD').stdout.strip()
-    ref = 'refs/recovery/%s/%s' % (ref_part(node), ref_part(branch or 'detached-' + head[:12]))
     if dry_run:
         return log(worktree=str(path), action='would-push', ref=ref)
     pushed = git(path, 'push', '--force', '--no-verify', '--quiet', remote, '%s:%s' % (commit, ref))
