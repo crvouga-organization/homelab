@@ -6,6 +6,7 @@ import './steps/numbers';
 import './steps/capacity';
 import './steps/benchmark';
 import './steps/planning';
+import './steps/hybrid';
 import './steps/evaluation';
 import './steps/command';
 

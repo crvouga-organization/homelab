@@ -144,6 +144,25 @@ const publishedResult = z.strictObject({
   source: link,
   checked: day,
 });
+/** How far an engine was shown to go on some hardware. */
+const serving = z.strictObject({
+  hardware: name,
+  model: name,
+  /** The most requests at once it was run with at a full context. */
+  maxSequences: z.number().int().positive(),
+  /** Sequences whose sliding windows its cache keeps. */
+  resumable: z.number().int().positive().optional(),
+  /** Nanoseconds a step takes more for each token of context in the batch. */
+  contextNanoseconds: positive.optional(),
+  /** Tokens a step writes, with speculative decoding. */
+  tokensPerStep: positive.default(1),
+  /** Measured decode speeds of one stream by context, to check that against. */
+  depth: z.array(z.tuple([positive, positive])).default([]),
+  source: link,
+  checked: day,
+  note: z.string().max(400).optional(),
+});
+export type Serving = z.infer<typeof serving>;
 export type PublishedResult = z.infer<typeof publishedResult>;
 
 /** One set of engineering tasks one model worked through. */
@@ -196,6 +215,11 @@ const assumptions = z.strictObject({
       name,
       monthlyUsd: z.number().nonnegative(),
       count: z.number().int().positive().default(1),
+      /** Whose requests it pays for. */
+      source: z.enum(['claude', 'codex', 'grok', 'antigravity']).optional(),
+      /** What one lets through in a week, at list price: providers meter by
+       * a weight they do not publish, and list prices come closest. */
+      weeklyListUsd: positive.optional(),
     })
   ),
   electricityUsdPerKwh: price,
@@ -206,10 +230,25 @@ const assumptions = z.strictObject({
   rateAliases: z.record(z.string(), z.string()),
   /** Variants clients append to a model name; tried in this order. */
   rateSuffixes: z.array(z.string().min(2)),
+  /** One GPU with the cloud behind it. */
+  hybrid: z.strictObject({
+    hardware: z.array(name).min(1),
+    model: name,
+    precision: name,
+    /** Shares of the known speed to look at. */
+    speeds: z.array(ratio).min(1),
+    /** The one to decide by, of those. */
+    plannedSpeed: ratio,
+    /** All agents' time over the recorded one that is still acceptable. */
+    slowdownTarget: z.number().min(1),
+    /** Shares of the tasks a local model may be trusted with. */
+    trusted: z.array(ratio),
+  }),
   hardware: z.array(hardware),
   models: z.array(model),
   benchmarks: z.array(benchmarkResult),
   published: z.array(publishedResult),
+  serving: z.array(serving),
   evaluations: z.array(evaluationResult),
 });
 export type Assumptions = z.infer<typeof assumptions>;
@@ -246,6 +285,8 @@ function readGiven(file: string): Given {
  * complete the one of the same name; measured results add up. */
 function over(known: Given, given: Given): Given {
   const merged: Given = { ...known, ...given };
+  if (given['hybrid'] && typeof given['hybrid'] === 'object')
+    merged['hybrid'] = { ...(known['hybrid'] as Given), ...given['hybrid'] };
   for (const key of NAMED) {
     const own = given[key];
     if (!Array.isArray(own)) continue;
