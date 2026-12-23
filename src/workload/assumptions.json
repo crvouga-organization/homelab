@@ -1,0 +1,297 @@
+{
+  "version": 1,
+  "growth": [1, 2, 5, 10],
+  "headroom": 0.25,
+  "kvBytesPerValue": 2,
+  "overheadGiB": 2,
+  "contextQuantile": 0.95,
+  "concurrencyQuantile": 0.99,
+  "waitTargetSeconds": 5,
+  "waitQuantile": 0.95,
+  "monthlySubscriptionUsd": null,
+  "electricityUsdPerKwh": null,
+  "powerDutyCycle": 0.5,
+  "servedShares": [0.25, 0.5, 1],
+  "rateAliases": {
+    "gemini-pro": "gemini-4-carbon",
+    "gemini-pro-orchestrator-neon": "gemini-4-neon",
+    "gemini-pro-orchestrator": "gemini-4-carbon"
+  },
+  "rateSuffixes": [
+    "-orchestrator",
+    "-tiered-high",
+    "-build-fast",
+    "-build",
+    "-high",
+    "-medium",
+    "-low",
+    "-n"
+  ],
+  "hardware": [
+    {
+      "name": "RTX 5090",
+      "memoryGiB": 31.8,
+      "usableShare": 0.94,
+      "watts": 575,
+      "priceUsd": null
+    },
+    {
+      "name": "RTX PRO 6000 Blackwell Workstation",
+      "memoryGiB": 95.6,
+      "usableShare": 0.94,
+      "watts": 600,
+      "priceUsd": null
+    },
+    {
+      "name": "RTX PRO 6000 Blackwell Max-Q",
+      "memoryGiB": 95.6,
+      "usableShare": 0.94,
+      "watts": 300,
+      "priceUsd": null
+    },
+    {
+      "name": "RTX PRO 6000 Blackwell Server",
+      "memoryGiB": 95.6,
+      "usableShare": 0.94,
+      "watts": 600,
+      "priceUsd": null
+    },
+    {
+      "name": "DGX Spark",
+      "memoryGiB": 119.2,
+      "usableShare": 0.9,
+      "watts": 240,
+      "priceUsd": null,
+      "note": "Unified memory, shared with the operating system."
+    }
+  ],
+  "models": [
+    {
+      "name": "gpt-oss-20b",
+      "revision": "6cee5e81ee83",
+      "attention": [
+        {
+          "layers": 12,
+          "window": null
+        },
+        {
+          "layers": 12,
+          "window": 128
+        }
+      ],
+      "kvHeads": 8,
+      "headDim": 64,
+      "maxContext": 131072,
+      "variants": [
+        {
+          "precision": "MXFP4",
+          "weightsBytes": 13761316904,
+          "basis": "published"
+        }
+      ]
+    },
+    {
+      "name": "gpt-oss-120b",
+      "revision": "b5c939de8f75",
+      "attention": [
+        {
+          "layers": 18,
+          "window": null
+        },
+        {
+          "layers": 18,
+          "window": 128
+        }
+      ],
+      "kvHeads": 8,
+      "headDim": 64,
+      "maxContext": 131072,
+      "variants": [
+        {
+          "precision": "MXFP4",
+          "weightsBytes": 65248893184,
+          "basis": "published"
+        }
+      ]
+    },
+    {
+      "name": "Qwen3-Coder-30B-A3B",
+      "revision": "b2cff646eb4b",
+      "attention": [
+        {
+          "layers": 48,
+          "window": null
+        }
+      ],
+      "kvHeads": 4,
+      "headDim": 128,
+      "maxContext": 262144,
+      "variants": [
+        {
+          "precision": "BF16",
+          "weightsBytes": 61066575656,
+          "basis": "published"
+        },
+        {
+          "precision": "8-bit",
+          "weightsBytes": 32438125000,
+          "basis": "estimated"
+        },
+        {
+          "precision": "4-bit",
+          "weightsBytes": 18318000000,
+          "basis": "estimated"
+        }
+      ]
+    },
+    {
+      "name": "Qwen3-Coder-Next-80B-A3B",
+      "revision": "a7fbcb5c0e12",
+      "attention": [
+        {
+          "layers": 12,
+          "window": null
+        }
+      ],
+      "kvHeads": 2,
+      "headDim": 256,
+      "maxContext": 262144,
+      "variants": [
+        {
+          "precision": "BF16",
+          "weightsBytes": 159358031480,
+          "basis": "published"
+        },
+        {
+          "precision": "8-bit",
+          "weightsBytes": 84649375000,
+          "basis": "estimated"
+        },
+        {
+          "precision": "4-bit",
+          "weightsBytes": 47802000000,
+          "basis": "estimated"
+        }
+      ],
+      "note": "Three of four layers are linear attention with a fixed state."
+    },
+    {
+      "name": "Qwen3.5-35B-A3B",
+      "revision": "2508b2437e38",
+      "attention": [
+        {
+          "layers": 10,
+          "window": null
+        }
+      ],
+      "kvHeads": 2,
+      "headDim": 256,
+      "maxContext": 262144,
+      "variants": [
+        {
+          "precision": "BF16",
+          "weightsBytes": 71903878016,
+          "basis": "published"
+        },
+        {
+          "precision": "8-bit",
+          "weightsBytes": 38196875000,
+          "basis": "estimated"
+        },
+        {
+          "precision": "4-bit",
+          "weightsBytes": 21570000000,
+          "basis": "estimated"
+        }
+      ],
+      "note": "30 of 40 layers are linear attention with a fixed state."
+    },
+    {
+      "name": "Qwen3.6-27B",
+      "revision": "1cda14dd71a3",
+      "attention": [
+        {
+          "layers": 16,
+          "window": null
+        }
+      ],
+      "kvHeads": 4,
+      "headDim": 256,
+      "maxContext": 262144,
+      "variants": [
+        {
+          "precision": "BF16",
+          "weightsBytes": 55563006400,
+          "basis": "published"
+        },
+        {
+          "precision": "8-bit",
+          "weightsBytes": 29516250000,
+          "basis": "estimated"
+        },
+        {
+          "precision": "4-bit",
+          "weightsBytes": 16668000000,
+          "basis": "estimated"
+        }
+      ],
+      "note": "48 of 64 layers are linear attention with a fixed state."
+    },
+    {
+      "name": "GLM-4.5-Air",
+      "revision": "a24ceef6ce4f",
+      "attention": [
+        {
+          "layers": 46,
+          "window": null
+        }
+      ],
+      "kvHeads": 8,
+      "headDim": 128,
+      "maxContext": 131072,
+      "variants": [
+        {
+          "precision": "BF16",
+          "weightsBytes": 220939943456,
+          "basis": "published"
+        },
+        {
+          "precision": "FP8",
+          "weightsBytes": 112562597656,
+          "basis": "published"
+        },
+        {
+          "precision": "4-bit",
+          "weightsBytes": 66282000000,
+          "basis": "estimated"
+        }
+      ]
+    },
+    {
+      "name": "Devstral-Small-2-24B",
+      "revision": "d9ff3a2e073c",
+      "attention": [
+        {
+          "layers": 40,
+          "window": null
+        }
+      ],
+      "kvHeads": 8,
+      "headDim": 128,
+      "maxContext": 393216,
+      "variants": [
+        {
+          "precision": "FP8",
+          "weightsBytes": 25793059408,
+          "basis": "published"
+        },
+        {
+          "precision": "4-bit",
+          "weightsBytes": 14406000000,
+          "basis": "estimated"
+        }
+      ]
+    }
+  ],
+  "benchmarks": []
+}

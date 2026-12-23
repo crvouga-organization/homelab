@@ -189,6 +189,20 @@ Connect a client using the OpenAI-compatible API. For a fleet without a
 Beszel hub, set `services.monitoring.enabled` to `false`. The macOS manager
 can serve inference without Docker Desktop.
 
+## Agent workload
+
+`homelab workload` measures what the coding agents of your fleet did: how many
+ran at once, their requests, tokens, context, tools and pull requests. It then
+works out how many GPUs serving that locally would take, now and at 2, 5 and
+10 times the work. It reads local histories and calls no model.
+
+```sh
+npx @crvouga/homelab workload --ingest --window 30d
+```
+
+[The agent workload profiler](docs/workload.md) explains the sources, the
+rules, the assumptions and the limits.
+
 ## Worker monitoring snapshot
 
 From the manager, generate and open a private local dashboard. It shows CPU

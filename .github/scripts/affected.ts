@@ -73,6 +73,7 @@ const WEIGHT: Record<string, number> = {
   'fleet-sync': 6,
   monitoring: 5,
   state: 5,
+  workload: 5,
   orchestration: 4,
   pull: 3,
   rules: 2,

@@ -537,6 +537,14 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'The NVMe drives of a physical worker report no failure, and at their average wear so far their rated endurance lasts at least the year the policy asks for.',
   'worker:egress':
     'Outbound internet HTTPS and DNS resolution work over the worker’s active default route, and no dead lower-metric default route blackholes traffic.',
+  'workload-store':
+    'The store of the workload profiler can be read and has the layout this version writes.',
+  'workload-ingestion:*':
+    'The workload profiler took in the histories of the machine lately, and finished.',
+  'workload-source:*:*':
+    'The workload profiler found the source on the machine, in a format it knows.',
+  'workload-schedule':
+    'It says whether the workload profiler runs daily on this machine; either is fine.',
   'worker:public-reachability':
     "From the manager, the worker's SSH, T3 and monitoring ports accept no connection on its public address; optional, and not applicable when Tailscale knows no public address for it.",
   'worker:readiness': 'The worker readiness checks could run.',
