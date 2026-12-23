@@ -2447,6 +2447,38 @@
       }
     },
     {
+      "id": "workload-ingestion:*",
+      "meaning": "The workload profiler took in the histories of the machine lately, and finished.",
+      "severity": "required",
+      "repair": {
+        "manual": "workload --ingest takes in what is new and resumes what stopped: run it once the machine answers."
+      }
+    },
+    {
+      "id": "workload-schedule",
+      "meaning": "It says whether the workload profiler runs daily on this machine; either is fine.",
+      "severity": "required",
+      "repair": {
+        "manual": "Whether the profiler runs daily is the operator’s choice: workload --schedule enable or disable."
+      }
+    },
+    {
+      "id": "workload-source:*:*",
+      "meaning": "The workload profiler found the source on the machine, in a format it knows.",
+      "severity": "required",
+      "repair": {
+        "manual": "A history is written by the client that owns it: homelab reads the formats it knows and changes none."
+      }
+    },
+    {
+      "id": "workload-store",
+      "meaning": "The store of the workload profiler can be read and has the layout this version writes.",
+      "severity": "required",
+      "repair": {
+        "manual": "The workload store is a cache on this machine: update homelab when a newer one wrote it, or move the file away and run workload --ingest."
+      }
+    },
+    {
       "id": "workstation:configuration",
       "meaning": "The homelab launcher is installed and linked.",
       "severity": "required",
