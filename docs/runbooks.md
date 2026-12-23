@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 554 codes; 124 need a person.
+There are 570 codes; 124 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -684,6 +684,30 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `MANAGER_RELEASE_UNSUPPORTED`: the manager runs an older macOS than the policy requires. Update it in System Settings, then run `homelab converge`. **Needs a person.**
 - `MANAGER_RESTART_PENDING`: a macOS update of the manager waits for a restart: a warning. Install it at a time no worker depends on the manager. **Needs a person.**
 - `MANAGER_UPDATES_PENDING`: macOS updates are pending on the manager: a warning. Install them at a time no worker depends on the manager. **Needs a person.**
+
+## The agent workload profiler
+
+- **Meaning:** `homelab workload` could not take in a history, open its store, or do what a flag asked. It reads the machines and changes none, so nothing else is affected.
+- **Confirm:** `homelab workload --doctor` names the machine or the source; `homelab workload --discover` lists what each machine has.
+- **Fix:** Run `homelab workload --ingest` again. It resumes where it stopped, and nothing is counted twice.
+- **Escalate:** A source in an unknown format in the newest release is an issue with the code: report it.
+
+- `WORKLOAD_ASSUMPTIONS_INVALID`: the file given with `--assumptions` has an unknown field or a value out of range. [The fields](workload.md#assumptions) are listed.
+- `WORKLOAD_ASSUMPTIONS_UNREADABLE`: that file does not exist or is not JSON.
+- `WORKLOAD_BENCHMARK_INVALID`: the file given with `--profile` is not a load test this version exports. Export it again.
+- `WORKLOAD_COLLECTOR_BUILD`: the collector could not be built from the installed homelab. Install homelab again.
+- `WORKLOAD_COLLECTOR_FAILED`: the collector did not run on the machine, or stopped: it is unreachable, or `bun` is not installed there. Run `homelab converge`.
+- `WORKLOAD_EMPTY`: nothing was ingested yet, or nothing in the window. Run `homelab workload --ingest`.
+- `WORKLOAD_ENDPOINT_EXTERNAL`: the endpoint of `--benchmark` is not on this machine, network or tailnet. Nothing was sent. `--allow-external` allows it, and its owner may bill it.
+- `WORKLOAD_ENDPOINT_INVALID`: the endpoint is not an HTTP address, or has credentials in it.
+- `WORKLOAD_GITHUB_UNANSWERED`: GitHub did not answer about pull requests: `gh` is not signed in here, or there is no network. What was known stays; the next ingestion asks again.
+- `WORKLOAD_INTERRUPTED`: the ingestion of a machine began and did not finish. What it stored stays.
+- `WORKLOAD_PROTOCOL`: the collector answered with something this version does not know. That part was refused.
+- `WORKLOAD_SOURCE_FORMAT`: a history has a layout this version does not know. It was left out.
+- `WORKLOAD_SOURCE_MISSING`: a note: the machine has no history of that client, or no `sysstat`.
+- `WORKLOAD_STORE_DAMAGED`: the store is not a database. Move `~/.local/share/homelab/workload/workload.db` away and ingest again.
+- `WORKLOAD_STORE_NEWER`: a newer homelab wrote the store. Nothing was changed. Update homelab.
+- `WORKLOAD_WINDOW`: `--window` is not one of the lengths it takes.
 
 ## The anchor's jobs
 

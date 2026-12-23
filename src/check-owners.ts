@@ -300,6 +300,26 @@ export const CHECK_OWNERS: CheckOwner[] = [
       'The machine is off or has no network: only someone near it, or whoever runs its host, can bring it back.',
   },
   {
+    pattern: 'workload-store',
+    manual:
+      'The workload store is a cache on this machine: update homelab when a newer one wrote it, or move the file away and run workload --ingest.',
+  },
+  {
+    pattern: 'workload-ingestion:*',
+    manual:
+      'workload --ingest takes in what is new and resumes what stopped: run it once the machine answers.',
+  },
+  {
+    pattern: 'workload-source:*',
+    manual:
+      'A history is written by the client that owns it: homelab reads the formats it knows and changes none.',
+  },
+  {
+    pattern: 'workload-schedule',
+    manual:
+      'Whether the profiler runs daily is the operator’s choice: workload --schedule enable or disable.',
+  },
+  {
     pattern: 'worker:pull-sync',
     manual:
       'Workers pull the published deployment from the bucket on a timer (homelab-worker-pull.timer). Inspect journalctl -u homelab-worker-pull on the worker; it retries by itself, waiting longer after each failure, an hour at most.',

@@ -53,6 +53,8 @@ Feature: The command catalog
         | models --unload |
         | models --add    |
         | models --remove |
+        | workload --benchmark |
+        | workload --schedule |
         | replace         |
         | rename          |
         | provision       |
@@ -79,6 +81,7 @@ Feature: The command catalog
         | runners        |
         | cache          |
         | models         |
+        | workload       |
         | replace        |
         | rename         |
         | provision      |

@@ -124,6 +124,8 @@ Feature: What a command prints with --json is published, and checked against wha
       And the only names left as "*" are the ones taken at run time:
         | fleet:enrollment:*        |
         | tool:*                    |
+        | workload-ingestion:*      |
+        | workload-source:*:*       |
 
     Scenario: An advisory check is never written as a failure that counts
       When schema/check-ids.json is read

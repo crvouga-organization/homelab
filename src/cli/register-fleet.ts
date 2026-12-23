@@ -18,6 +18,7 @@ import { fleet } from '../fleet-config';
 import { registerGithubVerify } from './github-verify';
 import { registerRunners } from './runners';
 import { registerModels } from './models';
+import { registerWorkload } from './workload';
 import { fleetRestore, type FleetRestoreOptions } from './fleet-restore';
 import { fleetValidate, type FleetValidateOptions } from './fleet-validate';
 import {
@@ -697,4 +698,5 @@ export function registerFleet(
   registerRunners(program, complete);
   registerCache(program, complete);
   registerModels(program, complete);
+  registerWorkload(program, complete);
 }
