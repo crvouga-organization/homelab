@@ -11,6 +11,7 @@ import './steps/validate';
 import './steps/usage';
 import './steps/dashboard';
 import './steps/models';
+import './steps/cache';
 import './steps/leftovers';
 
 runFeatures({

@@ -19,6 +19,7 @@ Feature: Every reader of a secret answers a blocked read the same way
       | bootstrap/worker-github.ts       | is answered by the reader it hands it to  |
       | src/account-password.ts          | is blocked through the shared answer      |
       | src/auth-checks.ts               | is answered by the reader it hands it to  |
+      | src/cli/cache.ts                | reports no check                          |
       | src/cli/fleet-node-lifecycle.ts  | is blocked through the shared answer      |
       | src/cli/fleet-node-rename.ts     | is blocked through the shared answer      |
       | src/cli/fleet-node-seed.ts       | is blocked through the shared answer      |

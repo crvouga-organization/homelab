@@ -73,7 +73,7 @@ function createProgram(
       `Release: ${releaseLabel(release)}`,
       'Groups: converge, check, state and the other machine commands.',
       'converge applies on invocation (--dry-run previews); --apply --yes is still accepted.',
-      'Preview until --apply --yes: repair, enroll. --json does not make a command read-only.',
+      'Preview until --apply --yes: cache, repair, enroll. --json does not make a command read-only.',
       'Agents: homelab commands --json. Menu: homelab --interactive.',
       ...(release.issues
         ? [

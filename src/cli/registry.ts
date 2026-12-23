@@ -187,6 +187,13 @@ export const COMMANDS: CommandSpec[] = [
       true,
     ],
     [
+      'cache',
+      'Share signed Turborepo artifacts',
+      'Preview a temporary loopback cache for --project. --apply --yes starts it in the foreground.',
+      ['turbo', 'build', 'artifacts'],
+      true,
+    ],
+    [
       'models',
       'List the models of the inference workers',
       'Read-only: what each inference worker serves, whether it is loaded, downloading or loads on demand, and where it was declared. --node selects workers.',

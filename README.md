@@ -367,6 +367,9 @@ changing a pin); a tool the lock does not name is refused. A project never
 publishes a global configuration. If anything replaces homelab's, `status` fails the check
 `tool:global-mise-config` until the next `converge`.
 
+For compatible builds, [share signed Turborepo outputs across workers](docs/turbo-cache.md)
+with an opt-in, temporary `homelab cache`. No cache starts during converge.
+
 ## Using it from code
 
 homelab has no library API. The package is the `homelab` command: it
