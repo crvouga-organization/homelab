@@ -1045,7 +1045,7 @@ function conclusions(
         if (saved === null || power === null || hardware.priceUsd === null)
           return null;
         const back = months(hardware.priceUsd, saved - power);
-        return `${how}: ${accounts} accounts (${usd(saved)} a month) given up, payback ${typeof back === 'number' ? `${back.toFixed(0)} months` : 'never'}`;
+        return `${how}: ${accounts} ${accounts === 1 ? 'account' : 'accounts'} (${usd(saved)} a month) given up, payback ${typeof back === 'number' ? `${back.toFixed(0)} months` : 'never'}`;
       });
       return `**One ${hardware.name}** at ${pct(plannedSpeed)} of the published speed takes ${pct(shares.at(-1)!.requests)} of all requests in the window and ${pct(shares[0]!.requests)} on the busiest day, if the model may do all of the work. ${money.every(Boolean) ? `Subscriptions, ${money.join('; ')}.` : 'What that saves is unknown until prices, electricity and the limits of the subscriptions are given.'}${must}`;
     });
@@ -1059,7 +1059,7 @@ function conclusions(
   const short = plans.separate.flatMap(({ source, before }) =>
     before?.short
       ? [
-          `**${source}**: the dearest week needed ${before.short} more accounts than there are. A GPU first fills that gap and saves nothing until it is closed.`,
+          `**${source}**: the dearest week needed ${before.short} more ${before.short === 1 ? 'account' : 'accounts'} than there are. A GPU first fills that gap and saves nothing until it is closed.`,
         ]
       : []
   );
