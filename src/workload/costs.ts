@@ -1,4 +1,8 @@
-import type { Assumptions } from './assumptions';
+import {
+  subscriptionSpend,
+  type Assumptions,
+  type Hardware,
+} from './assumptions';
 import { total, union, type Interval } from './intervals';
 import { tokensOf, type Request, type Scope } from './load';
 import {
@@ -137,12 +141,24 @@ function quotas(meter: Meter, scope: Scope): void {
   });
 }
 
+/** What one unit draws in a month, in US dollars. */
+export const electricityOf = (
+  { watts }: Pick<Hardware, 'watts'>,
+  {
+    electricityUsdPerKwh,
+    powerDutyCycle,
+  }: Pick<Assumptions, 'electricityUsdPerKwh' | 'powerDutyCycle'>
+): number | null =>
+  electricityUsdPerKwh === null
+    ? null
+    : (watts / 1000) * 24 * 30.4 * powerDutyCycle * electricityUsdPerKwh;
+
 function payback(
   meter: Meter,
   assumptions: Assumptions,
   monthly: number | null
 ): Table {
-  const spend = assumptions.monthlySubscriptionUsd;
+  const spend = subscriptionSpend(assumptions);
   meter.add({
     id: 'cost.subscriptions',
     label: 'Subscriptions actually paid in a month',
@@ -150,18 +166,11 @@ function payback(
     basis: 'estimated',
     sources: ['assumptions'],
     value: spend,
-    note: 'No history records it. Set monthlySubscriptionUsd in the assumptions.',
+    note: 'No history records it. Set subscriptions, or monthlySubscriptionUsd, in the assumptions.',
   });
   const rows = assumptions.hardware.flatMap((hardware) =>
     assumptions.servedShares.map((served) => {
-      const electricity =
-        assumptions.electricityUsdPerKwh === null
-          ? null
-          : (hardware.watts / 1000) *
-            24 *
-            30.4 *
-            assumptions.powerDutyCycle *
-            assumptions.electricityUsdPerKwh;
+      const electricity = electricityOf(hardware, assumptions);
       const months = (saved: number | null) => {
         if (
           hardware.priceUsd === null ||
@@ -199,7 +208,7 @@ function payback(
     rows: assumptions.hardware.some(({ priceUsd }) => priceUsd !== null)
       ? rows
       : [],
-    note: 'Needs priceUsd of the hardware, electricityUsdPerKwh and, for the first of the two, monthlySubscriptionUsd in the assumptions. Blank where a price is not in the assumptions, or where nothing is saved. Only the subscription column is money that would stop being paid, and only if the subscription is given up. It says nothing about whether the local model does the work as well.',
+    note: 'Needs priceUsd of the hardware, electricityUsdPerKwh and, for the first of the two, subscriptions or monthlySubscriptionUsd in the assumptions. Blank where a price is not in the assumptions, or where nothing is saved. Only the subscription column is money that would stop being paid, and only if the subscription is given up. It says nothing about whether the local model does the work as well.',
   });
 }
 

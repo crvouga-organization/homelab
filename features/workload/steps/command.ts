@@ -2,10 +2,8 @@ import { expect } from 'bun:test';
 import { Command } from 'commander';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  registerWorkload,
-  type WorkloadServices,
-} from '../../../src/cli/workload';
+import { registerWorkload } from '../../../src/cli/workload';
+import type { WorkloadServices } from '../../../src/cli/workload-shared';
 import type { HubRequest } from '../../../src/monitoring/enroll';
 import type { Platform, ScheduledJob } from '../../../src/platform/types';
 import { ingestHub, ingestPulls } from '../../../src/workload/services';
@@ -67,6 +65,7 @@ const services = (world: WorkloadWorld): WorkloadServices => ({
     now: () => 0,
     sleep: () => Promise.resolve(),
   },
+  tools: () => Promise.resolve({ path: ['/tools/bin'], mounts: ['/tools'] }),
   key: undefined,
   platform: platform(world),
   release: { ...published, version: releases.get(world) ?? published.version },

@@ -1,5 +1,5 @@
 import type { Activity } from './activity';
-import type { Assumptions, Hardware, Model } from './assumptions';
+import type { Assumptions, Cache, Hardware, Model } from './assumptions';
 import {
   clip,
   durations,
@@ -9,6 +9,7 @@ import {
   type Interval,
 } from './intervals';
 import { inferring, type Scope } from './load';
+import { cachesOf, cacheTable, fit, GIB, type Fit } from './memory';
 import {
   groupBy,
   share,
@@ -31,53 +32,6 @@ import { dayOf, demandRates, residentContexts } from './usage';
  * every row: a model runs on one GPU, its weights and all of its KV cache in
  * that GPU's memory. Nothing is offloaded and nothing is split; more demand
  * means more independent replicas. */
-const GIB = 2 ** 30;
-
-type Variant = Model['variants'][number];
-
-interface Fit {
-  /** Bytes left for the KV cache; not above 0 when the model does not fit. */
-  budget: number;
-  perToken: number;
-  /** Bytes of a sequence whatever its length: its sliding windows. */
-  perSequence: number;
-  /** The longest context of one request alone. */
-  longest: number;
-}
-
-export function fit(
-  hardware: Hardware,
-  model: Model,
-  variant: Variant,
-  assumptions: Pick<Assumptions, 'kvBytesPerValue' | 'overheadGiB'>
-): Fit {
-  const perLayer =
-    2 * model.kvHeads * model.headDim * assumptions.kvBytesPerValue;
-  const perToken =
-    perLayer *
-    sum(
-      model.attention.map(({ layers, window }) =>
-        window === null ? layers : 0
-      )
-    );
-  const perSequence =
-    perLayer *
-    sum(model.attention.map(({ layers, window }) => layers * (window ?? 0)));
-  const budget =
-    hardware.memoryGiB * GIB * hardware.usableShare -
-    variant.weightsBytes -
-    assumptions.overheadGiB * GIB;
-  return {
-    budget,
-    perToken,
-    perSequence,
-    longest: Math.max(
-      0,
-      Math.min(model.maxContext, Math.floor((budget - perSequence) / perToken))
-    ),
-  };
-}
-
 interface Held {
   timeline: Timeline;
   tokens: Float64Array;
@@ -181,54 +135,69 @@ function kinds(hardware: Hardware[]): Hardware[] {
   });
 }
 
-function memoryRows(demand: Demand, assumptions: Assumptions): Cell[][] {
-  return kinds(assumptions.hardware).flatMap((hardware) =>
-    assumptions.models.flatMap((model) =>
-      model.variants.map((variant): Cell[] => {
-        const name = [hardware.name, model.name, variant.precision];
-        const weights = variant.weightsBytes / GIB;
-        const found = fit(hardware, model, variant, assumptions);
-        if (found.longest < 1)
-          return [
-            ...name,
-            variant.basis,
-            weights,
-            'no',
-            ...Array<null>(5 + 2 * assumptions.growth.length).fill(null),
-          ];
-        const context = demand.context(found.longest);
-        const slots = Math.floor(
-          found.budget / (context * found.perToken + found.perSequence)
-        );
-        const replicas = (kind: 'flying' | 'resident') =>
-          assumptions.growth.map((growth) =>
-            Math.ceil(
-              (demand.bytes(kind, found) *
-                growth *
-                (1 + assumptions.headroom)) /
-                found.budget
-            )
-          );
-        return [
-          ...name,
-          variant.basis,
-          weights,
-          'yes',
-          found.budget / GIB,
-          found.longest,
-          demand.servable(found.longest),
-          context,
-          slots,
-          ...replicas('flying'),
-          ...replicas('resident'),
-        ];
-      })
-    )
+function memoryRow(
+  demand: Demand,
+  assumptions: Assumptions,
+  [hardware, model, variant, cache]: [
+    Hardware,
+    Model,
+    Model['variants'][number],
+    Cache,
+  ]
+): Cell[] {
+  const about = [
+    hardware.name,
+    model.name,
+    variant.precision,
+    cache.name,
+    variant.basis,
+    (variant.weightsBytes + (model.drafter?.weightsBytes ?? 0)) / GIB,
+  ];
+  const found = fit(hardware, model, variant, { ...assumptions, cache });
+  if (found.longest < 1)
+    return [
+      ...about,
+      'no',
+      ...Array<null>(5 + 2 * assumptions.growth.length).fill(null),
+    ];
+  const context = demand.context(found.longest);
+  const slots = Math.floor(
+    found.budget / (context * found.perToken + found.perSequence)
   );
+  const replicas = (kind: 'flying' | 'resident') =>
+    assumptions.growth.map((growth) =>
+      Math.ceil(
+        (demand.bytes(kind, found) * growth * (1 + assumptions.headroom)) /
+          found.budget
+      )
+    );
+  return [
+    ...about,
+    'yes',
+    found.budget / GIB,
+    found.longest,
+    demand.servable(found.longest),
+    context,
+    slots,
+    ...replicas('flying'),
+    ...replicas('resident'),
+  ];
 }
 
+const memoryRows = (demand: Demand, assumptions: Assumptions): Cell[][] =>
+  kinds(assumptions.hardware).flatMap((hardware) =>
+    assumptions.models.flatMap((model) =>
+      model.variants.flatMap((variant) =>
+        cachesOf(model, assumptions).map((cache) =>
+          memoryRow(demand, assumptions, [hardware, model, variant, cache])
+        )
+      )
+    )
+  );
+
 /** For each model on each hardware the most precise variant that still takes
- * the planning context, or the one that takes the longest. */
+ * the planning context, or the one that takes the longest, with the cache
+ * precision its vendor names first. */
 function choices(rows: Cell[][], columns: string[]): Cell[][] {
   const at = (name: string) => columns.indexOf(name);
   const [weights, longest, context] = [
@@ -238,7 +207,9 @@ function choices(rows: Cell[][], columns: string[]): Cell[][] {
   ];
   const fits = rows.filter((row) => row[at('Fits')] === 'yes');
   return [...groupBy(fits, (row) => `${row[0]}\n${row[1]}`).values()].map(
-    (variants) => {
+    (all) => {
+      const cache = at('KV precision');
+      const variants = all.filter((row) => row[cache] === all[0]![cache]);
       const most = Math.max(...variants.map((row) => Number(row[context])));
       const able = variants.filter((row) => Number(row[longest]) >= most);
       return able.sort((a, b) => Number(b[weights]) - Number(a[weights]))[0]!;
@@ -434,6 +405,7 @@ export function capacity(
     'Hardware',
     'Model',
     'Precision',
+    'KV precision',
     'Weights are',
     'Weights (GiB)',
     'Fits',
@@ -463,13 +435,14 @@ export function capacity(
       rows: demandRows(scope, demand, rates, assumptions),
       note: 'Growth is linear: that many times the same work at the same hours. Simultaneous requests are scaled up for those whose time is unknown.',
     }),
+    cacheTable(assumptions, scope.window.label),
     table({
       ...common,
       id: 'capacity_choice',
       title: 'What one GPU holds, by memory alone',
-      columns: columns.slice(0, 3).concat(chosen),
+      columns: columns.slice(0, 4).concat(chosen),
       rows: choices(memory, columns).map((row) => [
-        ...row.slice(0, 3),
+        ...row.slice(0, 4),
         ...chosen.map((name) => row[columns.indexOf(name)] ?? null),
       ]),
       note: 'For each model the most precise variant that takes the planning context, or else the longest. Replicas are a lower bound: contexts are taken to fill each one without gaps. Whether a replica is fast enough only a benchmark shows. A longer request counts as compacted to the longest context.',

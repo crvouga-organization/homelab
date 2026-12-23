@@ -20,10 +20,32 @@ const hardware = z.strictObject({
   note: z.string().optional(),
 });
 
+const link = z.url({ protocol: /^https$/ }).max(300);
+const day = z.string().regex(/^\d{4}-\d\d-\d\d$/);
+
+/** How an engine stores keys and values: bytes for each value, block scales
+ * included. */
+const cache = z.strictObject({
+  name,
+  bytesPerValue: positive,
+  /** Of the layers with a window; as the others when absent. */
+  windowBytesPerValue: positive.optional(),
+  indexBytesPerValue: positive.optional(),
+  /** What an engine's own log came to: its pool divided by the tokens it said
+   * it holds. Padding, state checkpoints and drafts are in it. */
+  engine: z
+    .strictObject({ poolGiB: positive, tokens: positive, source: link })
+    .optional(),
+});
+export type Cache = z.infer<typeof cache>;
+
 const model = z.strictObject({
   name,
+  repository: z.string().max(200).optional(),
   /** The Hugging Face commit the figures were read from. */
   revision: z.string().optional(),
+  /** When they were read. */
+  checked: day.optional(),
   /** Layers that keep keys and values: of every token, or of a window. */
   attention: z
     .array(
@@ -36,16 +58,46 @@ const model = z.strictObject({
   kvHeads: z.number().int().positive(),
   headDim: z.number().int().positive(),
   maxContext: z.number().int().positive(),
+  /** Values a sparse-attention index keeps of each token in each layer
+   * without a window. */
+  indexValues: positive.optional(),
+  /** Recurrent state of the linear-attention layers, for each sequence. */
+  stateBytes: z.number().nonnegative().optional(),
+  /** What speculative decoding adds: weights and a cache of its own. */
+  drafter: z
+    .strictObject({
+      name,
+      revision: z.string().optional(),
+      weightsBytes: z.number().nonnegative(),
+      layers: z.number().int().positive(),
+      window: z.number().int().positive().nullable(),
+      kvHeads: z.number().int().positive(),
+      headDim: z.number().int().positive(),
+      /** As the model's own cache when absent. */
+      bytesPerValue: positive.optional(),
+    })
+    .optional(),
+  /** Cache precisions the engines offer, the vendor's own choice first.
+   * Without any, `kvBytesPerValue` holds. */
+  caches: z.array(cache).min(1).optional(),
   variants: z
     .array(
       z.strictObject({
         precision: name,
+        repository: z.string().max(200).optional(),
+        revision: z.string().optional(),
         weightsBytes: positive,
         basis: z.enum(['published', 'estimated']),
+        note: z.string().max(300).optional(),
       })
     )
     .min(1),
   note: z.string().optional(),
+});
+
+const percentiles = z.strictObject({
+  median: z.number().nonnegative(),
+  p95: z.number().nonnegative(),
 });
 
 /** One measured run, as `--benchmark` writes it. */
@@ -58,8 +110,58 @@ export const benchmarkResult = z.strictObject({
   /** Uncached prompt tokens. */
   promptTokensPerSecond: positive.nullable(),
   source: z.string().min(1).max(200),
+  /** The cache precision the engine ran with. */
+  cache: name.optional(),
+  /** Tokens of one prompt, when all were of one length. */
+  promptTokens: positive.optional(),
+  /** Output while decoding, prompts not counted. */
+  decodeTokensPerSecond: positive.nullable().optional(),
+  firstTokenSeconds: percentiles.nullable().optional(),
+  interTokenSeconds: percentiles.nullable().optional(),
+  queueSeconds: z.number().nonnegative().nullable().optional(),
+  cacheHitRate: z.number().min(0).max(1).nullable().optional(),
+  memoryGiB: positive.nullable().optional(),
+  /** Whether the engine was seen to keep to one GPU and its memory. */
+  rules: z.enum(['verified', 'unverified']).optional(),
 });
 export type BenchmarkResult = z.infer<typeof benchmarkResult>;
+
+/** A speed someone else published. Never mixed with one measured here. */
+const publishedResult = z.strictObject({
+  hardware: name,
+  model: name,
+  precision: name,
+  cache: name.optional(),
+  workload: z.string().min(1).max(120),
+  concurrency: positive.nullable(),
+  promptTokens: positive.nullable(),
+  /** While decoding when `decode`, else with the prompts in the time. */
+  outputTokensPerSecond: positive.nullable(),
+  decode: z.boolean(),
+  promptTokensPerSecond: positive.nullable(),
+  gpus: z.number().int().positive(),
+  offload: z.enum(['none', 'cpu', 'disk']),
+  source: link,
+  checked: day,
+});
+export type PublishedResult = z.infer<typeof publishedResult>;
+
+/** One set of engineering tasks one model worked through. */
+export const evaluationResult = z.strictObject({
+  model: name,
+  precision: name,
+  cache: name.optional(),
+  tasks: z.number().int().positive(),
+  resolved: z.number().int().nonnegative(),
+  /** Runs that failed for a reason other than the model. */
+  invalid: z.number().int().nonnegative(),
+  medianSeconds: z.number().nonnegative().nullable(),
+  medianOutputTokens: z.number().nonnegative().nullable(),
+  /** Digest of the task set: only results over the same one compare. */
+  set: z.string().regex(/^[0-9a-f]{16}$/),
+  source: z.string().min(1).max(200),
+});
+export type EvaluationResult = z.infer<typeof evaluationResult>;
 
 const assumptions = z.strictObject({
   version: z.literal(1),
@@ -79,7 +181,23 @@ const assumptions = z.strictObject({
   ]),
   waitTargetSeconds: z.number().nonnegative(),
   waitQuantile: ratio,
+  /** The time to the first token that share of requests may take. */
+  firstTokenTargetSeconds: positive,
+  /** How much longer than recorded the agents may work: 1.5 is half more. */
+  slowdownTarget: z.number().min(1),
+  /** Requests one engine runs at once. */
+  maxSequences: z.number().int().positive(),
+  /** The most replicas looked at. */
+  maxReplicas: z.number().int().positive().max(256),
   monthlySubscriptionUsd: price,
+  /** The same by plan. When there is any, their sum is what is paid. */
+  subscriptions: z.array(
+    z.strictObject({
+      name,
+      monthlyUsd: z.number().nonnegative(),
+      count: z.number().int().positive().default(1),
+    })
+  ),
   electricityUsdPerKwh: price,
   /** Mean share of its rated power a unit draws over a month. */
   powerDutyCycle: ratio,
@@ -91,35 +209,72 @@ const assumptions = z.strictObject({
   hardware: z.array(hardware),
   models: z.array(model),
   benchmarks: z.array(benchmarkResult),
+  published: z.array(publishedResult),
+  evaluations: z.array(evaluationResult),
 });
 export type Assumptions = z.infer<typeof assumptions>;
 export type Hardware = Assumptions['hardware'][number];
 export type Model = Assumptions['models'][number];
 
-const NAMED = ['hardware', 'models'] as const;
+/** US dollars a month for all subscriptions, or null when nobody said. */
+export const subscriptionSpend = ({
+  subscriptions,
+  monthlySubscriptionUsd,
+}: Pick<Assumptions, 'subscriptions' | 'monthlySubscriptionUsd'>):
+  number | null =>
+  subscriptions.length
+    ? subscriptions.reduce(
+        (total, { monthlyUsd, count }) => total + monthlyUsd * count,
+        0
+      )
+    : monthlySubscriptionUsd;
 
-/** The defaults with a file's own values over them. Hardware and models are
- * added to the known ones, or replace the one of the same name. */
-export function loadAssumptions(file?: string): Assumptions {
-  if (!file) return assumptions.parse(defaults);
-  let given: Record<string, unknown>;
+const NAMED = ['hardware', 'models'] as const;
+const ADDED = ['benchmarks', 'evaluations'] as const;
+
+type Given = Record<string, unknown>;
+
+function readGiven(file: string): Given {
   try {
-    given = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    return JSON.parse(readFileSync(file, 'utf8')) as Given;
   } catch {
     throw new Error('WORKLOAD_ASSUMPTIONS_UNREADABLE');
   }
-  const merged: Record<string, unknown> = { ...defaults, ...given };
+}
+
+/** One file's values over what is known. Hardware and models are added, or
+ * complete the one of the same name; measured results add up. */
+function over(known: Given, given: Given): Given {
+  const merged: Given = { ...known, ...given };
   for (const key of NAMED) {
     const own = given[key];
     if (!Array.isArray(own)) continue;
     const entries = own as { name?: unknown }[];
-    const known = defaults[key].map((entry) => ({
+    const before = (known[key] as { name: string }[]).map((entry) => ({
       ...entry,
       ...entries.find(({ name }) => name === entry.name),
     }));
-    const names = new Set<unknown>(known.map(({ name }) => name));
-    merged[key] = [...known, ...entries.filter(({ name }) => !names.has(name))];
+    const names = new Set<unknown>(before.map(({ name }) => name));
+    merged[key] = [
+      ...before,
+      ...entries.filter(({ name }) => !names.has(name)),
+    ];
   }
+  for (const key of ADDED)
+    if (Array.isArray(given[key]))
+      merged[key] = [
+        ...(known[key] as unknown[]),
+        ...(given[key] as unknown[]),
+      ];
+  return merged;
+}
+
+/** The defaults with each file's own values over them, in turn. */
+export function loadAssumptions(files: string | string[] = []): Assumptions {
+  const merged = [files]
+    .flat()
+    .map(readGiven)
+    .reduce(over, defaults as Given);
   const parsed = assumptions.safeParse(merged);
   if (!parsed.success) throw new Error('WORKLOAD_ASSUMPTIONS_INVALID');
   return parsed.data;
