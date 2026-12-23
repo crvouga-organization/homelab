@@ -361,11 +361,44 @@ def remove(path, dry_run):
     return size
 
 
-def git_operation(gdir):
+def git_operation(gdir, *, pack_inventory=None):
     admin = Path(gdir)
-    return any(admin.glob('*.lock')) or any((admin / name).exists() for name in (
-        'locked', 'MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD',
-        'rebase-apply', 'rebase-merge', 'sequencer', 'BISECT_START', 'gc.pid'))
+    if any((admin / name).exists() for name in (
+            'locked', 'MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD',
+            'rebase-apply', 'rebase-merge', 'sequencer', 'BISECT_START')):
+        return True
+    markers = [*admin.glob('*.lock')]
+    pidfile = admin / 'gc.pid'
+    if os.path.lexists(pidfile):
+        markers.append(pidfile)
+    if pack_inventory is None:
+        return bool(markers)
+    return any(pack_marker_busy(path, pack_inventory) for path in markers)
+
+
+def pack_marker_busy(path, opened):
+    # Only the worker's pack pass has a full host inventory. Never remove a
+    # marker or relax the lock checks for checkout, cache or worktree removal.
+    if path.name != 'gc.pid' and not re.fullmatch(
+            r'(?:tgrep-daemon-v1|copilot-tgrep-start-v1|superconductor-mutation|'
+            r't3-checkpoint-index-[0-9a-f-]{36}|index[.]t3-refresh-[0-9]+-[0-9]+)[.]lock', path.name):
+        return True
+    info = path.lstat()
+    if (str(path) in opened or not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_nlink != 1 or info.st_mtime >= time.time() - 12 * HOUR):
+        return True
+    if path.name != 'gc.pid':
+        return False
+    # Git's gc.pid expires after 12 hours. Also require a dead PID and a
+    # local block device if the hostname changed since the last collection.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as handle:
+        if not os.path.samestat(info, os.fstat(handle.fileno())):
+            return True
+        match = re.fullmatch(rb'([1-9][0-9]{0,9}) ([^\s]+)\n?', handle.read(512))
+    if not match or info.st_size >= 512 or Path('/proc', match[1].decode()).exists():
+        return True
+    device = f'{os.major(info.st_dev)}:{os.minor(info.st_dev)}'
+    return match[2] != os.fsencode(socket.gethostname()) and not Path('/sys/dev/block', device).exists()
 
 
 def collect_checkouts(home, idle_seconds, max_depth, busy, now, dry_run):
@@ -1351,7 +1384,7 @@ def stale_bytes(fd, cutoff):
     return size
 
 
-def collect_scratch(root, busy, cutoff, patterns, dry_run, entries=None):
+def collect_scratch(root, busy, cutoff, patterns, dry_run, entries=None, validate=None):
     """Removes whole agent scratch directories (--scratch PATTERN) nothing has
     changed since cutoff and no process uses: a verification run or an agent
     session's scratchpad. Only the worker user removes them."""
@@ -1375,6 +1408,8 @@ def collect_scratch(root, busy, cutoff, patterns, dry_run, entries=None):
             try:
                 info = os.fstat(fd)
                 if info.st_uid != uid or info.st_dev != os.fstat(parent).st_dev:
+                    continue
+                if validate and not validate(fd):
                     continue
                 size = stale_bytes(fd, cutoff)
                 if size is None:
@@ -1441,7 +1476,9 @@ def open_files(proc, lsof=False):
 def expire_packs(common, opened, cutoff, dry, limit=None, uid=None):
     """An ordinary reader of a finished pack needn't pin abandoned downloads."""
     directory = common / 'objects/pack'
-    if not directory.is_dir() or directory.resolve() != directory or git_operation(common):
+    inventory = opened if uid is not None else None
+    if (not directory.is_dir() or directory.resolve() != directory
+            or git_operation(common, pack_inventory=inventory)):
         return 0, 0
     if any(path.startswith(str(directory / 'tmp_pack_')) for path in opened):
         return 0, 0
@@ -1459,7 +1496,7 @@ def expire_packs(common, opened, cutoff, dry, limit=None, uid=None):
                     continue
                 info = entry.stat(follow_symlinks=False)
                 if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != owner
-                        or info.st_mtime >= cutoff or git_operation(common)):
+                        or info.st_mtime >= cutoff or git_operation(common, pack_inventory=inventory)):
                     continue
                 current = os.stat(entry.name, dir_fd=fd, follow_symlinks=False)
                 if not os.path.samestat(info, current) or current.st_mtime_ns != info.st_mtime_ns:
