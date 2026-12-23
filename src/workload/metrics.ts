@@ -7,6 +7,8 @@ export type Basis =
   | 'measured'
   /** Computed here from recorded instants and counts by a stated rule. */
   | 'derived'
+  /** Measured by somebody else on other machines, with the source named. */
+  | 'published'
   /** Depends on an assumption or a price that was not measured. */
   | 'estimated'
   /** No source has it. Never shown as zero. */

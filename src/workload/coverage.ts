@@ -43,7 +43,7 @@ export const GAPS: readonly (readonly [
   [
     'What was paid',
     'Subscriptions are in no history.',
-    'Set monthlySubscriptionUsd in the assumptions.',
+    'Set subscriptions, or monthlySubscriptionUsd, in the assumptions.',
   ],
   [
     'GPU telemetry',

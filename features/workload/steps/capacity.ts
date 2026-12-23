@@ -2,7 +2,7 @@ import { expect } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadAssumptions } from '../../../src/workload/assumptions';
-import { fit } from '../../../src/workload/capacity';
+import { fit } from '../../../src/workload/memory';
 import type { DataTable } from '../../support/gherkin';
 import { assumptionsOf } from './facts';
 import { workload } from './world';

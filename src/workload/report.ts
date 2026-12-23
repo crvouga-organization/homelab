@@ -1,3 +1,4 @@
+import { accounting } from './accounting';
 import { activity, type Activity } from './activity';
 import type { Assumptions } from './assumptions';
 import { capacity } from './capacity';
@@ -7,6 +8,8 @@ import { buckets, clip, overlap, type Interval } from './intervals';
 import { asOf, Lineage, narrow, scopeOf, windowOf, type Scope } from './load';
 import { machines } from './machines';
 import { table, type Metric, type Table } from './metrics';
+import { qualityTable } from './quality';
+import { publishedTable, replayTables } from './replay';
 import type { WorkloadStore } from './store';
 import { tasks } from './tasks';
 import { tooling } from './tooling';
@@ -15,7 +18,7 @@ import { demandRates, usage } from './usage';
 /** One report: a pure function of the store, the instant it is as of and the
  * assumptions. Made again from the same three it is the same, byte for byte.
  */
-export const REPORT_VERSION = 1;
+export const REPORT_VERSION = 2;
 export const WINDOWS = ['24h', '7d', '30d', '90d', 'lifetime'] as const;
 
 export interface Section {
@@ -200,13 +203,18 @@ export function analyseWindow(
       id: 'capacity',
       title: 'Capacity for local inference',
       metrics: [],
-      tables: capacity(scope, work, assumptions),
+      tables: [
+        ...capacity(scope, work, assumptions),
+        ...settled(replayTables(scope, assumptions)),
+        publishedTable(assumptions, scope.window.label),
+        qualityTable(assumptions, scope.window.label),
+      ],
     },
     {
       id: 'coverage',
       title: 'Coverage and missing telemetry',
       metrics: [],
-      tables: coverage(scope),
+      tables: [accounting(scope), ...coverage(scope)],
     },
   ];
   sections[0]!.tables.push(hourly(scope, work));

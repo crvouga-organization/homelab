@@ -206,23 +206,96 @@ function candidates(choice: Table, name: string): string {
   return `**${name}**: units for today’s requests in flight, by memory alone. Most requests uncompacted: ${about(broadest)}.${broadest === least ? '' : ` Fewest units: ${about(least)}.`}`;
 }
 
+type Find = (id: string) => Table | undefined;
+
+/** A row by the start of its columns' labels. */
+const reader = (table: Table) => (row: Cell[], label: string) =>
+  row[table.columns.findIndex((column) => column.label.startsWith(label))] ??
+  null;
+
+/** What the simulation of the busiest day came to, and what it rests on. */
+function replayed(table: Find): string[] {
+  const replay = table('capacity_replay');
+  const growth = table('capacity_growth');
+  if (!replay?.rows.length || !growth) return [];
+  const [of, grown] = [reader(replay), reader(growth)];
+  const key = (row: Cell[]) => row.slice(0, 5).join('|');
+  const slower = new Map(
+    growth.rows.map((row) => [
+      key(row),
+      grown(row, 'Replicas at half the speed'),
+    ])
+  );
+  const day = replay.rows.filter((row) =>
+    String(of(row, 'Load')).startsWith('busiest day')
+  );
+  const missing = replay.rows
+    .filter((row) => String(of(row, 'Speeds')).startsWith('none'))
+    .map((row) => `${row[1]} on ${row[0]}`);
+  return [
+    ...day.map((row) => {
+      const count = of(row, 'Replicas');
+      const half = slower.get(key(row));
+      const enough =
+        typeof count === 'number'
+          ? `${count} independent ${count === 1 ? 'replica carries' : 'replicas carry'} the busiest day${half == null ? '' : `, ${half} if it is half as fast`}`
+          : `no number of replicas looked at (${count}) meets the targets on the busiest day; the first token takes ${short(Number(of(row, 'p95 first token')))} s at p95`;
+      return `**${row[0]}, ${row[1]} ${row[2]}** (estimated: simulated from ${row[4] === 'published' ? 'published speeds' : 'speeds measured here'}): ${enough}.`;
+    }),
+    ...(missing.length
+      ? [
+          `No usable speed is known for ${missing.join('; ')}. Nothing is concluded about them beyond memory.`,
+        ]
+      : []),
+  ];
+}
+
+/** Machines whose tasks waited for the disk for hours. */
+function waited(table: Find): string[] {
+  const HOURS = 2;
+  const pressure = table('machine_io');
+  if (!pressure) return [];
+  const of = reader(pressure);
+  return pressure.rows
+    .filter((row) => Number(of(row, 'Hours at')) >= HOURS)
+    .map(
+      (row) =>
+        `**${row[0]}** waited for its disk for ${short(Number(of(row, 'Hours at')))} h (derived). It points to ${of(row, 'Points to')}. ${of(row, 'What helps')}`
+    );
+}
+
+function unmeasured({ assumptions }: Report): string[] {
+  return [
+    ...(assumptions.benchmarks.length
+      ? []
+      : [
+          'No speed was measured here. Replicas rest on memory and on speeds others published. Run the exported benchmarks on a rented or borrowed unit before buying.',
+        ]),
+    ...(assumptions.evaluations.length
+      ? []
+      : [
+          'No model was evaluated on your tasks, so nothing here says that one can do the work.',
+        ]),
+  ];
+}
+
 /** Statements that follow from the numbers by a fixed rule. */
 export function findings(report: Report): string[] {
-  const table = (id: string) =>
+  const table: Find = (id) =>
     report.sections.flatMap(({ tables }) => tables).find((t) => t.id === id);
   const choice = table('capacity_choice');
   const names = new Set(choice?.rows.map((row) => String(row[0])));
-  const found = [...names].map((name) => candidates(choice!, name));
+  const found = [
+    ...replayed(table),
+    ...[...names].map((name) => candidates(choice!, name)),
+  ];
   const slots = table('queue_slots');
   const now = slots?.rows[0];
   if (now)
     found.push(
       `On the busiest day (${slots.window}) ${now[2]} request slots would have kept waiting within the target.`
     );
-  if (!report.assumptions.benchmarks.length)
-    found.push(
-      'No speed was measured on candidate hardware, so replicas are sized by memory alone. Run the exported benchmarks on a rented or borrowed unit before buying.'
-    );
+  found.push(...unmeasured(report), ...waited(table));
   if (report.interrupted.length)
     found.push(
       `The last ingestion did not finish on: ${report.interrupted.join('; ')}.`
@@ -273,7 +346,7 @@ function preamble(report: Report): string {
   return [
     '# Agent workload',
     `As of ${report.asOf}. Window: ${window.window}, from ${window.from}. ${observed}`,
-    '**Measured** was recorded by a source and only counted here. **Derived** was computed from records by a stated rule. **Estimated** rests on a price or an assumption. **Unavailable** is in no source and is never shown as zero.',
+    '**Measured** was recorded by a source and only counted here. **Derived** was computed from records by a stated rule. **Published** was measured by someone else on their machine. **Estimated** rests on a price, an assumption, a published speed or a simulation. **Unavailable** is in no source and is never shown as zero.',
   ].join('\n\n');
 }
 

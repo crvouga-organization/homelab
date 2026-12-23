@@ -193,15 +193,17 @@ can serve inference without Docker Desktop.
 
 `homelab workload` measures what the coding agents of your fleet did: how many
 ran at once, their requests, tokens, context, tools and pull requests. It then
-works out how many GPUs serving that locally would take, now and at 2, 5 and
-10 times the work. It reads local histories and calls no model.
+works out how many independent GPUs serving that locally would take. It reads
+local histories and calls no model. It also exports your work as a load test
+and as engineering tasks, to measure a rented or bought GPU before you decide.
 
 ```sh
 npx @crvouga/homelab workload --ingest --window 30d
 ```
 
 [The agent workload profiler](docs/workload.md) explains the sources, the
-rules, the assumptions and the limits.
+rules, the assumptions, the limits and [how to measure
+hardware](docs/workload.md#measure-hardware).
 
 ## Worker monitoring snapshot
 

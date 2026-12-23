@@ -214,3 +214,26 @@ Feature: Tools, tasks, machines and costs are measured with their limits
         | Hardware | Share of work served | Electricity (USD/month) | Months against subscriptions |
         | A card   | 0.5                  | 72.96                   | 20                           |
         | A card   | 0.1                  | 72.96                   | -                            |
+
+  Rule: Waiting for the disk is traced to what was short
+
+    Scenario: Memory pressure at the same time points to memory
+      Given these session facts:
+        | key | source |
+        | a   | claude |
+      And these request facts:
+        | session | start | end   |
+        | a       | 10:00 | 11:00 |
+      And these sample facts:
+        | at    | source  | span | ioPressure | memoryPressure |
+        | 10:10 | sysstat | 600  | 90         | 70             |
+        | 10:20 | sysstat | 600  | 60         | 40             |
+        | 12:00 | sysstat | 600  | 1          | 0              |
+      And these sample facts of "worker-two":
+        | key | machine    | at    | source  | span | ioPressure | memoryPressure |
+        | x   | worker-two | 10:10 | sysstat | 600  | 50         | 0              |
+      When the last "24h" are reported
+      Then the table "machine_io" has:
+        | Machine    | Hours at 30% or more | Highest (%) | Active agents then | Points to                                       |
+        | worker-one | 0.3333               | 90          | 1                  | short memory: files are dropped and read again |
+        | worker-two | 0.1667               | 50          | 0                  | reads, with memory to spare                     |

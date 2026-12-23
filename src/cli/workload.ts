@@ -1,17 +1,14 @@
 import type { Command } from 'commander';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { FleetUsageError } from '../errors';
 import { fleet } from '../fleet-config';
-import type { HubRequest } from '../monitoring/enroll';
 import { hubAccess } from '../monitoring/hub-access';
 import { currentPlatform } from '../platform';
-import type { Platform } from '../platform/types';
 import { INSTALL_TIMEOUT_MS } from '../release-install';
 import { runCommand } from '../runner';
 import { hostId, hubUrl } from '../topology';
-import type { Runner } from '../types';
 import { loadAssumptions, type Assumptions } from '../workload/assumptions';
 import { doctor, type Finding } from '../workload/doctor';
 import {
@@ -29,82 +26,37 @@ import {
 } from '../workload/output';
 import { findings, markdown, short } from '../workload/render';
 import { analyseWindow, anonymous, openScope } from '../workload/report';
-import {
-  importable,
-  readBenchmark,
-  runBenchmark,
-  type BenchmarkRun,
-  type RunnerServices,
-} from '../workload/runner';
 import type { SourceStatus } from '../workload/schema';
 import { ingestHub, ingestPulls } from '../workload/services';
-import { WorkloadStore, workloadRoot } from '../workload/store';
-import {
-  bundleCollector,
-  collectorTransport,
-  type Transport,
-} from '../workload/transport';
+import { workloadRoot } from '../workload/store';
+import { bundleCollector, collectorTransport } from '../workload/transport';
 import type { CommandOutcome } from './contracts';
 import {
   installReleaseCommand,
   publishedRelease,
   release,
   scheduledEnvironment,
-  type Release,
 } from './fleet-sync-schedule';
 import { commandNames } from './names';
 import { projectDirectory } from './project';
+import { benchmarked, drafted, evaluate } from './workload-measure';
+import {
+  DEFAULT_WINDOW,
+  directoryOf,
+  outcome,
+  whole,
+  windowOption,
+  withStore,
+  type WorkloadOptions,
+  type WorkloadServices,
+} from './workload-shared';
 
 /** What the agents of this fleet did, and what it would take to serve them
  * locally. docs/workload.md explains the sources, the rules and the limits. */
-export interface WorkloadOptions {
-  discover?: boolean;
-  ingest?: boolean;
-  capacity?: boolean;
-  doctor?: boolean;
-  /** `true` for a flag given without its value. */
-  export?: string | true;
-  benchmark?: string | true;
-  schedule?: string | true;
-  node?: string[];
-  window?: string;
-  until?: string;
-  out?: string;
-  assumptions?: string;
-  anonymous?: boolean;
-  retainDays?: string;
-  profile?: string;
-  model?: string;
-  concurrency?: string;
-  rate?: string;
-  requests?: string;
-  context?: string;
-  hardware?: string;
-  precision?: string;
-  allowExternal?: boolean;
-  apply?: boolean;
-  yes?: boolean;
-}
-
-export interface WorkloadServices {
-  /** The profiler's directory on this machine. */
-  root: string;
-  machines: string[];
-  now: () => Date;
-  transport: () => Promise<Transport>;
-  hub: () => Promise<HubRequest>;
-  run: Runner;
-  benchmark: RunnerServices;
-  key: string | undefined;
-  platform: Platform;
-  release: Release;
-  project: string | null;
-}
 
 export const WORKLOAD_LABEL = 'dev.homelab.workload';
 const DAY_SECONDS = 86_400;
 const RETAIN_DAYS = 730;
-const DEFAULT_WINDOW = '30d';
 
 const REMEDIES: Record<string, string> = {
   WORKLOAD_EMPTY:
@@ -119,30 +71,23 @@ const REMEDIES: Record<string, string> = {
     'The benchmark file is not one this version exports. Run homelab workload --export benchmark again.',
   WORKLOAD_ENDPOINT_INVALID:
     '--benchmark takes the base URL of an OpenAI-compatible API, such as http://127.0.0.1:8000/v1, without credentials in it.',
+  WORKLOAD_ENGINE_UNREACHABLE:
+    '--engine takes local, or a host that ssh reaches without asking, where nvidia-smi or an engine runs.',
+  WORKLOAD_ENGINE_BREAKS_RULES:
+    'The engine splits the model over GPUs or keeps part of it outside the GPU. Nothing was sent. Start it again without that.',
+  WORKLOAD_TASKS_INVALID:
+    '--tasks takes the file homelab workload --export evaluation wrote.',
+  WORKLOAD_TASKS_UNCHECKED:
+    'No task of the set is known to be valid. Run homelab workload --evaluate gold first.',
+  WORKLOAD_TASKS_NONE:
+    'No merged pull request with tests was found. Run homelab workload --ingest first, with gh signed in.',
+  WORKLOAD_SANDBOX_MISSING:
+    'Tasks run code a model wrote, only inside bubblewrap. Install bwrap, on Linux.',
+  WORKLOAD_EVALUATION_EXTERNAL:
+    'Tasks hold private code and are sent to no endpoint outside this network. Reach a rented machine through an SSH tunnel.',
   WORKLOAD_ENDPOINT_EXTERNAL:
     'That endpoint is not on this machine, network or tailnet, and may bill every token. Nothing was sent. --allow-external sends the benchmark there all the same.',
 };
-
-const outcome = (
-  ok: boolean,
-  data: Record<string, unknown>,
-  text: string
-): CommandOutcome => ({
-  exitCode: ok ? 0 : 1,
-  data: { version: 1, command: 'workload', ok, ...data },
-  text,
-});
-
-function whole(
-  value: string | undefined,
-  flag: string,
-  fallback?: number
-): number {
-  if (value === undefined && fallback !== undefined) return fallback;
-  if (!value || !/^[1-9]\d{0,8}$/.test(value))
-    throw new FleetUsageError(`--${flag} takes a whole number above 0.`);
-  return Number(value);
-}
 
 function targets(options: WorkloadOptions, machines: string[]): string[] {
   const named = [...new Set(options.node ?? [])];
@@ -151,22 +96,6 @@ function targets(options: WorkloadOptions, machines: string[]): string[] {
       `--node must name a machine of the fleet: ${machines.join(', ')}.`
     );
   return named.length ? named : machines;
-}
-
-const openStore = ({ root }: WorkloadServices): WorkloadStore =>
-  new WorkloadStore(join(root, 'workload.db'));
-
-/** Runs with the store open, and closes it whatever happens. */
-async function withStore<T>(
-  services: WorkloadServices,
-  use: (store: WorkloadStore) => T | Promise<T>
-): Promise<T> {
-  const store = openStore(services);
-  try {
-    return await use(store);
-  } finally {
-    store.close();
-  }
 }
 
 const bytes = (count: number): string => `${short(count).replace(/B$/, 'G')}B`;
@@ -247,12 +176,6 @@ async function ingest(
   );
 }
 
-function windowOption(options: WorkloadOptions): string {
-  const window = options.window ?? DEFAULT_WINDOW;
-  parseWindow(window);
-  return window;
-}
-
 function until(options: WorkloadOptions): { until?: number } {
   if (options.until === undefined) return {};
   const at = Date.parse(options.until);
@@ -263,13 +186,7 @@ function until(options: WorkloadOptions): { until?: number } {
   return { until: at };
 }
 
-const directoryOf = (
-  options: WorkloadOptions,
-  { root }: WorkloadServices,
-  window: string
-): string => resolve(options.out ?? join(root, 'reports', window));
-
-const EXPORTS = ['json', 'csv', 'benchmark'];
+const EXPORTS = ['json', 'csv', 'benchmark', 'evaluation'];
 
 function exported(
   options: WorkloadOptions,
@@ -280,6 +197,7 @@ function exported(
   const format = String(options.export);
   if (!EXPORTS.includes(format))
     throw new FleetUsageError(`--export takes ${EXPORTS.join(', ')}.`);
+  if (format === 'evaluation') return drafted(options, services);
   return withStore(services, (store) => {
     const directory = directoryOf(options, services, window);
     const files = () => {
@@ -383,67 +301,6 @@ function diagnosed(services: WorkloadServices): Promise<CommandOutcome> {
   });
 }
 
-function runText(run: BenchmarkRun): string {
-  const first = run.firstToken;
-  return [
-    `${run.profile}: ${run.sent} sent, ${run.failed} failed, ${run.skipped} skipped, ${short(run.seconds)} s`,
-    `Output ${short(run.outputTokensPerSecond)} tokens/s, uncached prompt ${run.promptTokensPerSecond === null ? 'unknown' : `${short(run.promptTokensPerSecond)} tokens/s`}`,
-    first
-      ? `First token: median ${short(first.median)} s, p95 ${short(first.p95)} s`
-      : 'First token: unknown',
-  ].join('\n');
-}
-
-async function benchmarked(
-  options: WorkloadOptions,
-  services: WorkloadServices
-): Promise<CommandOutcome> {
-  if (!options.model)
-    throw new FleetUsageError(
-      '--benchmark needs --model, the name the endpoint serves it by.'
-    );
-  const window = windowOption(options);
-  const directory = directoryOf(options, services, window);
-  const file = resolve(
-    options.profile ?? join(directory, 'benchmark/normal.json')
-  );
-  if (!existsSync(file)) throw new Error('WORKLOAD_BENCHMARK_INVALID');
-  // Both limits are stated: no load is sent whose size nobody chose.
-  const concurrency = whole(options.concurrency, 'concurrency');
-  const run = await runBenchmark(
-    readBenchmark(readFileSync(file, 'utf8')),
-    {
-      endpoint: String(options.benchmark),
-      model: options.model,
-      concurrency,
-      rate: whole(options.rate, 'rate'),
-      most: whole(options.requests, 'requests', 100_000),
-      context: whole(options.context, 'context', 10_000_000),
-      allowExternal: options.allowExternal === true,
-      ...(services.key ? { key: services.key } : {}),
-    },
-    services.benchmark
-  );
-  const result = importable(run, {
-    hardware: options.hardware ?? 'unnamed',
-    model: options.model,
-    precision: options.precision ?? 'unnamed',
-    concurrency,
-  });
-  return outcome(
-    run.sent > run.failed,
-    { run, ...(result ? { benchmarks: [result] } : {}) },
-    [
-      runText(run),
-      ...(result
-        ? [
-            `For "benchmarks" in the assumptions:\n${JSON.stringify(result, null, 2)}`,
-          ]
-        : []),
-    ].join('\n')
-  );
-}
-
 async function enable(services: WorkloadServices): Promise<CommandOutcome> {
   const refuse = (summary: string) => outcome(false, { summary }, summary);
   const { release: published, root, project } = services;
@@ -518,6 +375,7 @@ const ACTIONS = [
   'doctor',
   'benchmark',
   'schedule',
+  'evaluate',
 ] as const;
 
 async function perform(
@@ -537,6 +395,8 @@ async function perform(
       return diagnosed(services);
     case 'benchmark':
       return benchmarked(options, services);
+    case 'evaluate':
+      return evaluate(options, services);
     case 'schedule':
       return scheduled(options, services);
     case 'ingest':
@@ -576,7 +436,15 @@ export async function workload(
     const code = error instanceof Error ? error.message : '';
     const remedy = REMEDIES[code];
     if (!remedy) throw error;
-    return outcome(false, { code, remedy }, `${code}\n  ${remedy}`);
+    const { cause } = error as Error;
+    const reasons = Array.isArray(cause) ? (cause as string[]) : [];
+    return outcome(
+      false,
+      { code, remedy, ...(reasons.length ? { reasons } : {}) },
+      [code, ...reasons.map((reason) => `  - ${reason}`), `  ${remedy}`].join(
+        '\n'
+      )
+    );
   }
 }
 
@@ -597,6 +465,15 @@ const defaults = (): WorkloadServices => ({
     fetch: (url, init) => fetch(url, init),
     now: () => performance.now(),
     sleep: (ms) => Bun.sleep(ms),
+  },
+  tools: async () => {
+    const { ok, stdout } = await runCommand(['mise', 'bin-paths']);
+    const own = dirname(realpathSync(process.execPath));
+    const installs = join(homedir(), '.local/share/mise/installs');
+    return {
+      path: [...(ok ? stdout.trim().split('\n').filter(Boolean) : []), own],
+      mounts: [installs, dirname(own)],
+    };
   },
   key: process.env['HOMELAB_BENCHMARK_KEY'],
   platform: currentPlatform(),
@@ -637,7 +514,10 @@ export function registerWorkload(
       '--retain-days <days>',
       'Drop older facts at --ingest (default: 730)'
     )
-    .option('--export [format]', 'Write only json, csv or benchmark')
+    .option(
+      '--export [format]',
+      'Write only json, csv, benchmark or evaluation (tasks from merged pull requests)'
+    )
     .option('--capacity', 'Print only what local inference would take')
     .option('--doctor', 'Check the store, the last ingestions and the sources')
     .option(
@@ -652,24 +532,48 @@ export function registerWorkload(
     )
     .option(
       '--assumptions <file>',
-      'Prices, hardware, models and benchmarks (JSON)'
+      'Prices, hardware, models, benchmarks and evaluations (JSON); repeatable',
+      (value: string, previous: string[]) => [...previous, value],
+      []
     )
     .option('--anonymous', 'Number the machines and projects of a report')
     .option(
       '--benchmark [url]',
       'Send an exported benchmark to this OpenAI-compatible API'
     )
+    .option(
+      '--sweep',
+      'Measure every context from 32K to 1M at 1 to --concurrency requests at once, with --benchmark'
+    )
+    .option(
+      '--evaluate [target]',
+      'Let the model at this API do past engineering tasks; gold checks the tasks without a model'
+    )
+    .option('--tasks <file>', 'The tasks of --evaluate')
+    .option(
+      '--engine <host>',
+      'Where the engine runs, local or an SSH host: checks that it uses one GPU and nothing else, and reads its memory'
+    )
     .option('--model <name>', 'The model the endpoint serves')
     .option('--profile <file>', 'The benchmark to send (default: normal)')
     .option('--concurrency <count>', 'The most requests at once; required')
     .option('--rate <count>', 'The most requests begun in a minute; required')
-    .option('--requests <count>', 'The most requests to send')
+    .option(
+      '--requests <count>',
+      'The most requests to send, for each task with --evaluate'
+    )
+    .option(
+      '--replicas <count>',
+      'Send only what one of so many replicas would get'
+    )
+    .option('--minutes <count>', 'Begin nothing after so long')
     .option(
       '--context <tokens>',
       'Skip requests longer than the endpoint takes'
     )
     .option('--hardware <name>', 'What the endpoint runs on, for the result')
     .option('--precision <name>', 'The precision it runs at, for the result')
+    .option('--kv <name>', 'The precision of its KV cache, for the result')
     .option('--allow-external', 'Allow an endpoint outside this network')
     .action(async (_options: unknown, command: Command) => {
       const options = command.optsWithGlobals<WorkloadOptions>();
