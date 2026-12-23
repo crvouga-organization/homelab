@@ -164,14 +164,17 @@ Then(
     const mounted = own!.flatMap((argument, index) =>
       /^--(ro-)?bind(-try)?$/.test(argument) ? [own![index + 1]!] : []
     );
-    expect(mounted.sort()).toEqual([
-      '/etc/group',
-      '/etc/passwd',
-      '/etc/ssl',
-      '/tools',
-      '/usr',
-      join(world.root, 'evaluation/work/app-1'),
-    ]);
+    // Sorted on both sides: where the temporary directory is differs.
+    expect(mounted.sort()).toEqual(
+      [
+        '/etc/group',
+        '/etc/passwd',
+        '/etc/ssl',
+        '/tools',
+        '/usr',
+        join(world.root, 'evaluation/work/app-1'),
+      ].sort()
+    );
   }
 );
 
