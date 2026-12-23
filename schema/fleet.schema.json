@@ -1203,6 +1203,22 @@
                   },
                   "description": "Optional: the GitHub App private key the manager uses to register runners. It stays on the manager, so this path is one workers are not granted. The file provider keeps it at github-runners-app-key."
                 },
+                "turbo-cache": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]+$"
+                    },
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
+                  },
+                  "description": "Reader and writer tokens for each Turbo cache, with the project suffix on the field."
+                },
                 "inference-token": {
                   "type": "object",
                   "additionalProperties": false,

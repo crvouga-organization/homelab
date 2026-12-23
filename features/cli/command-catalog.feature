@@ -48,6 +48,7 @@ Feature: The command catalog
         | enroll          |
         | check-github    |
         | runners         |
+        | cache           |
         | models --load   |
         | models --unload |
         | models --add    |
@@ -76,6 +77,7 @@ Feature: The command catalog
         | repair         |
         | check-github   |
         | runners        |
+        | cache          |
         | models         |
         | replace        |
         | rename         |

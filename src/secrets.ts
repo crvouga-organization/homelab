@@ -18,6 +18,7 @@ export const SECRET_NAMES = [
  */
 export const OPTIONAL_SECRET_NAMES = [
   'github-token',
+  'turbo-cache',
   'inference-token',
   'inference-admin',
   'inference-cloudflare-account',
