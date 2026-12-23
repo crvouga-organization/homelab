@@ -685,8 +685,20 @@ account. If inspection fails it leaves everything alone. The snapshot can
 race a new open. An open temporary pack protects the entire store. An open
 completed pack alone does not. Both `/tmp` and `/var/tmp` qualify for named
 scratch under `diskGcScratch` and numeric `bun-chrome-PID-N` profiles with a
-Default directory and no surviving owner PID. Generic `tmp.*` directories
-follow the operating system's aging policy.
+Default directory and no surviving owner PID. The sweep also recognizes
+hidden Bun profiles named with a dot, 16 lowercase hex digits, a hyphen,
+8 lowercase hex digits and `.bun-chrome`. It accepts an empty directory,
+a profile with `Local State` and `Default`, or a leftover `Default` directory
+with both code and GPU caches. It preserves bookmarks, downloads and profiles
+with live or unrecognized browser locks. Generic `tmp.*` directories follow
+the operating system's aging policy.
+
+Only the worker sweep can look past stale search and editor lock files
+when expiring temporary packs. Known markers must be unopened and at least
+12 hours old. For `gc.pid` the recorded process must also be gone, and a
+different hostname requires a local block device. The sweep leaves these
+markers intact. Git locks such as `index.lock`, unknown locks and Git
+operations still protect the store. Checkout removal keeps all lock checks.
 
 T3 cleanup requires old terminal evidence for every owner. Cache cleanup
 covers ignored `node_modules`, `.turbo`, `.next`, `.vite` and `.parcel-cache`

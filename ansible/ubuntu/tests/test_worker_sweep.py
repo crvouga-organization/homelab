@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -76,6 +77,42 @@ class Sweep(unittest.TestCase):
         self.assertFalse(pack.exists())
         self.assertTrue(link.is_symlink())
 
+    def test_only_worker_pack_expiry_can_ignore_abandoned_tool_markers(self):
+        common = self.repo / '.git'
+        pack = common / 'objects/pack/tmp_pack_dead01'
+        pack.write_bytes(b'PACK')
+        markers = [common / name for name in (
+            'tgrep-daemon-v1.lock', 'copilot-tgrep-start-v1.lock', 'superconductor-mutation.lock',
+            't3-checkpoint-index-12345678-1234-1234-1234-123456789abc.lock', 'index.t3-refresh-123-2.lock')]
+        for marker in markers:
+            marker.touch()
+        self.assertEqual(self.collect(hours=2)['packs'], 0)
+        self.assertEqual(self.collect([str(markers[0])])['packs'], 0)
+        pid = common / 'gc.pid'
+        for value in ('broken', f'{os.getpid()} {socket.gethostname()}'):
+            pid.write_text(value)
+            self.assertEqual(self.collect()['packs'], 0)
+        pid.write_text(f'99999999 {socket.gethostname()}')
+        self.assertEqual(self.collect([str(pid)])['packs'], 0)
+        for name in ('index.lock', 'HEAD.lock', 'unknown.lock', 'MERGE_HEAD'):
+            (common / name).touch()
+            self.assertEqual(self.collect()['packs'], 0)
+            (common / name).unlink()
+        self.assertTrue(GC['git_operation'](common))
+        self.assertEqual(GC['expire_packs'](common, set(), self.now + 3600, False), (0, 0))
+        self.assertEqual(self.collect()['packs'], 1)
+        self.assertFalse(pack.exists())
+        self.assertTrue(all(path.exists() for path in [pid, *markers]))
+
+    def test_gc_marker_from_before_a_local_worker_rename(self):
+        common = self.repo / '.git'
+        (common / 'objects/pack/tmp_pack_old').touch()
+        (common / 'gc.pid').write_text('99999999 previous-name')
+        original = Path.exists
+        for local in (False, True):
+            with patch.object(Path, 'exists', lambda p: local if str(p).startswith('/sys/dev/block/') else original(p)):
+                self.assertEqual(self.collect()['packs'], int(local))
+
     def test_pack_limit(self):
         self.policy['maxEntries'] = 2
         for index in range(3):
@@ -99,6 +136,8 @@ class Sweep(unittest.TestCase):
         (pid / 'cmdline').write_bytes(b'--user-data-dir=/var/tmp/profile\0')
         roots = (str(self.home) + '/', '/tmp/', '/var/tmp/')
         self.assertIn('/var/tmp/profile', SWEEP['inventory'](proc, roots))
+        (pid / 'cmdline').write_bytes(b'chrome\0--user-data-dir\0/var/tmp/second\0')
+        self.assertIn('/var/tmp/second', SWEEP['inventory'](proc, roots))
         with (pid / 'maps').open('ab') as maps:
             maps.write(b'1-2 r-xp 0 00:00 2 /var/tmp/a b (deleted)\n')
         self.assertIn('/var/tmp/a b', SWEEP['inventory'](proc, roots))
@@ -123,6 +162,40 @@ class Sweep(unittest.TestCase):
         self.assertEqual({entry.name for entry in self.tmp.iterdir()},
                          {'tmp.personal', 'bun-chrome-personal', busy.name, 'verify-run-tree', f'claude-{os.getuid()}'})
         self.assertFalse((self.tmp / scratch).exists())
+
+    @unittest.skipIf(os.getuid() == 0, 'scratch collection refuses root')
+    def test_hidden_bun_profiles_require_exact_names_and_safe_contents(self):
+        def profile(index):
+            return self.tmp / f'.{index:016x}-00000000.bun-chrome'
+
+        for i in range(10):
+            path = profile(i)
+            (path / 'Default').mkdir(parents=True)
+            (path / 'Local State').write_text('state')
+        (profile(1) / 'SingletonLock').symlink_to(f'{socket.gethostname()}-{os.getpid()}')
+        (profile(2) / 'SingletonLock').symlink_to('unknown')
+        (profile(3) / 'Default/Bookmarks').touch()
+        (profile(4) / 'Local State').unlink()
+        (profile(5) / 'Default').rmdir()
+        (profile(5) / 'Default').symlink_to(profile(0) / 'Default')
+        (profile(6) / 'SingletonLock').symlink_to(f'{socket.gethostname()}-99999999')
+        (profile(7) / 'Local State').unlink()
+        for cache in ('Code Cache', 'GPUCache'):
+            (profile(7) / 'Default' / cache).mkdir()
+        recent = self.now + 99 * 3600
+        os.utime(profile(8) / 'Local State', (recent, recent))
+        profile(10).mkdir()
+        other = self.tmp / '.personal.bun-chrome'
+        other.mkdir()
+        (other / 'Default').mkdir()
+        (other / 'Local State').touch()
+        busy = [str(profile(9))]
+        self.assertEqual(self.collect(busy, hours=3)['profileBytes'], 0)
+        self.assertGreater(self.collect(busy, hours=3, pressure=True, dry=True)['profileBytes'], 0)
+        self.assertTrue(profile(0).exists())
+        self.assertGreater(self.collect(busy)['profileBytes'], 0)
+        self.assertEqual({i for i in range(11) if not profile(i).exists()}, {0, 6, 7, 10})
+        self.assertTrue(other.exists())
 
     def test_only_settled_idle_caches_and_clean_reachable_worktrees_go(self):
         self.checkout()
