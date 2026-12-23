@@ -1197,7 +1197,15 @@ def staging_size(fd, basename, cutoff):
     return None
 
 
-def prune_stores(args, home, pressure):
+# Their pruning command empties the whole store, so the next install in every
+# worktree downloads its packages again.
+EMPTIED_STORES = ('bun', 'npm')
+
+
+def prune_stores(args, home, pressure, short):
+    """Prune the stores over their cap, and under pressure the others too. A
+    store its command empties goes under its cap only when the disk is short
+    of space or inodes, never for being above the target use alone."""
     generations = {}
     freed = 0
     for name, cap in args.store_cap:
@@ -1210,7 +1218,7 @@ def prune_stores(args, home, pressure):
                 # Keep existing keys for the default store when generations overlap.
                 prefix = 'Library/pnpm/store/' if path.endswith('/Library/pnpm/store') else ''
                 generations.update({prefix + version: state for version, state in states.items()})
-            elif pressure or before > cap * MIB:
+            elif (short if name in EMPTIED_STORES else pressure) or before > cap * MIB:
                 command([args.mise, 'exec', '--'] + STORES[name][1], args.dry_run, name + '_store')
             else:
                 continue
@@ -1545,8 +1553,9 @@ def main(argv):
     paths = args.path or ['/', home]
     now = time.time()
     before = {p: free_bytes(p) for p in paths}
-    pressure = under_pressure(paths, args.pressure_mib * MIB,
-                              args.pressure_inode_percent, args.pressure_percent)
+    short = under_pressure(paths, args.pressure_mib * MIB,
+                           args.pressure_inode_percent, args.pressure_percent)
+    pressure = short
     target = args.target_used_percent
     initial_used = max(used_percent(p) for p in paths) if target else None
     if target and initial_used > target:
@@ -1599,7 +1608,7 @@ def main(argv):
         caches = sum(cache_children(os.path.join(home, root), args.home_cache_mib * MIB,
                                     args.exclude_cache, pressure, idle, now, args.dry_run)
                      for root in cache_roots)
-        stores, generations = prune_stores(args, home, pressure)
+        stores, generations = prune_stores(args, home, pressure, short)
         mise_bytes = 0
         if args.mise_cache_mib is not None:
             directory = os.path.join(home, '.cache', 'mise')
