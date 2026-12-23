@@ -27,7 +27,9 @@ Feature: homelab workload runs the profiler
         | data/reports/24h/csv/metrics.csv     |
         | data/reports/24h/csv/series_hour.csv |
         | data/reports/24h/benchmark/burst.json |
-      And "data/reports/24h/report.json" is a report of schema version 1
+        | data/reports/24h/benchmark/busiest-day.json |
+        | data/reports/24h/benchmark/window.json |
+      And "data/reports/24h/report.json" is a report of schema version 2
 
     Scenario Outline: "--export <format>" writes only that
       Given "worker-one" was ingested
@@ -81,6 +83,9 @@ Feature: homelab workload runs the profiler
         | --until yesterday                      | --until takes an instant                |
         | --ingest --retain-days 0               | --retain-days takes a whole number      |
         | --benchmark http://127.0.0.1/v1        | --benchmark needs --model               |
+        | --benchmark http://127.0.0.1/v1 --model m --sweep --concurrency 4 | --context takes a whole number |
+        | --evaluate                             | --evaluate takes gold, or the base URL  |
+        | --evaluate http://127.0.0.1/v1         | --evaluate needs --model                |
         | --schedule hourly                      | --schedule takes enable, disable        |
         | --schedule enable                      | Schedule changes require --apply --yes  |
 
@@ -89,6 +94,39 @@ Feature: homelab workload runs the profiler
       And the operator runs "homelab workload --export benchmark"
       When the operator runs "homelab workload --benchmark http://127.0.0.1/v1 --model m --rate 10"
       Then it is refused, saying "--concurrency takes a whole number"
+
+    Scenario: An engine that breaks the rules gets no load
+      Given the machine of the engine prints:
+        """
+        #gpus
+        #memory
+        #engines
+        vllm
+        serve
+        --tensor-parallel-size
+        2
+        #swapped 0
+        """
+      When the operator runs "homelab workload --benchmark http://127.0.0.1/v1 --model m --sweep --concurrency 4 --context 32768 --engine rented-box"
+      Then it exits with 1
+      And it prints "WORKLOAD_ENGINE_BREAKS_RULES"
+      And it prints "the model is split across GPUs"
+
+    Scenario: An engine whose machine does not answer is not vouched for
+      When the operator runs "homelab workload --benchmark http://127.0.0.1/v1 --model m --sweep --concurrency 4 --context 32768 --engine rented-box"
+      Then it exits with 1
+      And it prints "WORKLOAD_ENGINE_UNREACHABLE"
+
+    Scenario Outline: "--evaluate <target>" is refused with "<code>"
+      When the operator runs "homelab workload --evaluate <target> --model m --allow-external"
+      Then it exits with 1
+      And it prints "<code>"
+
+      Examples:
+        | target                     | code                         |
+        | https://api.example.com/v1 | WORKLOAD_EVALUATION_EXTERNAL |
+        | nowhere                    | WORKLOAD_ENDPOINT_INVALID    |
+        | http://127.0.0.1/v1        | WORKLOAD_TASKS_INVALID       |
 
     Scenario: The doctor names the machine that is missing
       Given "worker-one" was ingested

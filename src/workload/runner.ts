@@ -8,7 +8,9 @@ import {
   type BenchmarkRequest,
 } from './benchmark';
 import { row, list } from './collect/names';
-import { share, sum } from './metrics';
+import { readMetrics, type EngineMetrics } from './engine';
+import { groupBy, share, sum } from './metrics';
+import { Prompts } from './prompts';
 import { summarize, type Summary } from './statistics';
 
 /** Sends an exported load test to an endpoint that speaks the OpenAI chat
@@ -18,6 +20,8 @@ export interface RunnerServices {
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
+  /** GiB in use on the GPU under test, when it can be looked at. */
+  memory?: () => Promise<number | null>;
 }
 
 export interface RunnerOptions {
@@ -32,6 +36,10 @@ export interface RunnerOptions {
   /** The longest prompt and reply the endpoint takes. */
   context: number;
   allowExternal: boolean;
+  /** Send only the work one of so many replicas would get. */
+  replicas?: number;
+  /** Start nothing after this many minutes. */
+  minutes?: number;
   key?: string;
 }
 
@@ -62,30 +70,6 @@ export function local(endpoint: string): boolean {
   );
 }
 
-/** Words that most tokenizers take as one token each with their space. */
-const WORDS =
-  'time year people way day man thing woman life child world school state family student group country problem hand part place case week company system program question work government number night point home water room mother area money story fact month lot right study book eye job word business issue side kind head house service friend father power hour game line end member law car city community name'.split(
-    ' '
-  );
-
-/** The same seed gives the same words: a session's next prompt begins with
- * its last one, so a prefix cache has what it had in the recording. */
-export function syntheticPrompt(
-  session: number,
-  epoch: number,
-  tokens: number
-): string {
-  let state = (Math.imul(session + 1, 0x9e3779b1) ^ (epoch * 0x85ebca6b)) >>> 0;
-  const words = new Array<string>(tokens);
-  for (let index = 0; index < tokens; index++) {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
-    words[index] = WORDS[((mixed ^ (mixed >>> 14)) >>> 0) % WORDS.length]!;
-  }
-  return words.join(' ');
-}
-
 const count = z.number().int().nonnegative();
 const workload = z.object({
   version: z.literal(BENCHMARK_VERSION),
@@ -99,6 +83,15 @@ const workload = z.object({
       prompt: count.positive().max(4_000_000),
       cached: count,
       epoch: count,
+      stage: count,
+      base: z
+        .object({
+          stream: z.string().regex(/^(s\d+\.\d+|f\d+)$/),
+          tokens: count.positive().max(4_000_000),
+        })
+        .nullable(),
+      warm: count.max(4_000_000),
+      service: z.number().nonnegative(),
       output: count.positive(),
       reasoning: count.nullable(),
     })
@@ -115,7 +108,7 @@ export function readBenchmark(
   }
 }
 
-interface Outcome {
+export interface Outcome {
   ok: boolean;
   start: number;
   first: number | null;
@@ -123,19 +116,23 @@ interface Outcome {
   prompt: number;
   cached: number;
   output: number;
+  /** The longest pause between two pieces of the reply. */
+  pause: number;
 }
 
 /** Reads a streamed reply to its end, keeping nothing of what it says. */
 async function consume(
   response: Response,
   now: () => number
-): Promise<Pick<Outcome, 'first' | 'prompt' | 'cached' | 'output'>> {
+): Promise<Pick<Outcome, 'first' | 'prompt' | 'cached' | 'output' | 'pause'>> {
   const outcome = {
     first: null as number | null,
     prompt: 0,
     cached: 0,
     output: 0,
+    pause: 0,
   };
+  let last: number | null = null;
   let rest = '';
   const decoder = new TextDecoder();
   const take = (line: string) => {
@@ -143,10 +140,13 @@ async function consume(
     const chunk = row(JSON.parse(line.slice(5)));
     const delta = row(row(list(chunk['choices'])[0])['delta']);
     if (
-      outcome.first === null &&
       ['content', 'reasoning_content', 'reasoning'].some((key) => delta[key])
-    )
-      outcome.first = now();
+    ) {
+      const at = now();
+      outcome.first ??= at;
+      if (last !== null) outcome.pause = Math.max(outcome.pause, at - last);
+      last = at;
+    }
     const usage = row(chunk['usage']);
     outcome.prompt = Number(usage['prompt_tokens'] ?? outcome.prompt);
     outcome.output = Number(usage['completion_tokens'] ?? outcome.output);
@@ -164,10 +164,15 @@ async function consume(
   return outcome;
 }
 
-async function send(
-  request: BenchmarkRequest,
-  options: RunnerOptions,
-  services: RunnerServices
+export interface Asked {
+  prompt: string;
+  output: number;
+}
+
+export async function send(
+  { prompt, output }: Asked,
+  options: Pick<RunnerOptions, 'endpoint' | 'model' | 'key'>,
+  services: Pick<RunnerServices, 'fetch' | 'now'>
 ): Promise<Outcome> {
   const start = services.now();
   const failed = {
@@ -177,6 +182,7 @@ async function send(
     prompt: 0,
     cached: 0,
     output: 0,
+    pause: 0,
   };
   try {
     const response = await services.fetch(
@@ -192,17 +198,8 @@ async function send(
         },
         body: JSON.stringify({
           model: options.model,
-          messages: [
-            {
-              role: 'user',
-              content: syntheticPrompt(
-                request.session,
-                request.epoch,
-                request.prompt
-              ),
-            },
-          ],
-          max_tokens: request.output,
+          messages: [{ role: 'user', content: prompt }],
+          max_tokens: output,
           temperature: 0,
           stream: true,
           stream_options: { include_usage: true },
@@ -263,14 +260,34 @@ export interface BenchmarkRun {
   /** Too long for the endpoint, or beyond the number asked for. */
   skipped: number;
   seconds: number;
+  /** Seconds, from when the agent asked: the wait for a place included. */
   firstToken: Summary | null;
+  /** Tokens a second of one reply. */
   generation: Summary | null;
+  /** Seconds for each further token of a reply. */
+  interToken: Summary | null;
+  /** The longest pause within each reply, seconds. */
+  pause: Summary | null;
+  /** Seconds a request waited here for a place. */
+  held: Summary | null;
+  /** Mean seconds a request waited in the engine, by its own clock. */
+  engineQueue: number | null;
+  /** The most that waited in the engine when it was looked at. */
+  mostWaiting: number | null;
   prefixReuse: number | null;
+  /** The same as the engine counted it. */
+  engineReuse: number | null;
+  preemptions: number | null;
+  /** GiB in use at most, and the fullest the KV cache was. */
+  memoryGiB: number | null;
+  cacheUse: number | null;
   outputTokensPerSecond: number;
   promptTokensPerSecond: number | null;
 }
 
-function checked(options: RunnerOptions): void {
+export function checked(
+  options: Pick<RunnerOptions, 'endpoint' | 'allowExternal'>
+): void {
   let url: URL;
   try {
     url = new URL(options.endpoint);
@@ -283,24 +300,194 @@ function checked(options: RunnerOptions): void {
     throw new Error('WORKLOAD_ENDPOINT_EXTERNAL');
 }
 
-export async function runBenchmark(
-  workload: Pick<Benchmark, 'profile' | 'requests'>,
+const LOOK_MS = 5000;
+const METRICS_TIMEOUT_MS = 5000;
+
+/** Asks the engine for its own counts. One without them says nothing. */
+export async function engineMetrics(
+  options: Pick<RunnerOptions, 'endpoint' | 'key'>,
+  services: Pick<RunnerServices, 'fetch'>
+): Promise<EngineMetrics | null> {
+  try {
+    const url = new URL(options.endpoint);
+    url.pathname = `${url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '')}/metrics`;
+    const response = await services.fetch(url.href, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(METRICS_TIMEOUT_MS),
+      headers: options.key ? { authorization: `Bearer ${options.key}` } : {},
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    return readMetrics(await response.text());
+  } catch {
+    return null;
+  }
+}
+
+/** Looks at the engine and its GPU from time to time while a test runs. */
+export class Observer {
+  private before: EngineMetrics | null = null;
+  private stopped = false;
+  private memory: number | null = null;
+  private cache: number | null = null;
+  private waiting: number | null = null;
+
+  constructor(
+    private readonly options: Pick<RunnerOptions, 'endpoint' | 'key'>,
+    private readonly services: RunnerServices
+  ) {}
+
+  async start(): Promise<void> {
+    this.before = await this.look();
+    void this.watch();
+  }
+  private async watch(): Promise<void> {
+    while (!this.stopped) {
+      await this.services.sleep(LOOK_MS);
+      if (!this.stopped) await this.look();
+    }
+  }
+  private async look(): Promise<EngineMetrics | null> {
+    const most = (a: number | null, b: number | null | undefined) =>
+      b == null ? a : Math.max(a ?? 0, b);
+    const [metrics, memory] = await Promise.all([
+      engineMetrics(this.options, this.services),
+      this.services.memory?.().catch(() => null) ?? null,
+    ]);
+    this.memory = most(this.memory, memory);
+    this.cache = most(this.cache, metrics?.cache);
+    this.waiting = most(this.waiting, metrics?.waiting);
+    return metrics;
+  }
+  /** What the engine counted since the start. */
+  async stop(): Promise<
+    Pick<
+      BenchmarkRun,
+      | 'engineQueue'
+      | 'mostWaiting'
+      | 'engineReuse'
+      | 'preemptions'
+      | 'memoryGiB'
+      | 'cacheUse'
+    >
+  > {
+    this.stopped = true;
+    const after = await this.look();
+    const since = (name: keyof EngineMetrics): number | null => {
+      const [from, to] = [this.before?.[name], after?.[name]];
+      return from == null || to == null ? null : to - from;
+    };
+    const ratio = (part: number | null, whole: number | null) =>
+      part === null || !whole ? null : part / whole;
+    return {
+      engineQueue: ratio(since('queueSeconds'), since('queueCount')),
+      mostWaiting: this.waiting,
+      engineReuse: ratio(since('hit'), since('queried')),
+      preemptions: since('preemptions'),
+      memoryGiB: this.memory,
+      cacheUse: this.cache,
+    };
+  }
+}
+
+const SAMPLES = [500, 2500];
+
+/** Words of a made-up prompt for each token the model counts, from two short
+ * requests. 1 where the endpoint does not count. */
+export async function wordsPerToken(
   options: RunnerOptions,
   services: RunnerServices
-): Promise<BenchmarkRun> {
+): Promise<number> {
   checked(options);
-  const requests = workload.requests
-    .filter(({ prompt, output }) => prompt + output <= options.context)
-    .slice(0, options.most);
-  const gate = new Gate(options, services);
+  const request = { session: 0, epoch: 0, base: null, prompt: 0 };
+  const counted: number[] = [];
+  for (const words of SAMPLES) {
+    const prompt = new Prompts([request]).of(request, words);
+    counted.push((await send({ prompt, output: 1 }, options, services)).prompt);
+  }
+  const [few = 0, many = 0] = counted;
+  // The difference leaves out what the chat template adds to each.
+  return many > few && few > 0 ? (SAMPLES[1]! - SAMPLES[0]!) / (many - few) : 1;
+}
+
+/** The part of the work one of several replicas gets when every task stays
+ * together on one: the fullest of the parts. */
+export function shareOf<
+  T extends Pick<BenchmarkRequest, 'session' | 'parent' | 'prompt'>,
+>(requests: readonly T[], replicas: number): T[] {
+  const parents = new Map(
+    requests.map(({ session, parent }) => [session, parent])
+  );
+  const rootOf = (session: number): number => {
+    const seen = new Set<number>();
+    let node = session;
+    for (;;) {
+      seen.add(node);
+      const above = parents.get(node);
+      if (above == null || seen.has(above)) return node;
+      node = above;
+    }
+  };
+  const weights = new Map<number, number>();
+  for (const { session, prompt } of requests) {
+    const root = rootOf(session);
+    weights.set(root, (weights.get(root) ?? 0) + prompt);
+  }
+  const loads = new Array<number>(replicas).fill(0);
+  const placed = new Map<number, number>();
+  for (const [root, weight] of [...weights].sort(
+    ([a, x], [b, y]) => y - x || a - b
+  )) {
+    const at = loads.indexOf(Math.min(...loads));
+    loads[at]! += weight;
+    placed.set(root, at);
+  }
+  const fullest = loads.indexOf(Math.max(...loads));
+  return requests.filter(
+    ({ session }) => placed.get(rootOf(session)) === fullest
+  );
+}
+
+interface Sent extends Outcome {
+  /** When the agent asked. */
+  due: number;
+}
+
+/** Sends one stage, each session's requests one after another. */
+async function stage(
+  requests: BenchmarkRequest[],
+  context: {
+    prompts: Prompts;
+    options: RunnerOptions;
+    services: RunnerServices;
+    gate: Gate;
+    until: number;
+  }
+): Promise<Sent[]> {
+  const { prompts, options, services, gate, until } = context;
+  const guarded = async (asked: () => Asked, due: number): Promise<Sent> => {
+    await gate.enter();
+    const outcome = await send(asked(), options, services);
+    gate.leave();
+    return { ...outcome, due };
+  };
+  // What a cache held before the stretch began is put there first.
+  await Promise.all(
+    requests
+      .filter(({ warm }) => warm > 0)
+      .map((request) =>
+        guarded(
+          () => ({ prompt: prompts.of(request, request.warm), output: 1 }),
+          0
+        )
+      )
+  );
   const began = services.now();
-  const outcomes: Outcome[] = [];
-  const sessions = new Map<number, BenchmarkRequest[]>();
-  for (const request of requests)
-    sessions.set(request.session, [
-      ...(sessions.get(request.session) ?? []),
-      request,
-    ]);
+  const sessions = groupBy(requests, ({ session }) => String(session));
+  const outcomes: Sent[] = [];
   // An agent asks again only once it was answered and its tools have run.
   await Promise.all(
     [...sessions.values()].map(async (chain) => {
@@ -309,30 +496,82 @@ export async function runBenchmark(
         const due = Math.max(began + request.at, end + (request.delay ?? 0));
         const wait = due - services.now();
         if (wait > 0) await services.sleep(wait);
-        await gate.enter();
-        const outcome = await send(request, options, services);
-        gate.leave();
+        if (services.now() > until) return;
+        const outcome = await guarded(
+          () => ({ prompt: prompts.of(request), output: request.output }),
+          due
+        );
         outcomes.push(outcome);
         ({ end } = outcome);
       }
     })
   );
-  return summarizeRun(workload.profile, outcomes, {
-    skipped: workload.requests.length - requests.length,
-    seconds: (services.now() - began) / 1000,
-  });
+  return outcomes;
 }
 
-function summarizeRun(
+export async function runBenchmark(
+  workload: Pick<Benchmark, 'profile' | 'requests'>,
+  options: RunnerOptions,
+  services: RunnerServices,
+  words = 1
+): Promise<BenchmarkRun> {
+  checked(options);
+  const mine = shareOf(workload.requests, options.replicas ?? 1);
+  const requests = mine
+    .filter(({ prompt, output }) => prompt + output <= options.context)
+    .slice(0, options.most);
+  const context = {
+    prompts: new Prompts(workload.requests, words),
+    options,
+    services,
+    gate: new Gate(options, services),
+    until: services.now() + (options.minutes ?? Infinity) * 60_000,
+  };
+  const observer = new Observer(options, services);
+  await observer.start();
+  const outcomes: Sent[] = [];
+  let seconds = 0;
+  for (const part of groupBy(requests, ({ stage }) => String(stage)).values()) {
+    if (services.now() > context.until) break;
+    const sent = await stage(part, context);
+    outcomes.push(...sent);
+    if (!sent.length) continue;
+    const from = Math.min(...sent.map(({ due }) => due));
+    const to = Math.max(...sent.map(({ end }) => end));
+    seconds += (to - from) / 1000;
+  }
+  return {
+    ...summarizeRun(workload.profile, outcomes, {
+      skipped: mine.length - outcomes.length,
+      seconds,
+    }),
+    ...(await observer.stop()),
+  };
+}
+
+export type Counted = Omit<
+  BenchmarkRun,
+  | 'engineQueue'
+  | 'mostWaiting'
+  | 'engineReuse'
+  | 'preemptions'
+  | 'memoryGiB'
+  | 'cacheUse'
+>;
+
+export function summarizeRun(
   profile: string,
-  outcomes: Outcome[],
+  outcomes: Sent[],
   { skipped, seconds }: { skipped: number; seconds: number }
-): BenchmarkRun {
+): Counted {
   const done = outcomes.filter(({ ok }) => ok);
   const prompt = sum(done.map((outcome) => outcome.prompt));
   const cached = sum(done.map((outcome) => outcome.cached));
   const began = done.filter(
-    (outcome): outcome is Outcome & { first: number } => outcome.first !== null
+    (outcome): outcome is Sent & { first: number } => outcome.first !== null
+  );
+  const written = began.filter(
+    ({ first, end, output }) => end > first && output > 1
   );
   return {
     profile,
@@ -340,14 +579,19 @@ function summarizeRun(
     failed: outcomes.length - done.length,
     skipped,
     seconds,
-    firstToken: summarize(
-      began.map(({ first, start }) => (first - start) / 1000)
-    ),
+    firstToken: summarize(began.map(({ first, due }) => (first - due) / 1000)),
     generation: summarize(
-      began.flatMap(({ first, end, output }) =>
-        end > first && output > 1 ? [((output - 1) * 1000) / (end - first)] : []
+      written.map(
+        ({ first, end, output }) => ((output - 1) * 1000) / (end - first)
       )
     ),
+    interToken: summarize(
+      written.map(
+        ({ first, end, output }) => (end - first) / 1000 / (output - 1)
+      )
+    ),
+    pause: summarize(written.map(({ pause }) => pause / 1000)),
+    held: summarize(done.map(({ start, due }) => (start - due) / 1000)),
     prefixReuse: share(cached, prompt),
     outputTokensPerSecond: seconds
       ? sum(done.map(({ output }) => output)) / seconds
@@ -357,20 +601,31 @@ function summarizeRun(
   };
 }
 
+const spread = (summary: Summary | null) =>
+  summary && { median: summary.median, p95: summary.p95 };
+
+/** What a result says of where it was measured. */
+export type About = Pick<
+  BenchmarkResult,
+  'hardware' | 'model' | 'precision' | 'concurrency' | 'cache' | 'rules'
+>;
+
 /** A run in the form the assumptions import. Its rates are what the endpoint
  * carried under this load: only a load that fills it shows what it can. */
 export const importable = (
   run: BenchmarkRun,
-  about: Pick<
-    BenchmarkResult,
-    'hardware' | 'model' | 'precision' | 'concurrency'
-  >
+  about: About
 ): BenchmarkResult | null =>
   run.outputTokensPerSecond > 0
     ? {
         ...about,
         outputTokensPerSecond: run.outputTokensPerSecond,
         promptTokensPerSecond: run.promptTokensPerSecond,
+        firstTokenSeconds: spread(run.firstToken),
+        interTokenSeconds: spread(run.interToken),
+        queueSeconds: run.engineQueue,
+        cacheHitRate: run.engineReuse ?? run.prefixReuse,
+        memoryGiB: run.memoryGiB,
         source: `homelab workload, ${run.profile}, ${run.sent - run.failed} requests`,
       }
     : null;

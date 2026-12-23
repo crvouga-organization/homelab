@@ -114,3 +114,19 @@ Feature: Tokens are counted, and contexts measured, without mixing the two
       And the table "usage_project" has:
         | Project | Sessions | Requests | Output tokens |
         | app     | 2        | 2        | 10            |
+
+  Rule: Tokens are counted once
+
+    Scenario: Reasoning is within the output, and a copied conversation is one
+      Given these request facts:
+        | session | start    | end      | uncached | cached | context | output | reasoning |
+        | a       | 10:00:00 | 10:00:10 | 100      | 900    | 1000    | 50     | 40        |
+        | copy    | 10:00:00 | 10:00:10 | 100      | 900    | 1000    | 50     | 40        |
+        | b       | 10:01:00 | 10:01:10 | 100      | 900    | 1200    | 50     | 60        |
+      When the last "24h" are reported
+      Then the table "token_accounting" has:
+        | Check                                                         | Records | Exceptions |
+        | Reasoning is within the output                                | 3       | 1          |
+        | Uncached, cached and cache-written input add up to the context | 3      | 1          |
+        | No request is recorded under two sessions                     | 3       | 1          |
+      And the metric "context.request" was seen 2 times

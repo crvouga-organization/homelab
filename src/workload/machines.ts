@@ -12,10 +12,11 @@ import {
 } from './metrics';
 import { SAMPLE_FIELDS, type FactOf, type SampleField } from './schema';
 import { correlation, summarizeTime } from './statistics';
+import { pressureTable } from './pressure';
 import { intervalsOf } from './tooling';
 
 /** How the machines bore it. */
-type Sample = FactOf<'sample'>;
+export type Sample = FactOf<'sample'>;
 const MINUTE = 60_000;
 
 const FIELDS: Record<SampleField, [label: string, unit: string]> = {
@@ -53,7 +54,7 @@ export function finest(samples: readonly Sample[]): Sample[] {
 }
 
 /** Means over any stretch of time, from sums of whole minutes. */
-class Load {
+export class Load {
   private readonly sums: Float64Array;
   constructor(
     intervals: Interval[],
@@ -84,7 +85,7 @@ const held = (samples: Sample[], field: SampleField) =>
       : [{ value: sample[field], ms: sample.span * 1000 }]
   );
 
-const LEVELS = [0, 1, 3, 6, 10, 15, 25] as const;
+export const LEVELS = [0, 1, 3, 6, 10, 15, 25] as const;
 
 function byLevel(machine: string, samples: Sample[], agents: Load): Cell[][] {
   const groups = groupBy(samples, (sample) => {
@@ -112,7 +113,7 @@ function byLevel(machine: string, samples: Sample[], agents: Load): Cell[][] {
   });
 }
 
-interface Machine {
+export interface Machine {
   name: string;
   samples: Sample[];
   loads: Record<'agents' | 'requests' | 'builds', Load>;
@@ -329,6 +330,7 @@ export function machines(
         note: 'Hours add up those of both sources, which overlap.',
       }),
       builds(meter, scope),
+      pressureTable(found, scope.window.label),
     ],
   };
 }

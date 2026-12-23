@@ -233,6 +233,15 @@ Then('these metrics are reported:', (world, expected: DataTable) => {
     }
   }
 });
+Then(
+  'the metric {string} was seen {int} times',
+  (world, id: string, count: number) => {
+    const found = world
+      .report!.sections.flatMap(({ metrics }) => metrics)
+      .find((metric) => metric.id === id);
+    expect(found?.summary?.count).toBe(count);
+  }
+);
 Then('the metric {string} is unavailable', (world, id: string) => {
   expect(metricOf(world, id)).toMatchObject({
     basis: 'unavailable',

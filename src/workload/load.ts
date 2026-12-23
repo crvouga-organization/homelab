@@ -117,13 +117,35 @@ export function windowOf(
 
 type Row = Record<string, string | number | null>;
 
+/** A client that copies a conversation copies its usage records with it. The
+ * same provider, instant and token counts under two sessions are one
+ * request. */
+export class Copies {
+  private readonly seen = new Map<string, string>();
+  /** Whether this is a second record of a request of another session. */
+  has(row: Row): boolean {
+    // Without its tokens nothing tells a copy from another request.
+    if (!row['output'] || !row['context'] || row['uncached'] === null)
+      return false;
+    const key = ['source', 'end', 'uncached', 'cached', 'context', 'output']
+      .map((name) => row[name])
+      .join();
+    const session = String(row['session']);
+    const first = this.seen.get(key);
+    if (first === undefined) this.seen.set(key, session);
+    return first !== undefined && first !== session;
+  }
+}
+
 export function loadRequests(store: WorkloadStore, window: Window): Request[] {
   const found: Request[] = [];
+  const copies = new Copies();
   for (const row of store.each<Row>(
     'SELECT * FROM request WHERE "end">? AND "end"<=? ORDER BY "end", key',
     window.from,
     window.to
-  ))
+  )) {
+    if (copies.has(row)) continue;
     found.push({
       session: row['session'] as string,
       machine: row['machine'] as string,
@@ -144,6 +166,7 @@ export function loadRequests(store: WorkloadStore, window: Window): Request[] {
       context: row['context'] as number | null,
       cost: row['cost'] as number | null,
     });
+  }
   return found;
 }
 
