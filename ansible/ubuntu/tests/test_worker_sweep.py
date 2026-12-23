@@ -95,6 +95,13 @@ class Sweep(unittest.TestCase):
         (pid / 'cmdline').write_bytes(b'chrome\0--user-data-dir=/tmp/profile\0secret\0')
         self.assertEqual(SWEEP['inventory'](proc, ('/tmp/',)),
                          {'/tmp/bind', '/tmp/open', '/tmp/work', '/tmp/map', '/tmp/profile'})
+        (pid / 'maps').write_bytes(b'0-1 r-xp 0 00:00 1 /usr/lib/example.so\n' * 512)
+        (pid / 'cmdline').write_bytes(b'--user-data-dir=/var/tmp/profile\0')
+        roots = ('/home/example/', '/tmp/', '/var/tmp/')
+        self.assertIn('/var/tmp/profile', SWEEP['inventory'](proc, roots))
+        with (pid / 'maps').open('ab') as maps:
+            maps.write(b'1-2 r-xp 0 00:00 2 /var/tmp/a b (deleted)\n')
+        self.assertIn('/var/tmp/a b', SWEEP['inventory'](proc, roots))
         (pid / 'maps').unlink()
         with self.assertRaises(OSError):
             SWEEP['inventory'](proc, ('/tmp/',))
@@ -132,6 +139,45 @@ class Sweep(unittest.TestCase):
         self.assertGreater(self.collect()['treeBytes'], 0)
         self.assertFalse(self.tree.exists())
         self.assertTrue(self.repo.exists())
+
+    def test_recent_index_skips_git_until_the_pressure_cutoff(self):
+        self.checkout()
+        index = Path(GC['git_dir'](str(self.tree))) / 'index'
+        recent = self.now + 98 * 3600
+        os.utime(index, (recent, recent))
+        with patch.object(subprocess, 'run', wraps=subprocess.run) as run:
+            self.assertEqual(self.collect(pressure=True)['treeBytes'], 0)
+            run.assert_not_called()
+            self.assertGreater(self.collect(hours=120, pressure=True, dry=True)['treeBytes'], 0)
+            self.assertIn('rev-parse', run.call_args_list[0].args[0])
+
+    def test_old_discovery_cannot_authorize_cleanup_after_activity_or_git_failure(self):
+        self.checkout()
+        git = SWEEP['git']
+
+        def refreshed(tree, *args):
+            result = git(tree, *args)
+            if args[0] == 'rev-parse':
+                recent = self.now + 99 * 3600
+                os.utime(Path(result.decode().strip()) / 'index', (recent, recent))
+            return result
+
+        with patch.dict(SWEEP['sweep'].__globals__, git=refreshed):
+            self.assertEqual(self.collect()['treeBytes'], 0)
+        with patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'git')):
+            self.assertEqual(self.collect(hours=200)['skipped'], 1)
+        self.assertTrue(self.tree.exists())
+
+    def test_sweep_does_not_run_a_repository_fsmonitor_hook(self):
+        self.checkout()
+        hook = self.home / 'monitor'
+        hook.write_text('#!/bin/sh\ntouch "$HOME/invoked"\n')
+        hook.chmod(0o700)
+        self.git('-C', str(self.repo), 'config', 'core.fsmonitor', str(hook))
+        (self.tree / 'untracked').write_text('private')
+        self.assertEqual(self.collect()['treeBytes'], 0)
+        self.assertFalse((self.home / 'invoked').exists())
+        self.assertTrue(self.tree.exists())
 
     def test_dirty_ignored_unique_locked_and_resumed_trees_survive(self):
         self.checkout()
