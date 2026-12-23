@@ -7,6 +7,7 @@ import pwd
 import random
 import re
 import shutil
+import socket
 import runpy
 import sqlite3
 import stat
@@ -50,8 +51,11 @@ def inventory(proc, roots):
                     fields = line.split(None, 5)
                     if len(fields) == 6:
                         record(os.fsdecode(fields[5]))
-            for arg in (process / 'cmdline').read_bytes().split(b'\0'):
-                if arg.startswith(b'--user-data-dir='):
+            args = iter((process / 'cmdline').read_bytes().split(b'\0'))
+            for arg in args:
+                if arg == b'--user-data-dir':
+                    record(os.fsdecode(next(args, b'')))
+                elif arg.startswith(b'--user-data-dir='):
                     record(os.fsdecode(arg.split(b'=', 1)[1]))
         except (FileNotFoundError, ProcessLookupError):
             if process.exists():
@@ -94,6 +98,29 @@ def clean_tree(tree, admin, cutoff, eligible, dry, locked):
     return size
 
 
+def disposable_profile(fd):
+    """Bun leaves full profiles and partially cleared cache directories."""
+    entries = set(os.listdir(fd))
+    if not entries:
+        return True
+    if 'SingletonLock' in entries:
+        target = os.readlink('SingletonLock', dir_fd=fd)
+        host, _, pid = target.rpartition('-')
+        if host != socket.gethostname() or not re.fullmatch(r'[1-9][0-9]{0,9}', pid) or Path('/proc', pid).exists():
+            return False
+    default = os.open('Default', os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+    try:
+        if {'Bookmarks', 'Bookmarks.bak', 'Downloads'}.intersection(entries | set(os.listdir(default))):
+            return False
+        if 'Local State' in entries:
+            return stat.S_ISREG(os.stat('Local State', dir_fd=fd, follow_symlinks=False).st_mode)
+        return entries == {'Default'} and all(
+            stat.S_ISDIR(os.stat(name, dir_fd=default, follow_symlinks=False).st_mode)
+            for name in ('Code Cache', 'GPUCache'))
+    finally:
+        os.close(default)
+
+
 def sweep(home, temps, opened, policy, pressure, dry, gc, evidence, report):
     locked = gc['git_operation']
     now = time.time()
@@ -134,17 +161,21 @@ def sweep(home, temps, opened, policy, pressure, dry, gc, evidence, report):
 
     for root in temps:
         busy = [path[len(str(root)) + 1:] for path in opened if path.startswith(str(root) + '/')]
-        candidates = gc['scratch_candidates'](str(root), policy['patterns'] + ['bun-chrome-*'], os.getuid())
+        candidates = gc['scratch_candidates'](str(root), policy['patterns'] + ['bun-chrome-*', '.*.bun-chrome'], os.getuid())
         random.shuffle(candidates)
         for name in candidates[:limit]:
             browser = re.fullmatch(r'bun-chrome-([0-9]+)-[0-9]+', name)
+            hidden = re.fullmatch(r'[.][a-f0-9]{16}-[a-f0-9]{8}[.]bun-chrome', name)
+            if name.endswith('.bun-chrome') and not hidden:
+                continue
             if name.startswith('bun-chrome-') and (not browser or Path('/proc', browser[1]).exists()):
                 continue
             if browser and not (root / name / 'Default').is_dir():
                 continue
             size = gc['collect_scratch'](str(root), busy, now - scratch_age * 3600,
-                                         policy['patterns'], dry, entries=[name])
-            report['profileBytes' if browser else 'scratchBytes'] += size
+                                         policy['patterns'], dry, entries=[name],
+                                         validate=disposable_profile if hidden else None)
+            report['profileBytes' if browser or hidden else 'scratchBytes'] += size
 
     # Rotate the sample so a long list of protected trees cannot starve later ones.
     for tree in random.sample(sorted(trees), min(limit, len(trees))):
