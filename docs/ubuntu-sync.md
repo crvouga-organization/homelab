@@ -783,6 +783,19 @@ excludes command lines, repository paths and environment values.
 - The worker defers at 20% ten-second memory or I/O `some` PSI on the host
   or any ancestor, 20% cgroup CPU `full` or 95% host CPU `some`. Ordinary
   CPU contention can leave some threads waiting while others make progress.
+  I/O also defers when the same scope has at least 20% over 60 seconds
+  and at least half that threshold over ten seconds. This holds back new
+  jobs through brief dips and lets them resume once recent stalls subside.
+- The account's `app.slice`, when present, gets the same memory and I/O
+  pressure checks even for callers in separate SSH scopes. At or above
+  its finite `memory.high`, new jobs defer with `appSlice.memoryHigh`.
+  The slice does not consume a sibling's reservation budget. In `sample`,
+  `appSlice.io` and each entry in `cgroupIOWindows` pair ten-second and
+  sixty-second percentages. Compare `appSlice.highEvents` and
+  `appSlice.refaultFilePages` across snapshots of the same slice to spot
+  reclaim and cache churn. Multiply the page delta by `pageBytes` and
+  divide by elapsed seconds for bytes per second. Historical counts alone
+  never block work.
   See `resourceSafety.admission` in `ansible/ubuntu/policy.json`.
 - The private directory under `/run/user/$UID/homelab-admit` holds only
   volatile reservations. The launcher atomically replaces the list before
