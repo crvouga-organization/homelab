@@ -10,6 +10,10 @@ export interface Speed {
   decode: readonly (readonly [streams: number, tokensPerSecond: number])[];
   /** Mean speed of a cold prompt, by its length. */
   prefill: readonly (readonly [tokens: number, tokensPerSecond: number])[];
+  /** Seconds each output token takes more for every token of context that all
+   * replies being written have together. 0 when the speeds were measured at
+   * the usual context. */
+  context?: number;
 }
 
 export interface Engine {
@@ -20,6 +24,9 @@ export interface Engine {
   /** The longest prompt and reply together. */
   longest: number;
   maxSequences: number;
+  /** Streams whose sliding windows are kept, so that they can go on: a prefix
+   * without its window is of no use. */
+  resumable?: number;
   speed: Speed;
 }
 
@@ -103,7 +110,7 @@ export function promptSeconds(
 }
 
 /** A binary heap of numbers with something each. */
-class Heap<T> {
+export class Heap<T> {
   private readonly keys: number[] = [];
   private readonly items: T[] = [];
   get size(): number {
@@ -147,7 +154,7 @@ class Heap<T> {
   }
 }
 
-interface Stream {
+export interface Stream {
   id: number;
   /** What it begins with, of another stream. */
   base: Stream | null;
@@ -156,7 +163,11 @@ interface Stream {
   ever: number;
 }
 
-interface Job {
+export interface Job {
+  /** Its place in the trace. */
+  index: number;
+  session: number;
+  epoch: number;
   stream: Stream;
   prompt: number;
   output: number;
@@ -179,7 +190,10 @@ class PrefixCache {
   used = 0;
   peak = 0;
 
-  constructor(private readonly capacity: number) {}
+  constructor(
+    private readonly capacity: number,
+    private readonly most = Infinity
+  ) {}
 
   /** Tokens of a stream's beginning that are here. */
   length(stream: Stream): number {
@@ -213,6 +227,7 @@ class PrefixCache {
     const tight = this.pinned + whole + besides > this.capacity;
     for (const [{ id }, own] of parts) this.pin(id, own, tight);
     this.evict(besides);
+    this.forget();
     this.peak = Math.max(this.peak, this.used + besides);
     return true;
   }
@@ -241,6 +256,17 @@ class PrefixCache {
     }
   }
 
+  /** Drops the streams whose windows there is no room for. */
+  private forget(): void {
+    if (this.held.size <= this.most) return;
+    for (const [id, entry] of this.held) {
+      if (entry.pins) continue;
+      this.used -= entry.tokens;
+      this.held.delete(id);
+      if (this.held.size <= this.most) return;
+    }
+  }
+
   /** Lets go of a stream, keeping its prompt while there is room. The reply
    * is dropped: the next prompt seldom repeats it token by token. */
   release(stream: Stream, prompt: number): void {
@@ -264,13 +290,15 @@ const LOOK = 32;
 /** One that waited this long goes first whatever its prefix. */
 const PATIENCE = 30;
 
-class Replica {
+export class Replica {
   readonly cache: PrefixCache;
   readonly waiting: Job[] = [];
   private readonly prompts: { job: Job; left: number }[] = [];
   private promptLeft = 0;
   private readonly replies = new Heap<Job>();
   private waitingWork = 0;
+  /** Context of all replies being written. */
+  private depth = 0;
   /** Tokens each stream has written since the beginning. */
   private written = 0;
   private now = 0;
@@ -282,7 +310,7 @@ class Replica {
     private readonly engine: Engine,
     private readonly order: Plan['order']
   ) {
-    this.cache = new PrefixCache(engine.cacheTokens);
+    this.cache = new PrefixCache(engine.cacheTokens, engine.resumable);
     this.perStream = Float64Array.from(
       { length: engine.maxSequences + 1 },
       (_, streams) => (streams ? streamSpeed(engine.speed, streams) : 0)
@@ -296,8 +324,13 @@ class Replica {
     return this.replies.size ? SHARED : 1;
   }
   private get replySpeed(): number {
-    const speed = this.perStream[this.replies.size]!;
+    const speed = this.streamSpeed(this.replies.size, this.depth);
     return this.prompts.length ? speed * SHARED : speed;
+  }
+  private streamSpeed(streams: number, depth: number): number {
+    const speed = this.perStream[streams]!;
+    const { context } = this.engine.speed;
+    return context ? 1 / (1 / speed + context * depth) : speed;
   }
 
   /** Lets time pass, with nothing ending before `to`. */
@@ -335,12 +368,14 @@ class Replica {
       this.promptLeft = this.prompts.length ? this.promptLeft - left : 0;
       job.first = this.now;
       this.replies.push(this.written + job.output, job);
+      this.depth += job.prompt;
     }
     while (
       this.replies.size &&
       this.replies.first - this.written <= slack * this.replySpeed + slack
     ) {
       const job = this.replies.pop();
+      this.depth -= job.prompt;
       this.cache.release(job.stream, job.prompt);
       done.push(job);
     }
@@ -361,11 +396,29 @@ class Replica {
   private work(job: Job, streams: number, hit: number): number {
     return (
       promptSeconds(this.engine.speed, job.prompt, hit) +
-      job.output / this.perStream[streams]!
+      job.output / this.streamSpeed(streams, this.depth + job.prompt)
     );
   }
   private hit(job: Job): number {
     return Math.min(this.cache.length(job.stream), job.prompt - 1);
+  }
+
+  /** Seconds until its prompt is read, should it start now. What it will
+   * write is not known then and not used. */
+  reading(job: Job): number {
+    const own = promptSeconds(this.engine.speed, job.prompt, this.hit(job));
+    return (this.promptLeft + own) / this.promptShare;
+  }
+  /** Takes back a request that waits. False when it has begun. */
+  withdraw(job: Job): boolean {
+    const index = this.waiting.indexOf(job);
+    if (index < 0) return false;
+    this.waiting.splice(index, 1);
+    this.waitingWork = this.waiting.length
+      ? this.waitingWork - this.weight(job)
+      : 0;
+    this.admit();
+    return true;
   }
 
   arrive(job: Job): void {
@@ -374,9 +427,13 @@ class Replica {
     this.admit();
   }
   /** A waiting request's part of a full replica. */
-  private weight(job: Job): number {
-    const { maxSequences } = this.engine;
-    return this.work(job, maxSequences, 0) / maxSequences;
+  private weight({ prompt, output }: Job): number {
+    const { maxSequences, speed } = this.engine;
+    return (
+      (promptSeconds(speed, prompt, 0) +
+        output / this.perStream[maxSequences]!) /
+      maxSequences
+    );
   }
 
   private choose(): number {
@@ -418,7 +475,7 @@ class Replica {
 }
 
 /** The trace as jobs, each knowing the next of its session. */
-function jobsOf(
+export function jobsOf(
   requests: readonly TracedRequest[],
   longest: number
 ): { first: Job[]; all: Job[]; cut: number } {
@@ -439,13 +496,16 @@ function jobsOf(
   const last = new Map<number, Job>();
   const first: Job[] = [];
   let cut = 0;
-  const all = requests.map((request) => {
+  const all = requests.map((request, index) => {
     const output = Math.min(request.output, Math.floor(longest / 2));
     const prompt = Math.min(request.prompt, longest - output);
     if (prompt < request.prompt) cut++;
     const stream = streamAt(streamOf(request), request.base);
     stream.shared = Math.min(stream.shared, prompt - 1);
     const job: Job = {
+      index,
+      session: request.session,
+      epoch: request.epoch,
       stream,
       prompt,
       output,
@@ -505,7 +565,7 @@ interface Tally {
   recorded: number;
 }
 
-const summaryOf = (values: Float64Array): Summary | null =>
+export const summaryOf = (values: Float64Array): Summary | null =>
   summarize(values as unknown as number[]);
 
 export function simulate(

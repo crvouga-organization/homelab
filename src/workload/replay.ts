@@ -4,9 +4,11 @@ import {
   type Cache,
   type Hardware,
   type Model,
+  type Serving,
 } from './assumptions';
 import { busiestDay } from './capacity';
 import { electricityOf } from './costs';
+import type { Interval } from './intervals';
 import { inferring, type Scope } from './load';
 import { cachesOf, fit, type Variant } from './memory';
 import { groupBy, sourcesOf, table, type Cell, type Table } from './metrics';
@@ -19,7 +21,7 @@ import {
   type Speed,
 } from './simulate';
 import { summarize } from './statistics';
-import { traced, type TracedRequest } from './trace';
+import { traced, type Timed, type TracedRequest } from './trace';
 
 /** How many independent replicas the recorded work needs, by replaying it
  * against each candidate at a speed somebody measured. Where nobody did, the
@@ -37,7 +39,7 @@ export interface SpeedPoint {
   prefill: number | null;
 }
 
-interface Candidate {
+export interface Candidate {
   hardware: Hardware;
   model: Model;
   variant: Variant;
@@ -113,6 +115,12 @@ const publishedPoints = ({ published }: Assumptions): SpeedPoint[] =>
       prefill: result.promptTokensPerSecond,
     }));
 
+/** Seconds each output token takes more for a token of context. */
+export const slowing = (shown: Serving | undefined): number =>
+  shown?.contextNanoseconds
+    ? shown.contextNanoseconds / 1e9 / shown.tokensPerStep
+    : 0;
+
 function candidateOf(
   [hardware, model, variant]: [Hardware, Model, Variant],
   assumptions: Assumptions,
@@ -139,6 +147,9 @@ function candidateOf(
     if (found.longest < 1) return null;
     const cacheTokens = Math.floor(found.budget / found.perToken);
     const sequenceTokens = Math.ceil(found.perSequence / found.perToken);
+    const shown = assumptions.serving.find(
+      (entry) => entry.hardware === hardware.name && entry.model === model.name
+    );
     return {
       hardware,
       model,
@@ -150,8 +161,16 @@ function candidateOf(
         cacheTokens,
         sequenceTokens,
         longest: Math.min(found.longest, cacheTokens - sequenceTokens),
-        maxSequences: assumptions.maxSequences,
-        speed,
+        maxSequences: Math.min(
+          assumptions.maxSequences,
+          shown?.maxSequences ?? Infinity
+        ),
+        ...(shown?.resumable ? { resumable: shown.resumable } : {}),
+        // Speeds measured here are of the usual context already.
+        speed:
+          speeds === 'published'
+            ? { ...speed, context: slowing(shown) }
+            : speed,
       },
     };
   }
@@ -244,6 +263,9 @@ export function fewest(
 export interface Load {
   name: string;
   requests: TracedRequest[];
+  /** What each was recorded as. */
+  origins: Timed[];
+  span: Interval;
 }
 
 /** The busiest day, the last seven days and the whole window. */
@@ -254,7 +276,8 @@ export function loadsOf(scope: Scope): Load[] {
   const [from, to] = scope.span;
   const of = (name: string, begin: number, end: number): Load => ({
     name,
-    requests: traced(scope, [begin, end]).requests,
+    ...traced(scope, [begin, end]),
+    span: [begin, end],
   });
   return [
     of(`busiest day, ${day}`, start, start + DAY),
@@ -334,17 +357,18 @@ const FIGURES = [
 const SIMULATED = 2;
 
 /** The same hardware at a part of the speed: what the answer turns on. */
-const slower = (engine: Engine, share: number): Engine => ({
+export const slower = (engine: Engine, share: number): Engine => ({
   ...engine,
   speed: {
     decode: engine.speed.decode.map(([at, speed]) => [at, speed * share]),
     prefill: engine.speed.prefill.map(([at, speed]) => [at, speed * share]),
+    context: (engine.speed.context ?? 0) / share,
   },
 });
 
 function growthRows(
   candidate: Candidate,
-  { requests }: Load,
+  { requests }: Pick<Load, 'requests'>,
   assumptions: Assumptions,
   today: number | null
 ): Cell[] {
@@ -411,15 +435,17 @@ function returnRow(
   ];
 }
 
+/** The median context of a request. */
+export const usualContext = (scope: Scope): number =>
+  summarize(
+    scope.requests.flatMap((request) =>
+      inferring(request) && request.context ? [request.context] : []
+    )
+  )?.median ?? 100_000;
+
 export function replayTables(scope: Scope, assumptions: Assumptions): Table[] {
   const loads = loadsOf(scope);
-  const usual =
-    summarize(
-      scope.requests.flatMap((request) =>
-        inferring(request) && request.context ? [request.context] : []
-      )
-    )?.median ?? 100_000;
-  const { found, missing } = candidates(assumptions, usual);
+  const { found, missing } = candidates(assumptions, usualContext(scope));
   const common = {
     window: scope.window.label,
     sources: [...sourcesOf(scope.requests), 'assumptions'],
@@ -500,7 +526,7 @@ export function replayTables(scope: Scope, assumptions: Assumptions): Table[] {
           ...Array<null>(5 + FIGURES.length).fill(null),
         ]),
       ],
-      note: `A simulation, not a measurement. Enough replicas: 95% of requests queue at most ${waitTargetSeconds} s and have their first token within ${firstTokenTargetSeconds} s, and the agents take at most ${slowdownTarget} times their recorded time. Each session goes to the replica that would answer first, its cached prefix counted; the least recently used prefixes are evicted; a request starts only when its whole prompt and reply fit. “Published” speeds were measured by others, mostly on short prompts: decoding at long contexts is slower, so take these replicas as a lower bound. A model and hardware without a published speed at one and at several streams and for a cold prompt has no row of numbers.`,
+      note: `A simulation, not a measurement. Enough replicas: 95% of requests queue at most ${waitTargetSeconds} s and have their first token within ${firstTokenTargetSeconds} s, and the agents take at most ${slowdownTarget} times their recorded time. Each session goes to the replica that would answer first, its cached prefix counted; the least recently used prefixes are evicted; a request starts only when its whole prompt and reply fit. “Published” speeds were measured by others, mostly on short prompts. Where an engine’s step was timed at long contexts too, decoding slows down with the context of all requests; elsewhere it does not, and the replicas are a lower bound. A model and hardware without a published speed at one and at several streams and for a cold prompt has no row of numbers.`,
     }),
     table({
       ...common,

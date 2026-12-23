@@ -23,9 +23,11 @@ import {
   jsonFile,
   reportFiles,
   writeFiles,
+  hybridFiles,
 } from '../workload/output';
 import { findings, markdown, short } from '../workload/render';
 import { analyseWindow, anonymous, openScope } from '../workload/report';
+import { hybridReport } from '../workload/hybrid-report';
 import type { SourceStatus } from '../workload/schema';
 import { ingestHub, ingestPulls } from '../workload/services';
 import { workloadRoot } from '../workload/store';
@@ -281,6 +283,34 @@ function capacityOnly(
   });
 }
 
+/** One GPU with the cloud behind it: a report of its own, as the daily one
+ * asks something else. */
+function hybridOnly(
+  options: WorkloadOptions,
+  services: WorkloadServices,
+  assumptions: Assumptions
+): Promise<CommandOutcome> {
+  const window = windowOption(options);
+  return withStore(services, (store) => {
+    const { scope } = openScope(store, { window, ...until(options) });
+    const made = hybridReport(scope, assumptions);
+    if (!made.tables.length)
+      return outcome(
+        false,
+        { window },
+        'The window holds no request whose time is known, or no speed is known for the hardware and model of hybrid in the assumptions.'
+      );
+    const directory = directoryOf(options, services, window);
+    const files = writeFiles(directory, hybridFiles(made, scope));
+    const summary = made.findings.map((line) => line.replaceAll('**', ''));
+    return outcome(
+      true,
+      { window, directory, files, summary, tables: made.tables },
+      [...summary.map((line) => `- ${line}`), '', files[0]!].join('\n')
+    );
+  });
+}
+
 function findingLine({ id, status, summary, remedy }: Finding): string {
   return `${status.padEnd(4)}  ${id}  ${summary}${remedy ? `\n      ${remedy}` : ''}`;
 }
@@ -372,6 +402,7 @@ const ACTIONS = [
   'ingest',
   'export',
   'capacity',
+  'hybrid',
   'doctor',
   'benchmark',
   'schedule',
@@ -406,6 +437,7 @@ async function perform(
   if (action === 'export') return exported(options, services, assumptions);
   if (action === 'capacity')
     return capacityOnly(options, services, assumptions);
+  if (action === 'hybrid') return hybridOnly(options, services, assumptions);
   return reported(options, services, assumptions);
 }
 
@@ -519,6 +551,10 @@ export function registerWorkload(
       'Write only json, csv, benchmark or evaluation (tasks from merged pull requests)'
     )
     .option('--capacity', 'Print only what local inference would take')
+    .option(
+      '--hybrid',
+      'Report what one local GPU takes over with the cloud behind it'
+    )
     .option('--doctor', 'Check the store, the last ingestions and the sources')
     .option(
       '--schedule [action]',

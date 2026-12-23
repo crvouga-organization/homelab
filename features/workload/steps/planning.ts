@@ -19,7 +19,7 @@ import { workload, type WorkloadWorld } from './world';
 /** Memory, replays and engines: numbers in, numbers out. */
 const { Given, When, Then } = workload;
 
-const rounded = (value: number | null) =>
+export const rounded = (value: number | null) =>
   value === null ? '-' : String(Number(value.toPrecision(5)));
 
 Then('the KV cache takes:', (world, expected: DataTable) => {
@@ -58,7 +58,7 @@ interface Scene {
   replay?: Replay;
 }
 const scenes = new WeakMap<WorkloadWorld, Scene>();
-const sceneOf = (world: WorkloadWorld): Scene => {
+export const sceneOf = (world: WorkloadWorld): Scene => {
   const known = scenes.get(world) ?? {
     engine: {
       cacheTokens: 1000,
@@ -92,6 +92,9 @@ Given('replicas that:', (world, about: DataTable) => {
   set('need besides for each', (text) => {
     engine.sequenceTokens = Number(text);
     engine.longest = engine.cacheTokens - Number(text);
+  });
+  set('take besides for each token of context', (text) => {
+    engine.speed = { ...engine.speed, context: Number(text) };
   });
   set('take at most', (text) => (engine.longest = Number(text)));
   set(
