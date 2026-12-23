@@ -192,8 +192,8 @@ can serve inference without Docker Desktop.
 ## Worker monitoring snapshot
 
 From the manager, generate and open a private local dashboard. It shows CPU
-load, available memory, CPU pressure (PSI), and 24-hour T3 watchdog restarts
-for each worker. Unavailable measurements are labeled, and parked workers
+load, available memory, CPU, memory and I/O pressure (PSI), and 24-hour
+T3 watchdog history for each worker. Unavailable measurements are labeled, and parked workers
 are listed without being contacted.
 
 ```sh
@@ -204,6 +204,18 @@ npx @crvouga/homelab check --dashboard > "$dashboard_dir/workers.html" &&
 
 Run the command again to refresh the snapshot. Use `--node ID` to select
 workers or `--json` for structured measurements.
+
+- Compare ten-second host PSI with the job admission thresholds. I/O
+  `some` means at least one task stalled, `full` means all non-idle tasks
+  stalled. Each worker's `findings` lists suggested actions. The dashboard
+  never starts recovery or moves work.
+- `t3Probes24h` counts consecutive failed local API probes as one episode
+  until a successful probe confirms recovery. The bounded history can start
+  mid-episode. The last recorded result can be stale. Restart attempts and
+  backoff decisions do not establish recovery.
+- No input here measures completed turns, provider retries or time a person
+  was blocked. `blockedWorkMs` stays null. Avoid treating probe gaps, host
+  stalls or time waiting for approval or merge as lost development time.
 
 ## The version
 

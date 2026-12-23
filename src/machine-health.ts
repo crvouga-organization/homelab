@@ -8,6 +8,7 @@ export type HealthSample = {
   readonly cpuPressure?: number;
   readonly memoryPressure?: number;
   readonly ioPressure?: number;
+  readonly ioFullPressure?: number;
   readonly temperature?: number;
   readonly availableMb?: number;
   readonly runnable?: number;
@@ -61,6 +62,7 @@ const PROBE_KEYS = {
   cpupressure: 'cpuPressure',
   memorypressure: 'memoryPressure',
   iopressure: 'ioPressure',
+  iofull: 'ioFullPressure',
   temperature: 'temperature',
   availablemb: 'availableMb',
   load: 'load',
