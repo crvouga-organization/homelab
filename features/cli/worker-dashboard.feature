@@ -49,6 +49,9 @@ Feature: A private worker monitoring snapshot on the manager
       | worker     | status  | CPU load    | memory      | PSI         | restarts    |
       | worker-one | Reached | 0           | 80%         | Unavailable | 0           |
       | worker-two | Parked  | Unavailable | Unavailable | Unavailable | Unavailable |
+    And in the answer, the worker "worker-two" has:
+      | t3Probes24h | null |
+      | findings    | []   |
     And the dashboard did not contact "worker-two"
 
   Scenario: A missing watchdog log leaves the resource measurements visible
@@ -57,11 +60,81 @@ Feature: A private worker monitoring snapshot on the manager
       load=0.5
       memfree=80
       cpupressure=0
+      memorypressure=20
       """
     When the operator runs "homelab check --dashboard --node worker-one"
     Then the HTML dashboard shows:
       | worker     | status  | CPU load | memory | PSI | restarts    |
       | worker-one | Reached | 0.5      | 80%    | 0%  | Unavailable |
+    And in the answer, the worker "worker-one" has:
+      | t3Probes24h | null                       |
+      | findings    | [{"id":"memory-pressure"}] |
+
+  Scenario: Repeated failed probes form one episode until an answer confirms recovery
+    Given the monitoring probe of "worker-one" reports:
+      """
+      cpupressure=95
+      memorypressure=0
+      iopressure=34
+      iofull=12
+      """
+    And the watchdog of "worker-one" reports these decisions:
+      | seconds ago | event     | ok    | cause        | snapshot |
+      | 86401       | probe     | false |              |          |
+      | 600         | probe     | false |              |          |
+      | 540         | probe     | false |              |          |
+      | 480         | probe     | false |              |          |
+      | 478         | restarted |       | unresponsive | private  |
+      | 420         | probe     | false |              |          |
+      | 419         | backoff   |       |              |          |
+      | 360         | probe     | true  |              |          |
+      | 350         | restarted |       | planned      |          |
+      | 60          | probe     | false |              |          |
+      | -600        | probe     | true  |              |          |
+    When the operator runs "homelab check --dashboard --node worker-one"
+    Then in the answer, the worker "worker-one" has:
+      | t3Restarts24h     | 1                                                                                                                         |
+      | t3Probes24h       | {"failed":5,"answered":1,"repeatFailures":3,"episodes":2,"recoveries":1,"lastOk":false,"lastRecoveryIntervalSeconds":240} |
+      | memoryPsiAvg10Pct | 0                                                                                                                         |
+      | ioPsiAvg10Pct     | 34                                                                                                                        |
+      | ioFullPsiAvg10Pct | 12                                                                                                                        |
+      | findings          | [{"id":"cpu-pressure"},{"id":"io-pressure"},{"id":"t3-probe-failed"}]                                                     |
+      | blockedWorkMs     | null                                                                                                                      |
+    And the HTML dashboard includes:
+      | 5 failed probes in 2 episodes    |
+      | 1 confirmed recovery             |
+      | 240 s                            |
+      | 34%                              |
+      | Stagger new builds and installs. |
+    And nothing it answers contains "private"
+
+  Scenario: A recovered probe and missing or invalid measurements do not trigger action
+    Given the monitoring probe of "worker-one" reports:
+      """
+      iopressure=101
+      memorypressure=-1
+      """
+    And the watchdog of "worker-one" reports these decisions:
+      | seconds ago | event | ok    |
+      | 120         | probe | false |
+      | 60          | probe | true  |
+    When the operator runs "homelab check --dashboard --node worker-one --json"
+    Then in the answer, the worker "worker-one" has:
+      | t3Probes24h       | {"failed":1,"repeatFailures":0,"episodes":1,"recoveries":1,"lastOk":true} |
+      | memoryPsiAvg10Pct | null                                                                      |
+      | ioPsiAvg10Pct     | null                                                                      |
+      | ioFullPsiAvg10Pct | null                                                                      |
+      | findings          | []                                                                        |
+
+  Scenario: A restart without a later answer leaves recovery time unknown
+    Given the watchdog of "worker-one" reports these decisions:
+      | seconds ago | event     | ok    | cause        |
+      | 120         | probe     | false |              |
+      | 60          | restarted |       | unresponsive |
+    When the operator runs "homelab check --dashboard --node worker-one --json"
+    Then in the answer, the worker "worker-one" has:
+      | t3Probes24h   | {"recoveries":0,"lastRecoveryIntervalSeconds":null,"lastOk":false} |
+      | blockedWorkMs | null                                                               |
 
   Rule: The dashboard shows only current measurements for configured inference machines
 
