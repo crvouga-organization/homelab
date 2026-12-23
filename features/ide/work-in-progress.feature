@@ -31,12 +31,42 @@ Feature: A lost worker loses at most one interval of work in progress
     Then the guard skipped the worktree because it is "unchanged"
     And the run reports its duration and peak memory
 
+  Scenario: An unchanged file with a stale index timestamp is not hashed on every tick
+    Given Git needs to read "README.md" to verify its contents
+    And the work-in-progress guard has run for the worker "worker-one"
+    And Git's file read record is cleared
+    When the work-in-progress guard runs again for the worker "worker-one"
+    Then the guard skipped the worktree because it is "unchanged"
+    And Git did not read the file contents
+
+  Scenario: A saved untracked file is edited without changing its size or modification time
+    Given the worktree has a changed file "README.md" and a new file "notes.txt"
+    And the worktree writes "one" to "notes.txt" with a fixed timestamp
+    And the work-in-progress guard has run for the worker "worker-one"
+    And the worktree writes "two" to "notes.txt" with a fixed timestamp
+    When the work-in-progress guard runs again for the worker "worker-one"
+    Then "notes.txt" of the ref "refs/recovery/worker-one/feature" holds "two"
+
+  Scenario: New untracked files are discovered after a clean worktree was saved
+    Given the work-in-progress guard has run for the worker "worker-one"
+    And the worktree writes "draft" to "new notes.txt" with a fixed timestamp
+    When the work-in-progress guard runs again for the worker "worker-one"
+    Then "new notes.txt" of the ref "refs/recovery/worker-one/feature" holds "draft"
+
   Scenario: A file changed again after it was saved is saved again
     Given the worktree has a changed file "README.md" and a new file "notes.txt"
     And the work-in-progress guard has run for the worker "worker-one"
     And the worktree changes the file "README.md" again
     When the work-in-progress guard runs again for the worker "worker-one"
     Then "README.md" of the ref "refs/recovery/worker-one/feature" holds "changed again"
+
+  Scenario: A lost remote backup is restored when the daily cache expires
+    Given the worktree has a changed file "README.md" and a new file "notes.txt"
+    And the work-in-progress guard has run for the worker "worker-one"
+    And the remote lost "refs/recovery/worker-one/feature" and the last backup is 24 hours old
+    When the work-in-progress guard runs again for the worker "worker-one"
+    Then the remote holds "refs/recovery/worker-one/feature"
+    And that ref holds "README.md" as changed and "notes.txt"
 
   Scenario: What the guard remembers of a worktree goes with it
     Given the remote holds a worktree of the branch "second" with a changed file
