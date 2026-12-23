@@ -269,6 +269,53 @@ export function parseWatchdog(log: string, now: number): WatchdogRecord[] {
   return records;
 }
 
+/** A restart attempt or a backoff decision cannot confirm recovery. Only
+ * an answering probe ends a run of failures in the retained log. */
+export function watchdogSummary(log: string, now: number) {
+  const records = parseWatchdog(log, now).filter(({ t }) => t <= now / 1000);
+  let answered = 0;
+  let failed = 0;
+  let episodes = 0;
+  let recoveries = 0;
+  let firstFailure: number | null = null;
+  let lastRecoveryIntervalSeconds: number | null = null;
+  let lastOk: boolean | null = null;
+  for (const { event, ok, t } of records) {
+    if (event !== 'probe' || typeof ok !== 'boolean') continue;
+    if (!ok) {
+      failed++;
+      if (firstFailure === null) {
+        episodes++;
+        firstFailure = t;
+      }
+    } else {
+      answered++;
+      if (firstFailure !== null) {
+        recoveries++;
+        lastRecoveryIntervalSeconds =
+          t >= firstFailure ? t - firstFailure : null;
+        firstFailure = null;
+      }
+    }
+    lastOk = ok;
+  }
+  return {
+    t3Restarts24h: records.length ? unresponsiveRestarts(records).length : null,
+    t3Probes24h:
+      lastOk === null
+        ? null
+        : {
+            failed,
+            answered,
+            repeatFailures: failed - episodes,
+            episodes,
+            recoveries,
+            lastRecoveryIntervalSeconds,
+            lastOk,
+          },
+  };
+}
+
 /** How often the watchdog restarted T3 for being unresponsive in the last 24
  * hours, from the lines of its log. */
 export function restartsIn24Hours(log: string, now: number): number {

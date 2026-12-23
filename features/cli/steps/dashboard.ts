@@ -27,6 +27,8 @@ Given(
         t: now - Number(row['seconds ago']),
         event: row['event'],
         cause: row['cause'],
+        ok: row['ok'] ? JSON.parse(row['ok']) : undefined,
+        snapshot: row['snapshot'],
       })
     );
     machine(world).commands.answer(

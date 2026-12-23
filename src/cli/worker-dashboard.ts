@@ -5,13 +5,69 @@ import policy from '../../ansible/ubuntu/policy.json';
 import type { MachineDefinition } from '../definition';
 import { parseProbe } from '../machine-health';
 import { PACKAGE_ROOT } from '../package-info';
-import { restartsIn24Hours, T3_WATCHDOG_LOG } from '../platform/t3-service';
+import { watchdogSummary, T3_WATCHDOG_LOG } from '../platform/t3-service';
 import { mapBounded } from '../report';
 import { sshArgs } from '../ssh';
 import type { FleetNode, Runner } from '../types';
 
 const watchdogTail = `tail -n ${policy.t3Service.watchdogLogLines} "$HOME/${T3_WATCHDOG_LOG}"`;
 const restartLimit = policy.t3Stability.maxRestarts24h;
+
+function percent(value?: number) {
+  return value !== undefined && value >= 0 && value <= 100 ? value : null;
+}
+
+function dashboardSignals(health: string, log: string) {
+  const sample = parseProbe(health);
+  const cpuPsiAvg10Pct = percent(sample.cpuPressure);
+  const memoryPsiAvg10Pct = percent(sample.memoryPressure);
+  const ioPsiAvg10Pct = percent(sample.ioPressure);
+  const ioFullPsiAvg10Pct = percent(sample.ioFullPressure);
+  const { t3Restarts24h, t3Probes24h } = watchdogSummary(log, Date.now());
+  const limits = policy.resourceSafety.admission;
+  const findings: { id: string; remedy: { action: string } }[] = [];
+  if (cpuPsiAvg10Pct !== null && cpuPsiAvg10Pct >= limits.hostCpuPercent)
+    findings.push({
+      id: 'cpu-pressure',
+      remedy: { action: 'Reduce build parallelism before starting more work.' },
+    });
+  if (memoryPsiAvg10Pct !== null && memoryPsiAvg10Pct >= limits.pressurePercent)
+    findings.push({
+      id: 'memory-pressure',
+      remedy: {
+        action: 'Check available memory and defer new memory-intensive jobs.',
+      },
+    });
+  if (ioPsiAvg10Pct !== null && ioPsiAvg10Pct >= limits.pressurePercent)
+    findings.push({
+      id: 'io-pressure',
+      remedy: {
+        action:
+          'Stagger new builds and installs. Check storage latency if stalls persist.',
+      },
+    });
+  if (t3Probes24h?.lastOk === false)
+    findings.push({
+      id: 't3-probe-failed',
+      remedy: {
+        action:
+          'The last recorded T3 probe failed. Check worker:t3-health before assigning work. Allow the watchdog to retry.',
+      },
+    });
+  return {
+    cpuPsiAvg10Pct,
+    memoryPsiAvg10Pct,
+    ioPsiAvg10Pct,
+    ioFullPsiAvg10Pct,
+    t3Restarts24h,
+    t3Probes24h,
+    findings,
+    // Neither host PSI nor elapsed time between watchdog probes measures work lost.
+    blockedWorkMs: null,
+    cpuLoad: sample.load ?? null,
+    memoryAvailablePct: percent(sample.memFreePct),
+  };
+}
 
 export async function workerDashboard(
   workers: Pick<MachineDefinition, 'id'>[],
@@ -36,14 +92,9 @@ export async function workerDashboard(
     `${PACKAGE_ROOT}/ansible/net/remote-probe.sh`,
     'utf8'
   );
+  const missing = dashboardSignals('', '');
   const rows = await mapBounded(workers, async ({ id }) => {
-    const unavailable = {
-      id,
-      cpuLoad: null,
-      memoryAvailablePct: null,
-      cpuPsiAvg10Pct: null,
-      t3Restarts24h: null,
-    };
+    const unavailable = { id, ...missing };
     if (parked[id]) return { ...unavailable, status: 'Parked' };
     const node = nodes.find((entry) => entry.id === id);
     if (!node) return { ...unavailable, status: 'Not enrolled' };
@@ -53,12 +104,11 @@ export async function workerDashboard(
       run([...ssh, 'sh -s -- dashboard'], { input: probe, timeoutMs }),
       run([...ssh, watchdogTail], { timeoutMs }),
     ]);
-    const { load, memFreePct, cpuPressure } = parseProbe(
-      health.ok ? health.stdout : ''
+    const signals = dashboardSignals(
+      health.ok ? health.stdout : '',
+      log.ok ? log.stdout : ''
     );
-    const t3Restarts24h = log.ok
-      ? restartsIn24Hours(log.stdout, Date.now())
-      : null;
+    const { t3Restarts24h } = signals;
     return {
       id,
       status:
@@ -67,10 +117,7 @@ export async function workerDashboard(
           : health.ok || log.ok
             ? 'Reached'
             : 'Unavailable',
-      cpuLoad: load ?? null,
-      memoryAvailablePct: memFreePct ?? null,
-      cpuPsiAvg10Pct: cpuPressure ?? null,
-      t3Restarts24h,
+      ...signals,
     };
   });
   const metrics = inference
@@ -83,6 +130,16 @@ export async function workerDashboard(
     (row) =>
       `<tr><th scope="row">${escapeHtml(row.id)}</th><td>${row.status}</td><td>${cell(row.cpuLoad)}</td><td>${cell(row.memoryAvailablePct, '%')}</td><td>${cell(row.cpuPsiAvg10Pct, '%')}</td><td>${cell(row.t3Restarts24h)}</td></tr>`
   );
+  const details = rows.map((row) => {
+    const probes = row.t3Probes24h;
+    const history = probes
+      ? `${probes.answered} answered, ${probes.failed} failed probes in ${probes.episodes} episodes, ${probes.repeatFailures} repeat failures, ${probes.recoveries} confirmed ${probes.recoveries === 1 ? 'recovery' : 'recoveries'}. Latest recovery (first failure to next answer): ${cell(probes.lastRecoveryIntervalSeconds, ' s')}`
+      : 'Unavailable';
+    return `<h3>${escapeHtml(row.id)}</h3>
+<p>Memory PSI: ${cell(row.memoryPsiAvg10Pct, '%')} · I/O PSI: ${cell(row.ioPsiAvg10Pct, '%')} · Full I/O stalls: ${cell(row.ioFullPsiAvg10Pct, '%')}</p>
+<p>T3 probes (24 h): ${history}</p>
+${row.findings.map(({ remedy }) => `<p>${escapeHtml(remedy.action)}</p>`).join('')}`;
+  });
   return {
     exitCode: 0,
     data: {
@@ -111,7 +168,10 @@ export async function workerDashboard(
 <thead><tr><th scope="col">Worker</th><th scope="col">Status</th><th scope="col">CPU load (1 min)</th><th scope="col">Available memory</th><th scope="col">CPU PSI (10 s)</th><th scope="col">T3 restarts (24 h)</th></tr></thead>
 <tbody>${body.join('\n')}</tbody>
 </table></div>
-<p>Counts are watchdog restarts after T3 stopped responding. More than ${restartLimit} in 24 hours marks a worker degraded.</p>${metrics ? inferenceHtml(metrics) : ''}
+<p>Counts are watchdog restarts after T3 stopped responding. More than ${restartLimit} in 24 hours marks a worker degraded.</p>
+<h2>Pressure and recovery</h2>
+<p>PSI measures stalls over 10 seconds. Full I/O stalls affect all non-idle tasks. Time blocked on development work is unknown.</p>
+${details.join('\n')}${metrics ? inferenceHtml(metrics) : ''}
 </html>`,
   };
 }

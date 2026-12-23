@@ -6,15 +6,22 @@ if [ "$(uname)" = Darwin ]; then
   echo "memfree=$(memory_pressure -Q 2>/dev/null | awk -F': ' '/percentage/{gsub("%","",$2); print $2}')"
   sysctl -n vm.swapusage | awk '{t=$3; u=$6; gsub("M","",t); gsub("M","",u); if (t>0) print "swap=" int(u*100/t); else print "swap=0"}'
 else
-  echo "ncpu=$(nproc)"
   if [ "${1:-}" = placement ] || [ "${1:-}" = dashboard ]; then
     awk '/^some /{split($2,a,"="); print "cpupressure=" a[2]}' /proc/pressure/cpu
+    awk '/^some /{split($2,a,"="); print "iopressure=" a[2]}
+         /^full /{split($2,a,"="); print "iofull=" a[2]}' /proc/pressure/io
+    awk '/^some /{split($2,a,"="); print "memorypressure=" a[2]}' /proc/pressure/memory
   fi
+  # The dashboard needs no filesystem, service or per-scope inventory.
+  if [ "${1:-}" = dashboard ]; then
+    awk '{print "load=" $1}' /proc/loadavg
+    awk '/^MemTotal:/{t=$2} /^MemAvailable:/{if(t>0) print "memfree=" int($2*100/t)}' /proc/meminfo
+    exit 0
+  fi
+  echo "ncpu=$(nproc)"
   if [ "${1:-}" = placement ]; then
     echo "platform=$(uname -s)/$(uname -m)"
     awk '/^MemAvailable:/{print "availablemb=" int($2/1024)}' /proc/meminfo
-    awk '/^some /{split($2,a,"="); print "iopressure=" a[2]}' /proc/pressure/io
-    awk '/^some /{split($2,a,"="); print "memorypressure=" a[2]}' /proc/pressure/memory
     for chip in /sys/class/hwmon/hwmon*; do
       case "$(cat "$chip/name" 2>/dev/null)" in
         k10temp|zenpower|coretemp|cpu_thermal|soc_thermal) cat "$chip"/temp*_input 2>/dev/null ;;
