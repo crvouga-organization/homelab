@@ -16,6 +16,7 @@ homelab workload --ingest --window 30d   # take in what is new, then report
 homelab workload --window 7d             # report again, from the store alone
 homelab workload --doctor                # is the store complete and recent
 homelab workload --capacity              # only what local inference would take
+homelab workload --hybrid --window 30d   # one GPU, with the cloud behind it
 homelab workload --export json           # or csv, benchmark or evaluation
 ```
 
@@ -32,6 +33,7 @@ Everything lands in `~/.local/share/homelab/workload`, readable by you alone:
 | `reports/WINDOW/coverage.md` | What each source had, what is missing and why                     |
 | `reports/WINDOW/csv/`        | Every metric and table                                            |
 | `reports/WINDOW/benchmark/`  | Load tests, [listed below](#measure-hardware)                     |
+| `reports/WINDOW/hybrid.md`   | What `--hybrid` found; `hybrid.json` is for programs              |
 | `runs/`                      | Results of `--benchmark` and `--evaluate`, for `--assumptions`    |
 | `evaluation/`                | Engineering tasks and copies of their repositories                |
 
@@ -141,6 +143,10 @@ busiest day, the last 7 days and the window on 1 to `maxReplicas` replicas.
   `firstTokenTargetSeconds`, and the agents take at most `slowdownTarget`
   times as long as recorded.
 
+- An engine runs no more requests at once than its author showed it to run,
+  and writes slower the more context its running requests have together
+  (`serving` below).
+
 Speeds you measured are used first. Without them it takes published ones and
 says so; they were mostly measured on short prompts, so the result is a lower
 bound. Results that split the model over GPUs or offloaded part of it are
@@ -150,6 +156,41 @@ cold prompt, a candidate is unavailable.
 A 30-day report with hundreds of thousands of requests takes a minute or two,
 most of it this.
 
+### One GPU, with the cloud behind it
+
+`homelab workload --hybrid --window 30d` asks another question: what one GPU of
+each kind in `hybrid.hardware` is worth when the cloud takes the rest. It
+replays the window, its last 7 days and its busiest day on one GPU and on two,
+at each share of the known speed in `hybrid.speeds`. Thirty days take about a
+minute and a half.
+
+- **Sessions stay whole.** A session begins on the GPU and stays there, so its
+  cache does. Requests go to the cloud when the prompt does not fit, when no
+  place is free in the time a request may wait, or when reading the prompt
+  would take too long. The session then stays in the cloud until its context
+  is rewritten or it has rested for 5 minutes. The cloud reads the whole
+  context anew when a session moves to it, and that is counted.
+- **The gate** is how many requests are let in at once, how long one may wait
+  and how long its prompt may take to read. The report compares them and uses
+  the one that takes the most work while agents need at most
+  `hybrid.slowdownTarget` times as long as recorded.
+- **Subscriptions end as whole accounts.** An account counts as unneeded only
+  when the dearest 7 days on end, with `headroom`, fit the others. Accounts
+  you could give up without a GPU are not credited to it. “Each on its own”
+  leaves every provider's overflow with that provider. “One pool” lets any
+  provider take it.
+- **Quality is apart.** The tables assume that the model can do the work. One
+  table shows what is left if only some tasks, only sub-agents or only one
+  provider's sessions may go local.
+- **The audit** at the end shows the speeds at long contexts, how much of the
+  record could be replayed, what each assumption about the engine changes and
+  whether the token counts add up.
+
+Providers do not publish what an account holds. Estimate `weeklyListUsd` from
+your own account: divide the list price of its tokens since its weekly limit
+last began by the share of the limit its client says is used. Without it
+nothing is said about that provider's accounts.
+
 ### Assumptions
 
 `--assumptions FILE` replaces any of these and can be repeated. Hardware and
@@ -158,25 +199,27 @@ Benchmarks and evaluations of all files add up.
 [The defaults](../src/workload/assumptions.json) hold published figures only,
 each with its source, and no price.
 
-| Field                                       | What                                                                                                                                               |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `growth`                                    | Multiples of today's demand                                                                                                                        |
-| `headroom`                                  | Added on top of a demand: `0.25` is 25%                                                                                                            |
-| `kvBytesPerValue`                           | `2` for FP16 keys and values                                                                                                                       |
-| `overheadGiB`                               | Memory the engine takes besides weights and cache                                                                                                  |
-| `contextQuantile`, `concurrencyQuantile`    | `0.9`, `0.95` or `0.99`                                                                                                                            |
-| `waitTargetSeconds`, `waitQuantile`         | The wait that share of requests may have                                                                                                           |
-| `firstTokenTargetSeconds`, `slowdownTarget` | The other targets of the replay                                                                                                                    |
-| `maxSequences`, `maxReplicas`               | Requests one engine runs at once; the most replicas looked at                                                                                      |
-| `subscriptions[]`                           | What you pay: `name`, `monthlyUsd`, `count`                                                                                                        |
-| `monthlySubscriptionUsd`                    | The same as one sum, when `subscriptions` is empty                                                                                                 |
-| `electricityUsdPerKwh`, `powerDutyCycle`    | For the comparison of costs                                                                                                                        |
-| `servedShares`                              | Shares of the work served locally, to compare                                                                                                      |
-| `rateAliases`, `rateSuffixes`               | How a client's model names map to the price list                                                                                                   |
-| `hardware[]`                                | `name`, `memoryGiB`, `usableShare`, `watts`, `priceUsd`                                                                                            |
-| `models[]`                                  | `name`, `revision`, `checked`, `attention[]`, `kvHeads`, `headDim`, `maxContext`, `indexValues`, `stateBytes`, `drafter`, `caches[]`, `variants[]` |
-| `benchmarks[]`, `evaluations[]`             | Measured results, as the files in `runs/` have them                                                                                                |
-| `published[]`                               | Speeds others measured, each with its `source`                                                                                                     |
+| Field                                       | What                                                                                                                                                                                     |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `growth`                                    | Multiples of today's demand                                                                                                                                                              |
+| `headroom`                                  | Added on top of a demand: `0.25` is 25%                                                                                                                                                  |
+| `kvBytesPerValue`                           | `2` for FP16 keys and values                                                                                                                                                             |
+| `overheadGiB`                               | Memory the engine takes besides weights and cache                                                                                                                                        |
+| `contextQuantile`, `concurrencyQuantile`    | `0.9`, `0.95` or `0.99`                                                                                                                                                                  |
+| `waitTargetSeconds`, `waitQuantile`         | The wait that share of requests may have                                                                                                                                                 |
+| `firstTokenTargetSeconds`, `slowdownTarget` | The other targets of the replay                                                                                                                                                          |
+| `maxSequences`, `maxReplicas`               | Requests one engine runs at once; the most replicas looked at                                                                                                                            |
+| `subscriptions[]`                           | What you pay: `name`, `monthlyUsd`, `count`; for `--hybrid` also `source` (`claude`, `codex`, `antigravity`, `grok`) and `weeklyListUsd`, what one account holds in a week at list price |
+| `monthlySubscriptionUsd`                    | The same as one sum, when `subscriptions` is empty                                                                                                                                       |
+| `electricityUsdPerKwh`, `powerDutyCycle`    | For the comparison of costs                                                                                                                                                              |
+| `servedShares`                              | Shares of the work served locally, to compare                                                                                                                                            |
+| `rateAliases`, `rateSuffixes`               | How a client's model names map to the price list                                                                                                                                         |
+| `hardware[]`                                | `name`, `memoryGiB`, `usableShare`, `watts`, `priceUsd`                                                                                                                                  |
+| `models[]`                                  | `name`, `revision`, `checked`, `attention[]`, `kvHeads`, `headDim`, `maxContext`, `indexValues`, `stateBytes`, `drafter`, `caches[]`, `variants[]`                                       |
+| `benchmarks[]`, `evaluations[]`             | Measured results, as the files in `runs/` have them                                                                                                                                      |
+| `published[]`                               | Speeds others measured, each with its `source`                                                                                                                                           |
+| `serving[]`                                 | What an engine was shown to do on a GPU: `maxSequences`, `resumable` sessions, `contextNanoseconds` a step takes longer for each token of context, `tokensPerStep`                       |
+| `hybrid`                                    | `hardware[]`, `model`, `precision`, `speeds[]`, `plannedSpeed` (the one to plan with), `slowdownTarget`, `trusted[]` shares of the tasks                                                 |
 
 ```json
 {

@@ -1,4 +1,6 @@
 import type { Cell, Metric, Table } from './metrics';
+import type { HybridReport } from './hybrid-report';
+import type { Scope } from './load';
 import type { Report, Section } from './report';
 
 /** A report as text: Markdown to read, CSV to compute with. */
@@ -21,7 +23,7 @@ export function short(value: number): string {
   return String(Number(value.toPrecision(size >= 100 ? 4 : 3)));
 }
 
-const percent = (value: number): string =>
+export const percent = (value: number): string =>
   `${Number((value * 100).toPrecision(3))}%`;
 
 function shown(value: number | null, unit: string): string {
@@ -30,7 +32,7 @@ function shown(value: number | null, unit: string): string {
 }
 
 const PERCENT =
-  /^(Share|Prefix reuse|Coverage|Failure rate|Cumulative|Start |Context known|Reasoning known|Requests that fit)/;
+  /^(Share|Local |Prefix reuse|Coverage|Failure rate|Cumulative|Start |Context known|Reasoning known|Requests that fit)/;
 
 function cellText(cell: Cell, label: string): string {
   if (cell === null) return '–';
@@ -38,7 +40,7 @@ function cellText(cell: Cell, label: string): string {
   return PERCENT.test(label) ? percent(cell) : short(cell);
 }
 
-function grid(header: string[], rows: string[][], left = 1): string {
+export function grid(header: string[], rows: string[][], left = 1): string {
   const line = (cells: string[]) => `| ${cells.join(' | ')} |`;
   return [
     line(header),
@@ -98,7 +100,7 @@ function notes(metrics: Metric[]): string {
     .join('\n');
 }
 
-function tableText(table: Table): string {
+export function tableText(table: Table): string {
   const header = table.columns.map(({ label }) => label);
   const numbers = table.columns.findIndex((_, index) =>
     table.rows.some((row) => typeof row[index] === 'number')
@@ -337,6 +339,9 @@ function summaryText(report: Report): string {
   ].join('\n\n');
 }
 
+const BASES =
+  '**Measured** was recorded by a source and only counted here. **Derived** was computed from records by a stated rule. **Published** was measured by someone else on their machine. **Estimated** rests on a price, an assumption, a published speed or a simulation. **Unavailable** is in no source and is never shown as zero.';
+
 function preamble(report: Report): string {
   const { window } = report;
   const observed =
@@ -346,7 +351,7 @@ function preamble(report: Report): string {
   return [
     '# Agent workload',
     `As of ${report.asOf}. Window: ${window.window}, from ${window.from}. ${observed}`,
-    '**Measured** was recorded by a source and only counted here. **Derived** was computed from records by a stated rule. **Published** was measured by someone else on their machine. **Estimated** rests on a price, an assumption, a published speed or a simulation. **Unavailable** is in no source and is never shown as zero.',
+    BASES,
   ].join('\n\n');
 }
 
@@ -369,6 +374,21 @@ export function coverageMarkdown(report: Report): string {
     sectionText(section),
   ].join('\n\n')}\n`;
 }
+
+/** The hybrid report: names no machine and no project. */
+export const hybridMarkdown = (
+  { tables, findings: found }: HybridReport,
+  { window }: Scope
+): string =>
+  `${[
+    '# One local GPU with the cloud behind it',
+    `Window: ${window.label}, until ${new Date(window.to).toISOString()}.`,
+    BASES,
+    '## Summary',
+    found.map((line) => `- ${line}`).join('\n'),
+    '## Tables',
+    ...tables.filter(({ series }) => !series).map(tableText),
+  ].join('\n\n')}\n`;
 
 const csvCell = (cell: Cell | boolean): string => {
   const text = cell === null ? '' : String(cell);
@@ -426,8 +446,16 @@ export function csv(report: Report): Record<string, string> {
       ];
     }),
   ]);
-  for (const { tables } of report.sections)
-    for (const { id, columns, rows } of tables)
-      files[`${id}.csv`] = csvText([columns.map(({ key }) => key), ...rows]);
-  return files;
+  return {
+    ...files,
+    ...tablesCsv(report.sections.flatMap(({ tables }) => tables)),
+  };
 }
+
+export const tablesCsv = (tables: Table[]): Record<string, string> =>
+  Object.fromEntries(
+    tables.map(({ id, columns, rows }) => [
+      `${id}.csv`,
+      csvText([columns.map(({ key }) => key), ...rows]),
+    ])
+  );

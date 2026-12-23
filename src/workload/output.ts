@@ -1,7 +1,14 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { benchmark, PROFILES } from './benchmark';
-import { coverageMarkdown, csv, markdown } from './render';
+import {
+  coverageMarkdown,
+  csv,
+  hybridMarkdown,
+  markdown,
+  tablesCsv,
+} from './render';
+import type { HybridReport } from './hybrid-report';
 import type { Report } from './report';
 import type { Activity } from './activity';
 import type { Scope } from './load';
@@ -54,4 +61,9 @@ export const reportFiles = (report: Report) => ({
   'coverage.md': coverageMarkdown(report),
   ...jsonFile(report),
   ...csvFiles(report),
+});
+export const hybridFiles = (made: HybridReport, scope: Scope) => ({
+  'hybrid.md': hybridMarkdown(made, scope),
+  'hybrid.json': `${JSON.stringify({ window: scope.window, ...made }, null, 1)}\n`,
+  ...under('csv', tablesCsv(made.tables)),
 });

@@ -196,6 +196,7 @@ ran at once, their requests, tokens, context, tools and pull requests. It then
 works out how many independent GPUs serving that locally would take. It reads
 local histories and calls no model. It also exports your work as a load test
 and as engineering tasks, to measure a rented or bought GPU before you decide.
+`--hybrid` instead reports what one GPU takes over with the cloud behind it.
 
 ```sh
 npx @crvouga/homelab workload --ingest --window 30d

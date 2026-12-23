@@ -129,7 +129,13 @@ export function traced(
   scope: Pick<Scope, 'lineage' | 'requests'>,
   [from, to]: readonly [number, number],
   numbering = new Numbering()
-): { requests: TracedRequest[]; kept: Timed[]; omitted: number } {
+): {
+  requests: TracedRequest[];
+  /** What each of them was recorded as. */
+  origins: Timed[];
+  kept: Timed[];
+  omitted: number;
+} {
   const within: Request[] = [];
   const earlier = new Set<string>();
   for (const request of scope.requests) {
@@ -181,10 +187,17 @@ export function traced(
       )
     );
   }
+  const recorded = new Map<TracedRequest, Timed>();
+  for (const [key, group] of sessions)
+    chains
+      .get(numbers.get(key)!)!
+      .forEach((request, index) => recorded.set(request, group[index]!));
+  const requests = [...chains.values()]
+    .flat()
+    .sort((a, b) => a.at - b.at || a.session - b.session);
   return {
-    requests: [...chains.values()]
-      .flat()
-      .sort((a, b) => a.at - b.at || a.session - b.session),
+    requests,
+    origins: requests.map((request) => recorded.get(request)!),
     kept,
     omitted: within.length - kept.length,
   };

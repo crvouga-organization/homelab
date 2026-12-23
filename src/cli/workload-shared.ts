@@ -16,6 +16,7 @@ export interface WorkloadOptions {
   discover?: boolean;
   ingest?: boolean;
   capacity?: boolean;
+  hybrid?: boolean;
   doctor?: boolean;
   /** `true` for a flag given without its value. */
   export?: string | true;
