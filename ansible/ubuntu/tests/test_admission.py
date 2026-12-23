@@ -18,6 +18,7 @@ SPEC.loader.exec_module(A)
 POLICY = json.loads((SOURCE / 'policy.json').read_text())['resourceSafety']['admission']
 DEMAND = dict(cpus=1, memoryMiB=2048, diskMiB=1)
 SAMPLE = dict(hostMiB=16384, cgroupMiB=3072, cpus=4, diskMiB=8192,
+              appSlice=None, hostIOAvg60=0, cgroupIOWindows=[],
               hostPSI=dict(cpu=80, memory=0, io=0), cgroupPSI=dict(cpu=4, memory=0, io=0))
 
 
@@ -132,22 +133,67 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         (self.root / 'meminfo').write_text('MemAvailable: 8388608 kB')
         (self.root / 'pressure').mkdir()
         for key in ('cpu', 'memory', 'io'):
-            (self.root / 'pressure' / key).write_text('some avg10=1.00')
+            (self.root / 'pressure' / key).write_text('some avg10=1.00 avg60=0')
         for unit in (root / 'parent', root / 'parent/job'):
             (unit / 'memory.high').write_text('max')
             (unit / 'memory.max').write_text('max')
             (unit / 'memory.current').write_text(str(1024 * A.MIB))
             (unit / 'cpu.max').write_text('max 100000')
             for key in ('cpu', 'memory', 'io'):
-                (unit / (key + '.pressure')).write_text('some avg10=7\nfull avg10=2')
+                (unit / (key + '.pressure')).write_text('some avg10=7 avg60=0\nfull avg10=2')
         (root / 'parent/memory.high').write_text(str(3072 * A.MIB))
         (root / 'parent/memory.max').write_text(str(4096 * A.MIB))
         (root / 'parent/cpu.max').write_text('100000 100000')
-        (root / 'parent/io.pressure').write_text('some avg10=32')
+        (root / 'parent/io.pressure').write_text('some avg10=32 avg60=0')
         sample = A.capacity(self.root, root)
         self.assertEqual((sample['cpus'], sample['cgroupMiB']), (1, 2048))
         self.assertEqual(sample['cgroupPSI'], dict(cpu=2, memory=7, io=32))
         self.assertEqual(A.report(POLICY, sample, [], DEMAND)['reasons'], ['memoryMiB', 'cgroupPSI.io'])
-        (root / 'parent/io.pressure').write_text('some avg10=nan')
+        (root / 'parent/io.pressure').write_text('some avg10=nan avg60=0')
         with self.assertRaises(ValueError):
             A.capacity(self.root, root)
+
+
+    def test_ssh_job_protects_sibling_app_slice_and_recovers_despite_old_events(self):
+        uid = os.getuid()
+        root = self.root / 'groups'
+        app = root / 'user.slice' / f'user-{uid}.slice' / f'user@{uid}.service' / 'app.slice'
+        app.mkdir(parents=True)
+        (self.root / 'self').mkdir()
+        (self.root / 'self/cgroup').write_text('0::/')
+        (self.root / 'meminfo').write_text('MemAvailable: 8388608 kB')
+        (self.root / 'pressure').mkdir()
+        for key in ('cpu', 'memory', 'io'):
+            (self.root / 'pressure' / key).write_text('some avg10=1 avg60=1')
+        (app / 'memory.current').write_text(str(4096 * A.MIB))
+        (app / 'memory.high').write_text(str(4096 * A.MIB))
+        (app / 'memory.events.local').write_text('high 123')
+        (app / 'memory.stat').write_text('workingset_refault_file 456')
+        (app / 'memory.pressure').write_text('some avg10=0')
+        (app / 'io.pressure').write_text('some avg10=2 avg60=90')
+
+        def reasons():
+            sample = dict(A.capacity(self.root, root), diskMiB=8192)
+            return A.report(POLICY, sample, [], DEMAND)['reasons']
+
+        self.assertEqual(reasons(), ['appSlice.memoryHigh'])
+        (app / 'memory.high').write_text('max')
+        (app / 'memory.pressure').write_text('some avg10=20')
+        (app / 'io.pressure').write_text('some avg10=10 avg60=20')
+        self.assertEqual(reasons(), ['appSlice.memory', 'appSlice.io'])
+        (app / 'memory.pressure').write_text('some avg10=0')
+        (app / 'io.pressure').write_text('some avg10=9 avg60=50')
+        self.assertEqual(reasons(), [])
+        status = A.app_slice(root)
+        self.assertEqual((status['highEvents'], status['refaultFilePages']), (123, 456))
+        (app / 'io.pressure').write_text('some avg10=0 avg60=nan')
+        with self.assertRaises(ValueError):
+            A.capacity(self.root, root)
+
+    def test_sustained_io_requires_both_windows_on_one_scope(self):
+        sample = dict(SAMPLE, hostPSI=dict(SAMPLE['hostPSI'], io=15), hostIOAvg60=20,
+                      cgroupIOWindows=[(12, 1), (0, 80)], cgroupPSI=dict(SAMPLE['cgroupPSI'], io=12))
+        self.assertEqual(A.report(POLICY, sample, [], DEMAND)['reasons'], ['hostPSI.io'])
+        sample['hostIOAvg60'] = 19
+        sample['cgroupIOWindows'].append((10, 20))
+        self.assertEqual(A.report(POLICY, sample, [], DEMAND)['reasons'], ['cgroupPSI.io'])

@@ -12,14 +12,34 @@ MIB = 1024 ** 2
 KINDS = ('build', 'test', 'analysis', 'dev', 'other')
 
 
-def psi(path, kind='some'):
+def psi(path, kind='some', windows=('avg10',)):
     for line in path.read_text().splitlines():
         key, *fields = line.split()
         if key == kind:
-            value = float(dict(field.split('=') for field in fields)['avg10'])
-            if 0 <= value <= 100:
-                return value
+            values = dict(field.split('=') for field in fields)
+            readings = tuple(float(values[key]) for key in windows)
+            if all(0 <= value <= 100 for value in readings):
+                return readings
     raise ValueError('missing pressure')
+
+
+def app_slice(root):
+    uid = os.getuid()
+    app = root / 'user.slice' / f'user-{uid}.slice' / f'user@{uid}.service' / 'app.slice'
+    try:
+        app.stat()
+    except FileNotFoundError:
+        return None
+    high = (app / 'memory.high').read_text().strip()
+    # Counters are cumulative. Expose them for comparing status snapshots,
+    # never use historical events as a reason to defer.
+    events = dict(line.split() for line in (app / 'memory.events.local').read_text().splitlines())
+    stats = dict(line.split() for line in (app / 'memory.stat').read_text().splitlines())
+    return dict(currentBytes=int((app / 'memory.current').read_text()),
+                highBytes=None if high == 'max' else int(high),
+                highEvents=int(events['high']), refaultFilePages=int(stats['workingset_refault_file']),
+                pageBytes=os.sysconf('SC_PAGE_SIZE'), memory=psi(app / 'memory.pressure')[0],
+                io=psi(app / 'io.pressure', windows=('avg10', 'avg60')))
 
 
 def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup')):
@@ -28,7 +48,9 @@ def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup')):
     cpus = len(os.sched_getaffinity(0))
     disk = os.statvfs('.')
     pressure = proc / 'pressure'
-    host = {key: psi(pressure / key) for key in ('cpu', 'memory', 'io')}
+    host = {key: psi(pressure / key)[0] for key in ('cpu', 'memory')}
+    host['io'], host60 = psi(pressure / 'io', windows=('avg10', 'avg60'))
+    group_io = []
     group = dict(cpu=0, memory=0, io=0)
     path = next(line[3:] for line in (proc / 'self/cgroup').read_text().splitlines()
                 if line.startswith('0::/'))
@@ -46,13 +68,17 @@ def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup')):
         quota, period = (unit / 'cpu.max').read_text().split()
         if quota != 'max':
             cpus = min(cpus, int(quota) // int(period))
-        for key in group:
+        io = psi(unit / 'io.pressure', windows=('avg10', 'avg60'))
+        group_io.append(io)
+        group['io'] = max(group['io'], io[0])
+        for key in ('cpu', 'memory'):
             # Busy builds routinely have a runnable thread waiting for CPU.
             kind = 'full' if key == 'cpu' else 'some'
-            group[key] = max(group[key], psi(unit / (key + '.pressure'), kind))
+            group[key] = max(group[key], psi(unit / (key + '.pressure'), kind)[0])
         unit = unit.parent
     return dict(hostMiB=memory, cgroupMiB=headroom, cpus=cpus,
-                diskMiB=disk.f_bavail * disk.f_frsize // MIB, hostPSI=host, cgroupPSI=group)
+                diskMiB=disk.f_bavail * disk.f_frsize // MIB, hostPSI=host, cgroupPSI=group,
+                hostIOAvg60=host60, cgroupIOWindows=group_io, appSlice=app_slice(root))
 
 
 def process(pid):
@@ -105,6 +131,24 @@ def report(policy, sample, jobs, demand):
             limit = 'hostCpuPercent' if (source, key) == ('hostPSI', 'cpu') else 'pressurePercent'
             if value >= policy[limit]:
                 reasons.append(source + '.' + key)
+    # Keep both windows from the same scope. A stale minute average alone
+    # must not block an idle worker after a burst.
+    def sustained(pair):
+        recent, minute = pair
+        return policy['pressurePercent'] / 2 <= recent < policy['pressurePercent'] <= minute
+
+    if sustained((sample['hostPSI']['io'], sample['hostIOAvg60'])):
+        reasons.append('hostPSI.io')
+    if 'cgroupPSI.io' not in reasons and any(map(sustained, sample['cgroupIOWindows'])):
+        reasons.append('cgroupPSI.io')
+    app = sample['appSlice']
+    if app:
+        if app['highBytes'] is not None and app['currentBytes'] >= app['highBytes']:
+            reasons.append('appSlice.memoryHigh')
+        if app['memory'] >= policy['pressurePercent']:
+            reasons.append('appSlice.memory')
+        if app['io'][0] >= policy['pressurePercent'] or sustained(app['io']):
+            reasons.append('appSlice.io')
     return dict(sample=sample, available=free, jobs=jobs, reasons=reasons)
 
 
