@@ -652,7 +652,7 @@ def test_headless(ssh):
     download(f'https://github.com/pingdotgg/t3code/releases/download/v{version}/{name}.tar.gz', archive, server_sha)
     tools = f'{HOME}/.local/share/personal/tools'
     subprocess.run(ssh + [f'mkdir -p {tools} && cat > {tools}/{name}.tar.gz'], input=archive.read_bytes(), capture_output=True, check=True, timeout=300)
-    run(ssh + [f'tar -xzf {tools}/{name}.tar.gz -C {tools} && {tools}/{name}/t3 --version'])
+    run(ssh + [f'mkdir -p {tools}/{name} && tar -xzf {tools}/{name}.tar.gz --strip-components=1 -C {tools}/{name} && {tools}/{name}/t3 --version'])
     server = f'{tools}/{name}/t3'
     # The plays read the revision's scripts from development_source.
     run(ssh + ['mkdir -p source/ansible && ln -sfn ~/baseline source/ansible/ubuntu'])
