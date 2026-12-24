@@ -27,12 +27,15 @@ const MiB = 1024 * 1024;
 
 interface Member {
   name: string;
+  /** The directory the release holds everything in. */
+  top?: string;
   content: string;
   /** Permission bits; absent for a link. */
   mode?: number;
 }
 const archive = part(() => ({
   released: undefined as Member | undefined,
+  top: undefined as string | undefined,
   installed: undefined as Member | undefined,
   ran: undefined as SpawnSyncReturns<string> | undefined,
 }));
@@ -52,7 +55,7 @@ with tempfile.TemporaryDirectory() as temporary:
     archive = root / 'release.tar.gz'
     with tarfile.open(archive, 'w:gz') as target:
         data = released['content'].encode()
-        entry = tarfile.TarInfo(released['name'])
+        entry = tarfile.TarInfo(released['top'] + '/' + released['name'])
         # Built by another user: never the identity of this installation.
         entry.uid = os.getuid() + 1234
         entry.gid = os.getgid() + 1234
@@ -69,10 +72,19 @@ with tempfile.TemporaryDirectory() as temporary:
         path.symlink_to(root / 'outside')
     print(json.dumps(module.verify(archive, root / 'installed')))`;
 
+Given('a release that holds everything in {string}', (world, top: string) => {
+  archive(world).top = top;
+});
+
 Given(
   'a release archive, built by another user, that holds {string} with the content {string} and the mode {int}',
   (world, name: string, content: string, mode: number) => {
-    archive(world).released = { name, content, mode: octal(mode) };
+    archive(world).released = {
+      name,
+      content,
+      mode: octal(mode),
+      top: archive(world).top!,
+    };
   }
 );
 
