@@ -42,6 +42,7 @@ since deleted.
 
 A report names your machines and projects. Add `--anonymous` before you share
 one. It then numbers them.
+[The last one committed here](reports/workload-30d.md) is anonymized.
 
 ### Every day
 
