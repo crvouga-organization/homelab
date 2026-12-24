@@ -98,14 +98,14 @@ mise_macos_x64_sha256 = "c7a732edb8b0bf6756fb5f033e69dc14ae7d7274d1482c8666bdaaa
 mise_macos_arm64_sha256 = "faabf95980a7394b976e059c09f95d33cc25ea2f7f896950e3d80103bc8520e4"
 # Official native server distribution (Ubuntu workers, and the manager's
 # pinned CLI); bootstrap/native-t3.ts owns installation. From the release's SHA256SUMS.
-t3_version = "0.1.18-nightly.20261223.6701"
-t3_linux_x64_sha256 = "287ea69eeed27f6c0273b358b6b46c3d741318a022eaaf6e6e8df9fcb9803b60"
-t3_linux_arm64_sha256 = "00ab455a1324433069e6cd084615d07f93bc66a91a7b26ecf00270d2de1a9862"
-t3_darwin_arm64_sha256 = "b64b5a7aab24351f74349700bc60e7409304e1ae3ed8a178268eb35266845730"
+t3_version = "0.1.18-nightly.20261224.6720"
+t3_linux_x64_sha256 = "d8a3db9c39b58e31be0d3dbc3199195443204e34c056786de7dc1fef7d846bc9"
+t3_linux_arm64_sha256 = "8e800cf49d16d3fc3e2c566480d4942981aac18474836b08386d437ae6817f18"
+t3_darwin_arm64_sha256 = "ba33e93d63c2afb9e2862545eb6ecf7bae95f3875fdd29038ba492d02097bdf6"
 # Official T3 Code desktop bundle for the manager (same release). Upstream
 # SHA256SUMS omits it, so this digest was computed from the release asset.
 # Workers run the server archive above; no worker runs a desktop app.
-t3_desktop_darwin_arm64_sha256 = "90cd3cb46024400a7dd54c57e64c9c7208e3cd41758a14ad03c258bc48409761"
+t3_desktop_darwin_arm64_sha256 = "d1a7efc0cf0ba61f2f42bb5886129fe7dabe8e1a574b078e255391af1aa9d88b"
 # Docker Desktop supplies the macOS engine, Compose and Buildx as one vendor bundle.
 # Official release/checksums: https://docs.docker.com/desktop/release-notes/#4980
 docker_desktop_version = "4.98.0"
