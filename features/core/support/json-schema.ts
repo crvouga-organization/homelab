@@ -14,6 +14,7 @@ const KNOWN = new Set([
   'const',
   'enum',
   'pattern',
+  'minLength',
   'maxLength',
   'propertyNames',
   'format',
@@ -26,8 +27,10 @@ const KNOWN = new Set([
   'maxItems',
   'uniqueItems',
   'minimum',
+  'exclusiveMinimum',
   'maximum',
   'oneOf',
+  'anyOf',
 ]);
 
 function typeOf(value: unknown): string {
@@ -38,6 +41,109 @@ function typeOf(value: unknown): string {
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+$/;
+
+function conformsString(schema: Schema, value: string): boolean {
+  if (
+    typeof schema['pattern'] === 'string' &&
+    !new RegExp(schema['pattern'], 'u').test(value)
+  )
+    return false;
+  if (
+    typeof schema['minLength'] === 'number' &&
+    value.length < schema['minLength']
+  )
+    return false;
+  if (
+    typeof schema['maxLength'] === 'number' &&
+    value.length > schema['maxLength']
+  )
+    return false;
+  if (schema['format'] === 'email' && !EMAIL.test(value)) return false;
+  return true;
+}
+
+function conformsNumber(schema: Schema, value: number): boolean {
+  if (typeof schema['minimum'] === 'number' && value < schema['minimum'])
+    return false;
+  if (
+    typeof schema['exclusiveMinimum'] === 'number' &&
+    value <= schema['exclusiveMinimum']
+  )
+    return false;
+  if (typeof schema['maximum'] === 'number' && value > schema['maximum'])
+    return false;
+  return true;
+}
+
+function conformsArray(schema: Schema, value: unknown[]): boolean {
+  if (
+    typeof schema['minItems'] === 'number' &&
+    value.length < schema['minItems']
+  )
+    return false;
+  if (
+    typeof schema['maxItems'] === 'number' &&
+    value.length > schema['maxItems']
+  )
+    return false;
+  if (
+    schema['uniqueItems'] === true &&
+    new Set(value.map((item) => JSON.stringify(item))).size !== value.length
+  )
+    return false;
+  if (
+    schema['items'] &&
+    !value.every((item) => conforms(schema['items'] as Schema, item))
+  )
+    return false;
+  return true;
+}
+
+function conformsObject(
+  schema: Schema,
+  fields: Record<string, unknown>
+): boolean {
+  if (
+    typeof schema['minProperties'] === 'number' &&
+    Object.keys(fields).length < schema['minProperties']
+  )
+    return false;
+  const properties = (schema['properties'] ?? {}) as Record<string, Schema>;
+  const required = (schema['required'] ?? []) as string[];
+  if (required.some((key) => !(key in fields))) return false;
+  for (const [key, item] of Object.entries(fields)) {
+    if (
+      schema['propertyNames'] &&
+      !conforms(schema['propertyNames'] as Schema, key)
+    )
+      return false;
+    if (Object.hasOwn(properties, key)) {
+      if (!conforms(properties[key]!, item)) return false;
+    } else if (schema['additionalProperties'] === false) return false;
+    else if (
+      typeof schema['additionalProperties'] === 'object' &&
+      !conforms(schema['additionalProperties'] as Schema, item)
+    )
+      return false;
+  }
+  return true;
+}
+
+function conformsCombinators(schema: Schema, value: unknown): boolean {
+  if (Array.isArray(schema['oneOf'])) {
+    const matching = (schema['oneOf'] as Schema[]).filter((option) =>
+      conforms(option, value)
+    );
+    if (matching.length !== 1) return false;
+  }
+  if (Array.isArray(schema['anyOf'])) {
+    if (
+      !(schema['anyOf'] as Schema[]).some((option) => conforms(option, value))
+    )
+      return false;
+  }
+  return true;
+}
 
 export function conforms(schema: Schema, value: unknown): boolean {
   for (const key of Object.keys(schema))
@@ -61,78 +167,13 @@ export function conforms(schema: Schema, value: unknown): boolean {
     )
   )
     return false;
-  if (typeof value === 'string') {
-    if (
-      typeof schema['pattern'] === 'string' &&
-      !new RegExp(schema['pattern'], 'u').test(value)
-    )
-      return false;
-    if (
-      typeof schema['maxLength'] === 'number' &&
-      value.length > schema['maxLength']
-    )
-      return false;
-    if (schema['format'] === 'email' && !EMAIL.test(value)) return false;
-  }
-  if (typeof value === 'number') {
-    if (typeof schema['minimum'] === 'number' && value < schema['minimum'])
-      return false;
-    if (typeof schema['maximum'] === 'number' && value > schema['maximum'])
-      return false;
-  }
-  if (Array.isArray(value)) {
-    if (
-      typeof schema['minItems'] === 'number' &&
-      value.length < schema['minItems']
-    )
-      return false;
-    if (
-      typeof schema['maxItems'] === 'number' &&
-      value.length > schema['maxItems']
-    )
-      return false;
-    if (
-      schema['uniqueItems'] === true &&
-      new Set(value.map((item) => JSON.stringify(item))).size !== value.length
-    )
-      return false;
-    if (
-      schema['items'] &&
-      !value.every((item) => conforms(schema['items'] as Schema, item))
-    )
-      return false;
-  }
-  if (typeOf(value) === 'object') {
-    const fields = value as Record<string, unknown>;
-    if (
-      typeof schema['minProperties'] === 'number' &&
-      Object.keys(fields).length < schema['minProperties']
-    )
-      return false;
-    const properties = (schema['properties'] ?? {}) as Record<string, Schema>;
-    const required = (schema['required'] ?? []) as string[];
-    if (required.some((key) => !(key in fields))) return false;
-    for (const [key, item] of Object.entries(fields)) {
-      if (
-        schema['propertyNames'] &&
-        !conforms(schema['propertyNames'] as Schema, key)
-      )
-        return false;
-      if (Object.hasOwn(properties, key)) {
-        if (!conforms(properties[key]!, item)) return false;
-      } else if (schema['additionalProperties'] === false) return false;
-      else if (
-        typeof schema['additionalProperties'] === 'object' &&
-        !conforms(schema['additionalProperties'] as Schema, item)
-      )
-        return false;
-    }
-  }
-  if (Array.isArray(schema['oneOf'])) {
-    const matching = (schema['oneOf'] as Schema[]).filter((option) =>
-      conforms(option, value)
-    );
-    if (matching.length !== 1) return false;
-  }
-  return true;
+  if (typeof value === 'string' && !conformsString(schema, value)) return false;
+  if (typeof value === 'number' && !conformsNumber(schema, value)) return false;
+  if (Array.isArray(value) && !conformsArray(schema, value)) return false;
+  if (
+    typeOf(value) === 'object' &&
+    !conformsObject(schema, value as Record<string, unknown>)
+  )
+    return false;
+  return conformsCombinators(schema, value);
 }

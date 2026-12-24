@@ -109,6 +109,9 @@ Every failure code is in [the runbooks](runbooks.md).
 | `tailnet-auth-key`             | when its feature is declared | `HOMELAB_SECRET_TAILNET_AUTH_KEY`             | `~/.config/homelab/secrets/tailnet-auth-key`             |
 | `tailnet-admin`                | when its feature is declared | `HOMELAB_SECRET_TAILNET_ADMIN`                | `~/.config/homelab/secrets/tailnet-admin`                |
 | `account-password-hash`        | when its feature is declared | `HOMELAB_SECRET_ACCOUNT_PASSWORD_HASH`        | `~/.config/homelab/secrets/account-password-hash`        |
+| `rental-tensordock-api-key`    | when its feature is declared | `HOMELAB_SECRET_RENTAL_TENSORDOCK_API_KEY`    | `~/.config/homelab/secrets/rental-tensordock-api-key`    |
+| `rental-runpod-api-key`        | when its feature is declared | `HOMELAB_SECRET_RENTAL_RUNPOD_API_KEY`        | `~/.config/homelab/secrets/rental-runpod-api-key`        |
+| `rental-vast-api-key`          | when its feature is declared | `HOMELAB_SECRET_RENTAL_VAST_API_KEY`          | `~/.config/homelab/secrets/rental-vast-api-key`          |
 
 <!-- end: secrets -->
 

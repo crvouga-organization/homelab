@@ -1,0 +1,30 @@
+write_files:
+  - path: /etc/systemd/system/homelab-rental-expiry.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      # Managed by homelab: ephemeral rental expiration guard
+      [Unit]
+      Description=Halt ephemeral cloud GPU worker at rental expiration
+
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/sh -c 'if [ "$(date +%s)" -ge ${EXPIRES_EPOCH} ]; then /sbin/poweroff; fi'
+  - path: /etc/systemd/system/homelab-rental-expiry.timer
+    owner: root:root
+    permissions: '0644'
+    content: |
+      # Managed by homelab: ephemeral rental expiration timer
+      [Unit]
+      Description=Check ephemeral cloud GPU rental expiration every minute
+
+      [Timer]
+      OnBootSec=1min
+      OnUnitActiveSec=1min
+      Unit=homelab-rental-expiry.service
+
+      [Install]
+      WantedBy=timers.target
+runcmd:
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, homelab-rental-expiry.timer]

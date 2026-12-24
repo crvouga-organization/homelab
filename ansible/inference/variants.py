@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 import artifacts
+import cuda_engine
 import ikllama
 
 ROOT = artifacts.ROOT
@@ -31,6 +32,10 @@ def candidates(spec, pin, backend):
     # Only by name: it has to be built first.
     if "sha256" in pin and choice == ikllama.NAME and spec["device"] == "cpu" and ikllama.supported():
         yield ikllama.NAME
+    if "huggingface" in pin and backend == "cuda" and spec["device"].startswith("CUDA"):
+        for name in cuda_engine.ENGINES:
+            if choice in ("auto", name) and cuda_engine.available(name):
+                yield name
     if spec["slots"] != 1 or spec["tools"]:
         return
     for name, target in NATIVE.items():

@@ -50,12 +50,33 @@ const gguf = z.strictObject({
   sha256,
   bytes: size.min(4),
 });
+const hfRepo = z
+  .string()
+  .max(256)
+  .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/);
+const hfRevision = z.string().regex(/^[0-9a-f]{40}$/);
+const hfAssistant = z.strictObject({
+  repo: hfRepo,
+  revision: hfRevision,
+  method: z.enum(['dflash', 'mtp']),
+  weightsBytes: size.min(0).optional(),
+  numSpeculativeTokens: z.int().min(1).max(32).optional(),
+});
+const huggingface = z.strictObject({
+  repo: hfRepo,
+  revision: hfRevision,
+  quantization: z.enum(['NVFP4', 'FP8', 'BF16']),
+  license: z.string().min(1).max(128).optional(),
+  weightsBytes: size.min(1),
+  assistant: hfAssistant.optional(),
+});
 const artifact = z.union([
   gguf
     .extend({
       // The other files of a model that is published in several.
       shards: z.array(gguf).min(1).max(31).optional(),
       variants: variants.optional(),
+      huggingface: huggingface.optional(),
     })
     .refine((pin) => {
       const files = [pin, ...(pin.shards ?? [])];
@@ -64,13 +85,23 @@ const artifact = z.union([
         new Set(files.map((file) => file.url.match(revision)?.[0])).size === 1
       );
     }, 'distinct shards from one repository revision'),
-  z.strictObject({ variants }),
+  z.strictObject({ variants, huggingface: huggingface.optional() }),
+  z.strictObject({ huggingface }),
 ]);
 
 const model = z.strictObject({
   model: alias,
   engine: z
-    .enum(['auto', 'llama.cpp', 'ik_llama.cpp', 'mlx', 'onnx'])
+    .enum([
+      'auto',
+      'llama.cpp',
+      'ik_llama.cpp',
+      'mlx',
+      'onnx',
+      'vllm',
+      'sglang',
+      'tensorrt-llm',
+    ])
     .optional(),
   device: z.string().regex(/^(?:cpu|(?:Vulkan|CUDA|MTL)(?:0|[1-9][0-9]?))$/),
   slots: z.int().min(1).max(128),
@@ -83,6 +114,21 @@ const model = z.strictObject({
   batch: z.int().min(32).max(4096).optional(),
   // Speculative decoding with the extra layers the model brings itself.
   draft: z.literal('mtp').optional(),
+  kvCacheDtype: z
+    .enum(['auto', 'nvfp4_swa_fp8', 'nvfp4', 'fp8', 'bf16'])
+    .optional(),
+  gpuMemoryUtilization: z.number().min(0.1).max(0.98).optional(),
+  prefixCaching: z.boolean().optional(),
+  speculativeTokens: z.int().min(1).max(32).optional(),
+  reasoningParser: z
+    .string()
+    .regex(/^[a-z0-9_-]{1,64}$/)
+    .optional(),
+  toolCallParser: z
+    .string()
+    .regex(/^[a-z0-9_-]{1,64}$/)
+    .optional(),
+  strictGpuResidency: z.boolean().optional(),
 });
 
 const node = z.strictObject({
@@ -172,27 +218,99 @@ function runsGguf(
   return engine === 'auto' || engine === 'llama.cpp';
 }
 
+const CUDA_SERVING_ENGINES = new Set(['vllm', 'sglang', 'tensorrt-llm']);
+
+function runsCudaCheckpoint(
+  { engine = 'auto', device }: z.infer<typeof model>,
+  backend: z.infer<typeof node>['backend']
+): boolean {
+  if (backend !== 'cuda' || !device.startsWith('CUDA')) return false;
+  return engine === 'auto' || CUDA_SERVING_ENGINES.has(engine);
+}
+
+function nativeDownload(
+  instance: z.infer<typeof model>,
+  backend: z.infer<typeof node>['backend'],
+  pin: Inference['catalog'][string]
+): [string, number] | null {
+  const variant = nativeVariant(instance, backend);
+  const engine = instance.engine ?? 'auto';
+  if (
+    !variant ||
+    (engine !== 'auto' && engine !== variant) ||
+    !('variants' in pin)
+  )
+    return null;
+  const bundle = pin.variants?.[variant];
+  if (!bundle) return null;
+  return [
+    JSON.stringify(bundle),
+    bundle.reduce((total, file) => total + file.bytes, 0),
+  ];
+}
+
+function cudaDownload(
+  instance: z.infer<typeof model>,
+  backend: z.infer<typeof node>['backend'],
+  pin: Inference['catalog'][string]
+): [string, number] | null {
+  if (
+    !('huggingface' in pin) ||
+    !pin.huggingface ||
+    !runsCudaCheckpoint(instance, backend)
+  )
+    return null;
+  const hf = pin.huggingface;
+  return [
+    `${hf.repo}@${hf.revision}`,
+    hf.weightsBytes + (hf.assistant?.weightsBytes ?? 0),
+  ];
+}
+
 function downloads(
   instance: z.infer<typeof model>,
   backend: z.infer<typeof node>['backend'],
   pin: Inference['catalog'][string]
 ): [string, number][] {
-  const engine = instance.engine ?? 'auto';
   const files: [string, number][] = [];
   if ('url' in pin && runsGguf(instance, backend))
     for (const { sha256, bytes } of [pin, ...(pin.shards ?? [])])
       files.push([sha256, bytes]);
-  const variant = nativeVariant(instance, backend);
-  if (variant && (engine === 'auto' || engine === variant)) {
-    const bundle = pin.variants?.[variant];
-    // The native cache keys each ordered file list as a single download.
-    if (bundle)
-      files.push([
-        JSON.stringify(bundle),
-        bundle.reduce((total, file) => total + file.bytes, 0),
-      ]);
-  }
+  const nativeFile = nativeDownload(instance, backend, pin);
+  if (nativeFile) files.push(nativeFile);
+  const cudaFile = cudaDownload(instance, backend, pin);
+  if (cudaFile) files.push(cudaFile);
   return files;
+}
+
+function verifyCudaPlacement(
+  id: string,
+  instance: z.infer<typeof model>,
+  backend: z.infer<typeof node>['backend'],
+  pin: Inference['catalog'][string]
+): void {
+  if (
+    instance.engine &&
+    CUDA_SERVING_ENGINES.has(instance.engine) &&
+    (backend !== 'cuda' || !instance.device.startsWith('CUDA'))
+  )
+    throw new Error(`a CUDA device for ${instance.engine} on ${id}`);
+  if (
+    !('huggingface' in pin) ||
+    !pin.huggingface ||
+    !runsCudaCheckpoint(instance, backend) ||
+    instance.strictGpuResidency === false
+  )
+    return;
+  const weightsMiB = Math.ceil(
+    (pin.huggingface.weightsBytes +
+      (pin.huggingface.assistant?.weightsBytes ?? 0)) /
+      2 ** 20
+  );
+  if (instance.memoryMiB < weightsMiB)
+    throw new Error(
+      `strict GPU residency memoryMiB covering model weights on ${id}`
+    );
 }
 
 function checkResources(
@@ -203,11 +321,9 @@ function checkResources(
   const files = new Map<string, number>();
   for (const instance of settings.models) {
     if (instance.state === 'absent') continue;
-    const candidates = downloads(
-      instance,
-      settings.backend,
-      catalog[instance.model]!
-    );
+    const pin = catalog[instance.model]!;
+    verifyCudaPlacement(id, instance, settings.backend, pin);
+    const candidates = downloads(instance, settings.backend, pin);
     if (!candidates.length)
       throw new Error(`a compatible inference engine on ${id}`);
     for (const [key, size] of candidates) files.set(key, size);

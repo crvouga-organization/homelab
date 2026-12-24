@@ -49,6 +49,11 @@ export const OPTIONAL_SECRET_NAMES = [
   // developer account, so one password opens any worker's console and sudo
   // (src/account-password.ts). Without it root stays locked.
   'account-password-hash',
+  // Cloud GPU rental provider API credentials. Strictly manager-only: never
+  // granted to workers or serialized into reports or logs (src/cli/rent.ts).
+  'rental-tensordock-api-key',
+  'rental-runpod-api-key',
+  'rental-vast-api-key',
 ] as const;
 export type SecretName =
   (typeof SECRET_NAMES)[number] | (typeof OPTIONAL_SECRET_NAMES)[number];

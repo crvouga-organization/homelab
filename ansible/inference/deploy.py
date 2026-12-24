@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
-FILES = ("engine.py", "node.py", "artifacts.py", "policy.json", "variants.py", "selection.py",
+FILES = ("engine.py", "cuda_engine.py", "node.py", "artifacts.py", "policy.json", "variants.py", "selection.py",
          "native.py", "ikllama.py", "mlx_adapter.py", "onnx_adapter.py", "mlx.lock", "onnx.lock")
 
 
@@ -52,7 +52,7 @@ for spec in node["models"]:
         if not names:
             raise RuntimeError("no compatible runtime")
         needed.update(names)
-for name in sorted(needed - {"llama.cpp", "ik_llama.cpp"}):
+for name in sorted(needed - {"llama.cpp", "ik_llama.cpp", "vllm", "sglang", "tensorrt-llm"}):
     changed = variants.install(name) or changed
 receipt = root / "version"
 if not receipt.exists() or receipt.read_text() != signature:
