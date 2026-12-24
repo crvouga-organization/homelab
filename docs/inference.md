@@ -39,25 +39,40 @@ The policy homelab writes for a worker grants it those two documents and no
 other worker's. A worker whose login may not read them keeps the credentials
 it was installed with, so a rotation does not reach it until it may.
 
-In the Cloudflare infrastructure project, create one remotely managed
-tunnel and proxied hostname per worker. Point each ingress at
-`http://127.0.0.1:11436` and use a final `http_status:404` rule. Protect
-every origin hostname with an Access Service Auth policy that permits
-the gateway's service token. The origins bind only to loopback and also
-verify their individual bearer credentials.
+The `gateway/` directory is an OpenTofu root that creates all of this, and
+the Worker with these bindings, from the Worker packaged in this release. It
+names nothing of your fleet: you supply the Cloudflare account and zone, the
+public hostname, one origin hostname per worker, Vault, and the state passphrase
+and bucket as variables kept outside this repository (a `*.tfvars` file is
+ignored by Git).
 
-Deploy the packaged `ansible/inference/edge/worker.mjs` as a Cloudflare
-Worker module with the `fetch_redirect_error` compatibility flag. This lets
-origin requests reject redirects before sending credentials to another URL.
-Configure these bindings through the infrastructure project:
+```sh
+cd gateway
+tofu init -backend-config=bucket=... -backend-config=key=gateway.tfstate \
+  -backend-config=endpoint=... -backend-config=region=auto
+tofu plan -var-file=PATH/TO/gateway.tfvars -out=gateway.tfplan
+tofu apply gateway.tfplan
+```
 
-| Binding                                       | Value                                                             |
-| --------------------------------------------- | ----------------------------------------------------------------- |
-| `ORIGINS`                                     | JSON map from fleet worker ID to its dedicated HTTPS origin URL   |
-| `ORIGIN_TOKENS`                               | Secret JSON map from worker ID to its origin bearer credential    |
-| `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` | Gateway's Access service credential                               |
-| `CLIENT_TOKEN`                                | Shared API client secret                                          |
-| `ALLOW_ANONYMOUS`                             | Set to the string `true` if public clients may omit the API token |
+It creates one remotely managed tunnel and one proxied hostname per worker,
+each ingress pointing at `http://127.0.0.1:11436` with a final
+`http_status:404` rule, and an Access Service Auth policy on every origin
+hostname that permits only the gateway's service token. It generates each
+worker's origin bearer and writes it, and the worker's tunnel token, to Vault
+at `<prefix>/origins/<worker>` and `<prefix>/tunnels/<worker>`: the paths
+`inference-origin-token` and `inference-tunnel-token` declare above. It deploys the Worker
+with the `fetch_redirect_error` compatibility flag, so origin requests reject
+redirects before sending credentials to another URL, and these bindings:
+
+| Binding                                       | Value                                                           |
+| --------------------------------------------- | --------------------------------------------------------------- |
+| `ORIGINS`                                     | JSON map from fleet worker ID to its dedicated HTTPS origin URL |
+| `ORIGIN_TOKENS`                               | Secret JSON map from worker ID to its origin bearer credential  |
+| `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` | Gateway's Access service credential                             |
+| `ALLOW_ANONYMOUS`                             | `true`: clients may omit the API token                          |
+
+To require a client token, add a `CLIENT_TOKEN` binding to `gateway/main.tf`
+and drop `ALLOW_ANONYMOUS`.
 
 The gateway compares live readiness from the worker origins. It prefers a
 warm replica with an available slot, then compares occupancy and measured
