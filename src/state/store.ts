@@ -24,6 +24,7 @@ export const DOCUMENTS = ['definition', 'roster', 'enrollment'] as const;
 export const OPTIONAL_DOCUMENTS = [
   'history',
   'workers',
+  'rentals',
   't3-client-settings',
   't3-customizations',
 ] as const;

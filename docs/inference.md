@@ -260,7 +260,10 @@ macOS. A kernel driver alone does not prove acceleration.
 ### Automatic selection
 
 Each placement accepts `engine` set to `auto` (the default), `llama.cpp`,
-`ik_llama.cpp`, `mlx` or `onnx`. Declare the allowed device, backend and artifacts in Git.
+`ik_llama.cpp`, `mlx`, `onnx`, `vllm`, `sglang` or `tensorrt-llm`. Declare the
+allowed device, backend and artifacts in Git. For dedicated cloud GPU nodes
+running NVFP4/FP8 Blackwell checkpoints with strict single-GPU residency, see
+[ephemeral cloud GPU nodes](cloud-gpu.md).
 The selector cannot add new downloads or change the device. A single
 compatible engine starts directly. An explicit choice requires that engine.
 

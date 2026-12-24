@@ -53,6 +53,10 @@ Feature: The command catalog
         | models --unload |
         | models --add    |
         | models --remove |
+        | rent --create   |
+        | rent --extend   |
+        | rent --teardown |
+        | rent --reconcile |
         | workload --benchmark |
         | workload --schedule |
         | replace         |
@@ -81,6 +85,7 @@ Feature: The command catalog
         | runners        |
         | cache          |
         | models         |
+        | rent           |
         | workload       |
         | replace        |
         | rename         |

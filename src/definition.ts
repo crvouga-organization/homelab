@@ -39,6 +39,14 @@ import {
   validSessionLimit,
 } from './agent-session-limit';
 import { parseTailnetConfig, type TailnetConfig } from './tailnet-control';
+import {
+  CUDA_ENGINES,
+  GPU_PROFILE_IDS,
+  isEphemeralGpuWorker,
+  RENTAL_PROVIDERS,
+  type ProviderSelection,
+  type RentalDefaults,
+} from './rental/types';
 
 export interface MachineDefinition {
   id: string;
@@ -207,6 +215,8 @@ export interface FleetDefinition {
   tailnet?: TailnetConfig;
   /** Parking and idle reporting (docs/topology.md). */
   parking?: ParkingPolicy;
+  /** Default parameters for ephemeral cloud GPU rentals (`homelab rent`). */
+  rentals?: RentalDefaults;
   /** How the disk GC of every node treats what is on its disk. */
   softwarePolicy?: 'latest-supported';
   storage?: StoragePolicy;
@@ -878,6 +888,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
       'nativeSsh',
       'tailnet',
       'parking',
+      'rentals',
       'softwarePolicy',
       'storage',
       'updates',
@@ -982,6 +993,7 @@ function operations(
   FleetDefinition,
   | 'github'
   | 'parking'
+  | 'rentals'
   | 'tailnet'
   | 'storage'
   | 'updates'
@@ -1016,6 +1028,9 @@ function operations(
     ...(fields['parking'] === undefined
       ? {}
       : { parking: parking(fields['parking']) }),
+    ...(fields['rentals'] === undefined
+      ? {}
+      : { rentals: parseRentals(fields['rentals']) }),
     ...(fields['storage'] === undefined
       ? {}
       : { storage: storage(fields['storage']) }),
@@ -1024,6 +1039,110 @@ function operations(
       : { updates: updates(fields['updates']) }),
     ...tailnet(fields['tailnet']),
   };
+}
+function optionalRentalEnum<T extends string>(
+  fields: Record<string, unknown>,
+  key: string,
+  allowed: readonly T[],
+  path: string
+): T | undefined {
+  const value = fields[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !allowed.includes(value as T))
+    fail(`${path}.${key}`, `one of ${allowed.join(', ')}`, value);
+  return value as T;
+}
+
+function optionalRentalInt(
+  fields: Record<string, unknown>,
+  key: string,
+  bounds: readonly [number, number],
+  path: string
+): number | undefined {
+  const value = fields[key];
+  if (value === undefined) return undefined;
+  const [min, max] = bounds;
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < min ||
+    value > max
+  )
+    fail(`${path}.${key}`, `an integer from ${min} to ${max}`, value);
+  return value;
+}
+
+function optionalRentalBudget(
+  value: unknown,
+  path: string
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
+    fail(`${path}.maxBudgetUsd`, 'a positive USD number', value);
+  return value;
+}
+
+function optionalRentalText(
+  value: unknown,
+  pattern: RegExp,
+  path: string,
+  expected: string
+): string | undefined {
+  return value === undefined ? undefined : text(value, pattern, path, expected);
+}
+
+function parseRentals(value: unknown): RentalDefaults {
+  const path = '$.rentals';
+  const fields = object(value, path);
+  keys(
+    fields,
+    [
+      'provider',
+      'gpu',
+      'region',
+      'hours',
+      'maxBudgetUsd',
+      'diskGiB',
+      'model',
+      'engine',
+      'recordFile',
+    ],
+    path
+  );
+  const candidates: Record<string, unknown> = {
+    provider: optionalRentalEnum(
+      fields,
+      'provider',
+      ['auto', ...RENTAL_PROVIDERS] as readonly ProviderSelection[],
+      path
+    ),
+    gpu: optionalRentalEnum(fields, 'gpu', GPU_PROFILE_IDS, path),
+    region: optionalRentalText(
+      fields['region'],
+      /^[A-Za-z0-9._ -]{1,64}$/,
+      `${path}.region`,
+      'a short region name'
+    ),
+    hours: optionalRentalInt(fields, 'hours', [1, 336], path),
+    maxBudgetUsd: optionalRentalBudget(fields['maxBudgetUsd'], path),
+    diskGiB: optionalRentalInt(fields, 'diskGiB', [20, 16384], path),
+    model: optionalRentalText(
+      fields['model'],
+      /^[A-Za-z0-9._-]{1,128}$/,
+      `${path}.model`,
+      'a model recipe identifier'
+    ),
+    engine: optionalRentalEnum(fields, 'engine', CUDA_ENGINES, path),
+    recordFile: optionalRentalText(
+      fields['recordFile'],
+      /^[^\x00-\x1f\x7f]{1,512}$/,
+      `${path}.recordFile`,
+      'a relative or absolute path to worker-records.json'
+    ),
+  };
+  return Object.fromEntries(
+    Object.entries(candidates).filter(([, v]) => v !== undefined)
+  ) as RentalDefaults;
 }
 /** The tailnet control plane new workers are enrolled with, when declared. */
 function tailnet(value: unknown): { tailnet?: TailnetConfig } {
@@ -1040,9 +1159,14 @@ function tailnet(value: unknown): { tailnet?: TailnetConfig } {
 }
 /** The canary is one of the declared workers. */
 function canary(value: unknown, workers: MachineDefinition[]): string {
-  if (typeof value !== 'string' || !workers.some((entry) => entry.id === value))
-    return fail('$.canary', 'the id of a declared worker', value);
-  return value;
+  const found =
+    typeof value === 'string'
+      ? workers.find((entry) => entry.id === value)
+      : undefined;
+  if (!found) return fail('$.canary', 'the id of a declared worker', value);
+  if (isEphemeralGpuWorker(found))
+    return fail('$.canary', 'a non-ephemeral worker', value);
+  return found.id;
 }
 /** The anchor is a declared worker that can host a service others reach: it
  * has a tailnet name, and containers to run the service in. */
@@ -1053,6 +1177,8 @@ function anchor(
 ): string {
   const found = workers.find((entry) => entry.id === value);
   if (!found) return fail('$.anchor', 'the id of a declared worker', value);
+  if (isEphemeralGpuWorker(found))
+    return fail('$.anchor', 'a non-ephemeral worker', value);
   if (!found.network)
     return fail('$.anchor', 'a worker with a network block', value);
   if (!workerFeatures(definition, found.id).containers)

@@ -8,6 +8,7 @@ import threading
 import time
 
 import artifacts
+import cuda_engine
 import ikllama
 import variants
 import selection
@@ -114,6 +115,8 @@ class Node:
             for name in variants.candidates(spec, pin, self.config["backend"]):
                 if name in GGUF:
                     wanted |= artifacts.digests(pin)
+                elif name in cuda_engine.ENGINES:
+                    wanted.add(variants.digest(pin["huggingface"]))
                 else:
                     wanted.add(variants.digest(pin["variants"][name]))
         for model, spec in specs.items():
@@ -141,8 +144,12 @@ class Node:
                                     ikllama.install()
                                 finally:
                                     self.building = False
-                            paths[name] = (artifacts.fetch(base, self.progress(model, pin)) if name in GGUF
-                                           else variants.fetch(pin["variants"][name]))
+                            if name in GGUF:
+                                paths[name] = artifacts.fetch(base, self.progress(model, pin))
+                            elif name in cuda_engine.ENGINES:
+                                paths[name] = cuda_engine.validate_checkpoint(pin["huggingface"])
+                            else:
+                                paths[name] = variants.fetch(pin["variants"][name])
                         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                             continue
                     if not paths:
@@ -237,7 +244,7 @@ class Node:
             if self.active[model] >= s["slots"]:
                 raise Busy()
             paths = self.paths[model]
-            if body and not native.supports(body) and ikllama.NAME not in paths:
+            if body and not native.supports(body) and ikllama.NAME not in paths and not any(e in paths for e in cuda_engine.ENGINES):
                 if "llama.cpp" not in paths:
                     raise ValueError("unsupported native request")
                 paths = {"llama.cpp": paths["llama.cpp"]}

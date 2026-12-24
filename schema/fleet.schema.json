@@ -375,6 +375,24 @@
       },
       "description": "Workers that are stopped on purpose (park) and when an idle one is reported."
     },
+    "rentals": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Default configuration for ephemeral cloud GPU rentals (homelab rent).",
+      "properties": {
+        "provider": { "enum": ["auto", "tensordock", "runpod", "vast"] },
+        "gpu": { "enum": ["rtx-5090", "rtx-pro-6000-workstation"] },
+        "region": { "type": "string", "pattern": "^[A-Za-z0-9._ -]{1,64}$" },
+        "hours": { "type": "integer", "minimum": 1, "maximum": 336 },
+        "maxBudgetUsd": { "type": "number", "exclusiveMinimum": 0 },
+        "diskGiB": { "type": "integer", "minimum": 20, "maximum": 16384 },
+        "model": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
+        "engine": {
+          "enum": ["auto", "vllm", "sglang", "tensorrt-llm", "llama.cpp"]
+        },
+        "recordFile": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    },
     "services": {
       "type": "object",
       "additionalProperties": false,
@@ -503,18 +521,77 @@
                         "additionalProperties": false
                       }
                     }
+                  },
+                  "huggingface": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "repo",
+                      "revision",
+                      "quantization",
+                      "weightsBytes"
+                    ],
+                    "properties": {
+                      "repo": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{40}$"
+                      },
+                      "quantization": { "enum": ["NVFP4", "FP8", "BF16"] },
+                      "license": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "weightsBytes": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 137438953472
+                      },
+                      "assistant": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["repo", "revision", "method"],
+                        "properties": {
+                          "repo": {
+                            "type": "string",
+                            "maxLength": 256,
+                            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                          },
+                          "revision": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{40}$"
+                          },
+                          "method": { "enum": ["dflash", "mtp"] },
+                          "weightsBytes": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 137438953472
+                          },
+                          "numSpeculativeTokens": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 32
+                          }
+                        }
+                      }
+                    }
                   }
                 },
                 "additionalProperties": false,
                 "oneOf": [
-                  {
-                    "required": ["url", "sha256", "bytes"]
-                  },
+                  { "required": ["url", "sha256", "bytes"] },
                   {
                     "required": ["variants"],
-                    "propertyNames": {
-                      "const": "variants"
-                    }
+                    "propertyNames": { "enum": ["variants", "huggingface"] }
+                  },
+                  {
+                    "required": ["huggingface"],
+                    "propertyNames": { "const": "huggingface" }
                   }
                 ]
               }
@@ -563,7 +640,10 @@
                             "llama.cpp",
                             "ik_llama.cpp",
                             "mlx",
-                            "onnx"
+                            "onnx",
+                            "vllm",
+                            "sglang",
+                            "tensorrt-llm"
                           ]
                         },
                         "device": {
@@ -605,7 +685,36 @@
                           "type": "integer",
                           "minimum": 32,
                           "maximum": 4096
-                        }
+                        },
+                        "kvCacheDtype": {
+                          "enum": [
+                            "auto",
+                            "nvfp4_swa_fp8",
+                            "nvfp4",
+                            "fp8",
+                            "bf16"
+                          ]
+                        },
+                        "gpuMemoryUtilization": {
+                          "type": "number",
+                          "minimum": 0.1,
+                          "maximum": 0.98
+                        },
+                        "prefixCaching": { "type": "boolean" },
+                        "speculativeTokens": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 32
+                        },
+                        "reasoningParser": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_-]{1,64}$"
+                        },
+                        "toolCallParser": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_-]{1,64}$"
+                        },
+                        "strictGpuResidency": { "type": "boolean" }
                       },
                       "required": [
                         "model",
@@ -1368,6 +1477,45 @@
                     }
                   },
                   "description": "Optional: the crypt(3) hash (never the password) every worker gives root and its developer account. Defaults to the field ACCOUNT_PASSWORD_HASH of document."
+                },
+                "rental-tensordock-api-key": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]+$"
+                    },
+                    "field": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }
+                  },
+                  "description": "Optional: manager-only TensorDock REST API v2 token for homelab rent."
+                },
+                "rental-runpod-api-key": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]+$"
+                    },
+                    "field": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }
+                  },
+                  "description": "Optional: manager-only RunPod REST API v2 token for homelab rent."
+                },
+                "rental-vast-api-key": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]+$"
+                    },
+                    "field": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }
+                  },
+                  "description": "Optional: manager-only Vast.ai REST API token for homelab rent."
                 }
               },
               "description": "Required for every secret except github-token and account-password-hash, which default to the fields GITHUB_TOKEN and ACCOUNT_PASSWORD_HASH of document. github-runners-app-key does not default there: workers must not receive it."

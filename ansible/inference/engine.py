@@ -121,10 +121,21 @@ def hardware():
         data = _read("/usr/sbin/ioreg", "-r", "-c", "IOAccelerator", "-l")
         busy.extend(int(n) for n in re.findall(r'"Device Utilization %"=(\d+)', data))
     capacity = {d[0]: int(d[3]) for d in devices}
+    cuda_metrics = {}
+    if LINUX and any(name.startswith("CUDA") for name, *_ in devices):
+        raw_cuda = _read("nvidia-smi", "--query-gpu=power.draw,temperature.gpu", "--format=csv,noheader,nounits")
+        if raw_cuda.strip():
+            cols = [c.strip() for c in raw_cuda.splitlines()[0].split(",")]
+            if len(cols) >= 2:
+                try:
+                    cuda_metrics["gpuPowerWatts"] = float(cols[0])
+                    cuda_metrics["gpuTemperatureC"] = float(cols[1])
+                except ValueError:
+                    pass
     return dict(admissionMiB=admission_memory(), adapters=adapters, deviceFreeMiB=capacity, architecture=os.uname().machine, os=sys.platform, cpu=os.cpu_count(), load1=os.getloadavg()[0], ramMiB=total,
                 availableMiB=available, devices=[d[0] for d in devices],
                 gpu=[d[1] for d in devices], vramMiB=sum(int(d[2]) for d in devices) or sum(a.get("total", 0) for a in adapters),
-                vramFreeMiB=sum(capacity.values()) if devices else sum(a.get("total", 0) - a.get("used", 0) for a in adapters), gpuUtilization=max(busy, default=None))
+                vramFreeMiB=sum(capacity.values()) if devices else sum(a.get("total", 0) - a.get("used", 0) for a in adapters), gpuUtilization=max(busy, default=None), **cuda_metrics)
 
 
 def _supervise():
@@ -336,6 +347,15 @@ class Engine:
         args.extend(["--batch-size", batch, "--ubatch-size", batch])
         return args
 
+    def _cuda(self, name):
+        import cuda_engine
+        port = 18000
+        inner = cuda_engine.build_args(name, self.spec, self.path, port=port)
+        violations = cuda_engine.verify_command_residency(inner)
+        if violations:
+            raise ValueError("; ".join(violations))
+        return [sys.executable, "-I", __file__, "--relay", self._socket, str(port), *inner]
+
     def _command(self):
         s = self.spec
         name = s.get("engine", "llama.cpp")
@@ -343,6 +363,8 @@ class Engine:
             args = self._llama()
         elif name == IK:
             args = self._ik()
+        elif name in ("vllm", "sglang", "tensorrt-llm"):
+            args = self._cuda(name)
         else:
             if name not in ("mlx", "onnx") or s["slots"] != 1 or s["tools"]:
                 raise ValueError("invalid native placement")
@@ -384,6 +406,9 @@ class Engine:
             try:
                 self._router = self.spec.get("engine", "llama.cpp") == "llama.cpp" and _can_isolate()
                 env = _environment()
+                if self.spec.get("engine") in ("vllm", "sglang", "tensorrt-llm"):
+                    import cuda_engine
+                    env["CUDA_VISIBLE_DEVICES"] = cuda_engine.gpu_index(self.spec["device"])
                 if self._router:
                     env["LLAMA_CACHE"] = self._directory.name
                 process = self._process = subprocess.Popen(
@@ -404,6 +429,13 @@ class Engine:
                     self._manage("load")
                     requested = True
                 if state == "loaded" and self._process is process:
+                    if self.spec.get("engine") in ("vllm", "sglang", "tensorrt-llm"):
+                        import cuda_engine
+                        expected_mib = int(self.path.get("weightsBytes", 0)) // MIB
+                        check = cuda_engine.verify_live_residency(process.pid, self.spec["device"], expected_mib)
+                        if self.spec.get("strictGpuResidency", True) and not check["verified"]:
+                            raise RuntimeError("GPU residency unconfirmed: " + "; ".join(check["reasons"]))
+                        return
                     if self.spec["device"] == "cpu" or offloaded.wait(0.5):
                         return
                     raise RuntimeError("full GPU offload unconfirmed")

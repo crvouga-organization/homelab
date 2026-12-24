@@ -1,5 +1,6 @@
 import { fleet } from './fleet-config';
 import type { FleetDefinition } from './definition';
+import { isEphemeralGpuWorker } from './rental/types';
 import { vaultLocation, type SecretName } from './secrets';
 import { resolveVaultConfig, type VaultConfig } from './vault-config';
 import type { Check, Runner } from './types';
@@ -85,13 +86,18 @@ export function workerVaultPolicy(
   node: string,
   vault: VaultConfig = resolveVaultConfig(),
   shared: string = sharedDocument(),
-  definition: Pick<FleetDefinition, 'anchor' | 'secrets' | 'services'> = fleet
+  definition: Pick<FleetDefinition, 'anchor' | 'secrets' | 'services'> &
+    Partial<Pick<FleetDefinition, 'workers'>> = fleet
 ): string {
   const own = workerTokenLocation(node, vault);
+  const worker = definition.workers?.find((entry) => entry.id === node);
+  const ephemeral = isEphemeralGpuWorker(worker);
+  // Ephemeral rented GPU nodes never receive the fleet's shared secret
+  // document (GitHub token, account passwords) or anchor secrets.
   const documents = new Set([
-    shared,
+    ...(ephemeral ? [] : [shared]),
     own.path,
-    ...anchorDocuments(node, definition),
+    ...(ephemeral ? [] : anchorDocuments(node, definition)),
     ...inferenceDocuments(node, definition),
   ]);
   return [

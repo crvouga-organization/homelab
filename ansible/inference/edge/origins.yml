@@ -72,6 +72,7 @@
       loop:
         - artifacts.py
         - control.py
+        - cuda_engine.py
         - deploy.py
         - engine.py
         - gateway.py

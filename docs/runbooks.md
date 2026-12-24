@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 581 codes; 125 need a person.
+There are 584 codes; 125 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -893,3 +893,14 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `PULL_GIT_FETCH_FAILED`: fetching the approved commit from the verified bundle failed on the worker. Remove the incomplete revision directory so the next pull retries cleanly.
 - `PULL_GIT_CHECKOUT_FAILED`: checking out the approved commit failed on the worker. Inspect and remove any corrupted revision directory under `~/.local/share/personal/fleet/revisions`.
 - `PULL_CONVERGE_FAILED`: local `node-converge` did not return valid JSON check evidence during a pull run. Inspect `journalctl -u homelab-worker-pull` on the worker.
+
+## Ephemeral cloud GPU rentals
+
+- **Meaning:** A cloud GPU provider API call failed during offer comparison, provisioning, status inspection, extension or teardown verification (`src/rental/providers.ts`).
+- **Confirm:** Run `homelab rent --compare` or `homelab rent --status --id ID` with valid provider API credentials in the secrets provider.
+- **Fix:** Check network connectivity and provider API status, then rerun the command. Failed creations automatically attempt teardown and release verification; confirm with `homelab rent --status --id ID` or `homelab rent --reconcile --apply --yes`.
+- **Escalate:** If a provider still reports a running instance after teardown, terminate it in the provider console and rerun `homelab rent --teardown --id ID --apply --yes`.
+
+- `RENTAL_PROVIDER_HTTP_ERROR`: the cloud GPU provider API returned an unexpected HTTP status during offer lookup or instance inspection. Confirm the provider API key and account status, then rerun `homelab rent`.
+- `RENTAL_PROVIDER_UNREACHABLE`: the cloud GPU provider API could not be reached within the request timeout. Check outbound network access and provider status, then rerun `homelab rent`.
+- `RENTAL_PROVISION_FAILED`: creating the cloud GPU instance failed or returned no instance identifier; any partially created resource is cleaned up automatically. Inspect the provider's availability and rerun `homelab rent --compare`.

@@ -173,7 +173,9 @@ for preview and recovery.
 
 ## Inference
 
-The manager and workers can also host [inference](docs/inference.md).
+The manager and workers can also host [inference](docs/inference.md), including
+[ephemeral cloud GPU nodes](docs/cloud-gpu.md) provisioned and torn down with
+`homelab rent` for RTX 5090 and RTX PRO 6000 hardware evaluation.
 Declare models and resource budgets under `services.inference` and run
 `homelab converge`. The manager serves authenticated OpenAI chat completions
 on loopback through existing fleet SSH sessions. Optionally publish chat and
