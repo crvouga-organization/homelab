@@ -1,6 +1,6 @@
-<!-- Snapshot of `homelab workload`, anonymized. Refresh by replacing this file; git keeps earlier ones. -->
+<!-- Snapshot of `homelab workload`, anonymized. Refresh by replacing this file; git keeps earlier ones. Wording edited by hand. -->
 
-# One local GPU with the cloud behind it
+# One local GPU with overflow to the cloud
 
 Window: 30d, until 2026-12-24T13:53:32.864Z.
 
@@ -8,15 +8,15 @@ Window: 30d, until 2026-12-24T13:53:32.864Z.
 
 ## Summary
 
-- **One RTX 5090** at 50% of the published speed takes 37% of all requests in the window and 14% on the busiest day, if the model may do all of the work. Subscriptions, each provider on its own: 1 account ($200 a month) given up, payback 40 months; as one pool: 1 account ($200 a month) given up, payback 40 months. To pay back in 36 months it must save $219 a month, electricity included.
-- **One RTX PRO 6000 Blackwell Workstation** at 50% of the published speed takes 55% of all requests in the window and 22% on the busiest day, if the model may do all of the work. Subscriptions, each provider on its own: 1 account ($200 a month) given up, payback 102 months; as one pool: 2 accounts ($400 a month) given up, payback 46 months. To pay back in 36 months it must save $505 a month, electricity included.
-- **claude**: the dearest week needed 1 more account than there are. A GPU first fills that gap and saves nothing until it is closed.
-- **codex**: the dearest week needed 1 more account than there are. A GPU first fills that gap and saves nothing until it is closed.
-- No speed was measured here and no model was evaluated on your tasks, unless the assumptions say so.
+- **One RTX 5090** at 50% of the published speed: 37% of all requests in the window are local, 14% on the busiest day, with every session allowed to go local. Accounts unneeded because of the GPU: 1 ($200 a month), both with each provider on its own and as one pool. Hardware price ÷ (subscriptions now less operating cost): 40 months in both. For that to be 36 months, the price of unneeded accounts would be $219 a month, electricity included.
+- **One RTX PRO 6000 Blackwell Workstation** at 50% of the published speed: 55% of all requests in the window are local, 22% on the busiest day, with every session allowed to go local. Accounts unneeded because of the GPU, each provider on its own: 1 ($200 a month); as one pool: 2 ($400 a month). Hardware price ÷ (subscriptions now less operating cost): 102 months and 46 months. For that to be 36 months, the price of unneeded accounts would be $505 a month, electricity included.
+- **claude**: in the 7 days with the highest list price, 1 more account was needed than there are.
+- **codex**: in the 7 days with the highest list price, 1 more account was needed than there are.
+- No speed was measured here and no model was evaluated on the recorded tasks.
 
 ## Tables
 
-### What one GPU takes over, and what a second one adds
+### Local shares with one GPU and with two
 
 Basis: estimated. Window: 30d. Sources: recorded requests, published speeds, assumptions.
 
@@ -73,7 +73,7 @@ Basis: estimated. Window: 30d. Sources: recorded requests, published speeds, ass
 
 A simulation. It is about capacity alone: every session may go local, whatever the model can do. Shares are of all that was recorded, with what the replay cannot hold counted as cloud. A session or task is local when no request of it went to the cloud. 
 
-### How the GPU does, and why the rest overflows
+### GPU performance and reasons for overflow
 
 Basis: estimated. Window: 30d. Sources: recorded requests, published speeds, assumptions.
 
@@ -211,11 +211,11 @@ Basis: estimated. Window: 30d. Sources: recorded requests, published speeds, ass
 
 An account is needed as long as the dearest 7 days need it, with headroom, so a smaller share of tokens may free none. List price stands for what providers meter, which they do not publish. “All as one pool” assumes that any provider’s model may do any of the overflow. Blank accounts: nobody gave the limit of one, see weeklyListUsd of subscriptions.
 
-### Monthly cost and payback
+### Monthly cost
 
 Basis: estimated. Window: 30d. Sources: recorded requests, published speeds, assumptions.
 
-| Hardware | Share of the known speed | GPUs | Providers | Local part of the list price | Hardware (USD) | Subscriptions now (USD/month) | Accounts given up thanks to it | Subscriptions given up (USD/month) | Electricity (USD/month) | Operating cost with it (USD/month) | Saved (USD/month) | Payback (months) | Must save for payback in 24 months (USD/month) | Must save for payback in 36 months (USD/month) |
+| Hardware | Share of the known speed | GPUs | Providers | Local part of the list price | Hardware (USD) | Subscriptions now (USD/month) | Accounts unneeded because of the GPU | Price of those accounts (USD/month) | Electricity (USD/month) | Operating cost with it (USD/month) | Subscriptions now less operating cost (USD/month) | Hardware price ÷ that difference (months) | Hardware price ÷ 24, plus electricity (USD/month) | Hardware price ÷ 36, plus electricity (USD/month) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | RTX 5090 | 100% | 1 | each on its own | 47.4% | 6900 | 1500 | 1 | 200 | 26.1 | 1326 | 173.9 | 39.7 | 313.6 | 217.7 |
 | RTX 5090 | 100% | 1 | one pool | 47.4% | 6900 | 1500 | 3 | 600 | 26.1 | 926.1 | 573.9 | 12 | 313.6 | 217.7 |
@@ -250,13 +250,13 @@ Basis: estimated. Window: 30d. Sources: recorded requests, published speeds, ass
 | RTX PRO 6000 Blackwell Workstation | 25% | 2 | each on its own | 34.1% | 34k | 1500 | 1 | 200 | 72.8 | 1373 | 127.2 | 267.2 | 1489 | 1017 |
 | RTX PRO 6000 Blackwell Workstation | 25% | 2 | one pool | 34.1% | 34k | 1500 | 2 | 400 | 72.8 | 1173 | 327.2 | 103.9 | 1489 | 1017 |
 
-Only whole accounts that the dearest week no longer needs are money saved. Accounts that are unneeded even without a GPU are not credited to it. Electricity is the rated power for the time the GPU works; idling, cooling, the computer around it, repairs and resale are not in it.
+An account counts as unneeded only when the 7 days with the highest list price fit without all of it. Accounts that are unneeded even without a GPU are not counted. Electricity is the rated power for the time the GPU works; idling, cooling, the computer around it, repairs and resale are not in it. “never” marks a difference that is not above zero.
 
 ### What a second independent GPU adds
 
 Basis: estimated. Window: 30d. Sources: recorded requests, published speeds, assumptions.
 
-| Hardware | Share of the known speed | Providers | Local requests with one | Local requests with two | Share of time busy, each of two | Accounts given up with one | Accounts given up with two | More subscriptions given up (USD/month) | More electricity (USD/month) | More saved (USD/month) | Payback of the second (months) |
+| Hardware | Share of the known speed | Providers | Local requests with one | Local requests with two | Share of time busy, each of two | Unneeded accounts with one | Unneeded accounts with two | Further price of unneeded accounts (USD/month) | More electricity (USD/month) | Change in subscriptions less operating cost (USD/month) | Price of the second ÷ that change (months) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | RTX 5090 | 100% | each on its own | 64.6% | 78.1% | 24.3% | 1 | 2 | 200 | 10.7 | 189.3 | 36.5 |
 | RTX 5090 | 100% | one pool | 64.6% | 78.1% | 24.3% | 3 | 3 | 0 | 10.7 | -10.7 | never |
@@ -302,7 +302,7 @@ Basis: estimated. Window: 30d. Sources: recorded requests, published speeds, ass
 | RTX PRO 6000 Blackwell Workstation | 50% | antigravity sessions only | 7.01% | 5.27% | 15.3% | antigravity | 68.7% | 1 | 1 | 0 |
 | RTX PRO 6000 Blackwell Workstation | 50% | grok sessions only | 0% | 0% | 0% | grok | 100% | 1 | 1 | 0 |
 
-An assumption about quality, not a finding: no model was evaluated unless the report’s table of engineering tasks says so. The tasks are picked by a digest of their name, not by how hard they are. “Sessions only” rows give the GPU to one provider’s work first, which is how a whole account is most likely to become unneeded.
+An assumption about quality, not a finding: no model was evaluated unless the report’s table of engineering tasks says so. The tasks are picked by a digest of their name, not by how hard they are. “Sessions only” rows give the GPU to one provider’s work first.
 
 ### Audit: decoding at long contexts
 
@@ -390,10 +390,10 @@ As of 2026-12-24T13:53:32.864Z. Window: 30d, from 2026-11-24T13:53:32.864Z. The 
 - **RTX PRO 6000 Blackwell Workstation / Max-Q / Server**: units for today’s requests in flight, by memory alone. Most requests uncompacted: Muse-Glimmer-1.5-30B at BF16 (100% fit, 1 or more).
 - **DGX Spark**: units for today’s requests in flight, by memory alone. Most requests uncompacted: Muse-Glimmer-1.5-30B at BF16 (100% fit, 1 or more).
 - On the busiest day (2026-12-22) 20 request slots would have kept waiting within the target.
-- No speed was measured here. Replicas rest on memory and on speeds others published. Run the exported benchmarks on a rented or borrowed unit before buying.
-- No model was evaluated on your tasks, so nothing here says that one can do the work.
-- **machine-5** waited for its disk for 18 h (derived). It points to short memory: files are dropped and read again. Fewer agents and heavy jobs at once here, or more RAM. A faster disk hides it at best.
-- **machine-6** waited for its disk for 4.84 h (derived). It points to reads, with memory to spare. Find the reader with pidstat -d: a large database or repeated scans.
+- No speed was measured here. Replicas rest on memory and on speeds others published.
+- No model was evaluated on the recorded tasks.
+- **machine-5** waited for its disk for 18 h (derived). Memory pressure was high at the same time: files are dropped and read again.
+- **machine-6** waited for its disk for 4.84 h (derived). The cause is reads, with memory to spare.
 
 | Key figure | Unit | **30d** | 24h | 7d | 90d | lifetime | Basis | Coverage |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -954,12 +954,12 @@ Basis: derived. Window: 30d. Sources: claude, codex, grok, antigravity, t3.
 
 Basis: derived. Window: 30d. Sources: beszel, sysstat.
 
-| Machine | Hours at 30% or more | Highest (%) | Share of it with memory pressure over 10% | Active agents then | Active agents otherwise | Disk read then (B/s) | Disk read otherwise (B/s) | Memory then (%) | Agents it takes, at least | Points to | What helps |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| machine-2 | 0.5 | 49 | 66.7% | 0.596 | 0.231 | 47.9M | 3.15M | 52.4 | – | short memory: files are dropped and read again | Fewer agents and heavy jobs at once here, or more RAM. A faster disk hides it at best. |
-| machine-3 | 0.499 | 95.3 | 100% | 1.94 | 1.01 | – | 4.88M | – | – | short memory: files are dropped and read again | Fewer agents and heavy jobs at once here, or more RAM. A faster disk hides it at best. |
-| machine-5 | 18 | 100 | 58.3% | 12.3 | 3.47 | 301M | 32.2M | 70.9 | 6 | short memory: files are dropped and read again | Fewer agents and heavy jobs at once here, or more RAM. A faster disk hides it at best. |
-| machine-6 | 4.84 | 76 | 17.2% | 7.96 | 2.99 | 91.5M | 48.9M | 47.2 | – | reads, with memory to spare | Find the reader with pidstat -d: a large database or repeated scans. |
+| Machine | Hours at 30% or more | Highest (%) | Share of it with memory pressure over 10% | Active agents then | Active agents otherwise | Disk read then (B/s) | Disk read otherwise (B/s) | Memory then (%) | Agents it takes, at least | Points to |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| machine-2 | 0.5 | 49 | 66.7% | 0.596 | 0.231 | 47.9M | 3.15M | 52.4 | – | short memory: files are dropped and read again |
+| machine-3 | 0.499 | 95.3 | 100% | 1.94 | 1.01 | – | 4.88M | – | – | short memory: files are dropped and read again |
+| machine-5 | 18 | 100 | 58.3% | 12.3 | 3.47 | 301M | 32.2M | 70.9 | 6 | short memory: files are dropped and read again |
+| machine-6 | 4.84 | 76 | 17.2% | 7.96 | 2.99 | 91.5M | 48.9M | 47.2 | – | reads, with memory to spare |
 
 Pressure is the share of the time some task waited. “Agents it takes” is the fewest at once with which the mean I/O pressure is 20% or more. The cause follows from what was high at the same time; it is not proof.
 
@@ -1027,13 +1027,13 @@ Basis: estimated. Window: 30d. Sources: antigravity, claude, codex, grok, list p
 
 A blank cost: no list price is known for the name.
 
-### Payback of one unit
+### Cost figures for one unit
 
 Basis: estimated. Window: 30d. Sources: assumptions.
 
 Unavailable: nothing was recorded.
 
-Needs priceUsd of the hardware, electricityUsdPerKwh and, for the first of the two, subscriptions or monthlySubscriptionUsd in the assumptions. Blank where a price is not in the assumptions, or where nothing is saved. Only the subscription column is money that would stop being paid, and only if the subscription is given up. It says nothing about whether the local model does the work as well.
+Needs priceUsd of the hardware, electricityUsdPerKwh and, for the first of the two, subscriptions or monthlySubscriptionUsd in the assumptions. Blank where a price is not in the assumptions, or where the difference is not above zero. Only the subscription column is a charge, and it ends only with the subscription. It says nothing about whether the local model does the work as well.
 
 ## Capacity for local inference
 
@@ -1195,20 +1195,20 @@ Basis: estimated. Window: 30d. Sources: antigravity, claude, codex, grok, assump
 | RTX PRO 6000 Blackwell Workstation | Qwen4-35B-A3B | NVFP4 | NVFP4 | published | 5 | 10 | – | – | 10 |
 | DGX Spark | Muse-Glimmer-1.5-30B | NVFP4 | FP8 | published | – | – | – | – | – |
 
-Copies of the same sessions, each 397 seconds later. Beyond 2× nothing is simulated. Blank where no number of replicas up to the most allowed meets the targets. The last column is today’s work on hardware half as fast as its speeds say: if it differs from 1×, measure before buying.
+Copies of the same sessions, each 397 seconds later. Beyond 2× nothing is simulated. Blank where no number of replicas up to the most allowed meets the targets. The last column is today’s work on hardware half as fast as its speeds say.
 
-### Whether the replicas for the busiest day pay for themselves
+### Cost figures for the replicas for the busiest day
 
 Basis: estimated. Window: 30d. Sources: antigravity, claude, codex, grok, assumptions.
 
-| Hardware | Model | Precision | KV precision | Speeds | Replicas | Hardware (USD) | Electricity (USD/month) | Subscriptions paid (USD/month) | Months when 25% of them are given up | Months when 50% of them are given up | Months when 100% of them are given up | Highest unit price for 24 months at 25% (USD) | Highest unit price for 24 months at 50% (USD) | Highest unit price for 24 months at 100% (USD) |
+| Hardware | Model | Precision | KV precision | Speeds | Replicas | Hardware (USD) | Electricity (USD/month) | Subscriptions paid (USD/month) | Months to equal the price, with 25% of subscriptions ended | Months to equal the price, with 50% ended | Months to equal the price, with 100% ended | Unit price that takes 24 months, 25% (USD) | Unit price that takes 24 months, 50% (USD) | Unit price that takes 24 months, 100% (USD) |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | RTX 5090 | Muse-Glimmer-1.5-30B | NVFP4 | NVFP4 | published | 8 | – | – | – | – | – | – | – | – | – |
 | RTX PRO 6000 Blackwell Workstation | Muse-Glimmer-1.5-30B | NVFP4 | NVFP4 | published | 3 | – | – | – | – | – | – | – | – | – |
 | RTX PRO 6000 Blackwell Workstation | Qwen4-35B-A3B | NVFP4 | NVFP4 | published | 5 | – | – | – | – | – | – | – | – | – |
 | DGX Spark | Muse-Glimmer-1.5-30B | NVFP4 | FP8 | published | – | – | – | – | – | – | – | – | – | – |
 
-Set what you pay in subscriptions, the hardware’s priceUsd and electricityUsdPerKwh in the assumptions; until then the columns stay blank. Months are blank as well when electricity costs more than is saved. The machine around a GPU, repairs and resale are not in it.
+The columns are blank where the assumptions hold no subscriptions, priceUsd of the hardware or electricityUsdPerKwh. Months are blank as well when electricity costs more than the subscriptions ended. The machine around a GPU, repairs and resale are not in it.
 
 ### Speeds others published
 
@@ -1395,27 +1395,21 @@ Evidence: 30 days of sysstat and Beszel samples, and kernel counters read on 202
 - About 544 GB of file data was read again after being dropped from memory (132.9 million page refaults), nearly all of it soon after boot.
 - For ten minutes to 11:20 every task stood still for memory 77% of the time. Since 11:40 both pressures have been near zero, with fewer agents at work.
 
-**Conclusion (inferred):** agents and builds need more than the soft limit. The kernel drops their files and reads them back at once, so the disk looks busy. The new disk makes that cheaper and does not end it.
+**Inferred:** agents and builds need more than the soft limit. The kernel drops their files and reads them back at once, so the disk looks busy. The new disk makes that cheaper and does not end it.
 
-**What to do, in order**
+**Further figures**
 
-1. Run at most about 6 agents with heavy jobs there (10 light ones), and place the rest on a machine with free memory.
-2. Raise the machine from 60 GB to 96 or 128 GB of RAM. This is the only lasting fix if you want 12 or more agents there.
-3. Do not just raise the soft limit: the group already may take 43.5 of 60 GiB.
-4. Stagger what starts after a boot. The worst stall of the day came 10 to 20 minutes after one.
-5. Look again in a week: `homelab workload --ingest --window 7d`, table "Times tasks waited for the disk". Two fixes merged before this look (#981, #982), so older samples include problems they may have ended.
+- Estimated to fit the memory: about 6 agents with heavy jobs, or 10 light ones.
+- The machine has 60 GB of RAM. The estimate for 12 or more agents is 96 to 128 GB.
+- The soft limit is 43.5 of 60 GiB.
+- The worst stall of the day came 10 to 20 minutes after a boot.
+- Two fixes (#981, #982) merged before this look, so older samples include problems they may have ended. Table: “Times tasks waited for the disk”, `homelab workload --ingest --window 7d`.
 
 ## machine-6: large reads, memory to spare
 
 **Measured or derived:** 4.8 h at 30% or more, at most 76%. Only 17% of it had memory pressure. 7.9 agents were active then. The disk read 91 MB/s. The T3 Code service read the most, and its database is 9.6 GB (12.6 GB on machine-5).
 
-**What to do**
-
-1. Make the T3 Code database smaller: archive old threads, then compact it while T3 Code is stopped and backed up.
-2. Keep repositories and builds on the new NVMe drive.
-3. During the next episode run `pidstat -d 5` to name the reader. The samples do not say which process it was.
-
-One older drive has read 292 TB, is 19% worn and saw 38 unsafe shutdowns. That is no fault today. Keep nothing on it that exists only there.
+One older drive has read 292 TB, is 19% worn and saw 38 unsafe shutdowns. That is no fault today.
 
 ---
 
