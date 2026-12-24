@@ -1,5 +1,9 @@
 """Verify the pinned T3 archive against its user-owned installation.
 
+The installation is the directory the archive's single top directory was
+extracted as (tar --strip-components=1): the release names that top directory
+as it likes, so its name is never compared.
+
 Release-builder numeric identities are not portable. All installed members must
 instead belong to the invoking development user; content, modes and links must
 still match. This reads the archive and installation without modifying either.
@@ -15,8 +19,11 @@ def verify(archive, root):
     root = Path(root).resolve()
     with tarfile.open(archive, 'r:gz') as source:
         for member in source:
-            path = root / member.name
-            if not path.parent.resolve().is_relative_to(root):
+            parts = Path(member.name).parts
+            if not parts or member.name.startswith('/') or '..' in parts:
+                return False
+            path = root.joinpath(*parts[1:])
+            if parts[1:] and not path.parent.resolve().is_relative_to(root):
                 return False
             observed = path.lstat()
             if observed.st_uid != os.getuid():

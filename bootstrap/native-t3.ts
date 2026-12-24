@@ -99,17 +99,24 @@ export async function installNativeT3(): Promise<void> {
       if (
         spawnSync(
           'tar',
-          ['--same-permissions', '-xzf', archive, '-C', staging],
+          [
+            '--same-permissions',
+            '--strip-components=1',
+            '-xzf',
+            archive,
+            '-C',
+            staging,
+          ],
           { timeout: 120_000 }
         ).status !== 0
       )
         throw new Error('T3 extraction failed.');
       verifyArchive(archive, staging);
-      renameSync(join(staging, artifact.name), directory);
+      renameSync(staging, directory);
     } finally {
       rmSync(staging, { recursive: true, force: true });
     }
-  } else verifyArchive(archive, root);
+  } else verifyArchive(archive, directory);
   const version = spawnSync(join(directory, 't3'), ['--version'], {
     encoding: 'utf8',
     timeout: 30_000,
@@ -121,6 +128,10 @@ export async function installNativeT3(): Promise<void> {
     throw new Error('Pinned T3 executable verification failed.');
 }
 
+/** The release names its top directory as it likes (it was `t3-<version>-…`,
+ * then `t3-linux-x64`), so the archive's members are compared with the
+ * installation directory itself, below that top directory.
+ */
 function verifyArchive(archive: string, root: string): void {
   if (
     spawnSync(
