@@ -12,7 +12,7 @@ import { record } from '../config';
 import type { Check, FleetNode, Runner } from '../types';
 
 const TOOL_PATH =
-  'export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"';
+  'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"';
 
 /** Runs an interactive command with the operator's terminal attached. */
 export type TerminalRunner = (args: string[]) => boolean;

@@ -30,6 +30,13 @@
   ansible.builtin.command:
     argv: [loginctl, enable-linger, '{{ development_user }}']
     creates: '/var/lib/systemd/linger/{{ development_user }}'
+# Headless workers have no seat session, so logind never grants DRM devices
+# through uaccess. video and render are how the designated user opens a GPU.
+- name: Grant the designated developer access to local GPUs
+  ansible.builtin.user:
+    name: '{{ development_user }}'
+    groups: video,render
+    append: true
 - name: Check whether GNOME settings schemas are installed
   ansible.builtin.stat:
     path: /usr/share/glib-2.0/schemas/org.gnome.desktop.screensaver.gschema.xml

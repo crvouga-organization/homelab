@@ -44,6 +44,7 @@ export class MachinesWorld extends CommandWorld {
   staging: Record<string, unknown> | undefined;
   playbook = '';
   sources = '';
+  text = '';
   receipts = '';
   receipt = '';
   verified = true;

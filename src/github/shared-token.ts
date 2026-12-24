@@ -151,7 +151,7 @@ async function keep(store: SecretStore, token: string): Promise<Check[]> {
  * worker that is up to date.
  */
 async function signInWorker(node: FleetNode, run: Runner): Promise<Check> {
-  const job = `export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"; cd "$HOME/.local/share/personal/fleet/current" && exec mise exec --locked bun -- bun bootstrap/worker-github.ts --node ${shellQuote(node.id)}`;
+  const job = `export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"; cd "$HOME/.local/share/personal/fleet/current" && exec mise exec --locked bun -- bun bootstrap/worker-github.ts --node ${shellQuote(node.id)}`;
   const result = await run([...sshArgs(node), job], { timeoutMs: 240_000 });
   const code = signInCode(result.stdout);
   if (!code)

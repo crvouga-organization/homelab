@@ -15,6 +15,7 @@ import './steps/session-limit';
 import './steps/t3';
 import './steps/tailscale';
 import './steps/workers';
+import './steps/gpu-access';
 import './steps/ubuntu-baseline';
 import './steps/unattended-recovery';
 import './steps/worker-performance';

@@ -85,7 +85,7 @@ export function playbookConnection(node: Pick<FleetNode, 'id' | 'ssh'>): {
 
 export function remoteCommand(node: FleetNode, request: object): string[] {
   const encoded = Buffer.from(JSON.stringify(request)).toString('base64');
-  const command = `cd -- ${shellQuote(node.workspace)} && export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" && exec ${shellQuote(node.runtime ?? 'node')} --input-type=module - ${shellQuote(encoded)}`;
+  const command = `cd -- ${shellQuote(node.workspace)} && export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" && exec ${shellQuote(node.runtime ?? 'node')} --input-type=module - ${shellQuote(encoded)}`;
   return [...sshArgs(node), command];
 }
 

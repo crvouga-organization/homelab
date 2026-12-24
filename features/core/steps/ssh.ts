@@ -54,6 +54,7 @@ Then(
 
 When('the command that probes the worker over SSH is built', (world) => {
   world.argv = remoteCommand(worker(world), { action: 'probe' });
+  world.text = world.argv.at(-1);
 });
 
 Then('it has each of these arguments:', (world, table: DataTable) => {

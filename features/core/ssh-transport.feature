@@ -125,6 +125,11 @@ Feature: The manager reaches a worker over SSH
         '/tmp/a'\''b $(printf evil); test'
         """
 
+    Scenario: The probe PATH puts the user bin ahead of mise shims
+      When the command that probes the worker over SSH is built
+      Then it contains "$HOME/.local/bin:$HOME/.local/share/mise/shims"
+      But it does not contain "$HOME/.local/share/mise/shims:$HOME/.local/bin"
+
   Rule: A failed session is named by its cause, and its output is not kept
 
     Scenario Outline: "<message>" is the failure "<check>"
