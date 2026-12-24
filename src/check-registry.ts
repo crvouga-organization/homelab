@@ -276,6 +276,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'check-github completed clone, branch, commit, push, pull request, checks and comment on the sandbox repository.',
   'inference:origin':
     "The worker's declared inference origin and its tunnel run, or a worker without a placement runs neither.",
+  'inference:public':
+    'The public inference hostname answers GET /v1/models with a model list.',
   'manager:boot-recovery':
     'The manager comes back by itself after a power cut or reboot.',
   'manager:clock': 'The manager keeps its clock on network time.',

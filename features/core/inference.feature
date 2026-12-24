@@ -114,6 +114,19 @@ Feature: A fleet can declare immutable models and where to run them
     When the fleet configuration is read
     Then it is refused with "DEFINITION_INVALID" at "$.services.inference"
 
+  Scenario: The Cloudflare Worker gateway can name its public hostname
+    Given the fleet configuration sets "services.inference" to:
+      """
+      {
+        "gateway": "cloudflare-worker",
+        "hostname": "llm.example.org",
+        "catalog": {},
+        "nodes": {}
+      }
+      """
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
   Scenario: An existing tunnel can publish inference
     Given the fleet configuration sets "services.inference.cloudflare" to:
       """
