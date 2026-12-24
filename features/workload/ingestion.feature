@@ -86,6 +86,42 @@ Feature: What agents did is read from their clients' own histories
         | tokens.uncached.request   | 2     | 200  | 200  |
         | tokens.reasoning.request  | 1     | 60   | 60   |
 
+    Scenario: A window seen full and the time to a turn's first token are kept
+      Given the file ".codex/sessions/2026/01/10/rollout-a.jsonl" on "worker-one":
+        """
+        {"timestamp":"2026-01-10T10:00:00Z","type":"session_meta","payload":{"id":"a","cwd":"/home/someone/app"}}
+        {"timestamp":"2026-01-10T10:00:05Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":100,"window_minutes":10080,"resets_at":1768046400}}}}
+        {"timestamp":"2026-01-10T10:00:09Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":100,"window_minutes":10080,"resets_at":1768046405}}}}
+        {"timestamp":"2026-01-10T10:00:10Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"one","started_at":1768039200,"time_to_first_token_ms":1500}}
+        """
+      When "worker-one" is ingested
+      Then the store holds these faults:
+        | source | fault         | at       | until    |
+        | codex  | limit_reached | 10:00:05 | 12:00:05 |
+      And the store holds these turns:
+        | source | firstTokenMs |
+        | codex  | 1500         |
+      And the last "24h" are reported
+      And the table "limits_provider" has:
+        | Provider | Usage windows seen full | Refusals in the client’s history |
+        | codex    | 1                       | 0                                |
+
+    Scenario: A refused turn of T3 Code counts for the provider it was of
+      Given T3 Code on "worker-one" has these rows in "orchestration_v2_projection_threads":
+        | thread_id | payload_json |
+        | t1        | {"id":"t1"}  |
+      And T3 Code on "worker-one" has these rows in "orchestration_v2_projection_provider_threads":
+        | provider_thread_id | thread_id | driver      | updated_at | payload_json |
+        | p1                 | t1        | antigravity | 1          | {}           |
+      And T3 Code on "worker-one" has these rows in "orchestration_v2_projection_turn_items":
+        | turn_item_id | provider_thread_id | thread_id | type  | status | updated_at | payload_json                                                                                                  |
+        | i1           | p1                 | t1        | error | failed | 1          | {"startedAt":"2026-01-10T10:00:00Z","threadId":"t1","failure":{"message":"quota reached. Resets in 1h30m0s."}} |
+      When "worker-one" is ingested
+      Then the last "24h" are reported
+      And the table "limits_provider" has:
+        | Provider    | Refused turns in T3 Code | Hours over a limit, at most |
+        | antigravity | 1                        | 1.5                         |
+
   Rule: A Grok turn is tokens without requests, and requests without tokens
 
     Scenario: Streams give times and contexts, the turn gives the sums
@@ -308,6 +344,14 @@ Feature: What agents did is read from their clients' own histories
         | machine    | at       | span  | cpu | memory |
         | worker-one | 10:00:00 | 60    | 40  | 50     |
         | worker-one | 08:00:00 | 28800 | 10  | 20     |
+
+    Scenario: The card of a machine is read from the hub, not the processor's chip
+      When the hub answers with these samples of "worker-one":
+        | type | created                  | cpu | memory | card |
+        | 1m   | 2026-01-10 10:00:00.000Z | 40  | 50     | 8    |
+      Then the store holds these samples:
+        | machine    | gpu | gpuMemory | gpuPower |
+        | worker-one | 80  | 25        | 450      |
 
     Scenario: A pull request is asked about until its outcome is known
       Given these pullLink facts:

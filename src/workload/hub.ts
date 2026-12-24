@@ -29,6 +29,21 @@ function hottest(value: unknown): number | null {
   return readings.length ? Math.max(...readings) : null;
 }
 
+/** The card with the most memory: a chip in the processor is not the one
+ * that would run a model. */
+function card(value: unknown) {
+  const [gpu] = Object.values(row(value))
+    .map(row)
+    .sort((a, b) => (number(b['mt']) ?? 0) - (number(a['mt']) ?? 0));
+  if (!gpu) return {};
+  const [used, total] = [number(gpu['mu']), number(gpu['mt'])];
+  return {
+    gpu: number(gpu['u']),
+    gpuMemory: used !== null && total ? (used / total) * 100 : null,
+    gpuPower: number(gpu['p']),
+  };
+}
+
 export function hubSample(
   machine: string,
   type: string,
@@ -53,6 +68,7 @@ export function hubSample(
     received: at(stats['b'], 1),
     temperature: hottest(stats['t']),
     load: at(stats['la'], 2),
+    ...card(stats['g']),
   };
 }
 

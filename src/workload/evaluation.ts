@@ -151,13 +151,26 @@ async function drafted(
 export async function draftTasks(
   store: WorkloadStore,
   run: Runner,
-  count: number
+  count: number,
+  source?: string
 ): Promise<TaskSet | null> {
+  // A pull request counts for an agent when one of its sessions worked on it.
+  const by = source
+    ? new Set(
+        store
+          .all<{ pull: string }>(
+            'SELECT p.pull AS pull FROM pullLink p JOIN session s ON s.key=p.owner WHERE s.source=? UNION SELECT p.pull FROM pullLink p JOIN link l ON l.thread=p.owner JOIN session s ON s.key=l.session WHERE s.source=?',
+            source,
+            source
+          )
+          .map(({ pull }) => pull)
+      )
+    : null;
   const pulls = store
     .all<{ key: string; lines: number }>(
       "SELECT key, added+removed AS lines FROM pull WHERE state='merged' AND checks='passing' AND files BETWEEN 2 AND 25 ORDER BY merged DESC, key"
     )
-    .filter(({ key }) => PULL.test(key));
+    .filter(({ key }) => PULL.test(key) && (by?.has(key) ?? true));
   const found: Task[] = [];
   for (const [low, high] of SIZES) {
     const queues = new Map<string, string[]>();

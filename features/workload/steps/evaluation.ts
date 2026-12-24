@@ -212,6 +212,17 @@ When('{int} tasks are drafted', async (world, count: number) => {
     count
   );
 });
+When(
+  '{int} tasks of {string} are drafted',
+  async (world, count: number, source: string) => {
+    sceneOf(world).drafted = await draftTasks(
+      world.store,
+      world.commands.run,
+      count,
+      source
+    );
+  }
+);
 Then('the tasks are {string}', (world, ids: string) => {
   expect(
     sceneOf(world)

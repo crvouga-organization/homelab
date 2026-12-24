@@ -171,3 +171,77 @@ Feature: homelab workload runs the profiler
       And "worker-two" is read with a command that contains:
         | nice -n 19 |
         | run -      |
+
+  Rule: One command keeps the published report current
+
+    Scenario: A refresh ingests and publishes one file that names no machine
+      When the operator runs "homelab workload --refresh --window 24h"
+      Then it exits with 0
+      And it prints "ingest    done"
+      And it prints "measure   skipped: no gpu in the settings"
+      And it prints "tasks     skipped: no evaluation in the settings"
+      And it prints "publish   done"
+      And the file "data/published/report.md" contains "# One local GPU with the cloud behind it"
+      And the file "data/published/report.md" contains "Rate limits by provider"
+      And the file "data/published/report.md" contains "# Workload coverage"
+      And the file "data/published/report.md" does not contain "worker-one"
+
+    Scenario: A GPU that is not running is left for the next refresh
+      Given the settings of --refresh are:
+        """
+        {"window":"24h","gpu":{"endpoint":"http://127.0.0.1:8000/v1","hardware":"RTX 5090","model":"a-model","precision":"FP8","concurrency":1,"context":65536}}
+        """
+      When the operator runs "homelab workload --refresh"
+      Then it exits with 0
+      And it prints "measure   skipped: the endpoint does not answer"
+      And it prints "publish   done"
+
+    Scenario: A GPU is measured once, at the recorded context lengths
+      Given an engine answers on this machine
+      And the settings of --refresh are:
+        """
+        {"window":"24h","gpu":{"endpoint":"http://127.0.0.1:8000/v1","hardware":"RTX 5090","model":"a-model","precision":"FP8","concurrency":1,"context":65536}}
+        """
+      When the operator runs "homelab workload --refresh"
+      Then it prints "measure   done: at the recorded context lengths"
+      And the file "data/published/report.md" contains "homelab workload, sweep, 4K × 1"
+
+    Scenario: What was measured is not measured again
+      Given an engine answers on this machine
+      And the settings of --refresh are:
+        """
+        {"window":"24h","gpu":{"endpoint":"http://127.0.0.1:8000/v1","hardware":"RTX 5090","model":"a-model","precision":"FP8","concurrency":1,"context":65536}}
+        """
+      And the operator has run "homelab workload --refresh"
+      When the operator runs "homelab workload --refresh"
+      Then it prints "measure   kept: measured before"
+
+    Scenario: A step that fails does not stop the report
+      Given the settings of --refresh are:
+        """
+        {"window":"24h","publish":"out/report.md","evaluation":{"tasks":20}}
+        """
+      When the operator runs "homelab workload --refresh"
+      Then it exits with 1
+      And it prints "tasks     failed: WORKLOAD_TASKS_NONE"
+      And it prints "publish   done"
+      And the file "data/out/report.md" contains "Window: 24h"
+
+    Scenario: Settings that cannot be read stop it before anything is done
+      Given the settings of --refresh are:
+        """
+        {"gpus":1}
+        """
+      When the operator runs "homelab workload --refresh"
+      Then it exits with 1
+      And it prints "WORKLOAD_REFRESH_INVALID"
+
+    Scenario: Once there are settings, the daily job refreshes
+      Given installing a release succeeds
+      And the settings of --refresh are:
+        """
+        {}
+        """
+      When the operator runs "homelab workload --schedule enable --apply --yes"
+      Then it exits with 0
+      And the scheduled job runs "workload --refresh"

@@ -1,6 +1,12 @@
 import { expect } from 'bun:test';
 import { Command } from 'commander';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { registerWorkload } from '../../../src/cli/workload';
 import type { WorkloadServices } from '../../../src/cli/workload-shared';
@@ -53,6 +59,60 @@ Given('homelab runs from a checkout', (world) => {
   releases.set(world, '0.0.0-checkout');
 });
 
+/** An engine that answers at once, on a clock that moves when asked. */
+const engines = new WeakSet<WorkloadWorld>();
+Given('an engine answers on this machine', (world) => {
+  engines.add(world);
+});
+
+function engine(): WorkloadServices['benchmark'] {
+  let now = 0;
+  return {
+    now: () => (now += 100),
+    sleep: () => Promise.resolve(),
+    fetch: (url, init) => {
+      if (init.method !== 'POST')
+        return Promise.resolve(
+          new Response('', { status: url.endsWith('/models') ? 200 : 404 })
+        );
+      const body = JSON.parse(String(init.body)) as {
+        messages: { content: string }[];
+        max_tokens: number;
+      };
+      const usage = {
+        prompt_tokens: body.messages[0]!.content.split(' ').length,
+        completion_tokens: body.max_tokens,
+      };
+      return Promise.resolve(
+        new Response(
+          [
+            `data: {"choices":[{"delta":{"content":"word"}}]}`,
+            `data: ${JSON.stringify({ choices: [], usage })}`,
+            'data: [DONE]',
+            '',
+          ].join('\n\n')
+        )
+      );
+    },
+  };
+}
+
+Given('the settings of --refresh are:', (world, text: string) => {
+  mkdirSync(join(world.root, 'data'), { recursive: true });
+  writeFileSync(join(world.root, 'data/refresh.json'), text);
+});
+
+Then('the file {string} does not contain {string}', (world, name, text) => {
+  expect(readFileSync(join(world.root, String(name)), 'utf8')).not.toContain(
+    String(text)
+  );
+});
+Then('the file {string} contains {string}', (world, name, text) => {
+  expect(readFileSync(join(world.root, String(name)), 'utf8')).toContain(
+    String(text)
+  );
+});
+
 const services = (world: WorkloadWorld): WorkloadServices => ({
   root: join(world.root, 'data'),
   machines,
@@ -60,11 +120,13 @@ const services = (world: WorkloadWorld): WorkloadServices => ({
   transport: () => Promise.resolve(inProcess(world)),
   hub: () => Promise.reject(new Error('BESZEL_ACCOUNT_REQUIRED')),
   run: world.commands.run,
-  benchmark: {
-    fetch: () => Promise.reject(new Error('nothing may be sent')),
-    now: () => 0,
-    sleep: () => Promise.resolve(),
-  },
+  benchmark: engines.has(world)
+    ? engine()
+    : {
+        fetch: () => Promise.reject(new Error('nothing may be sent')),
+        now: () => 0,
+        sleep: () => Promise.resolve(),
+      },
   tools: () => Promise.resolve({ path: ['/tools/bin'], mounts: ['/tools'] }),
   key: undefined,
   platform: platform(world),
@@ -76,7 +138,7 @@ Given('the machine of the engine prints:', (world, output: string) => {
   world.commands.answer('rented-box', succeeded(output));
 });
 
-When('the operator runs {string}', async (world, line: string) => {
+const operate = async (world: WorkloadWorld, line: string) => {
   world.close();
   const program = new Command().exitOverride();
   registerWorkload(
@@ -93,7 +155,9 @@ When('the operator runs {string}', async (world, line: string) => {
   } catch (error) {
     world.failure = (error as Error).message;
   }
-});
+};
+When('the operator runs {string}', operate);
+Given('the operator has run {string}', operate);
 Then('it exits with {int}', (world, code: number) => {
   expect([world.outcome?.exitCode, world.failure]).toEqual([code, undefined]);
 });
@@ -127,6 +191,9 @@ Then(
     expect(job!.command.join(' ').replace(world.root, 'DIR')).toBe(command);
   }
 );
+Then('the scheduled job runs {string}', (world, part: string) => {
+  expect(jobs.get(world)![0]!.command.join(' ')).toContain(part);
+});
 Then('no job is scheduled', (world) => {
   expect(jobs.get(world) ?? []).toEqual([]);
 });
@@ -169,7 +236,25 @@ When(
           .filter((row) => row['type'] === type)
           .map((row) => ({
             created: row['created'],
-            stats: { cpu: Number(row['cpu']), mp: Number(row['memory']) },
+            stats: {
+              cpu: Number(row['cpu']),
+              mp: Number(row['memory']),
+              ...(row['card']
+                ? {
+                    g: {
+                      // The processor's own chip is listed beside the card.
+                      '0': { n: 'chip', mt: 0.5, mu: 0.1, u: 1, p: 2 },
+                      '1': {
+                        n: 'card',
+                        mt: 32,
+                        mu: Number(row['card']),
+                        u: 80,
+                        p: 450,
+                      },
+                    },
+                  }
+                : {}),
+            },
           })),
       });
     };

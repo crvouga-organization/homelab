@@ -69,6 +69,24 @@ Feature: Whether a model does the work is tested on work that was done
 
   Rule: Tasks are drawn from merged pull requests with tests of their own
 
+    Scenario: Tasks can be drawn from one agent's work alone
+      Given these pull facts:
+        | key                                   | merged | added | removed | files |
+        | https://github.com/example/app/pull/1 | 10:00  | 30    | 5       | 3     |
+        | https://github.com/example/app/pull/2 | 11:00  | 30    | 5       | 3     |
+      And these session facts:
+        | key     | source |
+        | codex:a | codex  |
+        | claude:b | claude |
+      And these pullLink facts:
+        | key | pull                                  | owner    |
+        | a   | https://github.com/example/app/pull/1 | codex:a  |
+        | b   | https://github.com/example/app/pull/2 | claude:b |
+      And GitHub says pull request 1 changed "src/a.ts src/a.test.ts"
+      And GitHub says pull request 2 changed "src/b.ts src/b.test.ts"
+      When 3 tasks of "codex" are drafted
+      Then the tasks are "app-1"
+
     Scenario: A pull request without a test is passed over
       Given these pull facts:
         | key                                     | merged | added | removed | files |

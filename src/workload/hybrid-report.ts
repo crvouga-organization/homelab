@@ -561,7 +561,7 @@ export function hybridReport(
       table({
         ...common,
         id: 'hybrid_replacement',
-        title: 'What one GPU takes over, and what a second one adds',
+        title: 'Local shares with one GPU and with two',
         columns: [
           'Hardware',
           'Share of the known speed',
@@ -575,7 +575,7 @@ export function hybridReport(
       table({
         ...common,
         id: 'hybrid_gpu',
-        title: 'How the GPU does, and why the rest overflows',
+        title: 'GPU performance and reasons for overflow',
         columns: [
           'Hardware',
           'Share of the known speed',
@@ -754,7 +754,7 @@ function money(
   );
   return {
     id: 'hybrid_money',
-    title: 'Monthly cost and payback',
+    title: 'Monthly cost',
     columns: [
       'Hardware',
       'Share of the known speed',
@@ -763,18 +763,18 @@ function money(
       'Local part of the list price',
       'Hardware (USD)',
       'Subscriptions now (USD/month)',
-      'Accounts given up thanks to it',
-      'Subscriptions given up (USD/month)',
+      'Accounts unneeded because of the GPU',
+      'Price of those accounts (USD/month)',
       'Electricity (USD/month)',
       'Operating cost with it (USD/month)',
-      'Saved (USD/month)',
-      'Payback (months)',
+      'Subscriptions now less operating cost (USD/month)',
+      'Hardware price ÷ that difference (months)',
       ...HORIZONS.map(
-        (horizon) => `Must save for payback in ${horizon} months (USD/month)`
+        (horizon) => `Hardware price ÷ ${horizon}, plus electricity (USD/month)`
       ),
     ],
     rows,
-    note: 'Only whole accounts that the dearest week no longer needs are money saved. Accounts that are unneeded even without a GPU are not credited to it. Electricity is the rated power for the time the GPU works; idling, cooling, the computer around it, repairs and resale are not in it.',
+    note: 'An account counts as unneeded only when the 7 days with the highest list price fit without all of it. Accounts that are unneeded even without a GPU are not counted. Electricity is the rated power for the time the GPU works; idling, cooling, the computer around it, repairs and resale are not in it.',
   };
 }
 
@@ -824,7 +824,7 @@ function secondTable(
   return table({
     ...common,
     id: 'hybrid_second',
-    title: 'What a second independent GPU adds',
+    title: 'A second independent GPU',
     columns: [
       'Hardware',
       'Share of the known speed',
@@ -832,12 +832,12 @@ function secondTable(
       'Local requests with one',
       'Local requests with two',
       'Share of time busy, each of two',
-      'Accounts given up with one',
-      'Accounts given up with two',
-      'More subscriptions given up (USD/month)',
+      'Unneeded accounts with one',
+      'Unneeded accounts with two',
+      'Further price of unneeded accounts (USD/month)',
       'More electricity (USD/month)',
-      'More saved (USD/month)',
-      'Payback of the second (months)',
+      'Change in subscriptions less operating cost (USD/month)',
+      'Price of the second ÷ that change (months)',
     ],
     rows,
     note: 'Local shares here are of the replayed requests. Each GPU runs its own copy of the model and a session stays on one of them.',
@@ -931,7 +931,7 @@ function trusted(
       'Accounts the GPU makes unneeded',
     ],
     rows,
-    note: 'An assumption about quality, not a finding: no model was evaluated unless the report’s table of engineering tasks says so. The tasks are picked by a digest of their name, not by how hard they are. “Sessions only” rows give the GPU to one provider’s work first, which is how a whole account is most likely to become unneeded.',
+    note: 'An assumption about quality, not a finding: no model was evaluated unless the report’s table of engineering tasks says so. The tasks are picked by a digest of their name, not by how hard they are. “Sessions only” rows give the GPU to one provider’s work first.',
   };
 }
 
@@ -1038,28 +1038,28 @@ function conclusions(
       const must =
         power === null || hardware.priceUsd === null
           ? ''
-          : ` To pay back in ${HORIZONS[1]} months it must save ${usd(hardware.priceUsd / HORIZONS[1]! + power)} a month, electricity included.`;
+          : ` Hardware price ÷ ${HORIZONS[1]}, plus electricity: ${usd(hardware.priceUsd / HORIZONS[1]! + power)} a month.`;
       const money = [false, true].map((pooled) => {
         const { usd: saved, accounts } = plans.saving(run, pooled);
         const how = pooled ? 'as one pool' : 'each provider on its own';
         if (saved === null || power === null || hardware.priceUsd === null)
           return null;
         const back = months(hardware.priceUsd, saved - power);
-        return `${how}: ${accounts} ${accounts === 1 ? 'account' : 'accounts'} (${usd(saved)} a month) given up, payback ${typeof back === 'number' ? `${back.toFixed(0)} months` : 'never'}`;
+        return `${how}: ${accounts} (${usd(saved)} a month), ${typeof back === 'number' ? `${back.toFixed(0)} months` : 'no positive difference'}`;
       });
-      return `**One ${hardware.name}** at ${pct(plannedSpeed)} of the published speed takes ${pct(shares.at(-1)!.requests)} of all requests in the window and ${pct(shares[0]!.requests)} on the busiest day, if the model may do all of the work. ${money.every(Boolean) ? `Subscriptions, ${money.join('; ')}.` : 'What that saves is unknown until prices, electricity and the limits of the subscriptions are given.'}${must}`;
+      return `**One ${hardware.name}** at ${pct(plannedSpeed)} of the published speed: ${pct(shares.at(-1)!.requests)} of all requests in the window are local, ${pct(shares[0]!.requests)} on the busiest day, with every session allowed to go local. ${money.every(Boolean) ? `Accounts unneeded because of the GPU, with their price, and hardware price ÷ (subscriptions now less operating cost): ${money.join('; ')}.` : 'The money figures are unknown until prices, electricity and the limits of the subscriptions are given.'}${must}`;
     });
   const unneeded = plans.separate.flatMap(({ source, accounts, before }) =>
     accounts && before && before.given.length
       ? [
-          `**${source}**: ${before.given.length} of ${accounts.length} accounts (${usd(before.savedUsd)} a month) were not needed in the dearest week even without a GPU.`,
+          `**${source}**: ${before.given.length} of ${accounts.length} accounts (${usd(before.savedUsd)} a month) were not needed in the 7 days with the highest list price, without a GPU.`,
         ]
       : []
   );
   const short = plans.separate.flatMap(({ source, before }) =>
     before?.short
       ? [
-          `**${source}**: the dearest week needed ${before.short} more ${before.short === 1 ? 'account' : 'accounts'} than there are. A GPU first fills that gap and saves nothing until it is closed.`,
+          `**${source}**: in the 7 days with the highest list price, ${before.short} more ${before.short === 1 ? 'account was' : 'accounts were'} needed than there are.`,
         ]
       : []
   );
@@ -1067,6 +1067,9 @@ function conclusions(
     ...lines,
     ...unneeded,
     ...short,
-    'No speed was measured here and no model was evaluated on your tasks, unless the assumptions say so.',
+    ...(assumptions.benchmarks.length ? [] : ['No speed was measured here.']),
+    ...(assumptions.evaluations.length
+      ? []
+      : ['No model was evaluated on the recorded tasks.']),
   ];
 }

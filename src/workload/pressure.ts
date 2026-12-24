@@ -37,22 +37,15 @@ function limit(samples: Sample[], agents: Load): number | null {
   return null;
 }
 
-function verdict(
+function cause(
   memory: number | null,
   read: number | null,
   write: number | null
-): [cause: string, action: string] {
+): string {
   if ((memory ?? 0) >= 0.5)
-    return [
-      'short memory: files are dropped and read again',
-      'Fewer agents and heavy jobs at once here, or more RAM. A faster disk hides it at best.',
-    ];
-  if (read !== null && write !== null && write > read)
-    return ['writes', 'Find the writer with pidstat -d.'];
-  return [
-    'reads, with memory to spare',
-    'Find the reader with pidstat -d: a large database or repeated scans.',
-  ];
+    return 'short memory: files are dropped and read again';
+  if (read !== null && write !== null && write > read) return 'writes';
+  return 'reads, with memory to spare';
 }
 
 export function pressureTable(machines: Machine[], window: string): Table {
@@ -73,7 +66,6 @@ export function pressureTable(machines: Machine[], window: string): Table {
       'Memory then (%)',
       'Agents it takes, at least',
       'Points to',
-      'What helps',
     ],
     rows: machines.flatMap(({ name, samples, loads }): Cell[][] => {
       const known = samples.filter(({ ioPressure }) => ioPressure !== null);
@@ -112,7 +104,7 @@ export function pressureTable(machines: Machine[], window: string): Table {
           mean(otherwise, 'read'),
           mean(then, 'memory'),
           limit(samples, loads.agents),
-          ...verdict(pressed, read, write),
+          cause(pressed, read, write),
         ],
       ];
     }),

@@ -190,8 +190,8 @@ Feature: One local GPU works with the cloud behind it
     Scenario: It is a report of its own
       When the operator runs "homelab workload --hybrid --window 24h"
       Then it exits with 0
-      And it prints "One RTX PRO 6000 Blackwell Workstation at 50% of the published speed takes 100% of all requests in the window"
-      And it prints "What that saves is unknown until prices, electricity and the limits of the subscriptions are given."
+      And it prints "One RTX PRO 6000 Blackwell Workstation at 50% of the published speed: 100% of all requests in the window are local"
+      And it prints "The money figures are unknown until prices, electricity and the limits of the subscriptions are given."
       And it wrote, for this user alone:
         | data/reports/24h/hybrid.md                  |
         | data/reports/24h/hybrid.json                |

@@ -137,16 +137,18 @@ export async function sweep(
   options: RunnerOptions,
   services: RunnerServices,
   words: number,
-  report: (cell: Cell) => void = () => undefined
+  lengths: readonly number[] = LENGTHS
 ): Promise<Cell[]> {
   checked(options);
   const until = services.now() + (options.minutes ?? Infinity) * 60_000;
   const capacity = (await engineMetrics(options, services))?.capacity ?? null;
-  const grid = LENGTHS.flatMap((context) =>
-    CONCURRENCIES.filter((count) => count <= options.concurrency).map(
-      (count) => [context, count] as const
+  const grid = lengths
+    .flatMap((context) =>
+      CONCURRENCIES.filter((count) => count <= options.concurrency).map(
+        (count) => [context, count] as const
+      )
     )
-  ).sort(([a, x], [b, y]) => a * x - b * y || a - b);
+    .sort(([a, x], [b, y]) => a * x - b * y || a - b);
   const cells: Cell[] = [];
   for (const [context, concurrency] of grid) {
     const skipped =
@@ -168,7 +170,6 @@ export async function sweep(
           coldTokensPerSecond: null,
         }
       : await cell([context, concurrency], words, options, services);
-    report(made);
     cells.push(made);
   }
   return cells;
@@ -201,3 +202,21 @@ export const sweepResults = (
       },
     ];
   });
+
+/** The shortest prompt a cell can be made of. */
+const SHORTEST = 4096;
+
+/** The contexts half, 90%, 95% and 99% of the recorded requests stay within,
+ * in whole thousands of tokens. */
+export function recordedLengths(contexts: readonly number[]): number[] {
+  const sorted = contexts.filter((tokens) => tokens > 0).sort((a, b) => a - b);
+  if (!sorted.length) return [];
+  return [
+    ...new Set(
+      [0.5, 0.9, 0.95, 0.99].map((share) => {
+        const at = sorted[Math.ceil(share * sorted.length) - 1]!;
+        return Math.max(SHORTEST, Math.ceil(at / 1024) * 1024);
+      })
+    ),
+  ];
+}

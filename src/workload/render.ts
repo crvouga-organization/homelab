@@ -262,7 +262,7 @@ function waited(table: Find): string[] {
     .filter((row) => Number(of(row, 'Hours at')) >= HOURS)
     .map(
       (row) =>
-        `**${row[0]}** waited for its disk for ${short(Number(of(row, 'Hours at')))} h (derived). It points to ${of(row, 'Points to')}. ${of(row, 'What helps')}`
+        `**${row[0]}** waited for its disk for ${short(Number(of(row, 'Hours at')))} h (derived). It points to ${of(row, 'Points to')}.`
     );
 }
 
@@ -271,13 +271,11 @@ function unmeasured({ assumptions }: Report): string[] {
     ...(assumptions.benchmarks.length
       ? []
       : [
-          'No speed was measured here. Replicas rest on memory and on speeds others published. Run the exported benchmarks on a rented or borrowed unit before buying.',
+          'No speed was measured here. Replicas rest on memory and on speeds others published.',
         ]),
     ...(assumptions.evaluations.length
       ? []
-      : [
-          'No model was evaluated on your tasks, so nothing here says that one can do the work.',
-        ]),
+      : ['No model was evaluated on the recorded tasks.']),
   ];
 }
 

@@ -52,6 +52,7 @@ Given(
 const T3: Record<string, string[]> = {
   orchestration_v2_projection_threads: ['thread_id', 'payload_json'],
   orchestration_v2_projection_provider_threads: [
+    'provider_thread_id',
     'thread_id',
     'driver',
     'updated_at',
@@ -66,6 +67,7 @@ const T3: Record<string, string[]> = {
   ],
   orchestration_v2_projection_turn_items: [
     'turn_item_id',
+    'provider_thread_id',
     'thread_id',
     'type',
     'status',

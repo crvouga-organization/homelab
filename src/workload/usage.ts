@@ -265,6 +265,20 @@ function speeds(meter: Meter, scope: Scope): void {
     summary: summarize(first.map((call) => (call.first! - call.start!) / 1000)),
     note: 'Only Grok records it.',
   });
+  const turns = scope.store.all<{ firstTokenMs: number }>(
+    "SELECT firstTokenMs FROM turn WHERE source='codex' AND firstTokenMs IS NOT NULL AND ended>? AND ended<=? ORDER BY key",
+    scope.window.from,
+    scope.window.to
+  );
+  meter.add({
+    id: 'latency.turn_first_token',
+    label: 'Time to the first token of a turn',
+    unit: 's',
+    basis: 'measured',
+    sources: turns.length ? ['codex'] : [],
+    summary: summarize(turns.map(({ firstTokenMs }) => firstTokenMs / 1000)),
+    note: 'Codex records it for each turn, not for each request.',
+  });
   meter.add({
     id: 'speed.prompt',
     label: 'Prompt processing speed of a request',

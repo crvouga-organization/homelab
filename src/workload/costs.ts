@@ -14,6 +14,7 @@ import {
   table,
   type Metric,
   type Table,
+  type Cell,
 } from './metrics';
 import type { FactOf } from './schema';
 import { summarize } from './statistics';
@@ -105,28 +106,76 @@ function mergedPulls(scope: Scope): { merged: number; tasks: Set<string> } {
   };
 }
 
-function quotas(meter: Meter, scope: Scope): void {
-  const rows = scope.store.all<{
-    source: string;
-    at: number;
-    until: number | null;
-  }>(
-    "SELECT source, at, until FROM fault WHERE fault='rate_limit' AND at>? AND at<=? ORDER BY key",
+interface Limit {
+  source: string;
+  provider: string | null;
+  fault: string;
+  at: number;
+  until: number | null;
+}
+
+const blockedBy = (rows: Limit[], to: number): Interval[] =>
+  rows.flatMap(({ at, until }): Interval[] =>
+    until !== null && until > at ? [[at, Math.min(until, to)]] : []
+  );
+
+/** One row for each provider: what its own history records, what T3 Code
+ * records of it, and the time either says it was over a limit. */
+function limitTable(rows: Limit[], scope: Scope): Table {
+  const by = groupBy(rows, (row) =>
+    row.source === 't3' ? (row.provider ?? 'other') : row.source
+  );
+  const providers = new Set([
+    ...scope.requests.map(({ source }) => source as string),
+    ...by.keys(),
+  ]);
+  return table({
+    id: 'limits_provider',
+    title: 'Rate limits by provider',
+    window: scope.window.label,
+    basis: 'derived',
+    sources: sourcesOf(rows),
+    columns: [
+      'Provider',
+      'Refusals in the client’s history',
+      'Refused turns in T3 Code',
+      'Usage windows seen full',
+      'Hours over a limit, at most',
+      'Share of these with a known end',
+    ],
+    rows: [...providers].sort().map((provider): Cell[] => {
+      const found = by.get(provider) ?? [];
+      const refused = found.filter(({ fault }) => fault === 'rate_limit');
+      const blocked = blockedBy(found, scope.window.to);
+      return [
+        provider,
+        refused.filter(({ source }) => source !== 't3').length,
+        refused.filter(({ source }) => source === 't3').length,
+        found.length - refused.length,
+        blocked.length || !found.length ? total(union(blocked)) / HOUR : null,
+        share(found.filter(({ until }) => until !== null).length, found.length),
+      ];
+    }),
+    note: 'A refusal can be in a client’s history and in T3 Code. Hours run from a refusal, or from the first sight of a full window, to the reset that was named, overlaps counted once. Other accounts may have carried on. Blank where nothing named an end. Claude records refusals; Codex refusals and full windows; Grok and Antigravity are known through T3 Code.',
+  });
+}
+
+function quotas(meter: Meter, scope: Scope): Table {
+  const rows = scope.store.all<Limit>(
+    "SELECT source, provider, fault, at, until FROM fault WHERE fault IN ('rate_limit','limit_reached') AND at>? AND at<=? ORDER BY key",
     scope.window.from,
     scope.window.to
   );
   const sources = sourcesOf(rows);
+  const refused = rows.filter(({ fault }) => fault === 'rate_limit');
   meter.add({
     id: 'limits.count',
     label: 'Requests or turns refused by a rate limit or quota',
     unit: 'refusals',
     basis: 'measured',
-    sources: ['claude', 't3'],
-    value: rows.length,
+    sources: sourcesOf(refused),
+    value: refused.length,
   });
-  const blocked = rows.flatMap(({ at, until }): Interval[] =>
-    until !== null && until > at ? [[at, Math.min(until, scope.window.to)]] : []
-  );
   meter.add({
     id: 'limits.blocked',
     label: 'Time an account was over its limit',
@@ -136,9 +185,12 @@ function quotas(meter: Meter, scope: Scope): void {
       rows.filter(({ until }) => until !== null).length,
       rows.length
     ),
-    value: rows.length ? total(union(blocked)) / HOUR : null,
-    note: 'From the first refusal until the reset the provider named, overlaps counted once. Other accounts may have carried on: an upper bound of the downtime.',
+    value: rows.length
+      ? total(union(blockedBy(rows, scope.window.to))) / HOUR
+      : null,
+    note: 'Of every provider together, overlaps counted once. Other accounts may have carried on: an upper bound of the downtime.',
   });
+  return limitTable(rows, scope);
 }
 
 /** What one unit draws in a month, in US dollars. */
@@ -193,7 +245,7 @@ function payback(
   );
   return table({
     id: 'payback',
-    title: 'Payback of one unit',
+    title: 'Cost figures for one unit',
     window: meter.window,
     basis: 'estimated',
     sources: ['assumptions'],
@@ -208,7 +260,7 @@ function payback(
     rows: assumptions.hardware.some(({ priceUsd }) => priceUsd !== null)
       ? rows
       : [],
-    note: 'Needs priceUsd of the hardware, electricityUsdPerKwh and, for the first of the two, subscriptions or monthlySubscriptionUsd in the assumptions. Blank where a price is not in the assumptions, or where nothing is saved. Only the subscription column is money that would stop being paid, and only if the subscription is given up. It says nothing about whether the local model does the work as well.',
+    note: 'Needs priceUsd of the hardware, electricityUsdPerKwh and, for the first of the two, subscriptions or monthlySubscriptionUsd in the assumptions. Blank where a price is not in the assumptions, or where the difference is not above zero. Only the subscription column is a charge, and it ends only with the subscription. It says nothing about whether the local model does the work as well.',
   });
 }
 
@@ -290,7 +342,7 @@ export function costs(
     value: merged && known ? all / merged : null,
     note: 'Work that led to none is in it.',
   });
-  quotas(meter, scope);
+  const limits = quotas(meter, scope);
   const rows = [
     ...groupBy(priced, ({ request }) => `${request.source}\n${request.model}`),
   ]
@@ -322,6 +374,7 @@ export function costs(
         rows,
         note: 'A blank cost: no list price is known for the name.',
       }),
+      limits,
       payback(meter, assumptions, monthly),
     ],
   };

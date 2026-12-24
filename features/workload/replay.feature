@@ -191,7 +191,7 @@ Feature: The recorded work is replayed against replicas nobody has bought yet
       And the report says "**RTX 5090, Muse-Glimmer-1.5-30B NVFP4** (estimated: simulated from published speeds): 1 independent replica carries the busiest day"
       And the report says "No usable speed is known for Qwen4-35B-A3B on RTX 5090"
       And the report says "No speed was measured here."
-      And the report says "No model was evaluated on your tasks"
+      And the report says "No model was evaluated on the recorded tasks"
 
     Scenario: Speeds of a model split over GPUs or offloaded are listed and not used
       When the last "24h" are reported
@@ -225,5 +225,5 @@ Feature: The recorded work is replayed against replicas nobody has bought yet
         """
       When the last "24h" are reported
       Then the table "capacity_return" has:
-        | Hardware | Replicas | Hardware (USD) | Subscriptions paid (USD/month) | Months when 100% of them are given up | Highest unit price for 24 months at 100% (USD) |
+        | Hardware | Replicas | Hardware (USD) | Subscriptions paid (USD/month) | Months to equal the price, with 100% of subscriptions ended | Unit price that takes 24 months, 100% (USD) |
         | RTX 5090 | 1        | 3790.24        | 400                            | 10                                    | 9096.576                                       |

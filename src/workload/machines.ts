@@ -33,6 +33,9 @@ const FIELDS: Record<SampleField, [label: string, unit: string]> = {
   cpuPressure: ['CPU pressure', '% of time some task waited'],
   memoryPressure: ['Memory pressure', '% of time some task waited'],
   ioPressure: ['I/O pressure', '% of time some task waited'],
+  gpu: ['GPU', '%'],
+  gpuMemory: ['GPU memory', '%'],
+  gpuPower: ['GPU power', 'W'],
 };
 
 /** The finest samples of each stretch of time: a coarser one is used only

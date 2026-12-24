@@ -539,12 +539,12 @@ export function replayTables(scope: Scope, assumptions: Assumptions): Table[] {
         'Replicas at half the speed',
       ],
       rows: growth,
-      note: `Copies of the same sessions, each 397 seconds later. Beyond ${SIMULATED}× nothing is simulated. Blank where no number of replicas up to the most allowed meets the targets. The last column is today’s work on hardware half as fast as its speeds say: if it differs from 1×, measure before buying.`,
+      note: `Copies of the same sessions, each 397 seconds later. Beyond ${SIMULATED}× nothing is simulated. Blank where no number of replicas up to the most allowed meets the targets. The last column is today’s work on hardware half as fast as its speeds say.`,
     }),
     table({
       ...common,
       id: 'capacity_return',
-      title: 'Whether the replicas for the busiest day pay for themselves',
+      title: 'Cost figures for the replicas for the busiest day',
       columns: [
         ...NAMES,
         'Replicas',
@@ -552,15 +552,16 @@ export function replayTables(scope: Scope, assumptions: Assumptions): Table[] {
         'Electricity (USD/month)',
         'Subscriptions paid (USD/month)',
         ...assumptions.servedShares.map(
-          (served) => `Months when ${served * 100}% of them are given up`
+          (served) =>
+            `Months to equal the price, with ${served * 100}% of subscriptions ended`
         ),
         ...assumptions.servedShares.map(
           (served) =>
-            `Highest unit price for ${HORIZON} months at ${served * 100}% (USD)`
+            `Unit price that takes ${HORIZON} months, ${served * 100}% (USD)`
         ),
       ],
       rows: returns,
-      note: 'Set what you pay in subscriptions, the hardware’s priceUsd and electricityUsdPerKwh in the assumptions; until then the columns stay blank. Months are blank as well when electricity costs more than is saved. The machine around a GPU, repairs and resale are not in it.',
+      note: 'The columns are blank where the assumptions hold no subscriptions, priceUsd of the hardware or electricityUsdPerKwh. Months are blank as well when electricity costs more than the subscriptions ended. The machine around a GPU, repairs and resale are not in it.',
     }),
     table({
       ...common,
