@@ -35,7 +35,7 @@ export async function ubuntuPolicy(root = PACKAGE_ROOT): Promise<UbuntuPolicy> {
 export function manifestProbe(services: string[]): string {
   const units = services.map(shellQuote).join(' ');
   return [
-    'export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"',
+    'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"',
     'echo @packages',
     "dpkg-query -W -f='${binary:Package}=${Version}\\n' 2>/dev/null",
     'echo @tools',

@@ -93,9 +93,11 @@ async function pinnedServer(container: string): Promise<void> {
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+  // Nightly archives unpack into t3-linux-x64/, not the versioned install
+  // directory name. Strip that top directory, as bootstrap/native-t3.ts does.
   const unpacked = await on(
     container,
-    `tar -xzf /opt/t3.tar.gz -C /opt && rm /opt/t3.tar.gz && ln -sfn /opt/${artifact.name} /opt/t3 && ${T3} --version`
+    `mkdir -p /opt/t3 && tar --same-permissions --strip-components=1 -xzf /opt/t3.tar.gz -C /opt/t3 && rm /opt/t3.tar.gz && ${T3} --version`
   );
   expect(unpacked.stdout.trim()).toBe(`t3 v${artifact.version}`);
 }
