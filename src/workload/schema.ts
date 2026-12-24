@@ -49,6 +49,8 @@ export type Category = (typeof CATEGORIES)[number];
 
 export const FAULTS = [
   'rate_limit',
+  /** A usage window the client saw full: not a refusal of its own. */
+  'limit_reached',
   'overloaded',
   'network',
   'authentication',
@@ -146,6 +148,8 @@ const fault = z.strictObject({
   retry: z.boolean(),
   /** When the provider said it would answer again. */
   until: ms.nullable(),
+  /** Whose limit or failure it was, when another program recorded it. */
+  provider: z.enum(SOURCES).nullable().optional(),
 });
 
 /** One turn an agent was asked for. */
@@ -159,6 +163,8 @@ const turn = z.strictObject({
   ended: ms.nullable(),
   status: label,
   model: label.nullable(),
+  /** Milliseconds until the turn's first token. */
+  firstTokenMs: count.nullable().optional(),
 });
 
 const thread = z.strictObject({
@@ -229,6 +235,9 @@ export const SAMPLE_FIELDS = [
   'cpuPressure',
   'memoryPressure',
   'ioPressure',
+  'gpu',
+  'gpuMemory',
+  'gpuPower',
 ] as const;
 export type SampleField = (typeof SAMPLE_FIELDS)[number];
 const reading = z.number().nullable();

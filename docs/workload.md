@@ -15,6 +15,8 @@ homelab workload --discover              # what each machine has
 homelab workload --ingest --window 30d   # take in what is new, then report
 homelab workload --window 7d             # report again, from the store alone
 homelab workload --doctor                # is the store complete and recent
+homelab workload --publish report.md     # one anonymized file of both reports
+homelab workload --refresh               # all of it, as one settings file says
 homelab workload --capacity              # only what local inference would take
 homelab workload --hybrid --window 30d   # one GPU, with the cloud behind it
 homelab workload --export json           # or csv, benchmark or evaluation
@@ -34,6 +36,7 @@ Everything lands in `~/.local/share/homelab/workload`, readable by you alone:
 | `reports/WINDOW/csv/`        | Every metric and table                                            |
 | `reports/WINDOW/benchmark/`  | Load tests, [listed below](#measure-hardware)                     |
 | `reports/WINDOW/hybrid.md`   | What `--hybrid` found; `hybrid.json` is for programs              |
+| `refresh.json`               | What `--refresh` does; you write it                               |
 | `runs/`                      | Results of `--benchmark` and `--evaluate`, for `--assumptions`    |
 | `evaluation/`                | Engineering tasks and copies of their repositories                |
 
@@ -42,6 +45,56 @@ since deleted.
 
 A report names your machines and projects. Add `--anonymous` before you share
 one. It then numbers them.
+[The last one committed here](reports/workload-30d.md) is anonymized, as
+`--publish` writes it.
+
+### Keep it current
+
+`homelab workload --refresh` does, in this order, what the settings file
+`~/.local/share/homelab/workload/refresh.json` (or the one given after the
+flag) asks for:
+
+1. Ingests.
+2. With `gpu`, when its endpoint answers and nothing was measured for this
+   hardware, model and precision yet: sweeps it at the context lengths of your
+   recorded requests.
+3. With `evaluation`, when there is no task set yet: draws merged pull
+   requests that Codex worked on, keeps those the gold check accepts and
+   freezes them. This calls no model.
+4. With both, when the endpoint answers and this model was not evaluated on
+   this set yet: lets it do the tasks.
+5. Publishes one anonymized file.
+
+A step that was done is not done again, and one that fails or waits for the
+GPU does not stop the others. So start the engine and run it again.
+
+```json
+{
+  "window": "30d",
+  "assumptions": ["prices.json"],
+  "publish": "/path/to/report.md",
+  "gpu": {
+    "endpoint": "http://127.0.0.1:8000/v1",
+    "engine": "local",
+    "hardware": "RTX 5090",
+    "model": "Muse-Glimmer-1.5-30B",
+    "precision": "NVFP4",
+    "kv": "NVFP4",
+    "concurrency": 8,
+    "context": 1048576,
+    "minutes": 60
+  },
+  "evaluation": { "tasks": 30, "atOnce": 2 }
+}
+```
+
+`hardware` and `model` must be names the assumptions have. Paths are relative
+to the settings file. To measure or evaluate again, remove the file of that
+kind from `runs/`. To draw new tasks, remove `evaluation/codex-tasks.json`.
+`--publish FILE` with `--refresh` writes there instead.
+
+Every report takes in the sweeps and evaluations in `runs/` by itself, so
+`--assumptions` is only for what you state.
 
 ### Every day
 
@@ -50,7 +103,7 @@ homelab workload --schedule enable --apply --yes
 ```
 
 This installs one daily job on this machine that ingests and rewrites the
-30-day report. Nothing runs in between. The job uses its own copy of the
+30-day report, or runs `--refresh` when there is a settings file. Nothing runs in between. The job uses its own copy of the
 published version you run; enable it again to update that copy. A checkout
 cannot be scheduled. `--schedule disable --apply --yes` removes the job.
 
@@ -66,8 +119,8 @@ runs at the lowest CPU priority from standard input and leaves nothing behind.
 | Grok            | Tools, calls and context; tokens for a whole turn only                   |
 | Antigravity     | Requests and tokens, from the cache T3 Code decodes them into            |
 | T3 Code         | Threads, who started whom, queueing, changes, pull requests, list prices |
-| sysstat         | CPU, memory and I/O pressure of a worker                                 |
-| Beszel          | CPU, memory, disk and network of each machine                            |
+| sysstat         | CPU, memory and I/O pressure of a worker; macOS keeps no such pressure   |
+| Beszel          | CPU, memory, disk, network and GPU of each machine                       |
 | GitHub, by `gh` | When a pull request was opened and merged, its size and its checks       |
 
 None of these histories is a published interface. A reader checks the shape of
@@ -102,6 +155,9 @@ completed ingestion began, or at `--until`.
   counts in volumes, never as a context or a speed. The coverage section
   shows how many records broke each of these rules.
 - **Tasks.** A task is a thread the user started with every agent below it.
+- **Rate limits** are listed for each provider: refusals in a client's own
+  history, turns T3 Code saw refused, and the usage windows Codex reported
+  full. Hours over a limit run to the reset that was named.
 - **Cost** is what the tokens would cost at list price. Subscriptions are not
   billed that way, so it is not what you paid.
 
@@ -305,7 +361,9 @@ homelab workload --benchmark http://127.0.0.1:8000/v1 --sweep \
   --concurrency 64 --context 1048576 --minutes 120
 ```
 
-This measures contexts of 32K, 64K, 128K, 256K, 512K and 1M tokens, each at 1,
+This measures contexts of 32K, 64K, 128K, 256K, 512K and 1M tokens, or with
+`--recorded` the lengths half, 90%, 95% and 99% of your recorded requests stay
+within, each at 1,
 2, 4, 8, 16, 32 and 64 requests at once: first with prompts no cache has, then
 with the same ones a little longer, as an agent's next request is. What the
 cache cannot hold is skipped and named. The whole grid can take two hours.
@@ -372,7 +430,7 @@ requests your agents merged that came with tests. The model gets the code as it
 was before and the description. The tests of the pull request decide.
 
 ```sh
-homelab workload --export evaluation --requests 30
+homelab workload --export evaluation --requests 30   # --source codex: one agent's
 homelab workload --evaluate gold --concurrency 3
 homelab workload --evaluate http://127.0.0.1:8000/v1 --concurrency 4 \
   --model Muse-Glimmer-1.5-30B --precision NVFP4 --kv NVFP4
@@ -424,8 +482,9 @@ The coverage report lists what no source records, why, and what would measure
 it. The changes that would help most:
 
 - The time to the first token of every request, recorded by the clients or a
-  gateway in front of them.
+  gateway in front of them. Codex records it for each turn only.
 - When Codex sent a request, and when an Antigravity request began and its
   tools ended.
 - The tokens of each Grok request instead of each turn.
-- GPU telemetry, which Beszel reads once a machine has a GPU.
+- GPU telemetry, which Beszel reads once the machine with the GPU runs its
+  agent.

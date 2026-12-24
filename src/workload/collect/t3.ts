@@ -227,27 +227,46 @@ export function failureKind(message: string): FaultKind {
   return FAILURES.find(([, found]) => found.test(message))?.[0] ?? 'other';
 }
 
+const DRIVERS: Record<string, 'claude' | 'codex' | 'grok' | 'antigravity'> = {
+  claudeAgent: 'claude',
+  codex: 'codex',
+  grok: 'grok',
+  antigravity: 'antigravity',
+};
+
+/** “Resets in 1h27m33s”, the one way of naming a reset that needs no
+ * knowledge of where the machine is. */
+export function resetsIn(message: string): number | null {
+  const found = /resets? in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/i.exec(message);
+  const [hours = 0, minutes = 0, seconds = 0] = (found?.slice(1) ?? []).map(
+    (part) => Number(part ?? 0)
+  );
+  const length = (hours * 3600 + minutes * 60 + seconds) * 1000;
+  return length || null;
+}
+
 function faults(db: Database, emit: Emit): void {
   for (const entry of rows(
     db,
     // By thread: T3 has an index for that and none for the type alone.
-    "SELECT item.turn_item_id, item.payload_json FROM orchestration_v2_projection_threads thread CROSS JOIN orchestration_v2_projection_turn_items item ON item.thread_id=thread.thread_id AND item.type='error'"
+    "SELECT item.turn_item_id, item.payload_json, provider.driver FROM orchestration_v2_projection_threads thread CROSS JOIN orchestration_v2_projection_turn_items item ON item.thread_id=thread.thread_id AND item.type='error' LEFT JOIN orchestration_v2_projection_provider_threads provider ON provider.provider_thread_id=item.provider_thread_id"
   )) {
     const item = json(entry['payload_json']);
     const failure = row(item['failure']);
     const at = time(item['startedAt']) ?? time(item['updatedAt']);
     if (at === null) continue;
+    const message = `${text(failure['code']) ?? ''} ${text(failure['message']) ?? ''}`;
+    const resets = resetsIn(message);
     emit({
       kind: 'fault',
       key: `t3:${digest(String(entry['turn_item_id']))}`,
       session: threadKey(item['threadId']),
       source: 't3',
       at,
-      fault: failureKind(
-        `${text(failure['code']) ?? ''} ${text(failure['message']) ?? ''}`
-      ),
+      fault: failureKind(message),
       retry: known(row(item['retry'])['attempt']) !== null,
-      until: null,
+      until: resets === null ? null : at + resets,
+      provider: DRIVERS[String(entry['driver'])] ?? null,
     });
   }
 }

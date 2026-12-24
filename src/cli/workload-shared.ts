@@ -24,6 +24,11 @@ export interface WorkloadOptions {
   schedule?: string | true;
   evaluate?: string | true;
   sweep?: boolean;
+  recorded?: boolean;
+  source?: string;
+  publish?: string;
+  /** `true` for the settings file in the profiler's directory. */
+  refresh?: string | true;
   engine?: string;
   kv?: string;
   replicas?: string;

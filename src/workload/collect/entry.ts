@@ -34,6 +34,7 @@ export interface Collector {
   send: (message: Message) => void;
   run?: Run;
   sysstat?: string;
+  platform?: NodeJS.Platform;
 }
 
 interface Session extends Collector {
@@ -181,7 +182,12 @@ function readHost(session: Session): void {
   );
   session.send(
     files === null || files === 0
-      ? status('sysstat', 'unavailable', { reason: 'WORKLOAD_SOURCE_MISSING' })
+      ? status('sysstat', 'unavailable', {
+          reason:
+            (session.platform ?? process.platform) === 'darwin'
+              ? 'WORKLOAD_SOURCE_NOT_ON_MACOS'
+              : 'WORKLOAD_SOURCE_MISSING',
+        })
       : status('sysstat', 'available', { files, format: 'sadf-json' })
   );
 }

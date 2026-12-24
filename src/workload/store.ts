@@ -139,6 +139,7 @@ export const TABLES: Record<Fact['kind'], Table> = {
       fault: text,
       retry: integer,
       until: peak,
+      provider: ['TEXT', 'peak'],
     },
   },
   turn: {
@@ -154,6 +155,7 @@ export const TABLES: Record<Fact['kind'], Table> = {
       sort: integer,
       status: text,
       model: text,
+      firstTokenMs: integer,
     },
   },
   thread: {
@@ -289,12 +291,33 @@ function upsert(name: string, table: Table): string {
   return `INSERT INTO ${quoted(name)} (key,${columns.map(quoted).join(',')}) VALUES (?${',?'.repeat(columns.length)}) ON CONFLICT(key) DO UPDATE SET ${sets.join(',')}`;
 }
 
+/** Columns added after the first version, by the migration that added them. */
+const LATER: Record<string, string[]> = {
+  fault: ['provider'],
+  turn: ['firstTokenMs'],
+  sample: ['gpu', 'gpuMemory', 'gpuPower'],
+};
+
+/** Histories are read again from their beginning, so that what is newly taken
+ * from them is there for the past as well. Facts already held do not change. */
+function added(): string[] {
+  return [
+    'ALTER TABLE fault ADD COLUMN "provider" TEXT',
+    'ALTER TABLE turn ADD COLUMN "firstTokenMs" INTEGER',
+    'ALTER TABLE sample ADD COLUMN "gpu" REAL',
+    'ALTER TABLE sample ADD COLUMN "gpuMemory" REAL',
+    'ALTER TABLE sample ADD COLUMN "gpuPower" REAL',
+    'DELETE FROM cursor',
+  ];
+}
+
 function creation(): string[] {
   const tables = Object.entries(TABLES).map(
     ([name, table]) =>
       `CREATE TABLE ${quoted(name)} (key TEXT PRIMARY KEY, ${Object.entries(
         table.columns
       )
+        .filter(([column]) => !LATER[name]?.includes(column))
         .map(([column, [type]]) => `${quoted(column)} ${type}`)
         .join(', ')}) WITHOUT ROWID`
   );
@@ -312,7 +335,7 @@ function creation(): string[] {
 /** Each entry takes the database one version further. Append only: rows can
  * outlive the histories they came from, so a change must carry them over.
  */
-const MIGRATIONS: (() => string[])[] = [creation];
+const MIGRATIONS: (() => string[])[] = [creation, added];
 export const STORE_VERSION = MIGRATIONS.length;
 
 type Row = Record<string, SQLQueryBindings>;

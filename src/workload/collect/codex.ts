@@ -128,11 +128,30 @@ function copied(at: number, state: State): boolean {
   return false;
 }
 
+/** Windows Codex reports as used up, one fact for each window of an account:
+ * accounts differ in when theirs end. */
+function full(limits: unknown, at: number, state: State, emit: Emit): void {
+  for (const name of ['primary', 'secondary']) {
+    const window = row(row(limits)[name]);
+    const used = known(window['used_percent']);
+    const resets = known(window['resets_at']);
+    if (used === null || used < 100 || resets === null) continue;
+    const until = resets * 1000;
+    if (until <= at) continue;
+    const length = known(window['window_minutes']);
+    emit({
+      ...faultFact('limit_reached', at, state, until),
+      key: `codex:limit:${digest(`${length}|${Math.round(resets / 600)}`)}`,
+    });
+  }
+}
+
 function snapshot(payload: Line, at: number, state: State, emit: Emit): void {
   const info = row(payload['info']);
   const limited = row(payload['rate_limits'])['rate_limit_reached_type'];
   if (text(limited))
     emit(faultFact('rate_limit', at, state, resetOf(payload['rate_limits'])));
+  full(payload['rate_limits'], at, state, emit);
   const total = count(row(info['total_token_usage'])['total_tokens']);
   const last = usageOf(info['last_token_usage']);
   const copy = copied(at, state);
@@ -311,6 +330,7 @@ const ended =
       ended: at,
       status,
       model: state.model,
+      firstTokenMs: known(payload['time_to_first_token_ms']),
     });
     if (status === 'interrupted') emit(faultFact('aborted', at, state));
   };

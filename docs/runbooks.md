@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 577 codes; 124 need a person.
+There are 579 codes; 124 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -706,6 +706,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `WORKLOAD_GITHUB_UNANSWERED`: GitHub did not answer about pull requests: `gh` is not signed in here, or there is no network. What was known stays; the next ingestion asks again.
 - `WORKLOAD_INTERRUPTED`: the ingestion of a machine began and did not finish. What it stored stays.
 - `WORKLOAD_PROTOCOL`: the collector answered with something this version does not know. That part was refused.
+- `WORKLOAD_SOURCE_NOT_ON_MACOS`: not a fault. macOS keeps no pressure stall information, so the report has none for that machine.
+- `WORKLOAD_REFRESH_INVALID`: the settings of `--refresh` are not JSON or have an unknown field. [The fields](workload.md#keep-it-current) are shown.
 - `WORKLOAD_SANDBOX_MISSING`: `bwrap` does not run here. Tasks run code a model wrote and are never run without it. Install bubblewrap, on Linux.
 - `WORKLOAD_SOURCE_FORMAT`: a history has a layout this version does not know. It was left out.
 - `WORKLOAD_SOURCE_MISSING`: a note: the machine has no history of that client, or no `sysstat`.

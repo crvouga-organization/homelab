@@ -16,6 +16,7 @@ import {
   type TaskSet,
 } from '../workload/evaluation';
 import { lengthName } from '../workload/memory';
+import { openScope } from '../workload/report';
 import { writeFiles } from '../workload/output';
 import { short } from '../workload/render';
 import {
@@ -28,7 +29,12 @@ import {
   type RunnerOptions,
   type RunnerServices,
 } from '../workload/runner';
-import { sweep, sweepResults, type Cell } from '../workload/sweep';
+import {
+  recordedLengths,
+  sweep,
+  sweepResults,
+  type Cell,
+} from '../workload/sweep';
 import type { CommandOutcome } from './contracts';
 import {
   directoryOf,
@@ -152,6 +158,23 @@ const aboutOf = (
   rules: state?.rules === 'verified' ? 'verified' : 'unverified',
 });
 
+/** The context lengths of the recorded requests of the window. */
+function recorded(
+  options: WorkloadOptions,
+  services: WorkloadServices
+): Promise<number[]> {
+  return withStore(services, (store) => {
+    const { scope } = openScope(store, { window: windowOption(options) });
+    const lengths = recordedLengths(
+      scope.requests.flatMap(({ context, turnTotal }) =>
+        turnTotal || context === null ? [] : [context]
+      )
+    );
+    if (!lengths.length) throw new Error('WORKLOAD_EMPTY');
+    return lengths;
+  });
+}
+
 async function swept(
   options: WorkloadOptions,
   services: WorkloadServices
@@ -159,7 +182,10 @@ async function swept(
   const sending = runnerOptions(options, services);
   const { state, benchmark } = await lookedAt(options, services);
   const words = await wordsPerToken(sending, benchmark);
-  const cells = await sweep(sending, benchmark, words);
+  const lengths = options.recorded
+    ? await recorded(options, services)
+    : undefined;
+  const cells = await sweep(sending, benchmark, words, lengths);
   const benchmarks = sweepResults(cells, aboutOf(options, state));
   const file = kept(services, 'sweep', { benchmarks });
   return outcome(
@@ -225,7 +251,7 @@ export function drafted(
 ): Promise<CommandOutcome> {
   const count = whole(options.requests, 'requests', TASKS);
   return withStore(services, async (store) => {
-    const set = await draftTasks(store, services.run, count);
+    const set = await draftTasks(store, services.run, count, options.source);
     if (!set) throw new Error('WORKLOAD_TASKS_NONE');
     const file = tasksFile(options, services);
     writeTasks(file, set);

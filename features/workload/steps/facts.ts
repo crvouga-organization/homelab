@@ -107,6 +107,9 @@ const DEFAULTS: Record<string, Record<string, unknown>> = {
         'cpuPressure',
         'memoryPressure',
         'ioPressure',
+        'gpu',
+        'gpuMemory',
+        'gpuPower',
       ].map((name) => [name, null])
     ),
   },

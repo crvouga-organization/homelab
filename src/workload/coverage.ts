@@ -45,14 +45,35 @@ export const GAPS: readonly (readonly [
     'Subscriptions are in no history.',
     'Set subscriptions, or monthlySubscriptionUsd, in the assumptions.',
   ],
-  [
-    'GPU telemetry',
-    'No machine reports a GPU yet.',
-    'Beszel reads one once it is installed.',
-  ],
+];
+
+const GPU: Cell[] = [
+  'GPU telemetry',
+  'Beszel has no sample of a GPU in this window.',
+  'Beszel reads one once the machine that has it runs its agent.',
+];
+
+const PRESSURE: Cell[] = [
+  'Pressure of macOS machines',
+  'macOS keeps no pressure stall information.',
+  'Nothing: their disk throughput is measured.',
 ];
 
 const HOURLY = 3_600_000;
+
+/** What is missing, and what was missing until a machine could give it. */
+function gaps(scope: Scope): Cell[][] {
+  const [found] = scope.store.all<{ gpu: number; macos: number }>(
+    "SELECT (SELECT count(*) FROM sample WHERE gpu IS NOT NULL AND at>? AND at<=?) AS gpu, (SELECT count(*) FROM source WHERE json_extract(body,'$.source')='sysstat' AND json_extract(body,'$.reason')='WORKLOAD_SOURCE_NOT_ON_MACOS') AS macos",
+    scope.window.from,
+    scope.window.to
+  );
+  return [
+    ...GAPS.map((gap) => [...gap]),
+    ...(found!.gpu ? [] : [[...GPU]]),
+    ...(found!.macos ? [[...PRESSURE]] : []),
+  ];
+}
 
 function statuses(scope: Scope): Cell[][] {
   return scope.store
@@ -194,7 +215,7 @@ export function coverage(scope: Scope): Table[] {
       title: 'What no source records',
       sources: [],
       columns: ['Missing', 'Why', 'What would measure it'],
-      rows: GAPS.map((gap) => [...gap]),
+      rows: gaps(scope),
     }),
   ];
 }

@@ -1,7 +1,7 @@
 import type { Command } from 'commander';
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { FleetUsageError } from '../errors';
 import { fleet } from '../fleet-config';
 import { hubAccess } from '../monitoring/hub-access';
@@ -24,10 +24,12 @@ import {
   reportFiles,
   writeFiles,
   hybridFiles,
+  publishedReport,
 } from '../workload/output';
 import { findings, markdown, short } from '../workload/render';
 import { analyseWindow, anonymous, openScope } from '../workload/report';
 import { hybridReport } from '../workload/hybrid-report';
+import { refresh, runFiles } from './workload-refresh';
 import type { SourceStatus } from '../workload/schema';
 import { ingestHub, ingestPulls } from '../workload/services';
 import { workloadRoot } from '../workload/store';
@@ -66,6 +68,8 @@ const REMEDIES: Record<string, string> = {
   WORKLOAD_WINDOW: '--window takes 24h, 7d, 30d, 90d, or lifetime.',
   WORKLOAD_STORE_NEWER:
     'A newer homelab wrote the store. Update this one to read it.',
+  WORKLOAD_REFRESH_INVALID:
+    'The settings of --refresh are JSON with the fields docs/workload.md lists.',
   WORKLOAD_ASSUMPTIONS_UNREADABLE: '--assumptions takes a JSON file.',
   WORKLOAD_ASSUMPTIONS_INVALID:
     'The assumptions do not fit their schema. docs/workload.md lists the fields.',
@@ -311,6 +315,36 @@ function hybridOnly(
   });
 }
 
+/** The measured results of this machine, then what was given. */
+const assumed = (
+  options: WorkloadOptions,
+  { root }: WorkloadServices
+): Assumptions =>
+  loadAssumptions([...runFiles(root), ...(options.assumptions ?? [])]);
+
+/** The one file that may leave this machine. */
+function published(
+  options: WorkloadOptions,
+  services: WorkloadServices,
+  assumptions: Assumptions
+): Promise<CommandOutcome> {
+  const window = windowOption(options);
+  const path = resolve(String(options.publish));
+  return withStore(services, (store) => {
+    const { report, scope } = analyseWindow(store, {
+      window,
+      ...until(options),
+      assumptions,
+      compare: true,
+    });
+    const hybrid = hybridReport(scope, assumptions);
+    writeFiles(dirname(path), {
+      [basename(path)]: publishedReport(anonymous(report), hybrid, scope),
+    });
+    return outcome(true, { window, asOf: report.asOf, file: path }, path);
+  });
+}
+
 function findingLine({ id, status, summary, remedy }: Finding): string {
   return `${status.padEnd(4)}  ${id}  ${summary}${remedy ? `\n      ${remedy}` : ''}`;
 }
@@ -357,9 +391,9 @@ async function enable(services: WorkloadServices): Promise<CommandOutcome> {
       'node',
       join(prefix, 'node_modules', published.name, published.bin ?? ''),
       'workload',
-      '--ingest',
-      '--window',
-      DEFAULT_WINDOW,
+      ...(existsSync(join(root, 'refresh.json'))
+        ? ['--refresh']
+        : ['--ingest', '--window', DEFAULT_WINDOW]),
       '--json',
     ],
     logDir: join(root, 'logs'),
@@ -407,13 +441,35 @@ const ACTIONS = [
   'benchmark',
   'schedule',
   'evaluate',
+  'publish',
+  'refresh',
 ] as const;
+
+/** What only reads the store. */
+function fromStore(
+  action: (typeof ACTIONS)[number] | undefined,
+  options: WorkloadOptions,
+  services: WorkloadServices
+): Promise<CommandOutcome> {
+  const assumptions = assumed(options, services);
+  if (action === 'publish') return published(options, services, assumptions);
+  if (action === 'export') return exported(options, services, assumptions);
+  if (action === 'capacity')
+    return capacityOnly(options, services, assumptions);
+  if (action === 'hybrid') return hybridOnly(options, services, assumptions);
+  return reported(options, services, assumptions);
+}
 
 async function perform(
   options: WorkloadOptions,
   services: WorkloadServices
 ): Promise<CommandOutcome> {
-  const actions = ACTIONS.filter((name) => options[name] !== undefined);
+  // With --refresh, --publish only says where it writes.
+  const actions = ACTIONS.filter(
+    (name) =>
+      options[name] !== undefined &&
+      !(name === 'publish' && options.refresh !== undefined)
+  );
   if (actions.length > 1)
     throw new FleetUsageError(
       `Choose one of ${ACTIONS.map((name) => `--${name}`).join(', ')}.`
@@ -432,13 +488,13 @@ async function perform(
       return scheduled(options, services);
     case 'ingest':
       return ingestAndReport(options, services);
+    case 'refresh':
+      return refresh(options, services, {
+        ingest: (run) => ingest(run, services),
+        publish: (run, assumptions) => published(run, services, assumptions),
+      });
   }
-  const assumptions = loadAssumptions(options.assumptions);
-  if (action === 'export') return exported(options, services, assumptions);
-  if (action === 'capacity')
-    return capacityOnly(options, services, assumptions);
-  if (action === 'hybrid') return hybridOnly(options, services, assumptions);
-  return reported(options, services, assumptions);
+  return fromStore(action, options, services);
 }
 
 /** `--ingest --window 30d` also writes that report, for a schedule. */
@@ -447,7 +503,7 @@ async function ingestAndReport(
   services: WorkloadServices
 ): Promise<CommandOutcome> {
   if (options.window !== undefined) parseWindow(options.window);
-  const assumptions = loadAssumptions(options.assumptions);
+  const assumptions = assumed(options, services);
   const taken = await ingest(options, services);
   if (options.window === undefined) return taken;
   const report = await reported(options, services, assumptions);
@@ -574,6 +630,14 @@ export function registerWorkload(
     )
     .option('--anonymous', 'Number the machines and projects of a report')
     .option(
+      '--publish <file>',
+      'Write both reports and the coverage, anonymized, as one file'
+    )
+    .option(
+      '--refresh [settings]',
+      'Ingest, measure the GPU, evaluate and publish, as a settings file says'
+    )
+    .option(
       '--benchmark [url]',
       'Send an exported benchmark to this OpenAI-compatible API'
     )
@@ -589,6 +653,14 @@ export function registerWorkload(
     .option(
       '--engine <host>',
       'Where the engine runs, local or an SSH host: checks that it uses one GPU and nothing else, and reads its memory'
+    )
+    .option(
+      '--recorded',
+      'With --sweep, measure at the context lengths of the recorded requests'
+    )
+    .option(
+      '--source <agent>',
+      'With --export evaluation, only tasks of claude, codex, grok or antigravity'
     )
     .option('--model <name>', 'The model the endpoint serves')
     .option('--profile <file>', 'The benchmark to send (default: normal)')

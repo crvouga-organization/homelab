@@ -67,3 +67,17 @@ export const hybridFiles = (made: HybridReport, scope: Scope) => ({
   'hybrid.json': `${JSON.stringify({ window: scope.window, ...made }, null, 1)}\n`,
   ...under('csv', tablesCsv(made.tables)),
 });
+
+/** Both reports and the coverage in one file, naming no machine and no
+ * project: the form that may leave this machine. */
+export const publishedReport = (
+  report: Report,
+  hybrid: HybridReport,
+  scope: Scope
+): string =>
+  [
+    '<!-- Written by `homelab workload --publish`; edits are overwritten. -->\n\n' +
+      hybridMarkdown(hybrid, scope),
+    markdown(report),
+    coverageMarkdown(report),
+  ].join('\n---\n\n');
