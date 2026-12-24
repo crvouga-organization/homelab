@@ -6,6 +6,7 @@ import './steps/agents';
 import './steps/session-box';
 import './steps/anchor';
 import './steps/inference-origin';
+import './steps/inference-public';
 import './steps/hub';
 import './steps/backups';
 import './steps/watchdog';

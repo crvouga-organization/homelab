@@ -24,6 +24,7 @@ resource "cloudflare_workers_script" "gateway" {
   compatibility_date  = "2026-01-01"
   compatibility_flags = ["fetch_redirect_error"]
   bindings            = sensitive(local.origin_bindings)
+  lifecycle { prevent_destroy = true }
 }
 
 resource "cloudflare_workers_script_subdomain" "gateway" {
@@ -37,6 +38,7 @@ resource "cloudflare_workers_route" "gateway" {
   zone_id = var.cloudflare_zone_id
   pattern = "${var.public_hostname}/*"
   script  = cloudflare_workers_script.gateway.script_name
+  lifecycle { prevent_destroy = true }
 }
 
 # The route answers every request, so the record only has to exist and be
@@ -49,6 +51,7 @@ resource "cloudflare_dns_record" "public" {
   ttl        = 1
   proxied    = true
   depends_on = [cloudflare_workers_route.gateway]
+  lifecycle { prevent_destroy = true }
 }
 
 resource "random_password" "origin" {
@@ -78,6 +81,7 @@ resource "cloudflare_zero_trust_access_application" "origin" {
   type             = "self_hosted"
   session_duration = "1h"
   policies         = [{ id = cloudflare_zero_trust_access_policy.gateway.id, precedence = 1 }]
+  lifecycle { prevent_destroy = true }
 }
 
 resource "cloudflare_zero_trust_tunnel_cloudflared" "origin" {
@@ -85,6 +89,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared" "origin" {
   account_id = var.cloudflare_account_id
   name       = "inference-${each.key}"
   config_src = "cloudflare"
+  lifecycle { prevent_destroy = true }
 }
 
 # Each origin listens on loopback only; the tunnel forwards its one hostname
@@ -109,6 +114,7 @@ resource "cloudflare_dns_record" "origin" {
   content  = "${each.value.tunnel_id}.cfargotunnel.com"
   ttl      = 1
   proxied  = true
+  lifecycle { prevent_destroy = true }
 }
 
 data "cloudflare_zero_trust_tunnel_cloudflared_token" "origin" {
@@ -124,6 +130,7 @@ resource "vault_kv_secret_v2" "origin" {
   mount     = var.vault_mount
   name      = "${var.vault_prefix}/origins/${each.key}"
   data_json = jsonencode({ ORIGIN_TOKEN = random_password.origin[each.key].result })
+  lifecycle { prevent_destroy = true }
 }
 
 resource "vault_kv_secret_v2" "tunnel" {
@@ -131,4 +138,5 @@ resource "vault_kv_secret_v2" "tunnel" {
   mount     = var.vault_mount
   name      = "${var.vault_prefix}/tunnels/${each.key}"
   data_json = jsonencode({ TUNNEL_TOKEN = data.cloudflare_zero_trust_tunnel_cloudflared_token.origin[each.key].token })
+  lifecycle { prevent_destroy = true }
 }

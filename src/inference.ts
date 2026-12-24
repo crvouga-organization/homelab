@@ -107,9 +107,15 @@ const cloudflare = z.strictObject({
     .refine((port) => port !== 11435),
 });
 
+const hostname = z
+  .string()
+  .max(253)
+  .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/);
+
 const inference = z
   .strictObject({
     gateway: z.literal('cloudflare-worker').optional(),
+    hostname: hostname.optional(),
     cloudflare: cloudflare.optional(),
     credentials: z.enum(['local', 'provider']).optional(),
     catalog: z.record(alias, artifact),
@@ -118,6 +124,10 @@ const inference = z
   .refine(
     (value) => !value.gateway || (!value.cloudflare && !value.credentials),
     'Cloudflare Worker origins only, with no manager inference settings'
+  )
+  .refine(
+    (value) => !value.hostname || value.gateway === 'cloudflare-worker',
+    'a public hostname only with the Cloudflare Worker gateway'
   );
 
 export type Inference = z.infer<typeof inference>;

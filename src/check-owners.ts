@@ -65,6 +65,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
       'The monitoring hub and its accounts are converged where it runs, the anchor or the manager; follow the remedy, then run converge.',
   },
   {
+    pattern: 'inference:public',
+    manual:
+      'The public inference hostname, its DNS and the Cloudflare Worker are the operator’s: restore them, then run check --workers.',
+  },
+  {
     pattern: 'inference:*',
     manual:
       'Each worker converges its own inference origin; follow the remedy, then run converge.',

@@ -652,6 +652,14 @@
       }
     },
     {
+      "id": "inference:public",
+      "meaning": "The public inference hostname answers GET /v1/models with a model list.",
+      "severity": "required",
+      "repair": {
+        "manual": "The public inference hostname, its DNS and the Cloudflare Worker are the operator’s: restore them, then run check --workers."
+      }
+    },
+    {
       "id": "manager:boot-recovery",
       "meaning": "The manager comes back by itself after a power cut or reboot.",
       "severity": "required",
