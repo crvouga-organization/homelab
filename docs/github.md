@@ -152,6 +152,7 @@ A `sync` fails with `github:sync` when the node cannot be signed in.
 | `worker:github-sync`    | Why a worker is not signed in: `GITHUB_TOKEN_MISSING`, `GITHUB_TOKEN_REJECTED`, `GITHUB_LOGIN_MISMATCH`, `GITHUB_UNREACHABLE`.                                          |
 | `github:workflow`       | From `check-github`: the first step of clone, branch, commit, push, pull request, checks and comment that failed.                                                       |
 | `github:runners`        | Each worker runs the declared number of static runners, and the manager is not running the old listener.                                                                |
+| `runners:group-access`  | The runner group is limited to the declared repositories.                                                                                                               |
 
 ## Verifying the whole workflow
 
@@ -180,6 +181,7 @@ defaults to 1. `ubuntu-latest` stays on GitHub-hosted runners.
     "globalNamespace": "example",
     "name": "homelab",
     "count": 1,
+    "repositories": ["example-org/homelab"],
     "app": { "clientId": "Iv1.example", "installationId": 1 }
   }
 }
@@ -199,8 +201,9 @@ installs the pinned actions runner and registers the count. The job user
 `homelab-runner` has no developer home, no sudo and no docker group, so a
 job that needs apt, docker or the developer home fails on purpose.
 
-The organisation's Default runner group allows every repository, public ones
-included, so any workflow of the organisation can ask for `runs-on: homelab`.
+The runner group is never Default. Converge creates the declared group if
+needed and limits it to `github.runners.repositories`. If someone widened it
+by hand, `runners:group-access` fails and the next converge narrows it back.
 Use the pool only for a one-off build that GitHub's runners cannot do, such
 as one that needs a licence held on a worker. This repository's pull request,
 release and night stay on GitHub's runners. The `Runners` workflow runs one

@@ -140,6 +140,9 @@ class Resolving(unittest.TestCase):
         spec = control.placement(dict(device="cpu", context=4096, name="c"), PIN, config, hardware, 0)
         self.assertEqual((spec["model"], spec["threads"], spec["context"]), ("c", 6, 4096))
         self.assertNotIn("batch", spec)
+        self.assertEqual(spec["engine"], "llama.cpp")
+        large = dict(PIN, bytes=5 << 30)
+        spec = control.placement(dict(device="cpu", context=4096, name="big"), large, config, hardware, 0)
         self.assertEqual(spec["engine"], "ik_llama.cpp" if control.ikllama.supported() else "llama.cpp")
         for request, code in ((dict(memoryMiB=8193), "MODEL_TOO_LARGE"), (dict(context="9"), "INVALID_PLACEMENT"),
                               (dict(device="CUDA0"), "INVALID_PLACEMENT"),

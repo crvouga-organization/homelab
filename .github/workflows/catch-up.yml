@@ -39,7 +39,12 @@ jobs:
             --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")]')
           count=$(jq 'length' <<< "$runs")
           if [ "$count" -eq 0 ]; then
+            committed=$(gh api "repos/$REPO/commits/$commit" --jq .commit.committer.date)
+            age=$(( ($(date -u +%s) - $(date -u -d "$committed" +%s)) / 60 ))
             echo "No CI run for $commit: starting one."
+            if [ "$age" -gt 45 ]; then
+              echo "::warning::MAIN_CI_STALE: $commit has had no CI run for ${age} minutes."
+            fi
             gh workflow run ci.yml --repo "$REPO" --ref "$MAIN"
             exit 0
           fi

@@ -40,11 +40,15 @@ Feature: A pull request reaches a release with nobody attending
     release when it ends, so its last job starts the release.
     Then the "Catch up main" workflow runs on "schedule"
     And its "reconcile" job runs "gh workflow run ci.yml"
+    And its "reconcile" job runs "MAIN_CI_STALE"
     And the "CI" workflow runs on "workflow_dispatch"
     And the "CI" workflow runs on "pull_request"
     And its "required" job runs "gh workflow run release.yml"
     And the "Release" workflow runs on "workflow_dispatch"
     And the "Release" workflow follows the "CI" workflow
+    And the "Release" workflow's "queue" job runs "gh workflow run catch-up.yml"
+    And the "Pins" workflow's "catch-up" job uses "./.github/workflows/catch-up.yml"
+    And the "Renovate" workflow's "catch-up" job uses "./.github/workflows/catch-up.yml"
 
   Scenario: The issues a merged pull request fixes are closed
     A merge made with a workflow's own token does not close the issues its

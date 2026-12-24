@@ -189,8 +189,11 @@ def placement(request, pin, node, hardware, resident, kv=None, drafts=False):
         raise Refused("NO_DEVICE")
     device = chosen.get("device", "cpu" if node["backend"] == "cpu" else devices[0])
     stem = re.sub(r"(-[0-9]{5}-of-[0-9]{5})?\.gguf$", "", pin["url"].rsplit("/", 1)[1])
+    # A small file gains little from a ten-minute CPU build.
+    small = pin.get("bytes", 0) < (4 << 30)
     spec = dict(model=request.get("name") or stem[:64].lower(), device=device,
-                engine=ikllama.NAME if device == "cpu" and ikllama.supported() else "llama.cpp",
+                engine=(ikllama.NAME if device == "cpu" and ikllama.supported() and not small
+                        else "llama.cpp"),
                 slots=1, context=32768, idleSeconds=900, tools=True, state="serve",
                 threads=min(8, max(1, (hardware.get("cpu") or 2) // 2)) if device == "cpu" else 4,
                 memoryMiB=1)
@@ -253,7 +256,17 @@ class Control:
                 raise Refused("INVALID_REQUEST")
             with self.lock:
                 getattr(self, action)(request)
-            return dict(ok=True, **self.list())
+            listed = dict(ok=True, **self.list())
+            if action == "add":
+                added = next((entry for entry in listed["models"]
+                              if not entry["declared"] and entry.get("placement", {}).get("engine") == ikllama.NAME),
+                             None)
+                if added and not ikllama.server().is_file():
+                    listed["note"] = (
+                        "This worker builds ik_llama.cpp once before it can serve this model, "
+                        "which takes about ten minutes. Add with --engine llama.cpp to skip that build."
+                    )
+            return listed
         except Refused as error:
             return dict(ok=False, code=error.code)
         except Exception:  # Always answer: the client waits for minutes.

@@ -96,6 +96,16 @@ jobs:
 
   # A failed Renovate run stops dependency updates silently. One open issue
   # records it and the next green run closes it.
+  catch-up:
+    name: Catch up main
+    if: always()
+    needs: [update]
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      actions: write
+    uses: ./.github/workflows/catch-up.yml
   queue:
     name: Queue a failure
     if: always()

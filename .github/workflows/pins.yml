@@ -102,6 +102,16 @@ jobs:
           if [ "$OWN_TOKEN" = true ]; then gh workflow run ci.yml --ref "$branch"; fi
   # A pin that could not move is work to queue: one open issue, closed by the
   # next run in which every pin moved or was already current.
+  catch-up:
+    name: Catch up main
+    if: always()
+    needs: [pin]
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      actions: write
+    uses: ./.github/workflows/catch-up.yml
   queue:
     name: Queue a failure
     if: always()

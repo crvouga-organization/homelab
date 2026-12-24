@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect } from 'bun:test';
@@ -21,6 +22,29 @@ const UNIT_PATH = resolve(
   import.meta.dir,
   '../../../ansible/ubuntu/homelab-actions-runner@.service'
 );
+
+const TEST_APP_KEY = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  .privateKey.export({ type: 'pkcs8', format: 'pem' })
+  .toString();
+
+function groupFetch(): typeof fetch {
+  return (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/access_tokens'))
+      return Response.json({ token: 'INSTALLTOKEN' });
+    if (url.endsWith('/actions/runner-groups'))
+      return Response.json({
+        runner_groups: [{ id: 7, name: 'homelab', visibility: 'selected' }],
+      });
+    if (url.includes('/repos/example-org/homelab'))
+      return Response.json({ id: 99, full_name: 'example-org/homelab' });
+    if (url.includes('/runner-groups/7/repositories'))
+      return Response.json({
+        repositories: [{ full_name: 'example-org/homelab' }],
+      });
+    return Response.json({});
+  }) as typeof fetch;
+}
 
 interface Runners {
   count: number;
@@ -59,8 +83,9 @@ function definition(count: number) {
         globalNamespace: 'example',
         name: 'homelab',
         labels: ['homelab'],
-        group: 'Default',
+        group: 'homelab',
         count,
+        repositories: ['example-org/homelab'],
         app: { clientId: 'Iv1.example', installationId: 1 },
       },
     },
@@ -81,7 +106,7 @@ When('the static runners are planned', (world) => {
   const kept = state(world);
   const secret = standInSecrets(() => {
     kept.secretRead = true;
-    return 'APPKEYVALUE';
+    return TEST_APP_KEY;
   });
   kept.report = planRunners({
     definition: definition(kept.count),
@@ -115,7 +140,7 @@ When(
     const kept = state(world);
     const secret = standInSecrets(() => {
       kept.secretRead = true;
-      return 'APPKEYVALUE';
+      return TEST_APP_KEY;
     });
     const run: Runner = async (command, options) => {
       const input = options?.input ?? '';
@@ -127,6 +152,7 @@ When(
       secret,
       run,
       mint: async () => ({ token }),
+      fetch: groupFetch(),
     });
   }
 );
@@ -135,7 +161,7 @@ When('the static runners are already running', async (world) => {
   const kept = state(world);
   const secret = standInSecrets(() => {
     kept.secretRead = true;
-    return 'APPKEYVALUE';
+    return TEST_APP_KEY;
   });
   const run: Runner = async (command, options) => {
     const input = options?.input ?? '';
@@ -149,6 +175,7 @@ When('the static runners are already running', async (world) => {
     mint: async () => {
       throw new Error('an already registered runner mints no token');
     },
+    fetch: groupFetch(),
   });
 });
 
@@ -158,7 +185,7 @@ When(
     const kept = state(world);
     const secret = standInSecrets(() => {
       kept.secretRead = true;
-      return 'APPKEYVALUE';
+      return TEST_APP_KEY;
     });
     const run: Runner = async (command, options) => {
       const input = options?.input ?? '';
@@ -172,6 +199,7 @@ When(
       secret,
       run,
       mint: async () => ({ token }),
+      fetch: groupFetch(),
     });
   }
 );

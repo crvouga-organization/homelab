@@ -153,6 +153,16 @@ Feature: converge converges every worker on one approved revision
       | first  |
     And the report names "second" as the canary
 
+  Scenario: A busy canary does not hold the rest of the fleet back
+    Given deploying a worker reports these checks:
+      | id                    | status | summary                         |
+      | done                  | pass   | fixture                         |
+      | worker:capacity:load  | fail   | overloaded, load 16 on 4 cores. |
+    When converge applies the approved revision with "first" as its canary
+    Then the revision was deployed to these workers, in order:
+      | first  |
+      | second |
+
   Scenario: A preview deploys nothing, and a worker the manager has not registered is still accounted for
     Given the manager has no registration for "second"
     And deploying a worker fails with the error "must not deploy"

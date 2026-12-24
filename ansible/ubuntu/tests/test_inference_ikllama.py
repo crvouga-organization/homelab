@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -41,6 +42,7 @@ class Building(unittest.TestCase):
         self.enterContext(patch.object(ikllama, "supported", return_value=True))
         self.build = self.enterContext(patch.object(ikllama, "_build", side_effect=self.built))
         self.enterContext(patch.object(ikllama, "_run"))
+        ikllama.clear_cancel()
 
     def built(self, source):
         path = source / "llama-server"
@@ -70,6 +72,36 @@ class Building(unittest.TestCase):
         self.assertEqual(list(variants.candidates(SPEC, pin, "cpu")), [ikllama.NAME])
         self.assertEqual(list(variants.candidates(dict(SPEC, engine="auto"), pin, "cpu")), ["llama.cpp"])
         self.assertEqual(list(variants.candidates(dict(SPEC, device="Vulkan0"), pin, "vulkan")), [])
+
+    def test_removing_the_last_model_stops_a_build_that_is_still_running(self):
+        started = threading.Event()
+        released = threading.Event()
+
+        def slow(source):
+            started.set()
+            released.wait(5)
+            if ikllama.cancelled():
+                raise ikllama.Cancelled()
+            return self.built(source)
+
+        self.build.side_effect = slow
+        error = []
+
+        def run():
+            try:
+                ikllama.install()
+            except Exception as caught:
+                error.append(caught)
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        self.assertTrue(started.wait(2))
+        ikllama.request_cancel()
+        released.set()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(error and isinstance(error[0], ikllama.Cancelled))
+        self.assertFalse(ikllama.server().exists())
 
 
 class Running(unittest.TestCase):

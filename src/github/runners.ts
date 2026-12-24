@@ -58,6 +58,7 @@ export interface RunnerHooks {
     policy: GithubRunners,
     privateKey: string
   ) => Promise<{ token: string } | null>;
+  fetch?: typeof fetch;
   /** Ensure this worker only. */
   only?: string;
 }
@@ -213,6 +214,212 @@ async function registrationTokens(
     fetchImpl
   );
   return token ? { token } : null;
+}
+
+async function installationAccess(
+  policy: GithubRunners,
+  privateKey: string,
+  fetchImpl: typeof fetch
+): Promise<string | null> {
+  const jwt = appJwt(policy.app.clientId, privateKey);
+  if (!jwt) return null;
+  return postToken(
+    `${API}/app/installations/${policy.app.installationId}/access_tokens`,
+    `Bearer ${jwt}`,
+    fetchImpl
+  );
+}
+
+async function githubJson(
+  url: string,
+  access: string,
+  fetchImpl: typeof fetch,
+  init: RequestInit = {}
+): Promise<unknown> {
+  const response = await fetchImpl(url, {
+    ...init,
+    signal: AbortSignal.timeout(30_000),
+    headers: {
+      Authorization: `Bearer ${access}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'homelab',
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init.headers,
+    },
+  });
+  if (!response.ok) return null;
+  if (response.status === 204) return {};
+  return response.json();
+}
+
+interface RunnerGroup {
+  id: number;
+  name: string;
+  visibility?: string;
+}
+
+async function selectedGroup(
+  policy: GithubRunners,
+  access: string,
+  fetchImpl: typeof fetch
+): Promise<RunnerGroup | null> {
+  const listed = (await githubJson(
+    `${API}/orgs/${policy.organization}/actions/runner-groups`,
+    access,
+    fetchImpl
+  )) as { runner_groups?: RunnerGroup[] } | null;
+  const found = listed?.runner_groups?.find(
+    (item) => item.name === policy.group
+  );
+  if (!found) {
+    const created = (await githubJson(
+      `${API}/orgs/${policy.organization}/actions/runner-groups`,
+      access,
+      fetchImpl,
+      {
+        method: 'POST',
+        body: JSON.stringify({ name: policy.group, visibility: 'selected' }),
+      }
+    )) as RunnerGroup | null;
+    return created?.id ? created : null;
+  }
+  if (found.visibility === 'selected') return found;
+  const updated = await githubJson(
+    `${API}/orgs/${policy.organization}/actions/runner-groups/${found.id}`,
+    access,
+    fetchImpl,
+    { method: 'PATCH', body: JSON.stringify({ visibility: 'selected' }) }
+  );
+  return updated ? found : null;
+}
+
+async function repositoryIds(
+  policy: GithubRunners,
+  access: string,
+  fetchImpl: typeof fetch
+): Promise<number[] | null> {
+  const ids: number[] = [];
+  for (const repository of policy.repositories) {
+    const found = (await githubJson(
+      `${API}/repos/${repository}`,
+      access,
+      fetchImpl
+    )) as { id?: number } | null;
+    if (!found?.id) return null;
+    ids.push(found.id);
+  }
+  return ids;
+}
+
+/** Create the declared group if needed and keep it to the declared
+ * repositories. A hand-widened group is narrowed back. */
+export async function ensureRunnerGroup(
+  policy: GithubRunners,
+  privateKey: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<boolean> {
+  const access = await installationAccess(policy, privateKey, fetchImpl);
+  if (!access) return false;
+  const group = await selectedGroup(policy, access, fetchImpl);
+  if (!group) return false;
+  const ids = await repositoryIds(policy, access, fetchImpl);
+  if (!ids) return false;
+  const set = await githubJson(
+    `${API}/orgs/${policy.organization}/actions/runner-groups/${group.id}/repositories`,
+    access,
+    fetchImpl,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ selected_repository_ids: ids }),
+    }
+  );
+  return set !== null;
+}
+
+/** The manager's group check: reads the App key, then measures the group. */
+export async function managerRunnerGroupCheck(
+  policy: GithubRunners,
+  secret: SecretsProvider = fleetSecret,
+  fetchImpl: typeof fetch = fetch
+): Promise<Check> {
+  const privateKey = await secret('github-runners-app-key');
+  if (!privateKey) {
+    const code = await unreadSecretCode(secret, 'GITHUB_RUNNERS_KEY_MISSING');
+    return {
+      id: 'runners:group-access',
+      status: 'fail',
+      summary: code,
+      remedy: {
+        action:
+          'Put the GitHub App private key in the secrets provider under github-runners-app-key, then run converge.',
+      },
+    };
+  }
+  return checkRunnerGroup(policy, privateKey, fetchImpl);
+}
+
+/** Read-only: the group is selected and names exactly the declared repositories. */
+export async function checkRunnerGroup(
+  policy: GithubRunners,
+  privateKey: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<Check> {
+  const id = 'runners:group-access';
+  const access = await installationAccess(policy, privateKey, fetchImpl);
+  if (!access)
+    return {
+      id,
+      status: 'fail',
+      summary: 'RUNNERS_GROUP_UNREADABLE',
+      remedy: {
+        action:
+          'The GitHub App could not read runner groups. Give it organization_self_hosted_runners and run converge.',
+      },
+    };
+  const listed = (await githubJson(
+    `${API}/orgs/${policy.organization}/actions/runner-groups`,
+    access,
+    fetchImpl
+  )) as { runner_groups?: RunnerGroup[] } | null;
+  const group = listed?.runner_groups?.find(
+    (item) => item.name === policy.group
+  );
+  if (!group || group.visibility !== 'selected')
+    return {
+      id,
+      status: 'fail',
+      summary: 'RUNNERS_GROUP_WIDE',
+      remedy: {
+        action:
+          'Run homelab converge: it creates the declared runner group and limits it to github.runners.repositories.',
+      },
+    };
+  const repos = (await githubJson(
+    `${API}/orgs/${policy.organization}/actions/runner-groups/${group.id}/repositories`,
+    access,
+    fetchImpl
+  )) as { repositories?: { full_name?: string }[] } | null;
+  const held = (repos?.repositories ?? [])
+    .map((item) => item.full_name)
+    .filter((name): name is string => Boolean(name))
+    .sort();
+  const wanted = [...policy.repositories].sort();
+  if (held.join('\n') !== wanted.join('\n'))
+    return {
+      id,
+      status: 'fail',
+      summary: 'RUNNERS_GROUP_REPOSITORIES',
+      remedy: {
+        action:
+          'Run homelab converge: it narrows the runner group back to the declared repositories.',
+      },
+    };
+  return {
+    id,
+    status: 'pass',
+    summary: `The runner group ${policy.group} serves ${wanted.join(', ')}.`,
+  };
 }
 
 function helperCode(stdout: string): string | null {
@@ -372,6 +579,16 @@ export async function ensureRunners(
   const planned = assignments(policy, definition, hooks.only);
   if ('code' in planned) return { ok: false, code: planned.code };
   const run = hooks.run ?? runCommand;
+  const secret = hooks.secret ?? fleetSecret;
+  const privateKey = await secret('github-runners-app-key');
+  if (privateKey) {
+    const grouped = await ensureRunnerGroup(
+      policy,
+      privateKey,
+      hooks.fetch ?? fetch
+    );
+    if (!grouped) return { ok: false, code: 'RUNNERS_GROUP_ACCESS' };
+  }
   const probed = await applyAll(policy, planned, undefined, run);
   if (probed.configure.length === 0)
     return finalizeReport(policy, probed.ensured, probed.failed);

@@ -1094,6 +1094,14 @@
       }
     },
     {
+      "id": "runners:group-access",
+      "meaning": "The runner group is limited to the declared repositories.",
+      "severity": "required",
+      "repair": {
+        "manual": "Run homelab converge on the manager. It creates the declared runner group and limits it to github.runners.repositories."
+      }
+    },
+    {
       "id": "source:bootstrap",
       "meaning": "The approved bootstrap source is available on the manager.",
       "severity": "required",

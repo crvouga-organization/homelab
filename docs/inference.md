@@ -320,7 +320,9 @@ It publishes no binaries: the worker fetches the commit pinned in the release
 policy and builds it for its own processor, once, in the background and at low
 priority. That takes about ten minutes, in which the model is not ready and
 `homelab models` says so. `auto` does not choose it; `homelab models --add` does
-on such a CPU. Its server listens on TCP only, so it runs in a private network
+on such a CPU for a file of 4 GiB or more, and says so, with
+`--engine llama.cpp` to skip the build. Removing the last model that uses it
+stops a build that is still running. Its server listens on TCP only, so it runs in a private network
 namespace behind a relay to the same kind of Unix socket.
 
 A model published in several GGUF files is pinned by its first file, with the

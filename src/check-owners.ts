@@ -254,6 +254,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
   },
   { pattern: 'github:rate-limit', manual: EVIDENCE },
   {
+    pattern: 'runners:group-access',
+    manual:
+      'Run homelab converge on the manager. It creates the declared runner group and limits it to github.runners.repositories.',
+  },
+  {
     pattern: 'github:runners',
     manual:
       'Run homelab converge on the manager. It installs the runner on every worker and registers the count github.runners declares. The App private key is github-runners-app-key (field GITHUB_RUNNERS_APP_KEY) and stays on the manager. The App needs organization_self_hosted_runners on the organisation.',

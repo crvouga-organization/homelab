@@ -24,7 +24,7 @@ Feature: How a fleet signs in to GitHub is declared in its fleet configuration
     Then a Vault fleet reads "github-token" from "fleet/prd" field "GITHUB_TOKEN"
 
   Scenario: A runners block names a fixed count and the App that registers them
-    When the github block {"runners":{"organization":"example-org","globalNamespace":"example","name":"homelab","app":{"clientId":"Iv1.example","installationId":1}}} is read
+    When the github block {"runners":{"organization":"example-org","globalNamespace":"example","name":"homelab","repositories":["example-org/homelab"],"app":{"clientId":"Iv1.example","installationId":1}}} is read
     Then the runners are "homelab" in "example-org" under "example", 1 each, with the labels "homelab"
 
   Scenario: A runners block that names an unknown field is refused
