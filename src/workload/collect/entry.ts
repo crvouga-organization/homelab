@@ -21,6 +21,7 @@ import { claude } from './claude';
 import { codex } from './codex';
 import { histories, scan, type Emit, type Format, type Tally } from './files';
 import { grok, grokChildren } from './grok';
+import { readClaudeLimits } from './limits';
 import { runTool, sysstat, type Run } from './host';
 import { daily, rates } from './rates';
 import { antigravityInputs, t3 } from './t3';
@@ -280,6 +281,7 @@ export function collect(request: CollectRequest, collector: Collector): void {
     roots: homes(home, 'claude').map((root) => join(root, 'projects')),
     matches: (file) => file.endsWith('.jsonl'),
   });
+  readClaudeLimits(homes(home, 'claude'), session.emit);
   send({ done: true });
 }
 

@@ -105,6 +105,10 @@ Feature: What agents did is read from their clients' own histories
       And the table "limits_provider" has:
         | Provider | Usage windows seen full | Refusals in the client’s history |
         | codex    | 1                       | 0                                |
+      And the store holds these limits:
+        | source | share | windowMinutes |
+        | codex  | 100   | 10080         |
+        | codex  | 100   | 10080         |
 
     Scenario: A refused turn of T3 Code counts for the provider it was of
       Given T3 Code on "worker-one" has these rows in "orchestration_v2_projection_threads":

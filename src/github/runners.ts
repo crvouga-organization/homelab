@@ -58,6 +58,7 @@ export interface RunnerHooks {
     policy: GithubRunners,
     privateKey: string
   ) => Promise<{ token: string } | null>;
+  fetch?: typeof fetch;
   /** Ensure this worker only. */
   only?: string;
 }

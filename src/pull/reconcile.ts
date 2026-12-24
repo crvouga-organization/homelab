@@ -16,7 +16,7 @@ import { atomicWriteFile } from './atomic-write';
 import { z } from 'zod';
 import { idsOf } from '../../bootstrap/worker-renames';
 import { CheckSchema, cleanCheck, MAX_CONVERGENCE_CHECKS } from '../protocol';
-import { blocking, type Check, type Runner } from '../types';
+import { blocking, deploymentBlocking, type Check, type Runner } from '../types';
 import {
   parseLocalPullFailure,
   parseLocalPullState,
@@ -638,7 +638,7 @@ async function runLocalConverge(
     }
   );
   const checks = parseConvergeOutput(converge.stdout) ?? [CONVERGE_FAILED];
-  const ok = converge.ok && !checks.some(blocking);
+  const ok = converge.ok && !checks.some(deploymentBlocking);
   const finishedAt = timing.now();
   const converged = ok
     ? convergedState(
@@ -649,7 +649,7 @@ async function runLocalConverge(
     : null;
   if (converged) await switchCurrentAndPrune(options.home, manifest.revision);
   else await recordFailure(options.home, manifest.id, finishedAt);
-  const firstFail = checks.find(blocking);
+  const firstFail = checks.find(deploymentBlocking);
   const status = buildStatus({
     node: options.node,
     deploymentId: manifest.id,

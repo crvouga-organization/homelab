@@ -74,6 +74,7 @@ const reply = z.union([
     availableMiB: z.number(),
     devices: z.array(z.string()),
     models: z.array(model),
+    note: z.string().optional(),
   }),
   z.object({ ok: z.literal(false), code: z.string() }),
 ]);
@@ -270,6 +271,7 @@ function render(answer: Answer): string {
   return [
     `${answer.node}: ${answer.availableMiB} MiB of memory free, ${answer.budgetMiB} MiB for models`,
     ...(rows.length ? table(rows) : ['  no models']),
+    ...(answer.note ? [`  ${answer.note}`] : []),
   ].join('\n');
 }
 

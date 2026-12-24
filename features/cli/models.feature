@@ -49,6 +49,7 @@ Feature: Models are loaded, unloaded, added and removed on a running worker
         | --unload small --node worker-one                          | worker-one | {"action":"unload","model":"small"}                                                        |
         | --remove coder --node worker-one                          | worker-one | {"action":"remove","model":"coder"}                                                        |
         | --add o/r/f.gguf --node worker-one                        | worker-one | {"action":"add","source":"o/r/f.gguf"}                                                     |
+        | --add o/r/f.gguf --engine llama.cpp --node worker-one     | worker-one | {"action":"add","source":"o/r/f.gguf","engine":"llama.cpp"}                                |
         | --add o/r/f.gguf --name x --context 8192 --memory 9000    | worker-two | {"action":"add","source":"o/r/f.gguf","context":8192,"memoryMiB":9000,"name":"x"}          |
 
     Scenario: A refusal says what to do

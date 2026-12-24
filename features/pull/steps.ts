@@ -66,6 +66,7 @@ export class PullWorld extends World {
   cleanRevisions = new Set<string>();
   installFails = false;
   convergeFails = false;
+  convergeLoadFails = false;
   schedule?: { kept: string; own: string };
   tick?: { installed: string[]; converged: string[] };
   hung?: { port: number; deadlineMs: number };
@@ -161,6 +162,15 @@ export class PullWorld extends World {
                 status: 'pass',
                 summary: 'Ubuntu baseline converged.',
               },
+              ...(this.convergeLoadFails
+                ? [
+                    {
+                      id: 'worker:capacity:load',
+                      status: 'fail',
+                      summary: 'overloaded, load 16 on 4 cores (4.0x).',
+                    },
+                  ]
+                : []),
             ],
           })
         );
@@ -396,6 +406,11 @@ Given(
 Given('worker {string} cannot converge', (world, id: string) => {
   world.ensureWorker(id);
   world.convergeFails = true;
+});
+
+Given('worker {string} is overloaded while it converges', (world, id: string) => {
+  world.ensureWorker(id);
+  world.convergeLoadFails = true;
 });
 
 Given('worker {string} can converge again', (world, id: string) => {

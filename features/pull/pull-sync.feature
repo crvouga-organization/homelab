@@ -38,6 +38,16 @@ Feature: Workers automatically pull the approved deployment from the bucket
       And worker "worker-one" reported status "converged" for the current deployment
       And the worker's installed configuration matches '{"version":3,"mark":"v1"}'
 
+    Scenario: A busy canary still takes a good release
+      Load is the machine at that moment, not the revision. The check stays
+      in the report, and the deployment is not marked failed on it alone.
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
+      And worker "worker-one" is overloaded while it converges
+      When worker "worker-one" reconciles
+      Then the reconcile outcome is "applied"
+      And worker "worker-one" reported status "converged" for the current deployment
+
     Scenario: An already converged worker takes the fast no-op path within the drift interval
       Given a pull bucket and a worker "worker-one"
       And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'

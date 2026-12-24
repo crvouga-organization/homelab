@@ -88,6 +88,8 @@ class Node:
                 known.pop(model, None)
             for group in (self.partial, self.rejected, self.failures, self.unavailable):
                 group.discard(model)
+            if not any(spec.get("engine") == ikllama.NAME for spec in self.specs.values()):
+                ikllama.request_cancel()
         self.discard(pin)
 
     def discard(self, pin):
@@ -140,8 +142,11 @@ class Node:
                         try:
                             if name == ikllama.NAME:
                                 self.building = True
+                                ikllama.clear_cancel()
                                 try:
                                     ikllama.install()
+                                except ikllama.Cancelled:
+                                    raise Removed()
                                 finally:
                                     self.building = False
                             if name in GGUF:
