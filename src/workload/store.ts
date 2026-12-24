@@ -232,6 +232,19 @@ export const TABLES: Record<Fact['kind'], Table> = {
       cost: real,
     },
   },
+  limit: {
+    owner: 'last',
+    order: ['at'],
+    columns: {
+      machine: text,
+      source: text,
+      account: text,
+      at: integer,
+      share: real,
+      windowMinutes: integer,
+      resets: integer,
+    },
+  },
   rate: {
     owner: 'last',
     order: ['fetched', 'input', 'output'],
@@ -260,6 +273,7 @@ const AGE: Partial<Record<Fact['kind'], string>> = {
   turn: 'requested',
   change: 'at',
   sample: 'at',
+  limit: 'at',
 };
 
 const quoted = (name: string): string => `"${name}"`;
@@ -335,7 +349,14 @@ function creation(): string[] {
 /** Each entry takes the database one version further. Append only: rows can
  * outlive the histories they came from, so a change must carry them over.
  */
-const MIGRATIONS: (() => string[])[] = [creation, added];
+function limits(): string[] {
+  return [
+    `CREATE TABLE IF NOT EXISTS "limit" (key TEXT PRIMARY KEY, machine TEXT, source TEXT, account TEXT, at INTEGER, share REAL, windowMinutes INTEGER, resets INTEGER) WITHOUT ROWID`,
+    'DELETE FROM cursor',
+  ];
+}
+
+const MIGRATIONS: (() => string[])[] = [creation, added, limits];
 export const STORE_VERSION = MIGRATIONS.length;
 
 type Row = Record<string, SQLQueryBindings>;

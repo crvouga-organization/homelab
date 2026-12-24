@@ -766,6 +766,24 @@ Then(
 );
 
 Then(
+  "the {string} workflow's {string} job runs {string}",
+  async (world, workflowName: string, name: string, command: string) => {
+    world.workflow = await workflow(workflowName);
+    expect(
+      (job(world, name).steps ?? []).some((step) => step.run?.includes(command))
+    ).toBe(true);
+  }
+);
+
+Then(
+  "the {string} workflow's {string} job uses {string}",
+  async (world, workflowName: string, name: string, uses: string) => {
+    world.workflow = await workflow(workflowName);
+    expect(job(world, name).uses).toBe(uses);
+  }
+);
+
+Then(
   'its {string} job runs on {string}',
   (world, name: string, runner: string) => {
     expect(job(world, name)['runs-on']).toBe(runner);

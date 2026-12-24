@@ -46,6 +46,7 @@ interface State {
   total: number;
   /** While a fork's copied history is still arriving: its last instant. */
   copying: number | null;
+  account: string;
 }
 
 const COPY_GAP_MS = 1000;
@@ -152,6 +153,7 @@ function snapshot(payload: Line, at: number, state: State, emit: Emit): void {
   if (text(limited))
     emit(faultFact('rate_limit', at, state, resetOf(payload['rate_limits'])));
   full(payload['rate_limits'], at, state, emit);
+  readings(payload['rate_limits'], at, state, emit);
   const total = count(row(info['total_token_usage'])['total_tokens']);
   const last = usageOf(info['last_token_usage']);
   const copy = copied(at, state);
@@ -161,6 +163,26 @@ function snapshot(payload: Line, at: number, state: State, emit: Emit): void {
     return;
   const key = `codex:${digest(`${state.session}|${total}|${last.context}|${last.output}`)}`;
   emit(request(key, info['last_token_usage'], at, state));
+}
+
+function readings(limits: unknown, at: number, state: State, emit: Emit): void {
+  for (const name of ['primary', 'secondary']) {
+    const window = row(row(limits)[name]);
+    const used = known(window['used_percent']);
+    const length = known(window['window_minutes']);
+    if (used === null || length === null || length <= 0) continue;
+    const resets = known(window['resets_at']);
+    emit({
+      kind: 'limit',
+      key: `codex:${state.account}:${length}:${Math.floor(at / 60_000)}`,
+      source: 'codex',
+      account: state.account,
+      at,
+      share: used,
+      windowMinutes: length,
+      resets: resets === null ? null : resets * 1000,
+    });
+  }
 }
 
 function resetOf(limits: unknown): number | null {
@@ -407,6 +429,9 @@ export const codex: Format<State> = {
     ledger: false,
     total: 0,
     copying: null,
+    account: digest(
+      /\/\.codex-accounts\/([^/]+)\//.exec(file)?.[1] ?? 'default'
+    ),
   }),
   wants: (head) => {
     const outer = /"type":"(\w+)","payload":\{(?:"type":"(\w+)")?/.exec(head);

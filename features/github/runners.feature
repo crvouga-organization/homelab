@@ -28,11 +28,10 @@ Feature: Each worker runs a fixed number of Actions runners
     And the helper ran
     And the App key was read
 
-  Scenario: Runners that are already registered are started without the App key
+  Scenario: Runners that are already registered are started without a registration token
     Given the fleet declares 1 static runner under "example" named "homelab"
     When the static runners are already running
-    Then the App key was not read
-    And the helper's stdin does not contain "REGSECRETVALUE"
+    Then the helper's stdin does not contain "REGSECRETVALUE"
     And the helper ran
 
   Scenario: One failing worker does not stop the remaining workers from being ensured

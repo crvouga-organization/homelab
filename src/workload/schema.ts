@@ -255,6 +255,19 @@ const sample = z.strictObject({
   ) as Record<SampleField, typeof reading>),
 });
 
+/** How much of one provider window an account has used. The account is a
+ * digest: never a login, email or token. */
+const limit = z.strictObject({
+  kind: z.literal('limit'),
+  key: id,
+  source: z.enum(SOURCES),
+  account: id,
+  at: ms,
+  share: z.number().nonnegative().max(100),
+  windowMinutes: z.number().int().positive(),
+  resets: ms.nullable(),
+});
+
 /** A published list price, US dollars for each million tokens. */
 const rate = z.strictObject({
   kind: z.literal('rate'),
@@ -299,6 +312,7 @@ export const fact = z.discriminatedUnion('kind', [
   pull,
   pullLink,
   sample,
+  limit,
   rate,
   daily,
 ]);

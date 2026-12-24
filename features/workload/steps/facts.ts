@@ -124,6 +124,14 @@ const DEFAULTS: Record<string, Record<string, unknown>> = {
     tierCacheWrite: null,
   },
   daily: { source: 'claude', read: DAY, cost: 0 },
+  limit: {
+    source: 'codex',
+    account: '0'.repeat(16),
+    at: DAY,
+    share: 0,
+    windowMinutes: 10080,
+    resets: null,
+  },
 };
 
 function value(text: string): unknown {

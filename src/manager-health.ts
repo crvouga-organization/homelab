@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import macos from '../ansible/macos/policy.json';
 import { fleet } from './fleet-config';
 import { githubPolicy } from './github/policy';
+import { managerRunnerGroupCheck } from './github/runners';
 import { launcherCheck } from './workstation-checks';
 import { diskGcReportCheck, readDiskGcReport } from './disk-gc-report';
 import type { Check, Runner } from './types';
@@ -35,7 +36,12 @@ export async function managerHealth(
     await managerJobLogs(run, home, user, uid),
     managerResourceCoverage(),
     await managerLegacyAgents(run, home, uid),
-    ...(githubPolicy(fleet).runners ? [await managerRunners(run, uid)] : []),
+    ...(githubPolicy(fleet).runners
+      ? [
+          await managerRunners(run, uid),
+          await managerRunnerGroupCheck(githubPolicy(fleet).runners!),
+        ]
+      : []),
   ];
 }
 

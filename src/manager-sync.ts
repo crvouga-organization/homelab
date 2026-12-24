@@ -2,6 +2,7 @@ import { pendingVersions } from './version-parity';
 import { diagnostic, type Diagnostic } from './diagnostics';
 import {
   blocking,
+  deploymentBlocking,
   type Check,
   type FleetNode,
   type NodeReport,
@@ -260,10 +261,10 @@ async function convergeManagerNode(input: {
 /** Ready when nothing required failed; warnings and skips do not count. */
 function ready(report: ManagerReport): boolean {
   return (
-    !report.checks.some(blocking) &&
+    !report.checks.some(deploymentBlocking) &&
     report.nodes.length > 0 &&
     report.nodes.every(
-      (node) => node.checks.length > 0 && !node.checks.some(blocking)
+      (node) => node.checks.length > 0 && !node.checks.some(deploymentBlocking)
     )
   );
 }
@@ -298,7 +299,9 @@ async function applyNodes(
       (pending) =>
         pending !== 'rollout' &&
         !pending.startsWith('t3') &&
-        node.checks.some((check) => check.id === pending && blocking(check))
+        node.checks.some(
+          (check) => check.id === pending && deploymentBlocking(check)
+        )
     );
   let blocked =
     report.checks.some(blocking) ||
@@ -418,7 +421,7 @@ async function deployNode(
     });
   }
   result.durationMs += Date.now() - started;
-  if (ran && !result.checks.some(blocking))
+  if (ran && !result.checks.some(deploymentBlocking))
     result.appliedRevision = input.revision;
   return ran;
 }
@@ -568,7 +571,7 @@ function mayDeploy(result: ManagerNode, nodes: FleetNode[]): boolean {
     nodes.find((node) => node.id === result.node)?.bootstrapViaSsh === true;
   return result.checks.every(
     (check) =>
-      !blocking(check) ||
+      !deploymentBlocking(check) ||
       (allowBootstrap &&
         [
           'TAILSCALE_NODE_OFFLINE',

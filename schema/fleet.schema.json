@@ -1637,7 +1637,13 @@
           "description": "A fixed number of GitHub Actions runners on each worker. The runner name is globalNamespace--name--machine--index. Absent, the fleet runs none.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["organization", "globalNamespace", "name", "app"],
+          "required": [
+            "organization",
+            "globalNamespace",
+            "name",
+            "repositories",
+            "app"
+          ],
           "properties": {
             "organization": {
               "type": "string",
@@ -1654,9 +1660,20 @@
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$"
             },
             "group": {
-              "description": "Runner group. The default is Default.",
+              "description": "Runner group. The default is the namespace, never Default.",
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$"
+            },
+            "repositories": {
+              "description": "Repositories the runner group may serve. Never every repository of the organisation.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
+              }
             },
             "labels": {
               "description": "Labels besides the namespace. The default is the name alone. The machine id is always added too.",

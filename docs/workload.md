@@ -242,10 +242,14 @@ minute and a half.
   record could be replayed, what each assumption about the engine changes and
   whether the token counts add up.
 
-Providers do not publish what an account holds. Estimate `weeklyListUsd` from
-your own account: divide the list price of its tokens since its weekly limit
-last began by the share of the limit its client says is used. Without it
-nothing is said about that provider's accounts.
+Providers do not publish what an account holds. When a subscription names no
+`weeklyListUsd`, the report derives it from the client's own readings: Codex
+writes the share used, the window and the reset into its rollouts, and Claude
+Code caches the utilization of its 5-hour and weekly windows. The collector
+keeps the share, the window, the reset and a digest of the account, and
+nothing else. The list price of that provider's tokens in the window, divided
+by the share used, is what one account holds. Without a reading and without
+`weeklyListUsd`, nothing is said about that provider's accounts.
 
 ### Assumptions
 

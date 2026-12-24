@@ -551,8 +551,9 @@ Then(
       globalNamespace,
       name,
       labels: labels.split(','),
-      group: 'Default',
+      group: 'homelab',
       count,
+      repositories: ['example-org/homelab'],
       app: { clientId: 'Iv1.example', installationId: 1 },
     });
   }

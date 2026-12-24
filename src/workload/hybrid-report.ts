@@ -15,8 +15,10 @@ import {
 } from './replay';
 import {
   accountsOf,
+  measuredLimits,
   needed,
   peakWeek,
+  withMeasuredLimits,
   type Account,
   type Needed,
 } from './subscriptions';
@@ -495,6 +497,13 @@ export function hybridReport(
     sources: ['recorded requests', 'published speeds', 'assumptions'],
   };
   const prices = pricesOf(scope, assumptions);
+  assumptions = {
+    ...assumptions,
+    subscriptions: withMeasuredLimits(
+      assumptions.subscriptions,
+      measuredLimits(scope, (request) => prices.cost(request))
+    ),
+  };
   const works = loads.map(
     (load) => new Work(load, scope, (request) => prices.cost(request))
   );

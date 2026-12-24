@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 584 codes; 125 need a person.
+There are 588 codes; 125 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -315,6 +315,10 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `RUNNER_START_FAILED`: the runner process did not stay up. Run `homelab converge` and read the worker's journal for `homelab-actions-runner`.
 - `RUNNER_UNIT_UNHEALTHY`: a declared static runner systemd unit on the worker is inactive, not enabled for boot, or not set to restart unconditionally. Run `homelab converge` on the manager and inspect the worker's journal for `homelab-actions-runner`.
 - `RUNNER_APPLY_FAILED`: the worker helper answered with something other than a result it is allowed to report. Run `homelab converge`.
+- `RUNNERS_GROUP_ACCESS`: converge could not create or narrow the declared runner group. Run `homelab converge`. When it repeats, confirm the App can manage runner groups.
+- `RUNNERS_GROUP_UNREADABLE`: the GitHub App could not read runner groups. Give it `organization_self_hosted_runners` and run `homelab converge`.
+- `RUNNERS_GROUP_WIDE`: the runner group is missing or not limited to selected repositories. Run `homelab converge`.
+- `RUNNERS_GROUP_REPOSITORIES`: the runner group serves repositories other than `github.runners.repositories`. Run `homelab converge`.
 
 ## Tailscale
 

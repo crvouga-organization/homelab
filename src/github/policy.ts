@@ -43,6 +43,8 @@ export interface GithubRunners {
   labels: string[];
   group: string;
   count: number;
+  /** Repositories the runner group may serve. Never every repository. */
+  repositories: string[];
   app: { clientId: string; installationId: number };
 }
 
@@ -97,8 +99,13 @@ const GithubPolicySchema = z.strictObject({
         .max(16)
         .refine(unique)
         .optional(),
-      group: z.string().regex(GROUP).default('Default'),
+      group: z.string().regex(GROUP).optional(),
       count: z.number().int().min(1).max(64).default(1),
+      repositories: z
+        .array(z.string().regex(REPOSITORY))
+        .min(1)
+        .max(64)
+        .refine(unique),
       app: z.strictObject({
         clientId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/),
         installationId: z.number().int().positive().max(2_147_483_647),
@@ -125,7 +132,11 @@ function compactRunners(
   value: NonNullable<z.infer<typeof GithubPolicySchema>['runners']>
 ): GithubRunners {
   const { labels, ...rest } = value;
-  return { ...rest, labels: labels ?? [value.name] };
+  return {
+    ...rest,
+    labels: labels ?? [value.name],
+    group: value.group ?? value.name,
+  };
 }
 
 export type GithubRole = 'manager' | 'worker';

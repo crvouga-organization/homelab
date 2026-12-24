@@ -54,6 +54,14 @@ export function blocking(check: Check): boolean {
   return check.status === 'fail' && check.required !== false;
 }
 
+/** Load is the machine at that moment, not the release. A busy worker still
+ * takes a good revision: the check stays visible, and the deployment does not
+ * fail on it alone.
+ */
+export function deploymentBlocking(check: Check): boolean {
+  return blocking(check) && check.id !== 'worker:capacity:load';
+}
+
 export interface Fingerprint {
   head: string | null;
   files: Record<string, string | null>;

@@ -72,6 +72,7 @@ import { machineRoot } from './fleet-sync';
 import { allowsMiseDowngrade } from './fleet-sync-mise';
 import {
   blocking,
+  deploymentBlocking,
   type Check,
   type FleetNode,
   type NodeReport,
@@ -298,7 +299,7 @@ export function applyAcceptance(
   ).length;
   const accepted =
     report.ok &&
-    !report.checks.some(blocking) &&
+    !report.checks.some(deploymentBlocking) &&
     (!failOnWarning || warnings === 0);
   report.acceptance = {
     failOnWarning,
@@ -562,7 +563,7 @@ function shouldPublishDeployment(
     options.apply &&
     payload?.config &&
     !options.node?.length &&
-    !checks.some(blocking)
+    !checks.some(deploymentBlocking)
   );
 }
 

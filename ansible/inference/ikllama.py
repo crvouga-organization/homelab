@@ -9,15 +9,25 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 import artifacts
 
 NAME = "ik_llama.cpp"
 REPOSITORY = "https://github.com/ikawrakow/ik_llama.cpp"
 CORES = 6
+_cancel = threading.Event()
+_running = None
+_running_lock = threading.Lock()
+
+
+class Cancelled(Exception):
+    """The last model that needed this engine was removed while it built."""
 
 
 def supported():
@@ -26,6 +36,27 @@ def supported():
 
 def server():
     return artifacts.ROOT / "ik" / "llama-server"
+
+
+def request_cancel():
+    """Stop a fetch or compile that no remaining model needs."""
+    _cancel.set()
+    with _running_lock:
+        proc = _running
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        proc.terminate()
+
+
+def clear_cancel():
+    _cancel.clear()
+
+
+def cancelled():
+    return _cancel.is_set()
 
 
 def _key():
@@ -43,8 +74,35 @@ def _run(*command, cwd, timeout):
     env["PATH"] = f"{Path.home()}/.local/share/mise/shims:" + env.get("PATH", "/usr/bin:/bin")
     env["GIT_CONFIG_GLOBAL"] = env["GIT_CONFIG_SYSTEM"] = "/dev/null"
     env["GIT_TERMINAL_PROMPT"] = "0"
-    subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, check=True, timeout=timeout)
+    if _cancel.is_set():
+        raise Cancelled()
+    proc = subprocess.Popen(
+        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, start_new_session=True,
+    )
+    global _running
+    with _running_lock:
+        _running = proc
+    deadline = time.monotonic() + timeout
+    try:
+        while proc.poll() is None:
+            if _cancel.is_set():
+                request_cancel()
+                proc.wait(timeout=10)
+                raise Cancelled()
+            if time.monotonic() >= deadline:
+                request_cancel()
+                proc.wait(timeout=10)
+                raise subprocess.TimeoutExpired(command, timeout)
+            time.sleep(0.2)
+        if _cancel.is_set():
+            raise Cancelled()
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, command)
+    finally:
+        with _running_lock:
+            if _running is proc:
+                _running = None
 
 
 def _build(source):
@@ -70,6 +128,8 @@ def install():
     destination = server().parent
     # Not the lock of the runtime: a converge must not wait for a build.
     with artifacts._locked(artifacts.ROOT / "ik-build"):
+        if _cancel.is_set():
+            raise Cancelled()
         key = _key()
         receipt = destination / "receipt.json"
         try:
@@ -96,5 +156,7 @@ def install():
 if __name__ == "__main__":
     try:
         print("changed" if install() else "ok")
+    except Cancelled:
+        sys.exit("ik_llama.cpp build stopped")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(f"ik_llama.cpp build failed ({type(error).__name__})")
