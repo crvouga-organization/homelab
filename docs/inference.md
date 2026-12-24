@@ -3,8 +3,11 @@
 ## Cloudflare Worker gateway
 
 Set `services.inference.gateway` to `cloudflare-worker`. Keep the catalog
-and worker placements in `fleet.json`. This mode rejects the manager ID
-in `nodes` and the settings for the manager's tunnel and API credentials.
+and worker placements in `fleet.json`. Set `services.inference.hostname` to
+the public hostname clients call. `check --workers` then asks
+`GET /v1/models` there, and `notify` reports when that answer stops. This
+mode rejects the manager ID in `nodes` and the settings for the manager's
+tunnel and API credentials.
 After the public cutover, manager convergence retires its inference
 LaunchAgent, local listener, tunnel connector, and gateway credentials.
 
@@ -91,7 +94,8 @@ Stage on a temporary Cloudflare hostname. Check discovery, streaming, and
 non-streaming chat against each worker before routing the production hostname
 to the Cloudflare Worker. Once production traffic uses the Cloudflare Worker,
 apply the fleet configuration to retire the old manager gateway. Verify
-production requests with the old listener and connector stopped.
+production requests with the old listener and connector stopped. Keep the
+previous public gateway until the new one answers `GET /v1/models`.
 
 ## Connect a chat UI
 
