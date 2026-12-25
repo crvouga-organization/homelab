@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -19,6 +20,7 @@ from engine import Engine, hardware, memory, admission_memory
 GGUF = ("llama.cpp", ikllama.NAME)
 SLOT_WAIT = 3  # Seconds.
 PROBE_SECONDS = 30
+PROBE_TOKENS = 512  # Reasoning before a tool call also counts against this budget.
 PROBE_BYTES = 65536
 
 
@@ -63,13 +65,16 @@ def probe(engine, spec, call):
         if call.cancelled:
             raise RuntimeError("probe cancelled")
         body = dict(model=spec["model"], messages=list(messages), temperature=0,
-                    max_tokens=min(64, max(1, spec["context"] // 4)), **options)
+                    max_tokens=min(PROBE_TOKENS, max(1, spec["context"] // 4)), **options)
         response = bytearray()
         for chunk in engine.chat(body, call.started):
             if call.cancelled or len(response) + len(chunk) > PROBE_BYTES:
                 raise RuntimeError("probe exceeded limit")
             response.extend(chunk)
-        return json.loads(response)["choices"][0]["message"]
+        choice = json.loads(response)["choices"][0]
+        if choice.get("finish_reason") in ("length", "error", "content_filter"):
+            raise RuntimeError("incomplete probe response")
+        return choice["message"]
 
     try:
         if spec["tools"]:
@@ -85,7 +90,7 @@ def probe(engine, spec, call):
         else:
             messages.append(dict(role="user", content="Reply OK."))
         content = complete()["content"]
-        if call.cancelled or not isinstance(content, str) or not content.strip():
+        if call.cancelled or not isinstance(content, str) or not re.search(r"\bOK\b", content, re.IGNORECASE):
             raise RuntimeError("invalid probe response")
     finally:
         timer.cancel()

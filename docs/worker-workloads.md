@@ -170,7 +170,9 @@ The gateway excludes stale samples, GPUs at or above 85°C, missing
 devices and exhausted memory. It checks queue and KV cache pressure when
 vLLM reports them. A failed generation can trigger recovery after cooldown.
 The probe sends synthetic chat messages and, when tools are enabled, checks
-a local tool call and follow-up response. Repeated failures back off to
+a local tool call and follow-up response. The round trip has a 30-second
+deadline. Each reply can use up to 512 tokens or one quarter of the context,
+whichever is smaller. Truncated answers fail the probe. Repeated failures back off to
 five minutes. Recovery continues independently of any one client's retry
 limit. A partially delivered answer is never replayed.
 

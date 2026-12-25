@@ -105,9 +105,20 @@ class Nodes(unittest.TestCase):
         self.assertEqual(self.engine.start.call_count, 2)
         first, follow_up = (c.args[0] for c in self.engine.chat.call_args_list[1:])
         self.assertEqual(first["tools"][0]["function"]["name"], "ping")
+        self.assertEqual(first["max_tokens"], 512)
+        self.assertEqual(follow_up["max_tokens"], 512)
         self.assertEqual(follow_up["messages"][-1], dict(role="tool", tool_call_id="test", content="OK"))
         self.assertNotIn("private", str((first, follow_up)))
         self.assertEqual(self.node.active["small"], 0)
+
+    def test_truncated_or_incorrect_probe_answer_cannot_restore_a_replica(self):
+        spec = dict(self.node.specs["small"], context=1024, tools=False)
+        for reason, text in (("length", "OK"), ("error", "OK"), ("stop", "BROKEN")):
+            self.engine.chat.return_value = [json.dumps(dict(choices=[
+                dict(message=dict(content=text), finish_reason=reason)])).encode()]
+            with self.subTest(reason=reason), self.assertRaises(RuntimeError):
+                node.probe(self.engine, spec, node.Call())
+            self.assertEqual(self.engine.chat.call_args.args[0]["max_tokens"], 256)
 
     def test_health_endpoint_alone_cannot_clear_a_broken_generation(self):
         list(self.node.run("load", "small", None))

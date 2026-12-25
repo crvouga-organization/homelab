@@ -429,14 +429,19 @@ Then(
 );
 
 Then(
-  'the worker record file lists {string} with role {string}',
-  (world, id: string, role: string) => {
+  'the worker record file lists {string} with role {string} and only the {string} workload',
+  (world, id: string, role: string, workload: string) => {
     const parsed = JSON.parse(readFileSync(world.recordFile!, 'utf8')) as {
-      workers: { id: string; labels?: Record<string, string> }[];
+      workers: {
+        id: string;
+        labels?: Record<string, string>;
+        workloads?: string[];
+      }[];
     };
     const found = parsed.workers.find((w) => w.id === id);
     expect(found).toBeDefined();
     expect(found?.labels?.['role']).toBe(role);
+    expect(found?.workloads).toEqual([workload]);
   }
 );
 

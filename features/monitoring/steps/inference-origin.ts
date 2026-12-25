@@ -85,3 +85,66 @@ Then(
     );
   }
 );
+
+Given(
+  '{string} is a draining rental at {int} {word} per hour',
+  (world, id: string, hourlyRate: number, currency: string) => {
+    const definition = world.definition!;
+    world.definition = {
+      ...definition,
+      workers: definition.workers.map((worker) =>
+        worker.id === id
+          ? {
+              ...worker,
+              labels: { role: 'ephemeral-gpu' },
+              draining: true,
+              workloads: ['inference'],
+              billing: { hourlyRate, currency },
+            }
+          : worker
+      ),
+    };
+  }
+);
+
+Given(
+  'the manager approved {string} on {string} device {string}',
+  (world, model: string, id: string, device: string) => {
+    const settings = world.definition!.services.inference!;
+    settings.nodes[id]!.backend = 'cuda';
+    settings.catalog[model] = {
+      huggingface: {
+        repo: 'example/tiny',
+        revision: 'a'.repeat(40),
+        quantization: 'FP8',
+        weightsBytes: 1024,
+      },
+    };
+    settings.placements = [
+      {
+        model,
+        backend: 'cuda',
+        engine: 'vllm',
+        replicas: 1,
+        assigned: { [id]: device },
+        context: 1024,
+        slots: 1,
+        threads: 2,
+        memoryMiB: 1024,
+        tools: true,
+        idleSeconds: 120,
+      },
+    ];
+  }
+);
+
+Then(
+  'the origin playbook receives this node configuration:',
+  (world, config: string) => {
+    const [play] = world.playbooks;
+    expect(play?.playbook).toBe('origins.yml');
+    expect((play?.variables as Record<string, unknown>)['edge_node']).toEqual(
+      JSON.parse(config)
+    );
+  }
+);

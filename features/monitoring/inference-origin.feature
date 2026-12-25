@@ -33,6 +33,21 @@ Feature: A worker converges its own inference origin
       And no command contains "never-output"
       And the checks do not contain "never-output"
 
+    Scenario: A draining rental receives the approved device and its admission policy together
+      Given "worker-one" is a draining rental at 2 USD per hour
+      And the manager approved "tiny" on "worker-one" device "CUDA0"
+      When the worker "worker-one" converges its inference origin
+      Then the origin playbook receives this node configuration:
+        """
+        {
+          "backend":"cuda","reserveMiB":512,"budgetMiB":2048,
+          "draining":true,"rented":true,"hourlyRate":2,"currency":"USD",
+          "models":[{"model":"tiny","device":"CUDA0","engine":"vllm","state":"serve",
+            "context":1024,"slots":1,"threads":2,"memoryMiB":1024,"tools":true,"idleSeconds":120}]
+        }
+        """
+      And no command contains "never-output"
+
     Scenario: A worker that may not read its credentials keeps the installed ones
       Given the command "vault kv get …" fails
       And the command "test -s …" succeeds

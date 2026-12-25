@@ -32,6 +32,27 @@ Feature: The manager configures inference for active nodes
       }
       """
 
+  Scenario: The manager applies a replica on the selected worker and device
+    Given fleet.json declares inference:
+      """
+      {
+        "catalog":{"tiny":{"huggingface":{"repo":"example/tiny","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","quantization":"FP8","weightsBytes":1024}}},
+        "nodes":{"worker-one":{"backend":"cuda","reserveMiB":512,"budgetMiB":2048,"models":[]}},
+        "placements":[{"model":"tiny","backend":"cuda","engine":"vllm","replicas":1,"assigned":{"worker-one":"CUDA0"},
+            "context":1024,"slots":1,"threads":2,"memoryMiB":1024,"tools":true,"idleSeconds":120}]
+      }
+      """
+    When an applying sync converges the manager's policy
+    Then manager.yml was given this inference policy using fleet SSH for each alias:
+      """
+      {
+        "catalog":{"tiny":{"huggingface":{"repo":"example/tiny","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","quantization":"FP8","weightsBytes":1024}}},
+        "nodes":{"worker-one":{"backend":"cuda","reserveMiB":512,"budgetMiB":2048,"ssh":"worker-one",
+          "models":[{"model":"tiny","device":"CUDA0","engine":"vllm","state":"serve",
+            "context":1024,"slots":1,"threads":2,"memoryMiB":1024,"tools":true,"idleSeconds":120}]}}
+      }
+      """
+
   Scenario: Adding inference changes the manager's policy while a receipt is fresh
     Given an applying sync converged the manager's policy
     And fleet.json declares inference:
