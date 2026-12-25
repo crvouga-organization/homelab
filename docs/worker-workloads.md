@@ -184,9 +184,14 @@ vLLM reports them. A failed generation can trigger recovery after cooldown.
 The probe sends synthetic chat messages and, when tools are enabled, checks
 a local tool call and follow-up response. The round trip has a 30-second
 deadline. Each reply can use up to 512 tokens or one quarter of the context,
-whichever is smaller. Truncated answers fail the probe. Repeated failures back off to
-five minutes. Recovery continues independently of any one client's retry
-limit. A partially delivered answer is never replayed.
+whichever is smaller. Truncated answers fail the probe. Repeated probe
+failures back off to five minutes. Recovery continues independently of
+any one client's retry limit. A partially delivered answer is never replayed.
+
+If a model download fails or an engine variant is missing, the worker
+tries again after one minute, then five minutes, then every 30 minutes until
+the artifacts are ready. Adding a model wakes the worker immediately.
+Ready models remain available during those retries.
 
 See [engine measurements and cost estimates](inference-metrics.md) for
 native throughput, cache pressure, recovery counts and cost per million

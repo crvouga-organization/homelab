@@ -165,6 +165,27 @@ class Nodes(unittest.TestCase):
         with self.assertRaises(node.Busy):
             self.node.acquire("large")
 
+    def test_artifacts_recover_after_a_prolonged_outage_without_a_catalog_change(self):
+        del self.node.paths["small"]
+        failures = [OSError("offline")] * 5
+        with patch.object(node.artifacts, "fetch", side_effect=[*failures, "ready"]) as fetch, \
+                patch.object(self.node.changed, "wait", side_effect=[False] * 5 + [StopIteration]) as wait:
+            with self.assertRaises(StopIteration):
+                self.node.downloads()
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [60, 300, 1800, 1800, 1800, None])
+        self.assertFalse(self.node.failures)
+        self.assertEqual(self.node.paths["small"], {"llama.cpp": "ready"})
+        self.assertEqual(self.node.paths["large"], {"llama.cpp": "b"})
+        self.assertEqual(fetch.call_count, 6)
+
+    def test_a_catalog_change_resets_backoff_while_an_engine_variant_is_missing(self):
+        self.node.partial.add("small")
+        with patch.object(self.node, "reconcile"), \
+                patch.object(self.node.changed, "wait", side_effect=[False, False, False, True, StopIteration]) as wait:
+            with self.assertRaises(StopIteration):
+                self.node.downloads()
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [60, 300, 1800, 1800, 60])
+
     def test_dedicated_node_keeps_one_healthy_engine_until_switch_or_pressure(self):
         self.node.config.update(keepOneLoaded=True, budgetMiB=8192)
         self.hardware.return_value = {"deviceFreeMiB": {"Vulkan0": 4096}}

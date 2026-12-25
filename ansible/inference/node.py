@@ -152,6 +152,19 @@ class Node:
             self.downloaded[model] = done
         return report
 
+    def downloads(self):
+        """Retry incomplete artifacts until ready. A catalog change wakes us immediately."""
+        delays = (60, 300, 1800)
+        attempt = 0
+        while True:
+            self.changed.clear()
+            self.reconcile()
+            pending = self.failures or self.partial
+            if self.changed.wait(delays[attempt] if pending else None):
+                attempt = 0
+            else:
+                attempt = min(attempt + 1, len(delays) - 1)
+
     def reconcile(self):
         wanted = set()
         with self.lock:
@@ -439,17 +452,8 @@ def main():
             time.sleep(3)
             node.expire()
 
-    def downloads():
-        delays = [60, 300, 1800]
-        while True:
-            node.changed.clear()
-            node.reconcile()
-            retry = delays.pop(0) if delays and (node.failures or node.partial) else None
-            if node.changed.wait(retry):
-                delays = [60, 300, 1800]  # A model was added.
-
     # Do not suspend eviction during a long download.
-    threading.Thread(target=downloads, daemon=True).start()
+    threading.Thread(target=node.downloads, daemon=True).start()
     threading.Thread(target=maintain, daemon=True).start()
     try:
         for line in sys.stdin.buffer:
