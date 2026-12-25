@@ -74,8 +74,10 @@ procedure in one pass, including what the agent must ask you for and the
 first sync only you can run. Both ship in the package, under
 `node_modules/@crvouga/homelab/`.
 
-On the manager you need macOS with Git, Node 22 or newer, Docker Desktop and
-Tailscale signed in. You also need an empty private bucket on any
+On the manager you need macOS with Git, Node 22 or newer, and Tailscale
+signed in. A fleet without an anchor also needs Docker Desktop: the
+monitoring hub runs in it. With an anchor, the hub runs on the anchor and
+`converge` retires Docker Desktop from the manager. You also need an empty private bucket on any
 S3-compatible service (AWS S3, Cloudflare R2, Backblaze B2, MinIO) and an
 access key that can read and write it.
 

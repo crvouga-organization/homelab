@@ -305,6 +305,38 @@ Then(
   }
 );
 Then(
+  "the manager's playbook turns off the Docker Desktop setting the policy names",
+  () => {
+    const playbook = readFileSync(
+      join(ROOT, 'ansible/macos/manager.yml'),
+      'utf8'
+    );
+    expect(playbook).toContain('dockerDesktop.settings');
+    expect(playbook).toContain('combine({dockerDesktop.key: false})');
+  }
+);
+Then(
+  "the manager's playbook removes the Docker Desktop app the policy names",
+  () => {
+    const playbook = readFileSync(
+      join(ROOT, 'ansible/macos/manager.yml'),
+      'utf8'
+    );
+    expect(playbook).toContain('dockerDesktop.app');
+    expect(playbook).toContain('Remove the Docker Desktop app');
+  }
+);
+Then(
+  "the manager's playbook removes the Docker Desktop user data the policy names",
+  () => {
+    const playbook = readFileSync(
+      join(ROOT, 'ansible/macos/manager.yml'),
+      'utf8'
+    );
+    expect(playbook).toContain('dockerDesktop.retire');
+  }
+);
+Then(
   "the manager's playbook loads the LaunchAgent the policy names, which opens Docker Desktop at login",
   () => {
     const playbook = readFileSync(
