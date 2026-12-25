@@ -285,6 +285,26 @@ Feature: The manager configures inference for active nodes
     Then the Cloudflare response is 200 and reports worker "worker-one"
     And the gateway sent generation requests in this order to "worker-one"
 
+  Scenario: A stream can outlast the gateway's short retry window during a cold start
+    Given the Cloudflare gateway has these replicas:
+      | worker     | model | health   | loaded | active | slots | reclaim |
+      | worker-one | small | busy     | false  | 1      | 4     | true    |
+      | worker-two | small | draining | true   | 0      | 4     | false   |
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is 200 and reports worker "worker-one"
+    And the gateway made 6 backoff waits
+    And the gateway asked only "worker-one" to queue the stream
+    And the gateway sent generation requests in this order to "worker-one"
+
+  Scenario: A non-streaming request can retry when the only replica is busy
+    Given the Cloudflare gateway has these replicas:
+      | worker     | model | health | loaded | active | slots |
+      | worker-one | small | busy   | false  | 1      | 4     |
+    When the Cloudflare gateway receives a non-streaming chat request for "small"
+    Then the Cloudflare response is 429 and reports worker ""
+    And the gateway asks the client to retry after 5 seconds
+    And the gateway sent generation requests in this order to ""
+
   Scenario: A prolonged outage gives the client a retry interval
     Given the Cloudflare gateway has these ready replicas:
       | worker     | model | loaded | active | slots |

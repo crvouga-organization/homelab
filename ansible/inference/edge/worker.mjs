@@ -159,9 +159,13 @@ function compatibleModels(models, { body, limit }) {
   );
 }
 
-function candidatesFor(compatible) {
+function candidatesFor(compatible, queued = false) {
   const ranked = compatible
-    .filter((model) => !model.busy && model.active < model.slots)
+    .filter((model) =>
+      queued
+        ? model.busy || model.active >= model.slots
+        : !model.busy && model.active < model.slots
+    )
     .map((model) => ({ ...model, tie: Math.random() }))
     .sort(
       (a, b) =>
@@ -215,21 +219,15 @@ async function chat(request, available, input, pause) {
   // Recheck capacity across the origin's 15-second failure cooldown. Keep
   // individual HTTP requests within proxy limits and let callers renew them.
   let failure;
-  let busy = false;
+  let compatible;
   for (const delay of [0, 500, 1000, 2000, 4000, 8000, 8000]) {
     if (delay) await pause(delay * (1 + Math.random() / 4), request.signal);
     request.signal.throwIfAborted();
     const models = (await Promise.all(available.map(status))).flat();
-    const compatible = compatibleModels(models, input);
-    busy = compatible.length > 0;
-    for (const { origin, reclaim } of candidatesFor(compatible)) {
+    compatible = compatibleModels(models, input);
+    for (const candidate of candidatesFor(compatible)) {
       request.signal.throwIfAborted();
-      const { reply, outcome } = await dispatch(
-        request,
-        origin,
-        input.body,
-        reclaim === true
-      );
+      const { reply, outcome } = await dispatch(request, candidate, input.body);
       if (request.signal.aborted || outcome === 'answered') return reply;
       if (outcome === 'refused') continue;
       // Limit actual failed generations to two, even across readiness
@@ -238,12 +236,18 @@ async function chat(request, available, input, pause) {
       failure = reply;
     }
   }
-  return (
-    failure ??
-    (busy
-      ? error(429, 'All eligible placements are busy')
-      : error(503, 'No ready placement'))
-  );
+  if (failure) return failure;
+  // A CUDA startup can take minutes. Once other replicas have had a chance,
+  // let a single busy origin hold the stream and enforce its own queue cap.
+  const [waiting] = candidatesFor(compatible, true);
+  if (waiting && input.body.stream) {
+    request.signal.throwIfAborted();
+    const result = await dispatch(request, waiting, input.body, { wait: true });
+    return result.reply;
+  }
+  return compatible.length
+    ? error(429, 'All eligible placements are busy')
+    : error(503, 'No ready placement');
 }
 
 // What a refusal means for the next worker. Any 5xx may come from the worker or
@@ -257,7 +261,19 @@ function outcomeOf({ status, headers }) {
   return status >= 500 && ![504, 524].includes(status) ? 'failed' : 'answered';
 }
 
-async function dispatch(request, origin, body, reclaim) {
+function admissionHeaders(reclaim, wait) {
+  return {
+    ...(reclaim === true && { 'X-Homelab-Reclaim': 'true' }),
+    ...(wait && { 'X-Homelab-Wait': 'true' }),
+  };
+}
+
+async function dispatch(
+  request,
+  { origin, reclaim },
+  body,
+  { wait = false } = {}
+) {
   const { fetchOrigin } = origin;
   let reply;
   try {
@@ -267,8 +283,7 @@ async function dispatch(request, origin, body, reclaim) {
       headers: {
         ...origin.headers,
         'Content-Type': 'application/json',
-        // Every ready replica is full: let this one unload its idle models.
-        ...(reclaim && { 'X-Homelab-Reclaim': 'true' }),
+        ...admissionHeaders(reclaim, wait),
       },
       body: JSON.stringify(body),
       signal: request.signal,

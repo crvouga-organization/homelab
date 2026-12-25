@@ -31,7 +31,6 @@ export const CHECK_OWNERS: CheckOwner[] = [
       'The external harness owner supplies the executable and the operator controls its PATH.',
   },
   { pattern: 'tool:docker-*', repair: 'docker' },
-  { pattern: 'tool:github-auth*', repair: 'login:github' },
   { pattern: 'dependencies', repair: 'workspace' },
   { pattern: 'auth:toolchain', repair: 'workspace' },
   { pattern: 'workstation:*', repair: 'workstation' },
