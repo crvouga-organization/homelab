@@ -485,17 +485,29 @@ class Handler(BaseHTTPRequestHandler):
             sample = bytearray()
 
             def generate():
-                # Closing the reply before its end cancels the generation.
-                with closing(session.rpc(action, model, body, beat=LOOK)) as reply:
-                    last = time.monotonic()
-                    for chunk in reply:
-                        if not chunk:
-                            if self.left():
-                                raise BrokenPipeError
-                            if not stream or time.monotonic() - last < BEAT:
-                                continue
+                received = False
+                try:
+                    with closing(session.rpc(action, model, body, beat=LOOK)) as reply:
                         last = time.monotonic()
-                        yield chunk
+                        for chunk in reply:
+                            if chunk:
+                                received = True
+                            else:
+                                if self.left():
+                                    raise BrokenPipeError
+                                if not stream or time.monotonic() - last < BEAT:
+                                    continue
+                            last = time.monotonic()
+                            yield chunk
+                finally:
+                    # Status and tokens share one reader. Drain or cancel the
+                    # reply first so a full token queue cannot block status.
+                    # Still measure any eviction before releasing the slot.
+                    if cold and received:
+                        try:
+                            session.refresh()
+                        except Failure:
+                            pass  # The monitor samples again.
 
             with closing(generate()) as chunks:
                 if not stream:
@@ -508,15 +520,6 @@ class Handler(BaseHTTPRequestHandler):
                     result["homelab"] = {"node": name}
                     chunks = (json.dumps(result).encode(),)
                 for chunk in chunks:
-                    if chunk and cold:
-                        # The last sample predates this start and whatever it
-                        # evicted. Measure before the reservation ends, or the
-                        # next request is offered room that is already taken.
-                        cold = False
-                        try:
-                            session.refresh()
-                        except Failure:
-                            pass  # The monitor samples again.
                     if stream and not self.started:
                         self.start_stream(name)
                     elif not self.started:
