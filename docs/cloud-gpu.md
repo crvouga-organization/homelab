@@ -25,11 +25,12 @@ plus storage hourly rate win.
 - **Checkpoint:** `meta-models/Muse-Glimmer-1.5-30B-NVFP4` pinned to commit `10be8b0abc62ea899ac715f7d9ad29517b203604`
 - **Drafter:** `meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant` (DFlash-2) pinned to commit `29586efd3008f8df8f0c6fd573ec283e3cd85e43`
 - **License:** Apache-2.0
-- **Footprint:** 17.40 GB weights + 1.87 GB DFlash-2 assistant = 19.27 GB (~17.95 GiB), leaving ~10 GiB on an RTX 5090 (32 GB) for KV cache (~1.87M tokens with `nvfp4_swa_fp8`) and ~70 GiB on an RTX PRO 6000 Workstation (96 GB).
-- **Compatible Engines:** `vllm` (recommended primary: native `dflash`, `nvfp4_swa_fp8` KV cache, `--reasoning-parser muse`, `--tool-call-parser muse`), `sglang` (native `DFLASH`, `flashinfer_cutlass` FP4 GEMM, `--reasoning-parser muse`, `--tool-call-parser muse`), and `tensorrt-llm`.
+- **Footprint:** 17.40 GB weights + 1.87 GB DFlash-2 assistant = 19.27 GB (~17.95 GiB), leaving ~10 GiB on an RTX 5090 (32 GB) for KV cache and ~70 GiB on an RTX PRO 6000 Workstation (96 GB).
+- **Compatible Engines:** `vllm` (recommended primary: native `dflash`, `nvfp4` KV cache, `--reasoning-parser muse_glimmer`, `--tool-call-parser muse_glimmer`), `sglang` (native `DFLASH`, `flashinfer_cutlass` FP4 GEMM, `--reasoning-parser muse`, `--tool-call-parser muse`), and `tensorrt-llm`.
+- **Cold starts:** Use a vLLM build with the Muse Glimmer parsers and no legacy `--swap-space` option. The first streaming request after idle unload allows up to nine minutes for startup within the ten-minute session deadline. Verify a follow-up in the same session, including a tool result. A single greeting does not exercise assistant history replay.
 - **Hard Residency Guarantees:** Every CUDA placement launched by `ansible/inference/cuda_engine.py` enforces:
   1. Single GPU per replica (`CUDA_VISIBLE_DEVICES=<idx>`, TP=1, PP=1, DP=1).
-  2. Zero CPU offloading (`--cpu-offload-gb 0`, `--swap-space 0`, no `--offload-*` or `--enable-hierarchical-cache`).
+  2. Zero CPU offloading (`--cpu-offload-gb 0`, no CPU KV swapping, no `--offload-*` or `--enable-hierarchical-cache`).
   3. Zero disk offloading (`--kv-offloading-size 0`, no `disk_offload`).
   4. Exact pinned revision and quantization (no silent substitution).
   5. Explicit `--max-model-len` (no silent context truncation).

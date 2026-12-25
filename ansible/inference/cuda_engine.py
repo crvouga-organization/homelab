@@ -3,7 +3,7 @@
 Every launched server is bound strictly to loopback/Unix socket relay with
 hard GPU-residency constraints enforced:
 - Single GPU per replica (CUDA_VISIBLE_DEVICES=<idx>, TP=1, PP=1, DP=1)
-- Zero CPU offloading (--cpu-offload-gb 0, --swap-space 0, no hicache/offload)
+- Zero CPU offloading (--cpu-offload-gb 0, no hicache/offload)
 - Zero disk offloading (--kv-offloading-size 0, no disk_offload)
 - Exact Hugging Face commit revision and quantization pinned (no silent substitution)
 - Explicit max-model-len (no silent context truncation)
@@ -109,7 +109,7 @@ def build_args(engine, spec, checkpoint, port=18000):
             "--pipeline-parallel-size", "1",
             "--data-parallel-size", "1",
             "--cpu-offload-gb", "0",
-            "--swap-space", "0",
+            # Modern vLLM removed --swap-space along with CPU KV swapping.
             "--max-model-len", str(context),
             "--max-num-seqs", str(slots),
             "--gpu-memory-utilization", f"{utilization:.2f}",

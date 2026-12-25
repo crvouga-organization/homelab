@@ -244,19 +244,40 @@ def _payload(body, model):
             isinstance(tool, dict) and tool.get("type") == "function" and
             isinstance(tool.get("function"), dict) for tool in tools):
         raise ValueError("only function tools are supported")
-    for message in messages:
-        if (not isinstance(message, dict) or message.keys() - {
-                "role", "content", "name", "tool_calls", "tool_call_id", "reasoning_content"}):
-            raise ValueError("unsupported message")
-        content = message.get("content")
-        if isinstance(content, str) or (content is None and message.get("tool_calls")):
-            continue
-        if not isinstance(content, list) or not all(
-                isinstance(p, dict) and p.keys() == {"type", "text"} and
-                p["type"] == "text" and isinstance(p["text"], str) for p in content):
-            raise ValueError("only text content is supported")
+    normalized = [_message(message) for message in messages]
     _check_refs(body)
-    return json.dumps({**body, "model": model}, allow_nan=False).encode()
+    return json.dumps({**body, "messages": normalized, "model": model}, allow_nan=False).encode()
+
+
+# OpenCode replays vLLM's "reasoning" alongside the assistant's reply.
+# Normalize it to the existing reasoning_content field before dispatch.
+def _message(message):
+    if not isinstance(message, dict):
+        raise ValueError("unsupported message")
+    out = message.copy()
+    if out.get("role") == "assistant":
+        if out.get("refusal") is None:
+            out.pop("refusal", None)
+        reasoning = out.pop("reasoning", None)
+        if reasoning is not None:
+            if out.get("reasoning_content") not in (None, reasoning):
+                raise ValueError("conflicting reasoning fields")
+            out["reasoning_content"] = reasoning
+        if out.get("reasoning_content") is not None:
+            if not isinstance(out["reasoning_content"], str):
+                raise ValueError("unsupported reasoning")
+            if out.get("content") is None:
+                out["content"] = ""
+    if out.keys() - {"role", "content", "name", "tool_calls", "tool_call_id", "reasoning_content"}:
+        raise ValueError("unsupported message")
+    content = out.get("content")
+    if isinstance(content, str) or (content is None and out.get("tool_calls")):
+        return out
+    if not isinstance(content, list) or not all(
+            isinstance(p, dict) and p.keys() == {"type", "text"} and
+            p["type"] == "text" and isinstance(p["text"], str) for p in content):
+        raise ValueError("only text content is supported")
+    return out
 
 
 class Engine:
@@ -395,8 +416,9 @@ class Engine:
                     offloaded.set()
 
     def start(self):
-        # Leave time to reap a hung process before the 150-second startup limit.
-        deadline = time.monotonic() + 143
+        # vLLM compiles kernels on cold starts. Reserve a minute of the
+        # 600-second session deadline for the first generation and cleanup.
+        deadline = time.monotonic() + (540 if self.spec.get("engine") == "vllm" else 143)
         offloaded = threading.Event()
         with self._lock:
             if self._process:

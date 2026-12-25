@@ -30,11 +30,11 @@ BASE_SPEC = {
     "context": 262144,
     "slots": 16,
     "tools": True,
-    "kvCacheDtype": "nvfp4_swa_fp8",
+    "kvCacheDtype": "nvfp4",
     "gpuMemoryUtilization": 0.92,
     "prefixCaching": True,
-    "reasoningParser": "muse",
-    "toolCallParser": "muse",
+    "reasoningParser": "muse_glimmer",
+    "toolCallParser": "muse_glimmer",
 }
 
 
@@ -47,11 +47,11 @@ class CudaEngineTests(unittest.TestCase):
         self.assertIn("--tensor-parallel-size", args)
         self.assertEqual(args[args.index("--tensor-parallel-size") + 1], "1")
         self.assertEqual(args[args.index("--cpu-offload-gb") + 1], "0")
-        self.assertEqual(args[args.index("--swap-space") + 1], "0")
+        self.assertNotIn("--swap-space", args)
         self.assertIn("--enable-prefix-caching", args)
         self.assertIn("--speculative-config", args)
-        self.assertIn("--reasoning-parser", args)
-        self.assertIn("--tool-call-parser", args)
+        self.assertEqual(args[args.index("--reasoning-parser") + 1], "muse_glimmer")
+        self.assertEqual(args[args.index("--tool-call-parser") + 1], "muse_glimmer")
 
     def test_sglang_and_tensorrt_llm_args_pass_residency_checks(self):
         for engine in ("sglang", "tensorrt-llm"):
