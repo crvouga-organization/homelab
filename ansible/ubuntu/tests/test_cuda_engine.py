@@ -72,6 +72,7 @@ class CudaEngineTests(unittest.TestCase):
         self.assertEqual(args[args.index("--tensor-parallel-size") + 1], "1")
         self.assertEqual(args[args.index("--cpu-offload-gb") + 1], "0")
         self.assertNotIn("--swap-space", args)
+        self.assertNotIn("--dtype", args)
         self.assertIn("--enable-prefix-caching", args)
         self.assertIn("--speculative-config", args)
         self.assertEqual(args[args.index("--reasoning-parser") + 1], "muse_glimmer")
@@ -87,6 +88,20 @@ class CudaEngineTests(unittest.TestCase):
         self.assertNotIn("--speculative-config", args)
         self.assertEqual(args[args.index("--reasoning-parser") + 1], "muse_glimmer")
         self.assertEqual(args[args.index("--tool-call-parser") + 1], "muse_glimmer")
+
+    def test_vllm_compute_dtype_preserves_checkpoint_and_cache_precision(self):
+        for dtype in ("float16", "bfloat16"):
+            spec = dict(ABLITERATED_SPEC, computeDtype=dtype, kvCacheDtype="nvfp4")
+            args = cuda_engine.build_args("vllm", spec, ABLITERATED_CHECKPOINT)
+            self.assertEqual(args[args.index("--dtype") + 1], dtype)
+            self.assertEqual(args[args.index("--kv-cache-dtype") + 1], "nvfp4")
+            self.assertEqual(args[args.index("--quantization") + 1], "modelopt")
+            self.assertEqual(cuda_engine.verify_command_residency(args), [])
+
+    def test_compute_dtype_cannot_be_invalid_or_silently_ignored(self):
+        for engine, dtype in (("vllm", "nvfp4"), ("sglang", "float16"), ("tensorrt-llm", "bfloat16")):
+            with self.assertRaisesRegex(ValueError, "computeDtype"):
+                cuda_engine.build_args(engine, dict(BASE_SPEC, computeDtype=dtype), MUSE_CHECKPOINT)
 
     def test_abliterated_sglang_args_pass_residency_checks(self):
         args = cuda_engine.build_args("sglang", ABLITERATED_SPEC, ABLITERATED_CHECKPOINT, port=18001)

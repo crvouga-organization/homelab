@@ -295,6 +295,20 @@ running NVFP4/FP8 Blackwell checkpoints with strict single-GPU residency, see
 The selector cannot add new downloads or change the device. A single
 compatible engine starts directly. An explicit choice requires that engine.
 
+For an explicit `vllm` placement, omit `computeDtype` to let vLLM choose
+the precision for computation, or set it to `float16` or `bfloat16`. This
+applies to both pinned nodes and manager-selected replicas. It leaves the
+catalog's quantized checkpoint and the placement's `kvCacheDtype` unchanged.
+For example, some Muse Glimmer NVFP4 exports give the output gate its own
+scale. On builds that fuse the gate with the attention projections in BF16,
+use `float16` to keep the gate separate. Verify replies and tool calls on
+the target GPU before enabling a new precision for users.
+
+When two models share one GPU and only one fits, switching models unloads
+the idle model. Requests for the other model can wait through both starts.
+Keep the most-used model warm after testing, and plan for an interruption
+when draining the only worker that serves it.
+
 | Engine    | Artifact and hardware                                | Supported requests                                 |
 | --------- | ---------------------------------------------------- | -------------------------------------------------- |
 | llama.cpp | GGUF on a declared CPU, Vulkan, CUDA or Metal device | Text, streaming, multiple slots and function tools |
@@ -307,7 +321,7 @@ optionally temperature and seed. The native adapters use non-thinking
 Qwen3 templates. Use equivalent weights for every variant of an alias.
 Requests with unsupported options such as `top_p` use the approved GGUF
 candidate if present. Explicit native placements reject those options.
-For tools or parallel slots the selector requires GGUF.
+For tools or parallel slots, use GGUF or a compatible CUDA checkpoint.
 
 Each catalog entry may have a `variants` object beside its GGUF pin, or
 only `variants` for native-only use. Each `mlx` or `onnx` array contains the
@@ -662,5 +676,7 @@ The two CPU workers selected llama.cpp at 92.50 and 85.67 versus 72.66
 and 66.70 for ONNX. Both native adapters also passed targeted JSON and
 streaming requests when explicitly selected. These short probes measure
 the entire request with different quantizations. Repeat measurements
-under representative load before changing device placement. CUDA, external docks and multi-GPU placement
-have not been validated on physical devices.
+under representative load before changing device placement. A single RTX
+5090 also served streamed vLLM requests and function calls through the
+public gateway. External dock acceleration and multi-GPU placement still
+need validation on physical devices.
