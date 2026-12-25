@@ -67,6 +67,9 @@ def validate_checkpoint(checkpoint):
         raise ValueError("huggingface revision must be a 40-char commit SHA")
     if quant not in ("NVFP4", "FP8", "BF16"):
         raise ValueError("unsupported quantization")
+    method = checkpoint.get("quantizationMethod")
+    if method is not None and (not isinstance(method, str) or not 1 <= len(method) <= 64):
+        raise ValueError("invalid quantization method")
     assistant = checkpoint.get("assistant")
     if assistant is not None:
         if not isinstance(assistant, dict):
@@ -121,6 +124,8 @@ def build_args(engine, spec, checkpoint, port=18000):
             "--gpu-memory-utilization", f"{utilization:.2f}",
             "--kv-cache-dtype", kv_dtype,
         ]
+        if checkpoint.get("quantizationMethod"):
+            args.extend(["--quantization", checkpoint["quantizationMethod"]])
         if prefix_caching:
             args.append("--enable-prefix-caching")
         if spec.get("tools"):

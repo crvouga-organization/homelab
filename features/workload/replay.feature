@@ -187,9 +187,10 @@ Feature: The recorded work is replayed against replicas nobody has bought yet
         | RTX PRO 6000 Blackwell Workstation | Muse-Glimmer-1.5-30B | published         | 1        |
         | RTX PRO 6000 Blackwell Max-Q       | Muse-Glimmer-1.5-30B | none: unavailable | -        |
         | RTX 5090                           | Qwen4-35B-A3B        | none: unavailable | -        |
+        | RTX 5090                           | Muse-Glimmer-1.5-30B-Abliterated | none: unavailable | -        |
       And the report says "A simulation, not a measurement."
       And the report says "**RTX 5090, Muse-Glimmer-1.5-30B NVFP4** (estimated: simulated from published speeds): 1 independent replica carries the busiest day"
-      And the report says "No usable speed is known for Qwen4-35B-A3B on RTX 5090"
+      And the report says "No usable speed is known for Muse-Glimmer-1.5-30B-Abliterated on RTX 5090; Qwen4-35B-A3B on RTX 5090"
       And the report says "No speed was measured here."
       And the report says "No model was evaluated on the recorded tasks"
 

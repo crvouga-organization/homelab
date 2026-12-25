@@ -599,6 +599,11 @@
                       "quantization": {
                         "enum": ["NVFP4", "FP8", "BF16"]
                       },
+                      "quantizationMethod": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
                       "license": {
                         "type": "string",
                         "minLength": 1,
