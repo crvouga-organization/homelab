@@ -22,7 +22,7 @@ resource "cloudflare_workers_script" "gateway" {
   content_type        = "application/javascript+module"
   content             = file("${path.module}/../ansible/inference/edge/worker.mjs")
   compatibility_date  = "2026-01-01"
-  compatibility_flags = ["fetch_redirect_error"]
+  compatibility_flags = ["fetch_redirect_error", "enable_request_signal"]
   bindings            = sensitive(local.origin_bindings)
   lifecycle { prevent_destroy = true }
 }

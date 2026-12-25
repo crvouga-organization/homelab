@@ -174,7 +174,7 @@ Feature: The manager configures inference for active nodes
     When the Cloudflare gateway receives a streaming chat request for "small"
     Then the Cloudflare response is 503 and reports worker ""
 
-  Scenario: A request that names a worker fails there
+  Scenario: A request that names a worker retries only there
     Given the Cloudflare gateway has these ready replicas:
       | worker     | model | loaded | active | slots |
       | worker-one | small | true   | 0      | 1     |
@@ -182,7 +182,49 @@ Feature: The manager configures inference for active nodes
     And "worker-one" responds to generation with 503 and admission ""
     When the Cloudflare gateway receives a streaming chat request for "small" on "worker-one"
     Then the Cloudflare response is 503 and reports worker ""
+    And the gateway sent generation requests in this order to "worker-one,worker-one"
+
+  Scenario Outline: A single worker can recover without losing the turn
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active | slots |
+      | worker-one | small | true   | 0      | 1     |
+    And "worker-one" responds to generation with <status> and admission "<admission>"
+    And the worker recovers after <waits> waits
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is 200 and reports worker "worker-one"
+    And the gateway made <waits> backoff waits
+
+    Examples:
+      | status | admission | waits |
+      | 503    |           | 1     |
+      | 429    | rejected  | 4     |
+
+  Scenario: A worker can return from a restart before generation begins
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active | slots |
+      | worker-one | small | true   | 0      | 1     |
+    And readiness is unavailable for 5 checks
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is 200 and reports worker "worker-one"
     And the gateway sent generation requests in this order to "worker-one"
+
+  Scenario: A prolonged outage gives the client a retry interval
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active | slots |
+      | worker-one | small | true   | 0      | 1     |
+    And readiness is unavailable for 10 checks
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is 503 and reports worker ""
+    And the gateway asks the client to retry after 5 seconds
+
+  Scenario: A cancellation during backoff stops retries
+    Given the Cloudflare gateway has these ready replicas:
+      | worker     | model | loaded | active | slots |
+      | worker-one | small | true   | 0      | 1     |
+    And "worker-one" responds to generation with 503 and admission "rejected"
+    And the client leaves during backoff
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the gateway sent generation requests in this order to "worker-one"
 
   Scenario: Nothing is generated again for a client that has left
     Given the Cloudflare gateway has these ready replicas:

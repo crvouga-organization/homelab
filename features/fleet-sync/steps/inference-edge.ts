@@ -5,6 +5,10 @@ import { fleetSync, type FleetSyncWorld } from '../support/world';
 
 interface Edge {
   attempts: string[];
+  waits: number;
+  recoverAfter?: number;
+  unavailableUntil?: number;
+  cancelDuringWait?: boolean;
   reclaims: string[];
   options: Record<string, string>;
   fetchOrigin: typeof fetch;
@@ -59,6 +63,10 @@ Given(
       const url = new URL(String(target));
       const worker = url.hostname.split('.')[0]!;
       if (url.pathname === '/status') {
+        const edge = edges.get(world)!;
+        if (edge.waits < (edge.unavailableUntil ?? 0)) {
+          return new Response(null, { status: 503 });
+        }
         return Response.json({
           node: worker,
           models: placements
@@ -95,6 +103,7 @@ Given(
     } as typeof fetch;
     edges.set(world, {
       attempts,
+      waits: 0,
       reclaims,
       failures,
       broken,
@@ -133,16 +142,52 @@ Given('the client leaves while {string} generates', (world, worker: string) => {
   edges.get(world)!.leavesAt = worker;
 });
 
+Given('readiness is unavailable for {int} checks', (world, checks: number) => {
+  edges.get(world)!.unavailableUntil = checks;
+});
+
+Then(
+  'the gateway asks the client to retry after {int} seconds',
+  (world, seconds: number) => {
+    expect(edges.get(world)!.response!.headers.get('Retry-After')).toBe(
+      String(seconds)
+    );
+  }
+);
+
+Given('the worker recovers after {int} waits', (world, waits: number) => {
+  edges.get(world)!.recoverAfter = waits;
+});
+
+Given('the client leaves during backoff', (world) => {
+  edges.get(world)!.cancelDuringWait = true;
+});
+
+Then('the gateway made {int} backoff waits', (world, count: number) => {
+  expect(edges.get(world)!.waits).toBe(count);
+});
+
 async function send(world: FleetSyncWorld, request: Request) {
   const edge = edges.get(world)!;
   const entrypoint = '../../../ansible/inference/edge/worker.mjs';
   const worker = (await import(entrypoint)) as {
-    createGateway: (fetchOrigin: typeof fetch) => {
+    createGateway: (
+      fetchOrigin: typeof fetch,
+      pause: () => Promise<void>
+    ) => {
       fetch: (request: Request, env: Edge['options']) => Promise<Response>;
     };
   };
   edge.response = await worker
-    .createGateway(edge.fetchOrigin)
+    .createGateway(edge.fetchOrigin, () => {
+      edge.waits++;
+      if (edge.cancelDuringWait) edge.client.abort();
+      if (edge.waits === edge.recoverAfter) {
+        edge.failures.clear();
+        edge.broken.clear();
+      }
+      return Promise.resolve();
+    })
     .fetch(request, edge.options);
 }
 

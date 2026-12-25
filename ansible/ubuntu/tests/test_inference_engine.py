@@ -61,7 +61,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b'{"success":true}')
             return
         assert self.path == "/v1/chat/completions"
-        if body.get("seed") == 42:
+        if body.get("seed") == 42 or (body.get("seed") == 43 and "image_url" in json.dumps(body)):
             self.send_error(400, "confidential server error")
             return
         if len(body["messages"]) == 1:
@@ -252,6 +252,40 @@ class InferenceEngine(unittest.TestCase):
             history[2], {"role": "assistant", "content": "cobalt"}, history[4],
         ])
         self.assertIsNone(history[1]["content"])
+
+    def test_screenshot_history_reaches_vision_or_falls_back_before_streaming(self):
+        instance = self.instance()
+        instance.start()
+        image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,"
+                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}}
+        calls = [{"id": "one", "type": "function", "function": {"name": "read", "arguments": "{}"}}]
+        history = [
+            {"role": "assistant", "content": None, "tool_calls": calls},
+            {"role": "tool", "tool_call_id": "one", "content": "Screenshot captured"},
+            {"role": "user", "content": [{"type": "text", "text": "Check the border"}, image]},
+        ]
+        instance.spec["engine"] = "vllm"
+        body = dict(messages=history, stream=True)
+        def send(seed):
+            data = b"".join(instance.chat(dict(body, seed=seed)))
+            self.assertEqual(data.count(b"data: [DONE]"), 1)
+            return json.loads(data.splitlines()[0][6:])["messages"]
+        self.assertEqual(send(0), history)
+        fallback = send(43)
+        self.assertEqual(fallback[:2], history[:2])
+        self.assertTrue(fallback[2]["content"].startswith("Check the border\n[Image unavailable"))
+        self.assertNotIn("base64", str(fallback))
+        instance.spec["engine"] = "llama.cpp"
+        self.assertEqual(send(0), fallback)
+        self.assertEqual(history[2]["content"][1], image)
+
+    def test_vision_never_fetches_external_media_or_forwards_extra_fields(self):
+        for image in [{"url": "https://invalid"}, {"url": "file:///secret"},
+                      {"url": "data:image/png;base64,!!!!"}, {"url": "data:text/html;base64,YQ=="},
+                      {"url": "data:image/png;base64,YQ==", "path": "secret"}]:
+            part = {"type": "image_url", "image_url": image}
+            with self.subTest(image=image), self.assertRaises(ValueError):
+                engine._payload({"messages": [{"role": "user", "content": [part]}]}, "demo", images=True)
 
     def test_batch_follows_the_placement_and_is_small_by_default_on_vulkan_and_cpu(self):
         for device, batch, expected in (("Vulkan0", None, "512"), ("Vulkan0", 2048, "2048"),

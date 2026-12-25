@@ -64,8 +64,9 @@ hostname that permits only the gateway's service token. It generates each
 worker's origin bearer and writes it, and the worker's tunnel token, to Vault
 at `<prefix>/origins/<worker>` and `<prefix>/tunnels/<worker>`: the paths
 `inference-origin-token` and `inference-tunnel-token` declare above. It deploys the Worker
-with the `fetch_redirect_error` compatibility flag, so origin requests reject
-redirects before sending credentials to another URL, and these bindings:
+with `fetch_redirect_error` to prevent redirects from leaking origin credentials
+and `enable_request_signal` to cancel work on disconnect. The Worker uses
+these bindings.
 
 | Binding                                       | Value                                                           |
 | --------------------------------------------- | --------------------------------------------------------------- |
@@ -82,11 +83,15 @@ warm replica with an available slot, then compares occupancy and measured
 generation speed. Only when no replica has room does it let one unload its idle
 models to serve another; active generations are never displaced. Each origin reserves capacity before dispatch and loads
 and expires models using the placement's normal budgets. When an origin has no
-room, the gateway tries the next worker. When an origin fails before its answer
-begins, as it does while a release restarts it, the gateway tries one other
-worker and no more, so that a prompt that breaks its engine cannot reach every
-worker. A request that names a worker stays there, and an answer that has begun
-is never generated again. The gateway streams successful responses directly and
+room, the gateway tries the next worker. If none can accept the request,
+it refreshes readiness up to six times over roughly 24–30 seconds of backoff.
+That spans the 15-second cooldown after a worker failure. A connection failure
+or server error before the answer can trigger a second attempt, even on a
+single worker. Two failed generation attempts stop the request so a prompt
+that crashes an engine cannot reach the whole fleet. Timeouts and invalid
+input stop immediately. Busy and unavailable replies include `Retry-After`
+for clients that can keep waiting. A request that names a worker stays there.
+Cancellation stops retries and an answer that has begun is never generated again. The gateway streams successful responses directly and
 includes the same model discovery and selected-node metadata as the manager
 gateway.
 
@@ -461,7 +466,13 @@ with urllib.request.urlopen(req, timeout=180) as response:
   the configured context. The engine validates prompt fit.
   A 404 means no compatible placement, 503 means unavailable and 429 means
   saturated. The queue holds eight requests for at most three seconds.
-  Requests must fit in 1 MiB. A partial generation is never retried.
+  Requests must fit in 1 MiB including base64 data. A partial generation is never retried.
+  User and tool messages can include inline PNG, JPEG or WebP images as
+  `image_url` data URLs. Remote links and local paths are refused. vLLM gets
+  the images first. If it returns 400 or 422 before answering, the engine
+  tries once with an explicit image-unavailable notice in place of each image.
+  Other engines using the shared chat validator receive the notice directly.
+  This preserves text and tool results when a screenshot reappears in history.
   A stream that has nothing to send yet carries an SSE comment every ten
   seconds, so a proxy does not close it while a model loads or reads a long
   prompt. Use `stream: true` for those: a reply without it stays silent.
