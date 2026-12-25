@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import { workloadsFor, type Workload } from '../bootstrap/worker-workloads';
+import { workloadFields } from './workload-policy';
 import {
   parseWorkerPolicy,
   policyFault,
@@ -59,6 +62,8 @@ export interface MachineDefinition {
    */
   ssh?: string;
   os: 'linux';
+  workloads?: Workload[];
+  draining?: boolean;
   /** Tool profiles this worker adds to the fleet-wide ones. */
   toolProfiles?: ToolProfile[];
   /** This worker's exposure, over the fleet-wide one (src/exposure.ts). */
@@ -520,6 +525,23 @@ function port(value: unknown, path: string): number {
     return fail(path, 'a port from 1 to 65535', value);
   return value as number;
 }
+function workloadPolicy(fields: Record<string, unknown>, path: string) {
+  const parsed = z.object(workloadFields).safeParse(fields);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!;
+    return fail(
+      path + '.' + issue.path.join('.'),
+      issue.message,
+      'invalid workload policy'
+    );
+  }
+  const { workloads, draining } = parsed.data;
+  return {
+    ...(workloads && { workloads }),
+    ...(draining !== undefined && { draining }),
+  };
+}
+
 function worker(value: unknown, path: string): MachineDefinition {
   const fields = object(value, path);
   keys(
@@ -529,6 +551,8 @@ function worker(value: unknown, path: string): MachineDefinition {
       'ssh',
       'os',
       'network',
+      'workloads',
+      'draining',
       'toolProfiles',
       't3ConnectOrigin',
       'exposure',
@@ -564,6 +588,7 @@ function worker(value: unknown, path: string): MachineDefinition {
     ...(fields['network']
       ? { network: network(fields['network'], `${path}.network`) }
       : {}),
+    ...workloadPolicy(fields, path),
     ...described(fields, path),
     ...parseT3ConnectOrigin(fields['t3ConnectOrigin'], path),
     ...(fields['toolProfiles'] === undefined
@@ -768,6 +793,30 @@ function schedule(
   }
   return result;
 }
+function validateWorkloads(definition: FleetDefinition) {
+  const { workers, services, manager } = definition;
+  workers.forEach((worker, index) => {
+    const allowed = workloadsFor(worker);
+    const requireWorkload = (name: Workload, reason: string) => {
+      if (!allowed.includes(name))
+        fail(`$.workers[${index}].workloads`, `${name} for ${reason}`, allowed);
+    };
+    if (manager.placement?.worker === worker.id)
+      requireWorkload('development', 'manager placement');
+    if (Object.hasOwn(services.inference?.nodes ?? {}, worker.id))
+      requireWorkload('inference', 'an inference node');
+    if (
+      isEphemeralGpuWorker(worker) &&
+      allowed.some((name) => name !== 'inference')
+    )
+      fail(
+        `$.workers[${index}].workloads`,
+        'only inference on an ephemeral GPU worker',
+        allowed
+      );
+  });
+}
+
 function validatePlacement(
   lead: ManagerDefinition,
   workers: MachineDefinition[]
@@ -942,6 +991,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
         }),
     ...operations(fields),
   };
+  validateWorkloads(definition);
   // A worker's list replaces the fleet-wide one of the same name only: its
   // other list still comes from worker.exposure.
   workers.forEach((entry, index) => {
@@ -1179,6 +1229,8 @@ function anchor(
   if (!found) return fail('$.anchor', 'the id of a declared worker', value);
   if (isEphemeralGpuWorker(found))
     return fail('$.anchor', 'a non-ephemeral worker', value);
+  if (!workloadsFor(found).includes('infrastructure'))
+    return fail('$.anchor', 'a worker allowed to run infrastructure', value);
   if (!found.network)
     return fail('$.anchor', 'a worker with a network block', value);
   if (!workerFeatures(definition, found.id).containers)

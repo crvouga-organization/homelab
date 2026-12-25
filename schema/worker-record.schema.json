@@ -6,8 +6,12 @@
   "additionalProperties": false,
   "required": ["version", "workers"],
   "properties": {
-    "$schema": { "type": "string" },
-    "version": { "const": 1 },
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    },
     "workers": {
       "type": "array",
       "maxItems": 64,
@@ -65,7 +69,9 @@
           },
           "labels": {
             "type": "object",
-            "additionalProperties": { "type": "string" },
+            "additionalProperties": {
+              "type": "string"
+            },
             "description": "Free-form labels; only displayed."
           },
           "billing": {
@@ -73,11 +79,31 @@
             "additionalProperties": false,
             "required": ["hourlyRate"],
             "properties": {
-              "hourlyRate": { "type": "number", "minimum": 0 },
-              "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
-              "note": { "type": "string" }
+              "hourlyRate": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "note": {
+                "type": "string"
+              }
             },
             "description": "What the machine costs while it runs, as you declare it; check sums it for idle workers."
+          },
+          "workloads": {
+            "description": "Workloads permitted on this worker. An empty list retains management only.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "enum": ["development", "ci", "inference", "infrastructure"]
+            }
+          },
+          "draining": {
+            "description": "Stop admitting new work while existing jobs finish.",
+            "type": "boolean"
           }
         }
       }

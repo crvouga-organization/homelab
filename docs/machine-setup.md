@@ -390,7 +390,7 @@ worker whose `containers` feature is off (`features.containers: false`, or the
 `editing` preset) leaves `docker-cli` out of its base tools, and its doctor
 runs with `--no-containers` instead of `--docker`.
 
-Tool profiles add locked tool sets on top of it: `worker.toolProfiles` in
+Workers permitted to run `development` add locked tool sets. `worker.toolProfiles` in
 `fleet.json` (fleet-wide) or `toolProfiles` on one worker selects `web` (pnpm,
 Deno, Yarn and headless Chromium for browser tests), `go`, `rust` (with CMake
 and Ninja) or `jvm` (Temurin), each a `worker_profile_<name>` under `[vars]` in
@@ -398,6 +398,14 @@ and Ninja) or `jvm` (Temurin), each a `worker_profile_<name>` under `[vars]` in
 installs them (`--node` reads the installed configuration) and the doctor
 checks each as `tool:<name>` (`--profiles`, `--tools`). The base tools include
 `tmux`, for sessions that outlive an SSH connection.
+
+Other workers skip the profiles, headless Chromium and extra tools. They
+keep their management tools, including SOPS if it supplies their secrets.
+CPU inference workers and workers configured to build `ik_llama.cpp` keep
+CMake for that build.
+After a change, converge removes marked browser builds when the web profile
+no longer applies. It leaves shared libraries, older unmarked builds and
+previously installed mise tools in place.
 
 A tool homelab does not ship belongs to the project that needs it: pin it in
 the project's own `mise.toml` and lock it with `mise lock`. On every fleet

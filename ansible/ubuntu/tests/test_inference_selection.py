@@ -101,6 +101,22 @@ class Selection(unittest.TestCase):
             with self.assertRaises(ValueError):
                 variants.fetch([pin, invalid])
 
+    def test_drain_and_billing_leave_both_gateways_running(self):
+        path = variants.ROOT / "config.json"
+        node = dict(models=[], backend="cpu")
+        draining = dict(node, draining=True, rented=True, hourlyRate=2, currency="USD")
+        self.assertEqual(deploy.version(node, {}), deploy.version(draining, {}))
+        for config in (lambda n: {"nodes": {"worker": n}}, lambda n: {"id": "worker", "node": n}):
+            path.write_text(json.dumps(config(node)))
+            desired = config(draining)
+            self.assertFalse(deploy.restart_required(path, desired))
+            self.assertEqual(desired, config(draining))
+            self.assertTrue(deploy.restart_required(path, config(dict(draining, backend="cuda"))))
+            path.write_text(json.dumps(desired))
+            self.assertFalse(deploy.restart_required(path, config(node)))
+            path.write_text("broken")
+            self.assertTrue(deploy.restart_required(path, config(node)))
+
     def test_disconnected_worker_never_executes_old_runtime(self):
         settings = dict(ssh=["ssh", "test"], models=[], backend="cpu")
         with patch.object(deploy.subprocess, "run", return_value=MagicMock(returncode=255)):

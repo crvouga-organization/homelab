@@ -1,3 +1,4 @@
+import { registerCapabilities } from './capabilities';
 import { registerCache } from './cache';
 import type { Command } from 'commander';
 import type { CliOptions } from './options';
@@ -698,6 +699,7 @@ export function registerFleet(
   registerGithubVerify(program, complete);
   registerRunners(program, complete);
   registerCache(program, complete);
+  registerCapabilities(program, complete);
   registerModels(program, complete);
   registerRent(program, complete);
   registerWorkload(program, complete);

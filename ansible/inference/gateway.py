@@ -11,7 +11,8 @@ import socket
 import threading
 import time
 
-from session import Failure, Session
+from deploy import ADMISSION
+from session import Failure, Session, VLLM_START_SECONDS
 
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 1 << 20
@@ -19,6 +20,10 @@ MAX_BODY = 1 << 20
 # seconds. Loading a model and reading a long prompt can take longer.
 BEAT = 10
 LOOK = 1  # Seconds without output before looking whether the client is still there.
+STALE = 45
+HOT_C = 85
+KV_LIMIT = .95
+COOLDOWN = 15
 
 
 class Router:
@@ -31,28 +36,77 @@ class Router:
         self.lock = threading.Condition()
         self.queue = self.rejected = 0
         self.metrics = defaultdict(lambda: dict(active=0, requests=0, errors=0, latencyMs=0,
-                                                tokensPerSecond=0, last=0, retry=0))
+                                                tokensPerSecond=0, last=0, retry=0, backoff=0,
+                                                probing=False, recoveries=0))
+
+    def reload_admission(self, path):
+        # Ansible replaces the existing configuration atomically. Admission
+        # changes must leave the sessions and their generations intact.
+        config = json.loads(path.read_text())
+        nodes = config["nodes"] if "nodes" in config else {config["id"]: config["node"]}
+        with self.lock:
+            for name, session in self.sessions.items():
+                policy = nodes.get(name, {"draining": True})
+                for field in ADMISSION:
+                    if field in policy:
+                        session.node[field] = policy[field]
+                    else:
+                        session.node.pop(field, None)
+            self.lock.notify_all()
+
+    def slots(self, key):
+        name, model = key
+        state = self.sessions[name].status.get("models", {}).get(model, {})
+        slots = self.routes[key]["slots"]
+        return max(1, slots // 2) if state.get("degraded") else slots
+
+    def node_snapshot(self, name):
+        session = self.sessions[name]
+        age = time.monotonic() - session.sampled
+        status = session.status if age < STALE else {}
+        policy = {k: session.node[k] for k in ADMISSION if k in session.node}
+        policy.setdefault("rented", False)
+        draining = policy.get("draining", False)
+        models = {}
+        for model, state in status.get("models", {}).items():
+            key = name, model
+            stats = self.metrics[key]
+            slots = self.slots(key) if key in self.routes else 0
+            health = "unavailable"
+            if draining:
+                health = "draining"
+            elif stats["probing"] or stats["backoff"] or state.get("startFailed"):
+                health = "recovering"
+            elif self.ready(key, targeted=True):
+                health = "degraded" if state.get("degraded") else "healthy"
+                if stats["active"] >= slots:
+                    health = "busy"
+            models[model] = dict(state, health=health, effectiveSlots=slots,
+                                 **{k: v for k, v in stats.items()
+                                    if k not in ("last", "retry", "backoff", "probing")})
+            speed = state.get("stats", {}).get("generatedTokensPerSecond")
+            if speed is not None:
+                models[model]["tokensPerSecond"] = speed
+        # One bad model should not sideline healthy siblings.
+        states = {m["health"] for m in models.values()}
+        health = next((s for s in ("healthy", "degraded", "busy", "recovering") if s in states), "unavailable")
+        return {**status, **policy, "models": models, "sampledAt": time.time() - age,
+                "health": "draining" if draining else health}
 
     def snapshot(self):
         with self.lock:
-            nodes = {}
-            for name, session in self.sessions.items():
-                status = session.status
-                if time.monotonic() - session.sampled > 45 or not status:
-                    nodes[name] = {}
-                    continue
-                models = {}
-                for model, state in status["models"].items():
-                    stats = self.metrics[name, model]
-                    models[model] = {**state, **{k: v for k, v in stats.items()
-                                                 if k not in ("last", "retry")}}
-                nodes[name] = {**status, "models": models}
+            nodes = {name: self.node_snapshot(name) for name in self.sessions}
             return dict(nodes=nodes, sampledAt=time.time(), queue=self.queue, rejected=self.rejected)
 
-    def monitor(self):
+    def monitor(self, config=ROOT / "config.json"):
         for session in self.sessions.values():
             threading.Thread(target=session.monitor, daemon=True).start()
         while True:
+            try:
+                self.reload_admission(config)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                pass  # Keep the last complete policy during a replacement.
+            self.schedule_recovery()
             try:
                 tmp = ROOT / "metrics.tmp"
                 tmp.write_text(json.dumps(self.snapshot()))
@@ -61,7 +115,52 @@ class Router:
                 pass
             time.sleep(10)
 
-    def ready(self, key, *, targeted=False):
+    def schedule_recovery(self):
+        # At most one probe per node. Never displace another model for a
+        # probe, or allow a client request to serve as one.
+        with self.lock:
+            probing = {name for (name, _), stats in self.metrics.items() if stats["probing"]}
+            for key in self.routes:
+                name, model = key
+                state = self.sessions[name].status.get("models", {}).get(model, {})
+                stats = self.metrics[key]
+                if (name in probing or stats["active"] or state.get("active")
+                        or not (stats["backoff"] or state.get("startFailed"))
+                        or stats["retry"] > time.monotonic() or not self.ready(key, probe=True)):
+                    continue
+                stats["probing"] = True
+                probing.add(name)
+                threading.Thread(target=self.recover, args=(key, stats), daemon=True).start()
+
+    def recover(self, key, stats):
+        name, model = key
+        session = self.sessions[name]
+        with self.lock:
+            spec = self.routes.get(key)
+            if not spec or self.metrics[key] is not stats or session.node.get("draining"):
+                stats["probing"] = False
+                return
+        try:
+            startup = VLLM_START_SECONDS if spec.get("engine") == "vllm" else 180
+            list(session.rpc("recover", model, timeout=startup + 60))
+            session.refresh()
+            state = session.status.get("models", {}).get(model, {})
+            if not state.get("cached") or state.get("failed") or state.get("startFailed"):
+                raise Failure(503)
+        except Failure:
+            with self.lock:
+                stats["backoff"] = min(300, max(COOLDOWN, 2 * stats["backoff"]))
+                stats["retry"] = time.monotonic() + stats["backoff"]
+        else:
+            with self.lock:
+                stats["backoff"] = stats["retry"] = 0
+                stats["recoveries"] += 1
+        finally:
+            with self.lock:
+                stats["probing"] = False
+                self.lock.notify_all()
+
+    def ready(self, key, *, targeted=False, probe=False):
         name, model = key
         session = self.sessions[name]
         s = self.routes.get(key)
@@ -71,9 +170,19 @@ class Router:
         status = session.status
         state = status.get("models", {}).get(model, {})
         hw = status.get("hardware", {})
-        if (not state or not state.get("cached") or state.get("failed")
-                or now - session.sampled >= 45 or self.metrics[key]["retry"] > now
+        stats = self.metrics[key]
+        free = hw.get("availableMiB", 0)
+        headroom = hw.get("admissionMiB", free)
+        native = state.get("stats", {}).get("vllm", {})
+        if (session.node.get("draining") or not state.get("cached") or state.get("failed")
+                or now - session.sampled >= STALE or (hw.get("gpuTemperatureC") or 0) >= HOT_C
+                or min(free, headroom) < max(1, session.node["reserveMiB"])
                 or (s["device"] != "cpu" and s["device"] not in hw.get("devices", []))):
+            return False
+        # A stuck engine can still report a full internal queue after every
+        # client has left. Only the idle restart may bypass that signal.
+        if not probe and (state.get("startFailed") or stats["backoff"] or stats["probing"] or stats["retry"] > now
+                          or native.get("kvCacheUtilization", 0) >= KV_LIMIT or native.get("requestsWaiting", 0)):
             return False
         # Two different cold models can be requested between samples. Reserve
         # their budgets as soon as a request is assigned, even during startup.
@@ -81,18 +190,20 @@ class Router:
         available = session.node["budgetMiB"] - s["memoryMiB"]
         if session.node.get("keepOneLoaded"):
             # Choosing another model on a dedicated node authorizes a switch.
-            targeted = True
+            targeted = not probe
             available = min(available, 0)
-        reserved = sum(other["memoryMiB"] for other in others
-                       if self.metrics[name, other["model"]]["active"])
+        def occupied(other):
+            usage = self.metrics[name, other["model"]]
+            return usage["active"] or usage["probing"]
+
+        reserved = sum(other["memoryMiB"] for other in others if occupied(other))
         if reserved > available:
             return False
         cold = not state.get("loaded")
         reclaimable = 0
         if cold:
             idle = [other for other in others
-                    if status["models"].get(other["model"], {}).get("loaded")
-                    and not self.metrics[name, other["model"]]["active"]]
+                    if status["models"].get(other["model"], {}).get("loaded") and not occupied(other)]
             used = reserved + sum(other["memoryMiB"] for other in idle)
             if used > available:
                 if not targeted:
@@ -107,9 +218,8 @@ class Router:
             if s["device"] != "cpu" and device_free + reclaimable < s["memoryMiB"]:
                 return False
         required = session.node["reserveMiB"] + (s["memoryMiB"] if cold else 0)
-        free = hw.get("availableMiB", 0)
         return (free + reclaimable >= required
-                and (not cold or hw.get("admissionMiB", free) + reclaimable >= s["memoryMiB"]))
+                and (not cold or headroom + reclaimable >= s["memoryMiB"]))
 
     def models(self, target=None):
         with self.lock:
@@ -129,7 +239,7 @@ class Router:
                     raise Failure(404)
                 states = session.status.get("models", {})
                 if management:
-                    if not states or time.monotonic() - session.sampled > 45:
+                    if not states or time.monotonic() - session.sampled >= STALE:
                         raise Failure(503)
                     names = sorted(m for m, state in states.items()
                                    if (target, m) in self.routes and state.get("cached"))
@@ -163,10 +273,11 @@ class Router:
 
         def rank(key):
             m = self.metrics[key]
-            # Prefer a warm instance when equally busy, then measured generation speed.
-            state = self.sessions[key[0]].status.get("models", {}).get(key[1], {})
-            return (m["active"] / self.routes[key]["slots"], not state.get("loaded"),
-                    -m["tokensPerSecond"], m["last"])
+            session = self.sessions[key[0]]
+            state = session.status.get("models", {}).get(model, {})
+            speed = state.get("stats", {}).get("generatedTokensPerSecond", m["tokensPerSecond"])
+            return (bool(state.get("degraded")), bool(session.node.get("rented")),
+                    m["active"] / self.slots(key), not state.get("loaded"), -speed, m["last"])
 
         with self.lock:
             until = time.monotonic() + 3
@@ -175,9 +286,19 @@ class Router:
                 if not ready:
                     self.rejected += 1
                     raise Failure(503)
-                key = min(ready, key=rank)
-                stats = self.metrics[key]
-                if stats["active"] < self.routes[key]["slots"]:
+                free = [k for k in ready if self.metrics[k]["active"] < self.slots(k)]
+                if free:
+                    ranks = {k: rank(k) for k in free}
+                    key = min(free, key=ranks.get)
+                    # Keep unrelated currencies and unknown prices in performance
+                    # order. Only compare prices within the winning class.
+                    node = self.sessions[key[0]].node
+                    if node.get("rented") and node.get("currency") and "hourlyRate" in node:
+                        peers = [k for k in free if ranks[k][:2] == ranks[key][:2]
+                                 and self.sessions[k[0]].node.get("currency") == node["currency"]
+                                 and "hourlyRate" in self.sessions[k[0]].node]
+                        key = min(peers, key=lambda k: (self.sessions[k[0]].node["hourlyRate"], ranks[k]))
+                    stats = self.metrics[key]
                     break
                 remaining = until - time.monotonic()
                 if remaining <= 0 or self.queue >= 8:
@@ -197,7 +318,11 @@ class Router:
             with self.lock:
                 stats["errors"] += 1
                 if isinstance(error, Failure) and error.status >= 500:
-                    stats["retry"] = time.monotonic() + 15
+                    stats["retry"] = time.monotonic() + COOLDOWN
+                    # 503 also covers an admission race. A failed generation
+                    # or a wedged engine needs a verified restart.
+                    if error.status in (502, 504):
+                        stats["backoff"] = COOLDOWN
             raise
         finally:
             with self.lock:

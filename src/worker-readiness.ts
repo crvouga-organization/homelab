@@ -12,6 +12,8 @@ import {
 import { userInfo, hostname } from 'node:os';
 import { hostId } from './topology';
 import { fleet } from './fleet-config';
+import { workerRunners } from './github/policy';
+import { checkWorkerRunners } from './github/runners';
 import { workerSelection } from '../bootstrap/worker-tools';
 import { browserCheck, dockerRunCheck } from './worker-capability-checks';
 import { gitChecks } from './git-identity';
@@ -58,5 +60,6 @@ export async function workerReadiness(
     run,
     workerSelection(fleet, nodeId).profiles.includes('web')
   );
-  return [...results.flat(), docker, browser];
+  const runners = await checkWorkerRunners(run, workerRunners(fleet, nodeId));
+  return [...results.flat(), ...(runners ? [runners] : []), docker, browser];
 }

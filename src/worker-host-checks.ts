@@ -31,8 +31,6 @@ import {
 import { detectMachineClass, type MachineClass } from './machine/machine-class';
 import { fleet } from './fleet-config';
 import { rebootsWhileBusy } from './definition';
-import { githubPolicy } from './github/policy';
-import { checkWorkerRunners } from './github/runners';
 import { compareDebianVersions } from './platform/debian-version';
 import { packagePins, ubuntuRelease } from './platform/ubuntu-release';
 import type { Check, Runner } from './types';
@@ -191,11 +189,6 @@ export async function workerHostChecks(
   );
   checks.push(...(await verifyUbuntuBoot(user, run, machine)));
   checks.push(...(await verifyResourceSafety(userInfo().homedir, run)));
-  const runnerCheck = await checkWorkerRunners(
-    run,
-    githubPolicy(fleet).runners
-  );
-  if (runnerCheck) checks.push(runnerCheck);
   return checks;
 }
 

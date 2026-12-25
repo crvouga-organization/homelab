@@ -1,0 +1,13 @@
+# Managed by homelab: actions runner
+[Unit]
+Description=Shared budget for all homelab Actions runners
+
+[Slice]
+# A top-level peer of user.slice (development and inference) and system.slice.
+# Leave idle cores available for builds, but yield under contention.
+CPUWeight=10
+IOWeight=10
+MemoryHigh=35%
+MemoryMax=45%
+MemorySwapMax=0
+TasksMax=8192

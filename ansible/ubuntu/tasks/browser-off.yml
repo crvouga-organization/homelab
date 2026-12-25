@@ -1,0 +1,27 @@
+---
+# The libraries can be shared with other applications. Leave them and older
+# unmarked builds alone, including after a version change.
+- name: Look for a browser installation
+  ansible.builtin.stat:
+    path: '{{ browser.root }}'
+  register: browser_directory
+- name: Find the ownership markers of installed browser versions
+  ansible.builtin.find:
+    paths: '{{ browser.root }}'
+    recurse: true
+    depth: 2
+    hidden: true
+    patterns: .homelab-owned
+    contains: '^Managed by homelab: headless Chromium$'
+  register: browser_markers
+  when: browser_directory.stat.isdir | default(false)
+- name: Remove only marked headless shell versions
+  ansible.builtin.file:
+    path: '{{ item.path | dirname }}'
+    state: absent
+  loop: '{{ browser_markers.files | default([]) }}'
+  loop_control:
+    label: '{{ item.path }}'
+  when:
+    - item.path | dirname | dirname == browser.root
+    - item.path | dirname | basename is match('^[0-9][0-9.]*$')

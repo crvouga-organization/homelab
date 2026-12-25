@@ -81,5 +81,16 @@ export function renameWorker<T>(configuration: T, { from, to }: Rename): T {
         node,
       ])
     );
+  if (record(inference) && Array.isArray(inference['placements']))
+    for (const rule of inference['placements']) {
+      if (
+        record(rule) &&
+        record(rule['assigned']) &&
+        Object.hasOwn(rule['assigned'], from)
+      ) {
+        rule['assigned'][to] = rule['assigned'][from];
+        delete rule['assigned'][from];
+      }
+    }
   return next as T;
 }

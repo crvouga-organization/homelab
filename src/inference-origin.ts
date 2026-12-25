@@ -1,3 +1,5 @@
+import { inferenceNodes } from './inference';
+import { inferenceAdmission } from './workload-policy';
 import { homedir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { FleetDefinition } from './definition';
@@ -29,11 +31,12 @@ interface Credentials {
 export async function convergeInferenceOrigin(
   root: string,
   node: string,
-  definition: Pick<FleetDefinition, 'services'>,
+  definition: Pick<FleetDefinition, 'services'> &
+    Partial<Pick<FleetDefinition, 'workers'>>,
   { run, receipts }: { run: Runner; receipts?: string }
 ): Promise<Check[]> {
   const { inference } = definition.services;
-  const placement = inference?.nodes[node];
+  const placement = inference && inferenceNodes(inference)[node];
   if (inference?.gateway !== 'cloudflare-worker' || !placement)
     return retire(root, run);
   const secrets = secretVia(run);
@@ -66,7 +69,12 @@ export async function convergeInferenceOrigin(
       input: JSON.stringify({
         edge_id: node,
         edge_user: userInfo().username,
-        edge_node: placement,
+        edge_node: {
+          ...placement,
+          ...inferenceAdmission(
+            definition.workers?.find((worker) => worker.id === node)
+          ),
+        },
         edge_catalog: inference.catalog,
         ...variables(credentials),
       }),

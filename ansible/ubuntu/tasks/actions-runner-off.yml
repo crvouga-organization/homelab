@@ -31,10 +31,17 @@
         state: absent
       register: runner_unit_removed
 
+    - name: Remove the owned shared CI budget
+      ansible.builtin.file:
+        path: /etc/systemd/system/homelabci.slice
+        state: absent
+      when: runner_slice_owned | bool
+      register: runner_slice_removed
+
     - name: Reload systemd after removing the runner unit
       ansible.builtin.systemd:
         daemon_reload: true
-      when: runner_unit_removed.changed
+      when: runner_unit_removed.changed or runner_slice_removed.changed
 
     - name: Remove the runner tree
       ansible.builtin.file:

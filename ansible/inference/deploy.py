@@ -11,10 +11,32 @@ FILES = ("engine.py", "cuda_engine.py", "node.py", "artifacts.py", "policy.json"
          "native.py", "ikllama.py", "mlx_adapter.py", "onnx_adapter.py", "mlx.lock", "onnx.lock")
 
 
+# The gateway refreshes admission fields while generations run. They do
+# not change an engine, its artifacts or its deployment acknowledgement.
+ADMISSION = ("draining", "rented", "hourlyRate", "currency")
+
+
+def runtime(node):
+    return {k: v for k, v in node.items() if k not in ADMISSION}
+
+
+def runtime_config(config):
+    if "nodes" in config:
+        return {**config, "nodes": {key: runtime(value) for key, value in config["nodes"].items()}}
+    return {**config, "node": runtime(config["node"])}
+
+
+def restart_required(path, desired):
+    try:
+        return runtime_config(json.loads(Path(path).read_text())) != runtime_config(desired)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return True
+
+
 def version(node, catalog):
     # A disconnected worker can miss a backend change even if the code is
     # unchanged. Bind its acknowledgement to the desired placement as well.
-    spec = {**node, "ssh": None}
+    spec = {**runtime(node), "ssh": None}
     pins = {s["model"]: catalog[s["model"]] for s in node["models"]}
     key = hashlib.sha256(json.dumps([spec, pins], sort_keys=True).encode())
     for name in FILES:

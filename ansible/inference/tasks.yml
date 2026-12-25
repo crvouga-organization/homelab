@@ -59,6 +59,8 @@
             [
               node.py,
               engine.py,
+              cuda_engine.py,
+              ikllama.py,
               native.py,
               variants.py,
               selection.py,
@@ -129,6 +131,21 @@
               register: inference_token_file
               no_log: true
 
+        - name: Check whether the inference runtime needs replacement
+          ansible.builtin.command:
+            argv:
+              - '{{ inference_home }}/.local/share/mise/shims/python3'
+              - '-B'
+              - '-c'
+              - |
+                import deploy, json, sys
+                print("replace" if deploy.restart_required("config.json", json.load(sys.stdin)) else "keep")
+            chdir: '{{ inference_root }}'
+            stdin: '{{ fleet_inference | to_nice_json }}'
+          register: inference_replacement
+          changed_when: false
+          when: not ansible_check_mode
+          no_log: true
         - name: Declare inference placement and approved downloads
           ansible.builtin.copy:
             content: '{{ fleet_inference | to_nice_json }}'
@@ -180,7 +197,7 @@
     - name: Determine whether to replace the gateway
       ansible.builtin.set_fact:
         inference_reload: >-
-          {{ fleet_inference is not defined or inference_code.changed or inference_config.changed
+          {{ fleet_inference is not defined or inference_code.changed or (inference_config.changed and inference_replacement.stdout | default('replace') == 'replace')
              or inference_binary is changed or inference_token_file is changed
              or inference_engines.changed or inference_agent.changed or inference_credentials.changed }}
 

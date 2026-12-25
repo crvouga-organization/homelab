@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 588 codes; 125 need a person.
+There are 591 codes; 125 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -314,6 +314,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `RUNNER_NAME`: a declared runner name is longer than GitHub allows. Shorten `globalNamespace`, `name`, or the worker id. **Needs a person.**
 - `RUNNER_START_FAILED`: the runner process did not stay up. Run `homelab converge` and read the worker's journal for `homelab-actions-runner`.
 - `RUNNER_UNIT_UNHEALTHY`: a declared static runner systemd unit on the worker is inactive, not enabled for boot, or not set to restart unconditionally. Run `homelab converge` on the manager and inspect the worker's journal for `homelab-actions-runner`.
+- `RUNNER_SLICE_OWNER_CONFLICT`: an unmanaged systemd slice already owns the CI resource limits. Inspect homelabci.slice and move the conflicting unit before converging again.
 - `RUNNER_APPLY_FAILED`: the worker helper answered with something other than a result it is allowed to report. Run `homelab converge`.
 - `RUNNERS_GROUP_ACCESS`: converge could not create or narrow the declared runner group. Run `homelab converge`. When it repeats, confirm the App can manage runner groups.
 - `RUNNERS_GROUP_UNREADABLE`: the GitHub App could not read runner groups. Give it `organization_self_hosted_runners` and run `homelab converge`.
@@ -758,6 +759,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `MANAGER_JOB_LOG_ROTATION_MISSING`: manager job log rotation missing: the newsyslog drop-in the grant installs is missing or outdated. **Needs a person.**
 - `MANAGER_PLAYBOOK_CHECK_FAILED`: manager playbook check failed: nothing was applied.
 - `MANAGER_PLAYBOOK_FAILED`: manager playbook failed.
+- `INFERENCE_REPLICAS_REQUIRE_FLEET`: a scoped run would change a fleet placement decision. Preview and apply a full converge so the manager and workers use the same assignments.
+- `INFERENCE_REPLICAS_UNAVAILABLE`: the requested replicas did not fit. Inspect `homelab capabilities --json`, worker permissions and node budgets. Restore the missing runtime, capacity or connectivity and repeat the preview.
 - `INFERENCE_CREDENTIALS_INVALID`: The manager could not read two distinct gateway keys. Check the provider login and the [inference key requirements](inference.md), then converge again.
 - `INFERENCE_ORIGIN_CREDENTIALS_REQUIRED`: a worker has an inference placement but no origin or tunnel credential, neither installed nor readable with its own login. Declare `inference-origin-token` and `inference-tunnel-token` ([inference](inference.md#cloudflare-worker-gateway)) and let that worker's login read them, then converge again. **Needs a person.**
 - `INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE`: the inference origin or its tunnel did not install or does not stay up on this worker. Read `journalctl --user -u homelab-inference-origin` and `journalctl -u homelab-inference-tunnel` there and check free disk, then converge again.

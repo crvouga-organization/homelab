@@ -91,9 +91,9 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
   start at login and removes the app and its user data from the manager.
   Either way it runs its own Beszel agent,
   so it is always a system on the hub.
-  When `github.runners` is declared, each worker runs that fixed count of
-  persistent runners. The manager does not run them. It only unloads the
-  old listener.
+  When `github.runners` is declared, each worker permitted to run `ci`
+  runs that fixed count of persistent runners. The manager registers
+  them and unloads the old listener.
 - Workers depend on it, so it never sleeps on AC power
   (`pmset` in `ansible/macos/policy.json`, checked as `manager:power` and
   applied by `ansible/macos/manager.yml` on every `sync` once an

@@ -135,3 +135,10 @@ Feature: converge --dry-run says what a sync would change, and changes nothing
       And the fleet configuration to apply gives the worker "worker-one" the features {"containers": true}
       When the plan from "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" is made for the machines "worker-one"
       Then the plan removes nothing
+
+    Scenario: Removing development and CI previews cleanup even when the fleet settings remain
+      Given the fleet keeps Actions runners and the "web" profile but changes "worker-one" to "infrastructure" only
+      When the plan from "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" is made for the machines "worker-one, worker-two"
+      Then the plan removes from "worker-one":
+        | managed headless Chromium builds |
+        | managed GitHub Actions runners   |

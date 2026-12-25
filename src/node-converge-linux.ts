@@ -21,7 +21,7 @@ import { IDES } from './ide';
 import { enabled, settingsChecks } from './ide/orchestrate';
 import { idesOf } from './ide/definition';
 import { fleet, secretVia } from './fleet-config';
-import { githubPolicy } from './github/policy';
+import { hasWorkerRunners } from './github/policy';
 import { convergeAccountPassword } from './account-password';
 import { disposableStorage, rebootsWhileBusy } from './definition';
 import { managedT3 } from '../bootstrap/native-t3';
@@ -222,6 +222,7 @@ async function applyBaseline(
 ): Promise<{ cached: boolean; checks: Check[] }> {
   const user = userInfo();
   const features = workerFeatures(fleet, node);
+  const runners = hasWorkerRunners(fleet, node);
   const ubuntu = resolve(root, 'ansible/ubuntu');
   return ubuntuBaseline(
     run,
@@ -248,14 +249,14 @@ async function applyBaseline(
         fleet_storage_target_used_percent: fleet.storage?.targetUsedPercent,
         // Whether an overdue reboot may end agent turns (tasks/updates.yml).
         fleet_reboot_while_busy: rebootsWhileBusy(fleet),
-        actions_runners: githubPolicy(fleet).runners !== undefined,
+        actions_runners: runners,
       }),
     },
     {
       name: 'ubuntu-baseline',
       sources: [ubuntu, resolve(root, 'ansible/github')],
       force,
-      verify: () => baselineServicesActive(run, features),
+      verify: () => baselineServicesActive(run, features, runners),
     }
   );
 }
@@ -263,16 +264,21 @@ async function applyBaseline(
 /** Cheap probe for what the baseline owns: system services and user timers. */
 async function baselineServicesActive(
   run: Runner,
-  features: WorkerFeatures
+  features: WorkerFeatures,
+  runners: boolean
 ): Promise<boolean> {
-  const declared = githubPolicy(fleet).runners !== undefined;
   const helper = await run(['test', '-x', ubuntuPolicy.actionsRunner.helper]);
   const runner = await run([
     'test',
     '-x',
     `${ubuntuPolicy.actionsRunner.root}/install/run.sh`,
   ]);
-  if (declared !== (helper.ok && runner.ok)) return false;
+  if (helper.ok !== runners || runner.ok !== runners) return false;
+  if (
+    runners &&
+    !(await run(['test', '-f', '/etc/systemd/system/homelabci.slice'])).ok
+  )
+    return false;
   const system = await run([
     'systemctl',
     'is-active',

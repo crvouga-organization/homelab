@@ -26,11 +26,11 @@ Feature: A private worker monitoring snapshot on the manager
     When the operator runs "homelab check --dashboard"
     Then it exits with 0
     And the HTML dashboard shows:
-      | worker     | status      | CPU load    | memory      | PSI         | restarts    |
-      | worker-one | Degraded    | 1.25        | 60%         | 0.5%        | 4           |
-      | worker-two | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable |
+      | worker     | workloads                                  | status      | CPU load    | memory      | PSI         | restarts    |
+      | worker-one | development, ci, inference, infrastructure | Degraded    | 1.25        | 60%         | 0.5%        | 4           |
+      | worker-two | development, ci, inference, infrastructure | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable |
     And the dashboard did not read gateway metrics
-    And nothing it answers contains "inference"
+    And nothing it answers contains "<h2>Inference</h2>"
     And only these programs were run:
       | ssh |
 
@@ -46,9 +46,9 @@ Feature: A private worker monitoring snapshot on the manager
       | 20          | probe |       |
     When the operator runs "homelab check --dashboard"
     Then the HTML dashboard shows:
-      | worker     | status  | CPU load    | memory      | PSI         | restarts    |
-      | worker-one | Reached | 0           | 80%         | Unavailable | 0           |
-      | worker-two | Parked  | Unavailable | Unavailable | Unavailable | Unavailable |
+      | worker     | workloads                                  | status  | CPU load    | memory      | PSI         | restarts    |
+      | worker-one | development, ci, inference, infrastructure | Reached | 0           | 80%         | Unavailable | 0           |
+      | worker-two | development, ci, inference, infrastructure | Parked  | Unavailable | Unavailable | Unavailable | Unavailable |
     And in the answer, the worker "worker-two" has:
       | t3Probes24h | null |
       | findings    | []   |
@@ -64,8 +64,8 @@ Feature: A private worker monitoring snapshot on the manager
       """
     When the operator runs "homelab check --dashboard --node worker-one"
     Then the HTML dashboard shows:
-      | worker     | status  | CPU load | memory | PSI | restarts    |
-      | worker-one | Reached | 0.5      | 80%    | 0%  | Unavailable |
+      | worker     | workloads                                  | status  | CPU load | memory | PSI | restarts    |
+      | worker-one | development, ci, inference, infrastructure | Reached | 0.5      | 80%    | 0%  | Unavailable |
     And in the answer, the worker "worker-one" has:
       | t3Probes24h | null                       |
       | findings    | [{"id":"memory-pressure"}] |
@@ -135,6 +135,72 @@ Feature: A private worker monitoring snapshot on the manager
     Then in the answer, the worker "worker-one" has:
       | t3Probes24h   | {"recoveries":0,"lastRecoveryIntervalSeconds":null,"lastOk":false} |
       | blockedWorkMs | null                                                               |
+
+  Rule: Native vLLM measurements describe one worker and one running model
+
+    Background:
+      Given inference is configured on these machines:
+        | id         | model | backend | hourlyRate | currency | note    |
+        | worker-one | tiny  | cuda    | 3.6        | EUR      | private |
+        | worker-two | tiny  | cuda    | 1.5        |          |         |
+
+    Scenario: Cost compares a full worker hour with the throughput measured during the same interval
+      Given the gateway snapshot from 4 seconds ago reads:
+        """
+        {"sampledAt":$TIME,"queue":0,"rejected":0,"nodes":{
+          "worker-one":{"health":"degraded","hourlyRate":99,"currency":"private",
+            "hardware":{"ramMiB":8192,"availableMiB":4096,"gpuUtilization":90,"gpuPowerWatts":100,"gpuTemperatureC":71,"vramMiB":4096,"vramFreeMiB":512},
+            "models":{"tiny":{"engine":"vllm","health":"busy","effectiveSlots":1,"recoveries":2,"candidates":["vllm","sglang","tensorrt-llm"],"benchmark":{"vllm":20,"sglang":15,"tensorrt-llm":10},
+              "loaded":true,"cached":true,"failed":false,"active":1,"slots":2,"requests":10,"errors":1,"latencyMs":100,"tokensPerSecond":0,
+              "stats":{"memoryMiB":1024,"vllm":{"sampledAt":$TIME,"windowSeconds":10,"promptTokens":800,"generatedTokens":200,"promptTokensPerSecond":80,"generatedTokensPerSecond":20,
+                "ttftMeanMs":125,"prefixCacheHitRate":0.8,"dflashAcceptanceRate":0.6,"requestsFailedTotal":0,"requestsAbortedTotal":1,"label":"private"}}}}
+          }
+        }}
+        """
+      When the operator runs "homelab check --dashboard --node worker-one"
+      Then the HTML dashboard includes:
+        | Health: degraded                                                        |
+        | busy, 2 recoveries</td><td>1 / 1                                        |
+        | <td>20</td><td>vllm</td>                                               |
+        | Prompt: 80 tokens/s                                                     |
+        | Mean time to first token: 125 ms                                        |
+        | Prefix cache hits: 80%                                                  |
+        | DFlash acceptance: 60%                                                  |
+        | Failures: 0 · Aborts: 1                                                 |
+        | 10 EUR (prompt + generated) · 50 EUR (generated only)                   |
+      And it answers with at least:
+        """
+        {"inference":{"nodes":{"worker-one":{"health":"degraded","hardware":{"gpuTemperatureC":71,"gpuPowerWatts":100},"models":{"tiny":{
+          "health":"busy","effectiveSlots":1,"recoveries":2,"tokensPerSecond":20,"benchmark":{"sglang":15,"tensorrt-llm":10},
+          "stats":{"vllm":{"windowSeconds":10,"generatedTokensPerSecond":20,"requestsFailedTotal":0}},
+          "cost":{"currency":"EUR","hourlyRate":3.6,"windowSeconds":10,"promptTokens":800,"generatedTokens":200,"perMillionTokens":10,"perMillionGeneratedTokens":50}
+        }}}}}}
+        """
+      And nothing it answers contains "private"
+
+    Scenario Outline: Missing or unsafe measurements leave the engine and gateway counters visible without a price
+      Given the gateway snapshot from 1 seconds ago reads:
+        """
+        {"sampledAt":$TIME,"queue":0,"rejected":0,"nodes":{
+          "<worker>":{"hardware":{"ramMiB":8192,"availableMiB":4096,"gpuUtilization":0,"vramMiB":4096,"vramFreeMiB":512},
+            "models":{"tiny":{"engine":"<engine>","loaded":true,"cached":true,"failed":false,"active":0,"slots":2,"requests":10,"errors":2,"latencyMs":100,"tokensPerSecond":0,
+              "stats":{"vllm":<sample>}}}}
+        }}
+        """
+      When the operator runs "homelab check --dashboard --node <worker>"
+      Then in the answer, "inference.nodes.<worker>.models.tiny.engine" is "<engine>"
+      And in the answer, "inference.nodes.<worker>.models.tiny.errors" is 2
+      And nothing it answers contains "perMillion"
+      And nothing it answers contains "private"
+
+      Examples:
+        | worker     | engine       | sample                                                                                        |
+        | worker-one | vllm         | {"sampledAt":$TIME,"windowSeconds":10,"promptTokens":0,"generatedTokens":0}                     |
+        | worker-one | vllm         | {"sampledAt":1,"windowSeconds":10,"promptTokens":200,"generatedTokens":150}                    |
+        | worker-one | vllm         | {"sampledAt":$TIME,"windowSeconds":10,"generatedTokens":150,"prefixCacheHitRate":"private"}    |
+        | worker-one | sglang       | {"sampledAt":$TIME,"windowSeconds":10,"generatedTokens":150}                                  |
+        | worker-one | tensorrt-llm | null                                                                                          |
+        | worker-two | vllm         | {"sampledAt":$TIME,"windowSeconds":10,"promptTokens":500,"generatedTokens":150}                 |
 
   Rule: The dashboard shows only current measurements for configured inference machines
 

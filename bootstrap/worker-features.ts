@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { allowsWorkload } from './worker-workloads';
 
 /** Every worker is headless: T3 runs as the pinned native server, a lingering
  * user service, and the machine boots to multi-user.target with no display
@@ -88,7 +89,16 @@ export function workerFeatures(
   const own = workers
     .filter(record)
     .find((entry) => node !== undefined && entry['id'] === node);
-  return over(over(DEFAULT_FEATURES, policy['features']), own?.['features']);
+  // A dedicated inference worker needs no Docker engine. Keep the fleet's
+  // defaults for builds and infrastructure, and respect an explicit feature
+  // on this machine (for example, a containerised local runtime).
+  const inherited =
+    allowsWorkload(definition, node, 'development') ||
+    allowsWorkload(definition, node, 'ci') ||
+    allowsWorkload(definition, node, 'infrastructure')
+      ? over(DEFAULT_FEATURES, policy['features'])
+      : { containers: false };
+  return over(inherited, own?.['features']);
 }
 
 /** The features of this worker in the fleet configuration converge

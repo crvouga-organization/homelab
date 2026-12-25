@@ -89,6 +89,23 @@
         - session.py
         - variants.py
       register: edge_runtime
+    - name: Check whether the inference runtime needs replacement
+      become: true
+      become_user: '{{ edge_user }}'
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - '-B'
+          - '-c'
+          - |
+            import deploy, json, sys
+            print("replace" if deploy.restart_required("edge-origin.json", json.load(sys.stdin)) else "keep")
+        chdir: '{{ edge_root }}'
+        stdin: '{{ {"id": edge_id, "node": edge_node, "catalog": edge_catalog, "port": edge_origin_port} | to_nice_json }}'
+      register: edge_replacement
+      changed_when: false
+      when: not ansible_check_mode
+      no_log: true
     - name: Declare the local inference placement
       ansible.builtin.copy:
         content: '{{ {"id": edge_id, "node": edge_node, "catalog": edge_catalog, "port": edge_origin_port} | to_nice_json }}'
@@ -178,7 +195,7 @@
         scope: user
         enabled: true
         daemon_reload: '{{ edge_origin_unit.changed }}'
-        state: '{{ (edge_runtime.changed or edge_config.changed or edge_engines.changed or edge_origin_credential.changed or edge_origin_unit.changed) | ternary("restarted", "started") }}'
+        state: "{{ (edge_runtime.changed or (edge_config.changed and edge_replacement.stdout | default('replace') == 'replace') or edge_engines.changed or edge_origin_credential.changed or edge_origin_unit.changed) | ternary('restarted', 'started') }}"
     - name: Verify the local origin requires authentication
       ansible.builtin.uri:
         url: 'http://127.0.0.1:{{ edge_origin_port }}/status'

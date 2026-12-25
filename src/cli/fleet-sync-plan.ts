@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import type { Standing } from '../state/sync';
 import type { Runner } from '../types';
 import { featureRemovals, workerFeatures } from '../worker-features';
+import { workerSelection } from '../../bootstrap/worker-tools';
+import { hasWorkerRunners } from '../github/policy';
 
 /** A tool whose pin changes between the applied and the selected revision. */
 export interface ToolChange {
@@ -162,7 +164,7 @@ export async function syncPlan(
   };
 }
 
-/** Per worker, what turning its features off removes. Nothing is known to
+/** Per worker, what turning features or workloads off removes. Nothing is known to
  * be removed from a worker the applied configuration does not name. */
 function removals(
   nodes: string[],
@@ -194,6 +196,16 @@ function removals(
       workerFeatures(definitions.selected, node),
       typeof network?.user === 'string' ? network.user : 'the worker user'
     );
+    if (
+      workerSelection(definitions.applied, node).profiles.includes('web') &&
+      !workerSelection(definitions.selected, node).profiles.includes('web')
+    )
+      removes.push('managed headless Chromium builds');
+    if (
+      hasWorkerRunners(definitions.applied, node) &&
+      !hasWorkerRunners(definitions.selected, node)
+    )
+      removes.push('managed GitHub Actions runners');
     return removes.length ? [{ node, removes }] : [];
   });
 }

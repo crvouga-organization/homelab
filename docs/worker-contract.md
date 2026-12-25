@@ -52,7 +52,9 @@ What a worker is built with beyond the base is declared in `fleet.json`:
 fleet-wide under `worker.features`, or for one worker under its own
 `features`. Each block may name a `preset` first; its own fields override
 it. A fleet that names no feature gets what every worker had before features
-existed.
+existed. Workers dedicated to inference and workers with an empty workload
+list start with containers off. To use Docker there, set `features.containers`
+to `true` on that worker.
 
 | Feature      | Values          | Default    | What it decides                                                                                                                                    |
 | ------------ | --------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,10 +73,11 @@ membership. `converge --dry-run` lists what each worker will lose (`plan`,
 under `removals`), and `worker:features` reports what the run removed and
 fails with `WORKER_FEATURE_REMOVAL_INCOMPLETE` while any of it remains.
 
-Actions runners are not a worker feature. When `github.runners` is declared,
-every worker runs the declared count as `homelab-runner`: no developer home,
-no sudo and no docker group. The unit stays up. The manager does not run a
-job and does not choose which worker gets one.
+When `github.runners` is declared, workers permitted to run `ci` run the
+declared count as `homelab-runner`. These jobs have no developer home, sudo
+or Docker group. All runners on a worker share [one resource
+budget](github.md#self-hosted-runners). The manager registers the runners
+and GitHub assigns jobs to them.
 
 ### Every worker is headless
 

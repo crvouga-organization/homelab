@@ -41,6 +41,16 @@ Feature: A fleet can declare immutable models and where to run them
     When the fleet configuration is judged by the schema and by the parser
     Then both accept it
 
+  Scenario: A dedicated inference worker can build a declared CPU engine without a development profile
+    Given the fleet configuration sets the "workloads" of the worker "worker-one" to ["inference"]
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.device" to "cpu"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.engine" to "ik_llama.cpp"
+    And the doctor of the checkout reports ok, with these checks:
+      | id  | status | detail |
+      | bun | pass   | 1.4.4  |
+    When the toolchain of the worker "worker-one" in the checkout at "/repo" is checked
+    Then the doctor was run with "--json --worker --tools cmake --no-containers"
+
   Scenario: A placement may say how much of a prompt is read at once
     Given the fleet configuration sets "services.inference.nodes.worker-one.models.0.batch" to 2048
     When the fleet configuration is judged by the schema and by the parser

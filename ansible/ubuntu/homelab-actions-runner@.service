@@ -6,6 +6,8 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
+Slice=homelabci.slice
+Nice=10
 User=homelab-runner
 Group=homelab-runner
 WorkingDirectory=/var/lib/homelab-actions-runner/instances/%i

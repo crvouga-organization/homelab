@@ -1,4 +1,4 @@
-import { declareFleet } from '../../support/fleet';
+import { declareFleet, workersOf } from '../../support/fleet';
 import { expect } from 'bun:test';
 import { succeeded } from '../../support/commands';
 import type { DataTable } from '../../support/gherkin';
@@ -65,16 +65,16 @@ Given(
   (world, table: DataTable) => {
     declareFleet(world, (fleet) => {
       const nodes = Object.fromEntries(
-        table.hashes().map(({ id, model }) => [
+        table.hashes().map(({ id, model, backend = 'cpu' }) => [
           id,
           {
-            backend: 'cpu',
+            backend,
             reserveMiB: 0,
             budgetMiB: 4096,
             models: [
               {
                 model,
-                device: 'cpu',
+                device: backend === 'cuda' ? 'CUDA0' : 'cpu',
                 slots: 2,
                 context: 4096,
                 threads: 4,
@@ -88,15 +88,33 @@ Given(
         ])
       );
       const catalog = Object.fromEntries(
-        table.hashes().map(({ model }) => [
+        table.hashes().map(({ model, backend }) => [
           model,
-          {
-            url: `https://huggingface.co/example/tiny/resolve/${'a'.repeat(40)}/quant/tiny.gguf`,
-            sha256: 'b'.repeat(64),
-            bytes: 4096,
-          },
+          backend === 'cuda'
+            ? {
+                huggingface: {
+                  repo: 'example/tiny',
+                  revision: 'a'.repeat(40),
+                  quantization: 'FP8',
+                  weightsBytes: 4096,
+                },
+              }
+            : {
+                url: `https://huggingface.co/example/tiny/resolve/${'a'.repeat(40)}/quant/tiny.gguf`,
+                sha256: 'b'.repeat(64),
+                bytes: 4096,
+              },
         ])
       );
+      for (const { id, hourlyRate, currency, note } of table.hashes()) {
+        if (!hourlyRate) continue;
+        const worker = workersOf(fleet).find((row) => row['id'] === id)!;
+        worker['billing'] = {
+          hourlyRate: Number(hourlyRate),
+          currency: currency || undefined,
+          note: note || undefined,
+        };
+      }
       Object.assign(fleet['services'] as object, {
         inference: { nodes, catalog },
       });
@@ -107,7 +125,7 @@ Given(
 Given(
   'the gateway snapshot from {int} seconds ago reads:',
   (world, age: number, contents: string) => {
-    machine(world).inferenceSnapshot = contents.replace(
+    machine(world).inferenceSnapshot = contents.replaceAll(
       '$TIME',
       String(Date.now() / 1000 - age)
     );

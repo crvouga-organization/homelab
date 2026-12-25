@@ -141,7 +141,7 @@ export function headlessShell(arch: string = process.arch): string {
   const { version, amd64, arm64 } = policy.browser.headlessShell;
   const build = arch === 'arm64' ? arm64 : amd64;
   const directory = build.archive.split('/').pop()!;
-  return `/opt/personal-fleet/browser/${version}/${directory}/chrome-headless-shell`;
+  return `${policy.browser.root}/${version}/${directory}/chrome-headless-shell`;
 }
 
 /** A worker with the web profile launches the pinned headless Chromium,

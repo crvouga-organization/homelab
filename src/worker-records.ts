@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { workloadFields } from './workload-policy';
+import type { Workload } from '../bootstrap/worker-workloads';
 import { z } from 'zod';
 import { record } from './config';
 import { DefinitionError, HOST_KEY, parseT3ConnectOrigin } from './definition';
@@ -29,6 +31,8 @@ export interface WorkerRecord {
   /** The port the worker's T3 server listens on; 3773 when absent. */
   t3Port?: number;
   t3ConnectOrigin?: string;
+  workloads?: Workload[];
+  draining?: boolean;
   labels?: Record<string, string>;
   billing?: { hourlyRate: number; currency?: string; note?: string };
 }
@@ -57,6 +61,8 @@ const RECORD_FIELDS = [
   't3ConnectOrigin',
   'labels',
   'billing',
+  'workloads',
+  'draining',
 ];
 /** Port of the worker T3 server when a record names none. */
 const T3_PORT = 3773;
@@ -111,6 +117,7 @@ const WorkerRecordSchema = z.strictObject(
       .optional(),
     t3Port: portSchema.optional(),
     t3ConnectOrigin: z.unknown().optional(),
+    ...workloadFields,
     labels: z.unknown().optional(),
     billing: z.unknown().optional(),
   },
@@ -195,6 +202,8 @@ export function recordWorker(entry: WorkerRecord): Record<string, unknown> {
     ...(entry.t3ConnectOrigin
       ? { t3ConnectOrigin: entry.t3ConnectOrigin }
       : {}),
+    ...(entry.workloads ? { workloads: entry.workloads } : {}),
+    ...(entry.draining !== undefined ? { draining: entry.draining } : {}),
     ...(entry.labels ? { labels: entry.labels } : {}),
     ...(entry.billing ? { billing: entry.billing } : {}),
     origin: 'records',

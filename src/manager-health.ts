@@ -3,7 +3,7 @@ import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import macos from '../ansible/macos/policy.json';
 import { fleet } from './fleet-config';
-import { githubPolicy } from './github/policy';
+import { githubPolicy, hasWorkerRunners } from './github/policy';
 import { managerRunnerGroupCheck } from './github/runners';
 import { launcherCheck } from './workstation-checks';
 import { diskGcReportCheck, readDiskGcReport } from './disk-gc-report';
@@ -21,6 +21,7 @@ export async function managerHealth(
     user: userInfo().username,
   }
 ): Promise<Check[]> {
+  const runners = githubPolicy(fleet).runners;
   return [
     await launcherCheck(run, home),
     await managerRelease(run),
@@ -36,11 +37,9 @@ export async function managerHealth(
     await managerJobLogs(run, home, user, uid),
     managerResourceCoverage(),
     await managerLegacyAgents(run, home, uid),
-    ...(githubPolicy(fleet).runners
-      ? [
-          await managerRunners(run, uid),
-          await managerRunnerGroupCheck(githubPolicy(fleet).runners!),
-        ]
+    ...(runners ? [await managerRunners(run, uid)] : []),
+    ...(runners && fleet.workers.some(({ id }) => hasWorkerRunners(fleet, id))
+      ? [await managerRunnerGroupCheck(runners)]
       : []),
   ];
 }
@@ -59,7 +58,7 @@ export async function managerRunners(run: Runner, uid: number): Promise<Check> {
       status: 'fail',
       summary: 'GITHUB_RUNNERS_LISTENER_LOADED',
       remedy: {
-        action: `Run homelab converge on the manager. It unloads ${label}. Each worker runs the count github.runners declares.`,
+        action: `Run homelab converge on the manager. It unloads ${label}. Each CI worker runs the count github.runners declares.`,
       },
     };
   return {

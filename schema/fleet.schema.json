@@ -59,15 +59,28 @@
           "additionalProperties": false,
           "required": ["worker", "architecture"],
           "properties": {
-            "worker": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
-            "architecture": { "enum": ["aarch64", "x86_64"] },
+            "worker": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,62}$"
+            },
+            "architecture": {
+              "enum": ["aarch64", "x86_64"]
+            },
             "memoryGiB": {
               "type": "integer",
               "minimum": 1,
               "maximum": 1048576
             },
-            "diskGiB": { "type": "integer", "minimum": 1, "maximum": 1048576 },
-            "hotC": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "diskGiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1048576
+            },
+            "hotC": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
             "pressurePercent": {
               "type": "integer",
               "minimum": 1,
@@ -293,6 +306,18 @@
           "origin": {
             "const": "records",
             "description": "Written by homelab for a worker read from workerRecords, in the copy it installs and stores; do not write it."
+          },
+          "workloads": {
+            "description": "Workloads permitted on this worker. An empty list retains management only.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "enum": ["development", "ci", "inference", "infrastructure"]
+            }
+          },
+          "draining": {
+            "description": "Stop admitting new work while existing jobs finish.",
+            "type": "boolean"
           }
         }
       }
@@ -380,17 +405,42 @@
       "additionalProperties": false,
       "description": "Default configuration for ephemeral cloud GPU rentals (homelab rent).",
       "properties": {
-        "provider": { "enum": ["auto", "tensordock", "runpod", "vast"] },
-        "gpu": { "enum": ["rtx-5090", "rtx-pro-6000-workstation"] },
-        "region": { "type": "string", "pattern": "^[A-Za-z0-9._ -]{1,64}$" },
-        "hours": { "type": "integer", "minimum": 1, "maximum": 336 },
-        "maxBudgetUsd": { "type": "number", "exclusiveMinimum": 0 },
-        "diskGiB": { "type": "integer", "minimum": 20, "maximum": 16384 },
-        "model": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
+        "provider": {
+          "enum": ["auto", "tensordock", "runpod", "vast"]
+        },
+        "gpu": {
+          "enum": ["rtx-5090", "rtx-pro-6000-workstation"]
+        },
+        "region": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._ -]{1,64}$"
+        },
+        "hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 336
+        },
+        "maxBudgetUsd": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "diskGiB": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 16384
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
         "engine": {
           "enum": ["auto", "vllm", "sglang", "tensorrt-llm", "llama.cpp"]
         },
-        "recordFile": { "type": "string", "minLength": 1, "maxLength": 512 }
+        "recordFile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
       }
     },
     "services": {
@@ -402,14 +452,18 @@
         "inference": {
           "type": "object",
           "properties": {
-            "gateway": { "const": "cloudflare-worker" },
+            "gateway": {
+              "const": "cloudflare-worker"
+            },
             "hostname": {
               "type": "string",
               "maxLength": 253,
               "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
               "description": "The public hostname of the Cloudflare Worker gateway. check --workers asks GET /v1/models there."
             },
-            "credentials": { "enum": ["local", "provider"] },
+            "credentials": {
+              "enum": ["local", "provider"]
+            },
             "cloudflare": {
               "type": "object",
               "additionalProperties": false,
@@ -430,8 +484,14 @@
                 "originPort": {
                   "type": "integer",
                   "oneOf": [
-                    { "minimum": 1024, "maximum": 11434 },
-                    { "minimum": 11436, "maximum": 65535 }
+                    {
+                      "minimum": 1024,
+                      "maximum": 11434
+                    },
+                    {
+                      "minimum": 11436,
+                      "maximum": 65535
+                    }
                   ]
                 }
               }
@@ -450,7 +510,10 @@
                     "maxLength": 2048,
                     "pattern": "^https://huggingface\\.co/[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*/resolve/[0-9a-f]{40}/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.gguf$"
                   },
-                  "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
                   "bytes": {
                     "type": "integer",
                     "minimum": 4,
@@ -541,7 +604,9 @@
                         "type": "string",
                         "pattern": "^[0-9a-f]{40}$"
                       },
-                      "quantization": { "enum": ["NVFP4", "FP8", "BF16"] },
+                      "quantization": {
+                        "enum": ["NVFP4", "FP8", "BF16"]
+                      },
                       "license": {
                         "type": "string",
                         "minLength": 1,
@@ -566,7 +631,9 @@
                             "type": "string",
                             "pattern": "^[0-9a-f]{40}$"
                           },
-                          "method": { "enum": ["dflash", "mtp"] },
+                          "method": {
+                            "enum": ["dflash", "mtp"]
+                          },
                           "weightsBytes": {
                             "type": "integer",
                             "minimum": 0,
@@ -584,14 +651,20 @@
                 },
                 "additionalProperties": false,
                 "oneOf": [
-                  { "required": ["url", "sha256", "bytes"] },
+                  {
+                    "required": ["url", "sha256", "bytes"]
+                  },
                   {
                     "required": ["variants"],
-                    "propertyNames": { "enum": ["variants", "huggingface"] }
+                    "propertyNames": {
+                      "enum": ["variants", "huggingface"]
+                    }
                   },
                   {
                     "required": ["huggingface"],
-                    "propertyNames": { "const": "huggingface" }
+                    "propertyNames": {
+                      "const": "huggingface"
+                    }
                   }
                 ]
               }
@@ -624,7 +697,9 @@
                     "minimum": 1,
                     "maximum": 16777216
                   },
-                  "keepOneLoaded": { "type": "boolean" },
+                  "keepOneLoaded": {
+                    "type": "boolean"
+                  },
                   "models": {
                     "maxItems": 128,
                     "type": "array",
@@ -632,90 +707,64 @@
                       "type": "object",
                       "properties": {
                         "model": {
-                          "type": "string",
-                          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+                          "$ref": "#/$defs/modelFields/properties/model"
                         },
                         "engine": {
-                          "enum": [
-                            "auto",
-                            "llama.cpp",
-                            "ik_llama.cpp",
-                            "mlx",
-                            "onnx",
-                            "vllm",
-                            "sglang",
-                            "tensorrt-llm"
-                          ]
+                          "$ref": "#/$defs/modelFields/properties/engine"
                         },
                         "device": {
                           "type": "string",
                           "pattern": "^(?:cpu|(?:Vulkan|CUDA|MTL)(?:0|[1-9][0-9]?))$"
                         },
                         "slots": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 128
+                          "$ref": "#/$defs/modelFields/properties/slots"
                         },
                         "context": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 1048576
+                          "$ref": "#/$defs/modelFields/properties/context"
                         },
                         "threads": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 1024
+                          "$ref": "#/$defs/modelFields/properties/threads"
                         },
                         "memoryMiB": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 16777216
+                          "$ref": "#/$defs/modelFields/properties/memoryMiB"
                         },
-                        "tools": { "type": "boolean" },
+                        "tools": {
+                          "$ref": "#/$defs/modelFields/properties/tools"
+                        },
                         "state": {
                           "type": "string",
                           "enum": ["cached", "serve", "absent"]
                         },
                         "idleSeconds": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 86400
+                          "$ref": "#/$defs/modelFields/properties/idleSeconds"
                         },
-                        "draft": { "const": "mtp" },
+                        "draft": {
+                          "$ref": "#/$defs/modelFields/properties/draft"
+                        },
                         "batch": {
-                          "type": "integer",
-                          "minimum": 32,
-                          "maximum": 4096
+                          "$ref": "#/$defs/modelFields/properties/batch"
                         },
                         "kvCacheDtype": {
-                          "enum": [
-                            "auto",
-                            "nvfp4_swa_fp8",
-                            "nvfp4",
-                            "fp8",
-                            "bf16"
-                          ]
+                          "$ref": "#/$defs/modelFields/properties/kvCacheDtype"
                         },
                         "gpuMemoryUtilization": {
-                          "type": "number",
-                          "minimum": 0.1,
-                          "maximum": 0.98
+                          "$ref": "#/$defs/modelFields/properties/gpuMemoryUtilization"
                         },
-                        "prefixCaching": { "type": "boolean" },
+                        "prefixCaching": {
+                          "$ref": "#/$defs/modelFields/properties/prefixCaching"
+                        },
                         "speculativeTokens": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 32
+                          "$ref": "#/$defs/modelFields/properties/speculativeTokens"
                         },
                         "reasoningParser": {
-                          "type": "string",
-                          "pattern": "^[a-z0-9_-]{1,64}$"
+                          "$ref": "#/$defs/modelFields/properties/reasoningParser"
                         },
                         "toolCallParser": {
-                          "type": "string",
-                          "pattern": "^[a-z0-9_-]{1,64}$"
+                          "$ref": "#/$defs/modelFields/properties/toolCallParser"
                         },
-                        "strictGpuResidency": { "type": "boolean" }
+                        "strictGpuResidency": {
+                          "$ref": "#/$defs/modelFields/properties/strictGpuResidency"
+                        }
                       },
                       "required": [
                         "model",
@@ -733,6 +782,104 @@
                   }
                 },
                 "required": ["backend", "reserveMiB", "budgetMiB", "models"],
+                "additionalProperties": false
+              }
+            },
+            "placements": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 128,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "$ref": "#/$defs/modelFields/properties/model"
+                  },
+                  "engine": {
+                    "$ref": "#/$defs/modelFields/properties/engine"
+                  },
+                  "slots": {
+                    "$ref": "#/$defs/modelFields/properties/slots"
+                  },
+                  "context": {
+                    "$ref": "#/$defs/modelFields/properties/context"
+                  },
+                  "threads": {
+                    "$ref": "#/$defs/modelFields/properties/threads"
+                  },
+                  "memoryMiB": {
+                    "$ref": "#/$defs/modelFields/properties/memoryMiB"
+                  },
+                  "tools": {
+                    "$ref": "#/$defs/modelFields/properties/tools"
+                  },
+                  "idleSeconds": {
+                    "$ref": "#/$defs/modelFields/properties/idleSeconds"
+                  },
+                  "draft": {
+                    "$ref": "#/$defs/modelFields/properties/draft"
+                  },
+                  "batch": {
+                    "$ref": "#/$defs/modelFields/properties/batch"
+                  },
+                  "kvCacheDtype": {
+                    "$ref": "#/$defs/modelFields/properties/kvCacheDtype"
+                  },
+                  "gpuMemoryUtilization": {
+                    "$ref": "#/$defs/modelFields/properties/gpuMemoryUtilization"
+                  },
+                  "prefixCaching": {
+                    "$ref": "#/$defs/modelFields/properties/prefixCaching"
+                  },
+                  "speculativeTokens": {
+                    "$ref": "#/$defs/modelFields/properties/speculativeTokens"
+                  },
+                  "reasoningParser": {
+                    "$ref": "#/$defs/modelFields/properties/reasoningParser"
+                  },
+                  "toolCallParser": {
+                    "$ref": "#/$defs/modelFields/properties/toolCallParser"
+                  },
+                  "strictGpuResidency": {
+                    "$ref": "#/$defs/modelFields/properties/strictGpuResidency"
+                  },
+                  "backend": {
+                    "enum": ["cuda", "vulkan", "cpu"]
+                  },
+                  "replicas": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 64
+                  },
+                  "minVramMiB": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16777216
+                  },
+                  "assigned": {
+                    "description": "Last resolved workers and devices in the approved definition. Omit in the project.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "pattern": "^(?:cpu|(?:Vulkan|CUDA|MTL)(?:0|[1-9][0-9]?))$"
+                    }
+                  }
+                },
+                "required": [
+                  "model",
+                  "slots",
+                  "context",
+                  "threads",
+                  "memoryMiB",
+                  "tools",
+                  "idleSeconds",
+                  "backend",
+                  "replicas"
+                ],
                 "additionalProperties": false
               }
             }
@@ -1488,7 +1635,10 @@
                       "type": "string",
                       "pattern": "^[A-Za-z0-9._/-]+$"
                     },
-                    "field": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
                   },
                   "description": "Optional: manager-only TensorDock REST API v2 token for homelab rent."
                 },
@@ -1501,7 +1651,10 @@
                       "type": "string",
                       "pattern": "^[A-Za-z0-9._/-]+$"
                     },
-                    "field": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
                   },
                   "description": "Optional: manager-only RunPod REST API v2 token for homelab rent."
                 },
@@ -1514,7 +1667,10 @@
                       "type": "string",
                       "pattern": "^[A-Za-z0-9._/-]+$"
                     },
-                    "field": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
                   },
                   "description": "Optional: manager-only Vast.ai REST API token for homelab rent."
                 }
@@ -1781,6 +1937,92 @@
     "nativeSsh": {
       "type": "boolean",
       "description": "Opt in to native Tailscale SSH on the manager and enrolled workers, validated with fresh unattended SSH in both directions."
+    }
+  },
+  "$defs": {
+    "modelFields": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+        },
+        "engine": {
+          "enum": [
+            "auto",
+            "llama.cpp",
+            "ik_llama.cpp",
+            "mlx",
+            "onnx",
+            "vllm",
+            "sglang",
+            "tensorrt-llm"
+          ]
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128
+        },
+        "context": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "threads": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "memoryMiB": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216
+        },
+        "tools": {
+          "type": "boolean"
+        },
+        "idleSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "draft": {
+          "const": "mtp"
+        },
+        "batch": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 4096
+        },
+        "kvCacheDtype": {
+          "enum": ["auto", "nvfp4_swa_fp8", "nvfp4", "fp8", "bf16"]
+        },
+        "gpuMemoryUtilization": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 0.98
+        },
+        "prefixCaching": {
+          "type": "boolean"
+        },
+        "speculativeTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "reasoningParser": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,64}$"
+        },
+        "toolCallParser": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,64}$"
+        },
+        "strictGpuResidency": {
+          "type": "boolean"
+        }
+      }
     }
   }
 }

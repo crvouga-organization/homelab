@@ -1,3 +1,10 @@
+import { inventoryServices } from './capabilities';
+import {
+  planDescription,
+  resolvedInference,
+  retainedReplicas,
+  selectReplicas,
+} from './inference-placement';
 import { withMachineLock } from '../machine/lock';
 import type { ManagerReport } from '../manager-sync';
 import { localCheckoutRevision } from '../machine/local-source';
@@ -482,7 +489,7 @@ async function workerCopies(
 }
 
 /** The preview of a run for the chosen revision, or the run itself. */
-function previewOrApply(
+async function previewOrApply(
   options: FleetSyncOptions,
   settings: Settings,
   state: Enrollment | null,
@@ -499,19 +506,62 @@ function previewOrApply(
     selection,
     ...replaced(state, revision),
   };
-  if (options.dryRun)
-    return preview(request, settings, {
+  const { services } = canonicalDefinition;
+  const inference = services.inference;
+  if (!inference?.placements) return execute();
+  const scoped = Boolean(options.node?.length);
+  const previous = retainedReplicas(
+    canonicalDefinition,
+    appliedDefinition(),
+    scoped
+  );
+  if (scoped && !previous)
+    return actionRequired(
+      'INFERENCE_REPLICAS_REQUIRE_FLEET',
+      'Run a full converge to assign replicas consistently across workers.',
+      revision
+    );
+  const plan =
+    previous ??
+    (await selectReplicas(canonicalDefinition, inventoryServices(run)));
+  const summary = planDescription(plan);
+  const short = plan.some(
+    (row) => Object.keys(row.assigned).length !== row.replicas
+  );
+  if (short)
+    return actionRequired(
+      'INFERENCE_REPLICAS_UNAVAILABLE',
+      'No changes made. Check homelab capabilities and the inference budgets. ' +
+        summary,
+      revision
+    );
+  services.inference = resolvedInference(inference, plan);
+  try {
+    const result = await execute();
+    return {
+      ...result,
+      data: { ...(result.data as object), placements: plan },
+      text: [summary, result.text].filter(Boolean).join('\n'),
+    };
+  } finally {
+    services.inference = inference;
+  }
+
+  function execute() {
+    if (options.dryRun)
+      return preview(request, settings, {
+        run,
+        root,
+        applied: state?.appliedRevision ?? null,
+        standing,
+      });
+    return authorizeAndApply(root, state, request, {
+      settings,
       run,
-      root,
-      applied: state?.appliedRevision ?? null,
+      revision,
       standing,
     });
-  return authorizeAndApply(root, state, request, {
-    settings,
-    run,
-    revision,
-    standing,
-  });
+  }
 }
 
 /** The approved revision a run for another one replaces. */
@@ -823,7 +873,8 @@ function applyLocked(
 ): Promise<CommandOutcome> {
   const { settings, run, revision } = context;
   const definition =
-    definitionSource().kind === 'file'
+    definitionSource().kind === 'file' ||
+    canonicalDefinition.services.inference?.placements
       ? JSON.stringify(canonicalDefinition, null, 2) + '\n'
       : undefined;
   // Read before this run records anything of its own.

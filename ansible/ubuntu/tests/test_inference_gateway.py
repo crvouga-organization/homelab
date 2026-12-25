@@ -87,6 +87,61 @@ class Nodes(unittest.TestCase):
         running.cancel()
         self.assertEqual(hung_up, ["late", "running"])
 
+    def test_recovery_waits_for_active_work_then_verifies_a_tool_round_trip(self):
+        self.engine.chat.return_value = [b"first", b"last"]
+        stream = self.node.run("chat", "small", {"messages": [{"role": "user", "content": "private"}]})
+        self.assertEqual(next(stream), b"first")
+        with self.assertRaises(node.Busy):
+            list(self.node.run("recover", "small", None))
+        self.engine.close.assert_not_called()
+        self.assertEqual(list(stream), [b"last"])
+        tool = dict(type="function", id="test", function=dict(name="ping", arguments="{}"))
+        self.engine.chat.side_effect = [
+            [json.dumps(dict(choices=[dict(message=dict(tool_calls=[tool]))])).encode()],
+            [b'{"choices":[{"message":{"content":"OK"}}]}'],
+        ]
+        list(self.node.run("recover", "small", None))
+        self.engine.close.assert_called_once()
+        self.assertEqual(self.engine.start.call_count, 2)
+        first, follow_up = (c.args[0] for c in self.engine.chat.call_args_list[1:])
+        self.assertEqual(first["tools"][0]["function"]["name"], "ping")
+        self.assertEqual(follow_up["messages"][-1], dict(role="tool", tool_call_id="test", content="OK"))
+        self.assertNotIn("private", str((first, follow_up)))
+        self.assertEqual(self.node.active["small"], 0)
+
+    def test_health_endpoint_alone_cannot_clear_a_broken_generation(self):
+        list(self.node.run("load", "small", None))
+        self.engine.healthy.return_value = False
+        self.node.expire()
+        self.engine.healthy.return_value = True
+        self.assertIn("small", self.node.unavailable)
+        self.node.specs["small"]["tools"] = False
+        self.engine.chat.return_value = [b'{"choices":[{"message":{"content":""}}]}']
+        with self.assertRaises(RuntimeError):
+            list(self.node.run("recover", "small", None))
+        self.assertNotIn("small", self.node.engines)
+        with self.assertRaises(RuntimeError):
+            list(self.node.run("chat", "small", {}))
+        self.engine.chat.return_value = [b'{"choices":[{"message":{"content":"OK"}}]}']
+        list(self.node.run("recover", "small", None))
+        self.assertNotIn("small", self.node.unavailable)
+
+    @patch.object(node, "PROBE_SECONDS", 0.05)
+    def test_hung_probe_is_cancelled_and_stop_releases_its_slot(self):
+        aborted = threading.Event()
+
+        def reply(body, started):
+            started(aborted.set)
+            self.assertTrue(aborted.wait(2))
+            yield b'{"choices":[{"message":{"content":"late"}}]}'
+
+        self.node.specs["small"]["tools"] = False
+        self.engine.chat.side_effect = reply
+        with self.assertRaises(RuntimeError):
+            list(self.node.run("recover", "small", None))
+        self.assertEqual(self.node.active["small"], 0)
+        self.assertNotIn("small", self.node.engines)
+
     def test_shared_cache_and_download_failure(self):
         self.node.specs["small"]["state"] = "absent"
         self.node.catalog["large"] = self.node.catalog["small"]
@@ -160,6 +215,124 @@ class Routing(unittest.TestCase):
             session.status = {"hardware": {"availableMiB": 4096},
                               "models": {"small": {"cached": True}}}
             session.sampled = time.monotonic()
+
+    def test_live_policy_reload_drains_without_retiring_active_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            session = self.router.sessions["first"]
+            with self.router.reserve("small", "first", {}) as (_, active):
+                path.write_text(json.dumps(dict(nodes=dict(first=dict(draining=True), second={}))))
+                self.router.reload_admission(path)
+                self.assertIs(session, self.router.sessions["first"])
+                self.assertEqual(active["active"], 1)
+                self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "draining")
+                with self.assertRaises(gateway.Failure) as failure:
+                    with self.router.reserve("small", "first", {}):
+                        self.fail()
+                self.assertEqual(failure.exception.status, 503)
+                self.assertEqual(self.router.models("first"), [])
+                with self.router.reserve("small", None, {}) as (route, _):
+                    self.assertEqual(route[0], "second")
+            self.assertEqual(active["active"], 0)
+            path.write_text(json.dumps(dict(id="first", node=dict(rented=True, hourlyRate=2, currency="USD"))))
+            self.router.reload_admission(path)
+            summary = self.router.snapshot()["nodes"]["first"]
+            self.assertEqual(summary["health"], "healthy")
+            self.assertTrue(summary["rented"])
+            self.assertEqual((summary["hourlyRate"], summary["currency"]), (2, "USD"))
+            self.assertEqual(self.router.models("first"), ["small"])
+
+    def test_capacity_and_health_precede_cost_and_degraded_slots_are_limited(self):
+        first, second = self.router.sessions.values()
+        first.node.update(rented=True, hourlyRate=1, currency="USD")
+        first.status["models"]["small"].update(loaded=True, stats=dict(generatedTokensPerSecond=250))
+        self.assertEqual(self.router.snapshot()["nodes"]["first"]["models"]["small"]["tokensPerSecond"], 250)
+        with self.router.reserve("small", None, {}) as (owned, _):
+            self.assertEqual(owned[0], "second")
+            with self.router.reserve("small", None, {}) as (overflow, _):
+                self.assertEqual(overflow[0], "first")
+        second.node.update(rented=True, hourlyRate=.5, currency="USD")
+        with self.router.reserve("small", None, {}) as (cheaper, _):
+            self.assertEqual(cheaper[0], "second")
+        second.node.update(currency="EUR")
+        with self.router.reserve("small", None, {}) as (warmer, _):
+            self.assertEqual(warmer[0], "first")
+        second.node.update(rented=False)
+        second.status["models"]["small"].update(degraded=True)
+        self.router.routes["second", "small"]["slots"] = 2
+        summary = self.router.snapshot()["nodes"]["second"]
+        self.assertEqual(summary["health"], "degraded")
+        self.assertEqual(summary["models"]["small"]["effectiveSlots"], 1)
+        with self.router.reserve("small", None, {}) as (healthy, _):
+            self.assertEqual(healthy[0], "first")
+            with self.router.reserve("small", None, {}) as (degraded, _):
+                self.assertEqual(degraded[0], "second")
+                self.assertEqual(self.router.snapshot()["nodes"]["second"]["health"], "busy")
+
+    def test_hot_pressured_stale_and_failed_models_are_never_forced_by_targeting(self):
+        session = self.router.sessions["first"]
+        state = session.status["models"]["small"]
+        state["loaded"] = True
+        for field, value in (("gpuTemperatureC", 85), ("availableMiB", 511), ("admissionMiB", 0)):
+            with self.subTest(field=field), patch.dict(session.status["hardware"], {field: value}):
+                self.assertEqual(self.router.models("first"), [])
+                self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "unavailable")
+        for problem in (dict(failed=True), dict(startFailed=True),
+                        dict(stats=dict(vllm=dict(kvCacheUtilization=.99))), dict(stats=dict(vllm=dict(requestsWaiting=1)))):
+            with self.subTest(problem=problem), patch.dict(state, problem):
+                self.assertEqual(self.router.models("first"), [])
+        session.sampled -= 45
+        self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "unavailable")
+        self.assertFalse(self.router.snapshot()["nodes"]["first"]["models"])
+
+    def test_malfunction_requires_a_successful_background_probe_after_cooldown(self):
+        session = self.router.sessions["first"]
+        stats = self.router.metrics["first", "small"]
+        with self.assertRaises(gateway.Failure):
+            with self.router.reserve("small", "first", {}):
+                raise gateway.Failure(502)
+        self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "recovering")
+        with patch.object(session, "rpc", side_effect=[gateway.Failure(502), []]) as rpc, \
+                patch.object(session, "refresh") as refresh:
+            self.router.schedule_recovery()
+            rpc.assert_not_called()
+            for attempt in range(2):
+                with self.router.lock:
+                    stats["retry"] = 0
+                    self.assertEqual(self.router.models("first"), [])
+                    self.router.schedule_recovery()
+                    self.router.schedule_recovery()
+                    self.assertTrue(self.router.lock.wait_for(lambda: not stats["probing"], 2))
+                self.assertEqual(rpc.call_count, attempt + 1)
+                self.assertEqual(rpc.call_args.args, ("recover", "small"))
+                if not attempt:
+                    self.assertGreater(stats["retry"], time.monotonic())
+                    self.assertEqual(self.router.models("first"), [])
+            refresh.assert_called_once()
+        self.assertEqual(self.router.models("first"), ["small"])
+        self.assertEqual((stats["recoveries"], stats["requests"], stats["errors"]), (1, 1, 1))
+
+    def test_a_dead_engine_is_recovered_without_a_client_only_when_idle_and_permitted(self):
+        session = self.router.sessions["first"]
+        state = session.status["models"]["small"]
+        state.update(startFailed=True, active=1)
+        stats = self.router.metrics["first", "small"]
+        with patch.object(session, "rpc", return_value=[]) as rpc, patch.object(session, "refresh") as refresh:
+            self.router.schedule_recovery()
+            state["active"] = 0
+            with patch.dict(session.node, draining=True):
+                self.router.schedule_recovery()
+            with patch.dict(session.status["hardware"], gpuTemperatureC=90):
+                self.router.schedule_recovery()
+            rpc.assert_not_called()
+            self.assertFalse(stats["probing"])
+            refresh.side_effect = lambda: state.update(startFailed=False, loaded=True)
+            with self.router.lock:
+                self.router.schedule_recovery()
+                self.assertTrue(self.router.lock.wait_for(lambda: not stats["probing"], 2))
+            rpc.assert_called_once_with("recover", "small", timeout=240)
+        self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "healthy")
+        self.assertEqual((stats["requests"], stats["recoveries"]), (0, 1))
 
     def test_routing(self):
         with self.router.reserve("small", None, {}) as (first, _):
@@ -558,9 +731,24 @@ class Routing(unittest.TestCase):
                     status, _, discovery = request("GET", "/status")
                     self.assertEqual(status, 200)
                     self.assertEqual(discovery["node"], "first")
+                    self.assertEqual(discovery["health"], "healthy")
+                    self.assertLess(abs(discovery["sampledAt"] - time.time()), 5)
+                    self.assertEqual(discovery["models"][0]["health"], "healthy")
                     self.assertEqual(discovery["models"][0]["slots"], 1)
                     self.assertIs(discovery["models"][0]["reclaim"], False)
                     route = "/v1/chat/completions"
+                    placement = self.router.sessions["first"].node
+                    with patch.dict(placement, draining=True, rented=True, hourlyRate=.5, currency="USD"):
+                        drained = request("GET", "/status")[2]
+                        self.assertEqual(drained["health"], "draining")
+                        self.assertEqual(drained["models"], [])
+                        self.assertTrue(drained["rented"])
+                        self.assertEqual((drained["hourlyRate"], drained["currency"]), (.5, "USD"))
+                        self.assertEqual(request("POST", route, reclaim=True)[:2], (503, "rejected"))
+                    state = self.router.sessions["first"].status["models"]["small"]
+                    with patch.dict(state, degraded=True), patch.dict(self.router.routes["first", "small"], slots=4):
+                        degraded = request("GET", "/status")[2]["models"][0]
+                        self.assertEqual((degraded["health"], degraded["slots"]), ("degraded", 2))
                     with patch.object(self.router, "ready", return_value=False):
                         self.assertEqual(request("POST", route)[:2], (503, "rejected"))
                     # Room only after unloading idle models: offered as such,

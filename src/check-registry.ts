@@ -266,7 +266,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'github:principal': 'The node is signed in to GitHub as its declared login.',
   'github:rate-limit': 'The GitHub rate limit left is above the warning floor.',
   'github:runners':
-    'Each worker runs the declared number of static runners, and the manager is not running the old listener.',
+    'Each CI worker runs the declared number of static runners, and the manager is not running the old listener.',
   'runners:group-access':
     'The runner group is limited to the declared repositories.',
   'github:sync':
