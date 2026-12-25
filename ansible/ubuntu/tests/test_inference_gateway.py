@@ -520,6 +520,45 @@ class Routing(unittest.TestCase):
         self.assertEqual([c.args[0] for c in rpc.call_args_list],
                          ["targeted-chat", "status", "targeted-chat"])
 
+    def test_cold_stream_drains_a_burst_before_sampling_over_the_same_pipe(self):
+        # A fast node writes more events than fit in one session queue before
+        # it can answer the status request on the same connection.
+        script = """
+import base64, json, sys
+def send(key, data):
+    print(json.dumps([key, base64.b64encode(data).decode() if data else None, None]), flush=True)
+sys.stdin.readline()
+key = json.loads(sys.stdin.readline())[0]
+for i in range(96):
+    send(key, b"data: %d\\n\\n" % i)
+send(key, b"data: [DONE]\\n\\n")
+send(key, None)
+key, action, _, _ = json.loads(sys.stdin.readline())
+assert action == 'status'
+send(key, b'{"models":{"small":{"loaded":true,"cached":true}},"hardware":{"availableMiB":4096}}')
+send(key, None)
+sys.stdin.read()
+"""
+        session = self.router.sessions["first"]
+        self.addCleanup(session.close)
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server, ThreadPoolExecutor(1) as pool, \
+                patch.object(session_module, "command", return_value=[sys.executable, "-c", script]):
+            server.router, server.token, server.admin = self.router, b"Bearer client", None
+            pool.submit(server.serve_forever, 0.01)
+            conn = http.client.HTTPConnection(*server.server_address, timeout=5)
+            try:
+                conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small", "stream": True}),
+                             {"Authorization": "Bearer client", "X-Homelab-Node": "first"})
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 200)
+                    expected = b"".join(b"data: %d\n\n" % i for i in range(96))
+                    self.assertEqual(response.read(), expected + b"data: [DONE]\n\n")
+                self.assertTrue(session.status["models"]["small"]["loaded"])
+                self.assertEqual(self.router.metrics["first", "small"]["errors"], 0)
+            finally:
+                conn.close()
+                server.shutdown()
+
     def stream(self, rpc, read):
         session = self.router.sessions["first"]
         with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
