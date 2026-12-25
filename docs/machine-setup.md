@@ -308,23 +308,13 @@ instruction files pointing to that same canonical document; Codex/OpenCode use
 `AGENTS.md` directly. Harness credentials and personal settings remain per machine. Bootstrap is authorized only when the user requests machine
 setup; fetching a public guide alone does not authorize installs or logins.
 
-### Pinned native T3 for Ubuntu fleet services
+### Native T3 for Ubuntu fleet services
 
-The shared setup owner verifies the Linux T3 release archive against the
-architecture-specific SHA-256 pins in `mise.toml` (`t3_version` and
-`t3_linux_*_sha256`). Artifacts live under `~/.local/share/personal/tools/`.
-Workstation uses that absolute executable for policy commands.
-
-Every worker is headless: it has no display manager, no graphical session and
-no GPU, and its only running T3 is the pinned T3 **server**. The pinned
-release ships the server as its own archive
-(`t3-<version>-linux-<arch>.tar.gz`, the `t3_version` and
-`t3_linux_*_sha256` pins, from the release's `SHA256SUMS`), which the
-toolchain already installs on every worker for policy commands. Its
-`t3 serve` runs the server the desktop app embeds, with no browser; the
-subcommand and its flags were read from the pinned release itself
-(`t3 serve --help` of `0.1.8-nightly.20261106.4262`, whose `--mode web`
-server answered `/.well-known/t3/environment` with that `serverVersion`).
+The toolchain resolves the latest T3 nightly, checks the architecture-specific
+archive against the release asset SHA-256 and verifies the extracted executable.
+The verified release metadata and archives live under `~/.local/share/personal/tools/`.
+The user timer checks for newer releases every two minutes. Workers run the
+headless server from `t3-<version>-linux-<arch>.tar.gz` without a display or GPU.
 
 `ansible/ubuntu/t3-headless.yml` declares `t3code-headless.service`, a user
 unit started by `default.target`: the designated user lingers, so it starts at

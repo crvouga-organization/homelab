@@ -17,32 +17,18 @@ Feature: converge --dry-run says what a sync would change, and changes nothing
         t3_version = "0.1.8-nightly.20261106.4262"
         """
 
-    Scenario: A pending T3 bump restarts a busy desktop immediately
+    Scenario: Removing the old T3 pin leaves nightly updates to each machine
       Given the revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" pins, in its mise.toml:
         """
         [tools]
         node = "26.13.0"
         gh = "2.106.0"
-
-        [vars]
-        t3_version = "0.1.9"
         """
       And between "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" and "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" these files change:
         | mise.toml |
       When the plan from "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" to "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" is made for the machines "worker-one"
-      Then the plan lists exactly these tool changes:
-        | tool | from                        | to    |
-        | t3   | 0.1.8-nightly.20261106.4262 | 0.1.9 |
-      And the plan restarts exactly:
-        | service | ends running turns |
-        | t3      | yes                |
-      And the restart of "t3" in the plan has no deadline
-      And the plan prints:
-        """
-        Plan: aaaaaaaaaaaa → bbbbbbbbbbbb on worker-one.
-          t3 0.1.8-nightly.20261106.4262 → 0.1.9
-          Restarts t3: T3 is upgraded on every worker and restarted at once, ending running agent turns.
-        """
+      Then the plan lists no tool change
+      And the plan restarts nothing
 
     Scenario: A rollout from inside T3 can preserve running turns
       Given the revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" pins, in its mise.toml:
@@ -60,30 +46,6 @@ Feature: converge --dry-run says what a sync would change, and changes nothing
       Then the plan restarts exactly:
         | service | ends running turns |
         | t3      | no                 |
-
-    Scenario: With --restart-busy, the plan says that running agent turns end
-      Given the revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" pins, in its mise.toml:
-        """
-        [tools]
-        node = "26.13.0"
-        gh = "2.106.0"
-
-        [vars]
-        t3_version = "0.1.9"
-        """
-      And between "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" and "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" these files change:
-        | mise.toml |
-      When the plan from "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" to "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" is made for the machines "worker-one", restarting a busy T3
-      Then the plan restarts exactly:
-        | service | ends running turns |
-        | t3      | yes                |
-      And the restart of "t3" in the plan has no deadline
-      And the plan prints:
-        """
-        Plan: aaaaaaaaaaaa → bbbbbbbbbbbb on worker-one.
-          t3 0.1.8-nightly.20261106.4262 → 0.1.9
-          Restarts t3: T3 is upgraded on every worker and restarted at once, ending running agent turns.
-        """
 
     Scenario: A change to T3's managed policy may restart T3 immediately, even with no tool bump
       Given the revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" pins, in its mise.toml:

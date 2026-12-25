@@ -1,6 +1,6 @@
 name: Pins
 # The pins Renovate cannot move because a digest is written beside each
-# version: mise itself and T3 Code. bootstrap/pins.ts moves one to its newest
+# version: mise itself. bootstrap/pins.ts moves one to its newest
 # release, digests included, and this opens the pull request; CI, the fresh
 # workers and the VM test then decide like for any other change. A push made
 # with the workflow's own token starts no CI, so this workflow starts CI on
@@ -10,7 +10,6 @@ name: Pins
 # any other does.
 on:
   schedule:
-    - cron: '23 * * * *'
     - cron: '23 5 * * 1'
   workflow_dispatch: {}
 permissions:
@@ -26,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pin: ${{ fromJSON(github.event.schedule == '23 * * * *' && '["t3"]' || '["mise","t3","beszel","ubuntu"]') }}
+        pin: [mise, beszel, ubuntu]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -39,7 +38,7 @@ jobs:
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/mise
-        if: matrix.pin != 'mise' && matrix.pin != 't3'
+        if: matrix.pin != 'mise'
         with:
           install_args: python
       - name: Move the pin to its newest release
@@ -51,7 +50,7 @@ jobs:
           case "$PIN" in
             ubuntu) summary=$(python3 ansible/ubuntu/tests/snapshot-pins.py --advance); bun install --frozen-lockfile; bunx --no-install prettier --write ansible/ubuntu/policy.json ;;
             beszel) summary=$(python3 .github/scripts/beszel-pin.py) ;;
-            mise|t3) summary=$(bun bootstrap/pins.ts "$PIN") ;;
+            mise) summary=$(bun bootstrap/pins.ts "$PIN") ;;
           esac
           echo "summary=$summary" >> "$GITHUB_OUTPUT"
       - name: Open the pull request

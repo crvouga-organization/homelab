@@ -1,30 +1,20 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { installedT3 } from '../../bootstrap/t3-release';
 import { liveServerVersion } from '../platform/t3-service';
 import { sshArgs } from '../ssh';
 import type { Check, FleetNode, Runner } from '../types';
 
-/** The T3 release every machine runs: `t3_version` in mise.toml. */
-export async function pinnedT3Version(workspace: string): Promise<string> {
-  const toml = await readFile(join(workspace, 'mise.toml'), 'utf8');
-  const version = /^t3_version = "([^"]+)"$/m.exec(toml)?.[1];
-  if (!version) throw new Error('mise.toml pins no T3 version.');
-  return version;
-}
-
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;
 
-/** `t3:version`: the T3 a machine runs is the one the fleet pins, so the
- * manager and the workers it drives never run different releases.
- */
+/** Compare the running release with the locally verified nightly. */
 export function versionCheck(
   running: string | null,
-  pinned: string,
+  target: string,
   where: string,
   install: string
 ): Check {
   const observed = running?.trim() ?? '';
-  if (!VERSION.test(observed))
+  if (!VERSION.test(observed) || !target)
     return {
       id: 't3:version',
       status: 'warn',
@@ -33,34 +23,33 @@ export function versionCheck(
         action: `Fleet could not read the running T3 version on ${where}. Check the T3 service and rerun converge.`,
       },
     };
-  if (observed !== pinned)
+  if (observed !== target)
     return {
       id: 't3:version',
       status: 'warn',
       summary: 'T3_VERSION_SKEW',
       remedy: {
-        action: `T3 on ${where} runs ${observed}; the fleet pins ${pinned}. ${install}`,
+        action: `T3 on ${where} runs ${observed}; the selected nightly is ${target}. ${install}`,
       },
     };
   return {
     id: 't3:version',
     status: 'pass',
-    summary: `T3 on ${where} runs ${pinned}, the release every machine runs.`,
+    summary: `T3 on ${where} runs ${target}, the selected nightly.`,
   };
 }
 
 export async function workerVersion(
   node: FleetNode | string,
-  run: Runner,
-  workspace: string
+  run: Runner
 ): Promise<Check> {
   // A worker pulling the deployment measures its own server locally.
   const local = typeof node === 'string';
   return versionCheck(
     (await liveServerVersion(run, local ? [] : sshArgs(node))) ?? null,
-    await pinnedT3Version(workspace),
+    installedT3()?.version ?? '',
     `worker ${local ? node : node.id}`,
-    'Run converge for that worker: it installs the pinned desktop app and restarts T3 when its policy changed.'
+    'Run converge for that worker: it installs the latest T3 server.'
   );
 }
 
@@ -68,7 +57,7 @@ export async function workerVersion(
 export const MACOS_POLICY = '/Library/Application Support/T3Code/policy.json';
 
 /** `t3:updates`: T3's own updater is off by the fleet's policy, so it changes
- * only when the pin does.
+ * through the fleet updater.
  */
 export async function updatesCheck(
   policyPath: string,
@@ -94,7 +83,7 @@ export async function updatesCheck(
         status: 'fail',
         summary: 'T3_UPDATES_UNMANAGED',
         remedy: {
-          action: `T3 on this machine may update itself away from the pinned release. Stage the fleet's policy once, as an administrator: ${stage}`,
+          action: `T3 on this machine may update itself independently of the fleet updater. Stage the fleet's policy once, as an administrator: ${stage}`,
         },
       };
 }

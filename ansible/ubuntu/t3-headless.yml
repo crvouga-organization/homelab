@@ -1,8 +1,6 @@
 ---
-# The worker's only T3 process (every worker is headless): the pinned native
-# T3 server, which the release
-# ships as its own archive beside the desktop package (mise.toml t3_version
-# and t3_linux_*_sha256; bootstrap/native-t3.ts installs it in every worker's
+# The worker's only T3 process is the nightly server from the verified
+# native archive (bootstrap/native-t3.ts installs it in every worker's
 # toolchain). `t3 serve` runs the same server the desktop app embeds, with no
 # browser, display or GPU. It is a lingering user service: the designated user
 # lingers (tasks/user.yml), so its user manager starts it at boot with nobody
@@ -11,7 +9,7 @@
 # are the ones the desktop app had. A worker that ran the desktop app keeps
 # ~/.t3; the app, its unit and its files go. Starting or migrating is left to
 # converge.
-- name: Run the pinned T3 server as a lingering user service
+- name: Run the verified T3 server as a lingering user service
   hosts: localhost
   connection: local
   become: true
@@ -21,7 +19,7 @@
   tasks:
     - name: Require the former upstream server to be retired
       ansible.builtin.import_tasks: tasks/check-legacy-t3.yml
-    - name: Require the pinned server from the worker's toolchain
+    - name: Require the verified server from the worker's toolchain
       ansible.builtin.stat:
         path: '{{ t3_server_path }}'
       register: t3_server_binary
@@ -30,7 +28,7 @@
         that:
           - t3_server_binary.stat.exists
           - t3_server_binary.stat.executable
-        fail_msg: T3_SERVER_INSTALL_FAILED; the pinned T3 server is not installed. Run converge, which installs the toolchain first.
+        fail_msg: T3_SERVER_INSTALL_FAILED; the verified T3 server is not installed. Run converge, which installs the toolchain first.
     # convergeT3Service verifies the launcher against the desired release or
     # either fleet-owned installation before this play may replace it.
     - name: Create the native CLI launcher directories
@@ -271,3 +269,44 @@
       when:
         - t3_headless_was_active.rc == 0
         - (t3_headless_unit is defined and t3_headless_unit is changed) or t3_github_guard is changed or t3_github_dropin is changed
+    - name: Follow T3 nightlies independently of fleet releases
+      become: true
+      become_user: '{{ development_user }}'
+      environment:
+        XDG_RUNTIME_DIR: '/run/user/{{ development_uid }}'
+      block:
+        - name: Install the nightly check
+          ansible.builtin.copy:
+            dest: '{{ development_home }}/.config/systemd/user/homelab-t3-update.service'
+            mode: '0600'
+            content: |
+              # Managed by homelab
+              [Unit]
+              Description=Stage the latest verified T3 nightly
+              [Service]
+              Type=oneshot
+              WorkingDirectory={{ development_source }}
+              Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+              ExecStart=/usr/bin/flock -n -E 0 %h/.local/share/personal/fleet/remote-operation.lock %h/.local/bin/mise exec --locked bun -- bun src/t3/update.ts
+              TimeoutStartSec=15min
+        - name: Schedule the nightly check
+          ansible.builtin.copy:
+            dest: '{{ development_home }}/.config/systemd/user/homelab-t3-update.timer'
+            mode: '0600'
+            content: |
+              # Managed by homelab
+              [Unit]
+              Description=Check for T3 nightlies
+              [Timer]
+              OnActiveSec=120s
+              OnUnitInactiveSec=120s
+              AccuracySec=5s
+              [Install]
+              WantedBy=timers.target
+        - name: Enable the nightly check without a login
+          ansible.builtin.systemd_service:
+            scope: user
+            name: homelab-t3-update.timer
+            daemon_reload: true
+            enabled: true
+            state: started

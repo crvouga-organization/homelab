@@ -1,13 +1,13 @@
 ---
 # A versioned destination lets the running app keep reading its own bundle.
 # The operator opens the staged app after quitting T3 during maintenance.
-- name: Stage the pinned T3 desktop on the manager
+- name: Stage the verified T3 desktop on the manager
   hosts: localhost
   connection: local
   become: false
   gather_facts: false
   tasks:
-    - name: Create the private directory for this pinned release
+    - name: Create the private directory for this verified release
       ansible.builtin.file:
         path: '{{ t3_directory }}'
         state: directory
@@ -59,7 +59,7 @@
               ]
           changed_when: false
           when: not ansible_check_mode
-        - name: Verify the publisher and pinned release of the signed bundle
+        - name: Verify the publisher and verified release of the signed bundle
           ansible.builtin.command:
             argv:
               [

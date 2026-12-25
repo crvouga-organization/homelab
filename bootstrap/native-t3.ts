@@ -1,4 +1,4 @@
-/** Pinned Ubuntu T3 distribution. Shared tool installation owns artifacts;
+/** Nightly Ubuntu T3 distribution. Shared tool installation owns artifacts;
  * Workstation owns services. Never touches ~/.t3 or replaces an existing launcher.
  */
 import { createHash } from 'node:crypto';
@@ -14,34 +14,26 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { workspaceRoot } from './global-config';
-interface Configuration {
-  vars: {
-    t3_version: string;
-    t3_linux_x64_sha256: string;
-    t3_linux_arm64_sha256: string;
-    t3_darwin_arm64_sha256?: string;
-  };
-}
-/** The pinned server archive: Ubuntu workers on either architecture, and
- * the manager (macOS on Apple silicon, the only macOS build upstream ships).
- */
+import { installedT3, latestT3, releaseFile, type Release } from './t3-release';
 export function nativeT3Artifact(
-  config: Configuration,
+  release: Release,
   architecture: string,
   platform: string = 'linux'
 ) {
-  const sha256 = (<Record<string, string | undefined>>{
-    'linux-x64': config.vars.t3_linux_x64_sha256,
-    'linux-arm64': config.vars.t3_linux_arm64_sha256,
-    'darwin-arm64': config.vars.t3_darwin_arm64_sha256,
-  })[`${platform}-${architecture}`];
-  if (sha256 === undefined) throw new Error('Unsupported T3 architecture.');
-  const version = config.vars.t3_version;
+  const { version } = release;
+  if (
+    !['linux-x64', 'linux-arm64', 'darwin-arm64'].includes(
+      platform + '-' + architecture
+    )
+  )
+    throw new Error('Unsupported T3 architecture.');
+  const sha256 =
+    release.assets[`t3-${version}-${platform}-${architecture}.tar.gz`] ?? '';
   if (
     !/^\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?$/.test(version) ||
     !/^[a-f0-9]{64}$/.test(sha256)
   )
-    throw new Error('Invalid T3 pin.');
+    throw new Error('Invalid T3 release.');
   const name = `t3-${version}-${platform}-${architecture}`;
   return {
     version,
@@ -51,24 +43,26 @@ export function nativeT3Artifact(
   };
 }
 export function managedT3(): { path: string; version: string } {
-  const config = Bun.TOML.parse(
-    readFileSync(join(workspaceRoot, 'mise.toml'), 'utf8')
-  ) as Configuration;
-  const artifact = nativeT3Artifact(config, process.arch, process.platform);
+  const release = installedT3();
+  if (!release) throw new Error('T3 installation missing.');
+  const artifact = nativeT3Artifact(release, process.arch, process.platform);
   return {
     path: join(homedir(), '.local/share/personal/tools', artifact.name, 't3'),
     version: artifact.version,
   };
 }
-/** Installs the pinned, checksum-verified server archive on a worker and on
- * the manager, so both run the T3 version the fleet pins.
+/** Installs the latest, checksum-verified server archive on a worker and on
+ * the manager, so both run the latest nightly.
  */
-export async function installNativeT3(): Promise<void> {
+export async function installNativeT3(scheduled = false): Promise<void> {
   if (!['linux', 'darwin'].includes(process.platform)) return;
-  const config = Bun.TOML.parse(
-    readFileSync(join(workspaceRoot, 'mise.toml'), 'utf8')
-  ) as Configuration;
-  const artifact = nativeT3Artifact(config, process.arch, process.platform);
+  const current = installedT3();
+  const release = await latestT3(current).catch((error: unknown) => {
+    if (current && !scheduled) return current;
+    throw error;
+  });
+  if (scheduled && release === current) return;
+  const artifact = nativeT3Artifact(release, process.arch, process.platform);
   const root = join(homedir(), '.local/share/personal/tools');
   const archive = join(root, `${artifact.name}.tar.gz`);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -76,12 +70,12 @@ export async function installNativeT3(): Promise<void> {
     const response = await fetch(artifact.url, {
       signal: AbortSignal.timeout(120_000),
     });
-    if (!response.ok) throw new Error('Pinned T3 artifact unavailable.');
+    if (!response.ok) throw new Error('Verified T3 artifact unavailable.');
     const bytes = Buffer.from(await response.arrayBuffer());
     if (createHash('sha256').update(bytes).digest('hex') !== artifact.sha256)
       throw new Error('T3 artifact checksum mismatch.');
-    writeFileSync(`${archive}.partial`, bytes, { mode: 0o600 });
-    renameSync(`${archive}.partial`, archive);
+    writeFileSync(`${archive}.${process.pid}.partial`, bytes, { mode: 0o600 });
+    renameSync(`${archive}.${process.pid}.partial`, archive);
   }
   if (
     createHash('sha256').update(readFileSync(archive)).digest('hex') !==
@@ -92,7 +86,7 @@ export async function installNativeT3(): Promise<void> {
     );
   const directory = join(root, artifact.name);
   if (!existsSync(directory)) {
-    const staging = join(root, `${artifact.name}.staging`);
+    const staging = join(root, `${artifact.name}.${process.pid}.staging`);
     rmSync(staging, { recursive: true, force: true });
     mkdirSync(staging, { recursive: true, mode: 0o700 });
     try {
@@ -125,7 +119,10 @@ export async function installNativeT3(): Promise<void> {
     version.status !== 0 ||
     version.stdout.trim() !== `t3 v${artifact.version}`
   )
-    throw new Error('Pinned T3 executable verification failed.');
+    throw new Error('T3 executable verification failed.');
+  const temporary = releaseFile() + '.' + process.pid;
+  writeFileSync(temporary, JSON.stringify(release), { mode: 0o600 });
+  renameSync(temporary, releaseFile());
 }
 
 /** The release names its top directory as it likes (it was `t3-<version>-…`,
@@ -141,6 +138,6 @@ function verifyArchive(archive: string, root: string): void {
     ).status !== 0
   )
     throw new Error(
-      'Managed T3 files differ from the pinned artifact; maintenance is required.'
+      'Managed T3 files differ from the verified artifact; maintenance is required.'
     );
 }

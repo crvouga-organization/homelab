@@ -88,7 +88,7 @@ export function t3Ide(inputs: T3Inputs = {}): Ide {
         if (identity)
           await context.remember(node.id, identity).catch(() => undefined);
       }
-      checks.push(await workerVersion(node, context.run, context.workspace));
+      checks.push(await workerVersion(node, context.run));
       return checks;
     },
   };

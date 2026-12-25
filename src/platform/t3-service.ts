@@ -1,7 +1,7 @@
 import policy from '../../ansible/ubuntu/policy.json';
 import type { Runner, Check } from '../types';
 
-/** The lingering user unit that runs the pinned native server, every
+/** The lingering user unit that runs the native server, every
  * worker's only T3 process (`t3-headless.yml`). */
 export const T3_HEADLESS_UNIT = 't3code-headless.service';
 /** The unit of the desktop app workers ran before every worker was headless;
@@ -13,12 +13,12 @@ export function t3Unit(): string {
   return T3_HEADLESS_UNIT;
 }
 
-/** Workers run one T3 process: the pinned native server as a lingering user
+/** Workers run one T3 process: the native server as a lingering user
  * service (`t3-headless.yml`). The play installs it, retires the desktop app
  * a worker ran before and starts it; this only refuses a foreign launcher
  * beforehand and measures the result afterwards. A launcher of the release
  * the fleet installed last, or of the desktop app it installed before, is not
- * foreign: the play replaces it with the pin.
+ * foreign: the play replaces it with the verified nightly.
  */
 export async function convergeT3Service(
   artifact: { path: string; version: string },
@@ -39,14 +39,14 @@ export async function convergeT3Service(
   )
     return pending(
       'T3_EXECUTABLE_OWNER_CONFLICT',
-      'The existing T3 launcher has a different version. Review the pinned release; preserve its application data and active sessions.'
+      'The existing T3 launcher has a different version. Review the selected release; preserve its application data and active sessions.'
     );
   const preparation = await prepare();
   if (preparation.length) return preparation;
   if (!(await install()))
     return pending(
       'T3_SERVER_INSTALL_FAILED',
-      'Inspect the t3-headless.yml Ansible output (the pinned server in the toolchain, the user unit). T3 data in ~/.t3 is untouched.'
+      'Inspect the t3-headless.yml Ansible output (the verified server in the toolchain, the user unit). T3 data in ~/.t3 is untouched.'
     );
   const unit = t3Unit();
   const active = await userctl(run, 'is-active', unit);
@@ -61,7 +61,7 @@ export async function convergeT3Service(
       id: 't3:service',
       status: 'pass',
       summary:
-        'Pinned T3 server is enabled as a lingering user service and running, with no display. Private routing, policy and pairing remain separate checks.',
+        'Nightly T3 server is enabled as a lingering user service and running, with no display. Private routing, policy and pairing remain separate checks.',
     },
   ];
 }
@@ -400,7 +400,9 @@ export async function t3StabilityCheck(
 }
 
 /** The release the server unit runs: its versioned directory. */
-async function installedRelease(run: Runner): Promise<string | undefined> {
+export async function installedRelease(
+  run: Runner
+): Promise<string | undefined> {
   const shown = await run([
     'systemctl',
     '--user',

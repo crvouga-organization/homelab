@@ -168,7 +168,7 @@ export async function pairWorker(
 function remedy(id: string, reason: string): string {
   switch (reason) {
     case 'mint':
-      return `The T3 of ${id} did not mint a pairing code. Run homelab converge --node ${id} so it runs the pinned T3, then run the command again.`;
+      return `The T3 of ${id} did not mint a pairing code. Run homelab converge --node ${id} so it runs the verified T3, then run the command again.`;
     case 'disabled':
       return "Linked environments is off in the manager's T3. Turn it on in its Settings (Labs), or stage the fleet's T3 policy, which turns it on, with ansible/macos/manager-privilege.yml as an administrator; then run the command again.";
     case 'unavailable':

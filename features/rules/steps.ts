@@ -2208,19 +2208,6 @@ Then(
   }
 );
 
-Then(
-  'its {string} job selects only {string} on the hourly schedule {string}',
-  (world, name: string, pin: string, cron: string) => {
-    const expression = job(world, name).strategy?.matrix?.['pin'];
-    expect(typeof expression).toBe('string');
-    const pins = runInNewContext(String(expression).slice(3, -2), {
-      fromJSON: JSON.parse,
-      github: { event: { schedule: cron } },
-    });
-    expect(pins).toEqual([pin]);
-  }
-);
-
 // ── The latest release ───────────────────────────────────────────────────
 
 Given('the published releases are {string}', (world, tags: string) => {

@@ -92,7 +92,7 @@ Feature: Each machine's T3 is held to the background activity profile the fleet 
       When converge holds this machine to "battery-saver"
       Then the check "t3:background-activity" fails
       And the summary of the check is "T3_BACKGROUND_ACTIVITY_UNSUPPORTED"
-      And the remedy of the check contains "Update the T3 pin"
+      And the remedy of the check contains "Check for a newer T3 nightly"
       And T3 was asked for no change
 
     Scenario: A T3 that does not answer cannot be measured

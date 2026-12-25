@@ -54,7 +54,7 @@ homelab is opinionated. These are part of it, not options:
 - The fleet state is kept in an **S3-compatible bucket** you own.
 - Machines reach each other over **Tailscale**.
 - Coding agents are not homelab's. **T3 Code** installs, updates and signs in
-  each one on the machine it runs on; homelab pins and updates only T3 itself.
+  each one on the machine it runs on; homelab follows T3 Code nightlies automatically.
 - Machine policy is **Ansible** (`ansible/`), tool versions are **mise** pins
   (`mise.toml`, `mise.lock`), monitoring is **Beszel**.
 
@@ -254,8 +254,17 @@ the first reachable worker, or the one `canary` in `fleet.json` (or
 `--canary`) names when it is reachable. An offline worker never holds the
 others back.
 
-T3 nightly releases are checked hourly. Each update still passes the pin
-pull request, CI, published release, and canary before reaching the fleet.
+Each online worker and the logged-in manager check upstream T3 Code nightlies
+every two minutes, independently of homelab releases and the fleet schedule.
+The first converge installs these jobs. Each machine verifies GitHub's SHA-256
+digests for the selected release. The manager also checks the Apple signature.
+The in-app message “Personal developer fleet manages T3 Code updates” is expected.
+The fleet updater controls restarts. An unavailable or incomplete release leaves
+the last verified installation in place. During rollout, versions can differ.
+
+The worker timer `homelab-t3-update.timer` stages a new server and requests
+an idle restart. The usual worker recovery deadline still applies.
+The manager uses the launch agent `dev.homelab.t3-update`.
 On the manager, converge stages a verified desktop and launchd activates it
 after converge and active T3 turns finish. Activation is retried every minute
 and after login; unknown activity leaves the running desktop untouched.
@@ -272,7 +281,7 @@ removing a preference on the manager reaches them on the next sync. A fresh
 manager with no saved preferences uses T3's defaults. Full sync also copies
 custom keybindings with their T3 migration history and published themes with
 their background images. Removing them on the manager removes them on workers.
-The pinned T3 CLI validates the themes before the fleet saves or installs them.
+The verified T3 CLI validates the themes before the fleet saves or installs them.
 
 To go back, run `npx @crvouga/homelab converge --rollback` on the manager: it
 converges every machine to the revision applied before the approved one, which
@@ -476,7 +485,7 @@ starts no agent through a launcher of its own.
    }
    ```
 
-   Every worker is headless: T3 runs as the pinned server, and converge
+   Every worker is headless: T3 runs as the verified server, and converge
    removes the desktop of an Ubuntu Desktop image, so a Desktop or a Server
    image both work. A worker may add `"features": { "preset": "editing" }`
    for a rented machine that only edits code: no Docker and only the base
@@ -565,12 +574,12 @@ and what the manager measures of each worker. Enabling one is `ides` in
 
 | IDE               | `ides`    | Manager                                             | Workers                                         |
 | ----------------- | --------- | --------------------------------------------------- | ----------------------------------------------- |
-| T3 Code           | `t3`      | Pinned CLI and signed desktop, updates off          | Pinned server, locked policy, pairing           |
+| T3 Code           | `t3`      | Latest nightly CLI and signed desktop               | Latest nightly server, locked policy, pairing   |
 | super.engineering | `super`   | Your own install; one SSH workspace per worker      | Reached over SSH; nothing installed by homelab  |
 | Orca              | `orca`    | Your own install; every worker as an SSH host       | Each worker lists the others; nothing installed |
 | Paradev           | `paradev` | Your own install, signed in; `hosts add` per worker | Each worker adds every other machine over SSH   |
 
-On the macOS manager, sync stages the checksum-pinned T3 desktop under
+On the macOS manager, sync stages the checksum-verified T3 desktop under
 `~/Applications/homelab/`. Its installed signature and version appear as
 `t3:desktop-installed`. The separate `t3:version` check measures the running
 app. When a single running T3 desktop needs replacing, sync restarts it from the verified bundle and checks the running release.
@@ -754,7 +763,7 @@ The load soak (`soak.yml`) is longer than a night and runs weekly.
 | Workflows             | The workflow files pass `actionlint`                                                                                                  |
 | Playbooks             | Every playbook passes `ansible-lint` (production profile, which syntax-checks it), and every pinned package is in the pinned snapshot |
 | Manager on macOS      | (night) The macOS features, and the manager playbook converged, then re-run and checked with no change                                |
-| Monitoring agent      | (night) The agent playbook applied on a machine running systemd, and the pinned T3 server's session limit                             |
+| Monitoring agent      | (night) The agent playbook applied on a machine running systemd, and the verified T3 server's session limit                           |
 
 The ruleset of `main` requires one check, **Required checks**, which passes
 when every job passed or was skipped, and fails when one failed. A job that

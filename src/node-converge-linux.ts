@@ -383,7 +383,7 @@ async function convergeT3(
     }))
   );
   const version = await runningVersionCheck(run, userInfo().uid, Date.now());
-  checks.push(version, await workerVersion(node, run, root));
+  checks.push(version, await workerVersion(node, run));
   if (version.status !== 'fail')
     checks.push(
       ...(await convergeT3Route(run, () => publishT3Route(root, run)))
@@ -401,9 +401,9 @@ async function publishT3Route(root: string, run: Runner): Promise<boolean> {
   return result.ok;
 }
 
-/** A worker's T3: the pinned server the toolchain installed, as a lingering
+/** A worker's T3: the verified server the toolchain installed, as a lingering
  * user service (t3-headless.yml). */
-async function installT3Headless(
+export async function installT3Headless(
   root: string,
   server: string,
   run: Runner,

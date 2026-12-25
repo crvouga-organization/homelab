@@ -1561,7 +1561,7 @@
     },
     {
       "id": "t3:service",
-      "meaning": "The pinned T3 app runs.",
+      "meaning": "The managed T3 app runs.",
       "severity": "required",
       "repair": {
         "manual": "Approve first T3 pairing in interactive converge or with t3.pairOnEnrollment; a replaced worker is paired by replace or the next converge, and converge applies the rest."
@@ -1585,7 +1585,7 @@
     },
     {
       "id": "t3:version",
-      "meaning": "This machine runs the T3 version the fleet pins.",
+      "meaning": "This machine runs the selected T3 nightly.",
       "severity": "required",
       "repair": {
         "manual": "Approve first T3 pairing in interactive converge or with t3.pairOnEnrollment; a replaced worker is paired by replace or the next converge, and converge applies the rest."

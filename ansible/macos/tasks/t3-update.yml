@@ -1,0 +1,47 @@
+---
+- name: Schedule nightly discovery independently of the fleet watch
+  ansible.builtin.copy:
+    dest: '{{ t3_plist }}'
+    mode: '0644'
+    content: |
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!-- Managed by homelab -->
+      <plist version="1.0"><dict>
+        <key>Label</key><string>{{ t3_label }}</string>
+        <key>ProgramArguments</key><array>
+          <string>{{ watch_home | e }}/.local/bin/mise</string>
+          <string>exec</string><string>--locked</string><string>bun</string>
+          <string>--</string><string>bun</string><string>src/t3/update.ts</string>
+        </array>
+        <key>WorkingDirectory</key><string>{{ watch_home | e }}/.local/share/personal/fleet/current</string>
+        <key>EnvironmentVariables</key><dict>
+          <key>PATH</key><string>{{ watch_home | e }}/.local/share/mise/shims:{{ watch_home | e }}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        </dict>
+        <key>StartInterval</key><integer>120</integer>
+        <key>ProcessType</key><string>Background</string>
+        <key>StandardErrorPath</key><string>{{ watch_logs | e }}/{{ t3_label }}.err.log</string>
+      </dict></plist>
+  register: t3_job
+  when: fleet_t3_enabled | default(false)
+- name: Check the nightly update job
+  ansible.builtin.command:
+    argv: [/bin/launchctl, print, '{{ watch_domain }}/{{ t3_label }}']
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: t3_loaded
+- name: Unload an obsolete nightly update job
+  ansible.builtin.command:
+    argv: [/bin/launchctl, bootout, '{{ watch_domain }}/{{ t3_label }}']
+  when: t3_loaded.rc == 0 and (t3_job.changed or not (fleet_t3_enabled | default(false)))
+  changed_when: true
+- name: Load the nightly update job
+  ansible.builtin.command:
+    argv: [/bin/launchctl, bootstrap, '{{ watch_domain }}', '{{ t3_plist }}']
+  when: fleet_t3_enabled | default(false) and (t3_job.changed or t3_loaded.rc != 0)
+  changed_when: true
+- name: Remove the updater when T3 is disabled
+  ansible.builtin.file:
+    path: '{{ t3_plist }}'
+    state: absent
+  when: not (fleet_t3_enabled | default(false))

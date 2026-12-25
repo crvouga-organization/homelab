@@ -1,6 +1,6 @@
 Feature: A pin that carries digests moves with them
   Renovate bumps a version but cannot compute the checksums written beside
-  it. bootstrap/pins.ts moves mise and T3 Code to their newest upstream
+  it. bootstrap/pins.ts moves mise to its newest upstream
   release, digests included, and the Pins workflow opens the pull request.
   Nothing here contacts GitHub: upstream is a stand-in.
 
@@ -23,29 +23,6 @@ Feature: A pin that carries digests moves with them
       | mise_linux_arm64_sha256 | 2         |
       | mise_macos_x64_sha256   | 3         |
       | mise_macos_arm64_sha256 | 4         |
-
-  Scenario: The newest T3 Code nightly is pinned with a digest of every artifact it installs
-    Previews and stable releases are not nightlies; the workers run the
-    nightly channel. The manager installs the same release, so its archive
-    is one of them: a pin moved without it stops every sync on the manager.
-    Given mise.toml pins T3 Code "0.1.8-nightly.20261106.4262"
-    And pingdotgg/t3code has the releases "v0.1.10-preview.20261112.4552", "v0.1.10-nightly.20261111.4544", "v0.1.9"
-    And these release files hash to:
-      | file                                                      | digest |
-      | v0.1.10-nightly.20261111.4544/t3-0.1.10-nightly.20261111.4544-linux-x64.tar.gz   | 1      |
-      | v0.1.10-nightly.20261111.4544/t3-0.1.10-nightly.20261111.4544-linux-arm64.tar.gz | 2      |
-      | v0.1.10-nightly.20261111.4544/t3-0.1.10-nightly.20261111.4544-darwin-arm64.tar.gz | 5      |
-      | v0.1.10-nightly.20261111.4544/T3-Code-0.1.10-nightly.20261111.4544-arm64.zip     | 6      |
-    When the "t3" pin is updated
-    Then the pin moved from "0.1.8-nightly.20261106.4262" to "0.1.10-nightly.20261111.4544"
-    And at most 2 downloads ran together and that limit was reached
-    And mise.toml now reads:
-      | name                    | value                        |
-      | t3_version              | 0.1.10-nightly.20261111.4544 |
-      | t3_linux_x64_sha256     | 1                            |
-      | t3_linux_arm64_sha256   | 2                            |
-      | t3_desktop_darwin_arm64_sha256 | 6 |
-      | t3_darwin_arm64_sha256  | 5                            |
 
   Scenario: A pin already at the newest release is left as it is
     Given mise.toml pins mise "2026.11.7"
