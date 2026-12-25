@@ -64,7 +64,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if body.get("seed") == 42:
             self.send_error(400, "confidential server error")
             return
-        barrier.wait()
+        if len(body["messages"]) == 1:
+            barrier.wait()
         self.send_response(200)
         self.end_headers()
         data = json.dumps(body, ensure_ascii=False).encode()
@@ -181,9 +182,48 @@ class InferenceEngine(unittest.TestCase):
             {"response_format": {"type": "json_schema", "json_schema": {"schema": {"$ref": "file:///secret"}}}},
             {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://invalid"}}]}]},
             {"messages": [{"role": "user", "content": [{"type": "text", "text": "ok", "file": "secret"}]}]},
+            {"messages": [{"role": "assistant", "content": "Hello.", "chat_template": "custom"}]},
+            {"messages": [{"role": "assistant", "content": "Hello.", "reasoning": {"file": "secret"}}]},
+            {"messages": [{"role": "assistant", "content": "", "reasoning": "a", "reasoning_content": "b"}]},
+            {"messages": [{"role": "user", "content": "hello", "reasoning": "unexpected"}]},
         ]:
             with self.subTest(update=update), self.assertRaises(ValueError):
                 list(instance.chat(dict(BODY, **update)))
+
+    def test_follow_up_keeps_the_reasoning_a_client_replays(self):
+        payload = json.loads(engine._payload({
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": "Hello.", "reasoning": "User says hello.", "refusal": None},
+                {"role": "user", "content": "hello again"},
+            ]
+        }, "demo"))
+        self.assertEqual(payload["messages"][1], {
+            "role": "assistant", "content": "Hello.", "reasoning_content": "User says hello.",
+        })
+        empty = json.loads(engine._payload({
+            "messages": [{"role": "assistant", "content": None, "reasoning_content": "Think first."}]
+        }, "demo"))
+        self.assertEqual(empty["messages"][0]["content"], "")
+        self.assertEqual(empty["messages"][0]["reasoning_content"], "Think first.")
+
+    def test_tool_result_and_follow_up_reach_the_engine_after_reasoning(self):
+        instance = self.instance()
+        instance.start()
+        calls = [{"id": "one", "type": "function", "function": {"name": "lookup", "arguments": "{}"}}]
+        history = [
+            {"role": "user", "content": "look it up"},
+            {"role": "assistant", "content": None, "reasoning": "check", "tool_calls": calls},
+            {"role": "tool", "tool_call_id": "one", "content": "cobalt"},
+            {"role": "assistant", "content": "cobalt", "reasoning": None},
+            {"role": "user", "content": "repeat it"},
+        ]
+        reply = json.loads(b"".join(instance.chat({"messages": history, "stream": False})))
+        self.assertEqual(reply["messages"], [
+            history[0], {"role": "assistant", "content": "", "reasoning_content": "check", "tool_calls": calls},
+            history[2], {"role": "assistant", "content": "cobalt"}, history[4],
+        ])
+        self.assertIsNone(history[1]["content"])
 
     def test_batch_follows_the_placement_and_is_small_by_default_on_vulkan_and_cpu(self):
         for device, batch, expected in (("Vulkan0", None, "512"), ("Vulkan0", 2048, "2048"),
