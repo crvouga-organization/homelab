@@ -173,8 +173,6 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'auth:toolchain':
     'The pinned toolchain, dependencies and Docker could be checked.',
   'auth:vault': 'This machine has its own Vault session.',
-  'auth:vault-isolation':
-    "A worker reads its Vault token from a document of its own, not from the fleet's shared one.",
   'auth:worker-token':
     "A worker has a Vault token of its own that only it and the manager can read, or a retired worker's token is revoked. As a result of rename, the worker uses a token of its new id and the one of its old id is revoked.",
   'beszel:access': 'The monitoring dashboard answers privately.',

@@ -175,27 +175,25 @@ async function managerMeasures(
       }),
     () => managerHealth(run),
   ]);
-  if (definition.softwarePolicy) {
-    rest.push(
-      ...(await toolchainChecks(
-        input.workspace,
-        run,
-        undefined,
-        hostsHub(definition, id)
-      ))
-    );
-    if (idesOf(definition).includes('t3')) {
-      const origin = await loopbackOrigin();
-      rest.push({
-        ...versionCheck(
-          origin ? ((await liveServerVersion(run, [], origin)) ?? null) : null,
-          installedT3()?.version ?? '',
-          'the manager',
-          'Restart the manager server when its active turns finish.'
-        ),
-        id: 't3:running-version',
-      });
-    }
+  rest.push(
+    ...(await toolchainChecks(
+      input.workspace,
+      run,
+      undefined,
+      hostsHub(definition, id)
+    ))
+  );
+  if (idesOf(definition).includes('t3')) {
+    const origin = await loopbackOrigin();
+    rest.push({
+      ...versionCheck(
+        origin ? ((await liveServerVersion(run, [], origin)) ?? null) : null,
+        installedT3()?.version ?? '',
+        'the manager',
+        'Restart the manager server when its active turns finish.'
+      ),
+      id: 't3:running-version',
+    });
   }
   return [...vault, ...rest];
 }

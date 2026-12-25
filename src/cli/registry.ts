@@ -65,7 +65,7 @@ export const COMMANDS: CommandSpec[] = [
     [
       'converge',
       'Synchronize the enrolled Ubuntu fleet',
-      'Manager push to all enrolled Ubuntu nodes at one approved revision over verified SSH: the commit the homelab package was published from, with the fleet.json of the project it is run from. Interactive confirmation or --apply --yes. Readiness is verified separately.',
+      'Manager push to all enrolled Ubuntu nodes at one approved revision over verified SSH: the commit the homelab package was published from, with the fleet.json of the project it is run from. Use --dry-run to preview. Schedule changes require --apply --yes. Readiness is verified separately.',
       ['ubuntu', 'enrollment', 'converge', 'sync'],
       true,
     ],

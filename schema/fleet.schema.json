@@ -169,17 +169,9 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "preset": {
-                "enum": ["editing"],
-                "description": "A named set of features, applied before the fields beside it. editing: no containers and only the base tools (it adds no tool profile)."
-              },
               "containers": {
                 "type": "boolean",
                 "description": "Docker on the worker: its packages, service, docker group membership, the docker-cli tool and the Docker step of the disk GC. Default true. Turning it off on an existing worker removes what homelab installed for it; converge --dry-run lists what."
-              },
-              "session": {
-                "enum": ["headless"],
-                "description": "Every worker is headless: the pinned T3 server as a lingering user service, booting to multi-user.target with no display manager or desktop. Still accepted with its one value; desktop is refused."
               }
             },
             "description": "This worker's features, over the fleet-wide worker.features."
@@ -1040,17 +1032,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "preset": {
-              "enum": ["editing"],
-              "description": "A named set of features, applied before the fields beside it. editing: no containers and only the base tools (it adds no tool profile)."
-            },
             "containers": {
               "type": "boolean",
               "description": "Docker on the worker: its packages, service, docker group membership, the docker-cli tool and the Docker step of the disk GC. Default true. Turning it off on an existing worker removes what homelab installed for it; converge --dry-run lists what."
-            },
-            "session": {
-              "enum": ["headless"],
-              "description": "Every worker is headless: the pinned T3 server as a lingering user service, booting to multi-user.target with no display manager or desktop. Still accepted with its one value; desktop is refused."
             }
           },
           "description": "Features every worker has unless its own features say otherwise. Absent: containers."
@@ -1149,10 +1133,6 @@
           "pattern": "^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+\\.git$"
         }
       }
-    },
-    "softwarePolicy": {
-      "const": "latest-supported",
-      "description": "Accepted for compatibility. Version parity across the manager and all declared workers at the pins of this published revision is always required."
     },
     "updates": {
       "type": "object",

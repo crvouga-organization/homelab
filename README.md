@@ -314,7 +314,7 @@ fleet state and `watch` say what selected the approved revision.
 
 mise's own pin (`min_version`) is a minimum. A machine that runs a newer mise
 than a revision pins keeps it, after a rollback too: replacing it would break
-every checkout on the machine whose pin is newer. `status` reports that
+every checkout on the machine whose pin is newer. `check` reports that
 as the warning `TOOLCHAIN_DOWNGRADE` of `tool:mise`, and
 `converge --allow-mise-downgrade` installs the older one on purpose, on
 every machine it converges. Each revision runs its own bootstrap, and one from
@@ -417,7 +417,7 @@ pins its own tools in its own `mise.toml` and installs them with
 `mise install --locked` in its checkout. On a fleet machine mise installs a
 project's tools only from the project's `mise.lock` (run `mise lock` after
 changing a pin); a tool the lock does not name is refused. A project never
-publishes a global configuration. If anything replaces homelab's, `status` fails the check
+publishes a global configuration. If anything replaces homelab's, `check` fails the check
 `tool:global-mise-config` until the next `converge`.
 
 For compatible builds, [share signed Turborepo outputs across workers](docs/turbo-cache.md)
@@ -499,10 +499,9 @@ starts no agent through a launcher of its own.
 
    Every worker is headless: T3 runs as the verified server, and converge
    removes the desktop of an Ubuntu Desktop image, so a Desktop or a Server
-   image both work. A worker may add `"features": { "preset": "editing" }`
-   for a rented machine that only edits code: no Docker and only the base
-   tools. `containers` sets Docker alone; fleet-wide defaults go under
-   `worker.features`. The [worker contract](docs/worker-contract.md)
+   image both work. To omit Docker, set `"features": { "containers": false }`
+   on a worker or set `worker.features.containers` to `false` fleet-wide.
+   The [worker contract](docs/worker-contract.md)
    says what each feature installs and the minimum size of a worker.
    `"agentSessionLimit": 12`, on a worker or under `worker`, has the worker
    refuse agent sessions above that number; without it nothing is refused
@@ -701,7 +700,7 @@ fleet.json contents.
   in `fleet.json`, or 30 minutes. A scheduled run also reboots a worker
   whose installed updates are waiting, and only while that worker runs no
   agent turn. `converge --schedule status` lists its last runs, and
-  `status` fails `manager:schedule` when it has not converged the fleet for
+  `check` fails `manager:schedule` when it has not converged the fleet for
   two intervals.
 - Not everything on a machine is pinned. [What is declared, and
   where](docs/declared.md) lists what is and what is not: most of a worker's

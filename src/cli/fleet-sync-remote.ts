@@ -269,7 +269,6 @@ export function enforceParity(
   report: ManagerReport,
   apply: boolean
 ) {
-  if (!definition.softwarePolicy) return;
   report.versionParity = measureParity(definition, report);
   const pendingPulls = new Set(
     report.nodes

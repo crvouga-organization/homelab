@@ -91,14 +91,6 @@
       }
     },
     {
-      "id": "auth:vault-isolation",
-      "meaning": "A worker reads its Vault token from a document of its own, not from the fleet's shared one.",
-      "severity": "required",
-      "repair": {
-        "manual": "It needs a person: a sign-in, an approval or a choice only the operator can make."
-      }
-    },
-    {
       "id": "auth:vercel",
       "meaning": "A required login or capability works in this process context.",
       "severity": "required",

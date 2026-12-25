@@ -26,7 +26,7 @@ await writeFile(
 );
 const config = loadDefinition('/workspace/examples/fleet.json');
 if (!config.worker) throw new Error('Fixture needs declared worker policy.');
-config.worker.features = { containers: true, session: 'headless' };
+config.worker.features = { containers: true };
 config.secrets = { provider: 'file' };
 config.git = { name: 'Fixture', email: 'fixture@example.test', signing: 'ssh' };
 const result = await bootstrapRemote(

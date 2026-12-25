@@ -61,7 +61,6 @@ import {
 } from '../workload/assumptions';
 import { workloadRoot } from '../workload/store';
 import type { CommandOutcome } from './contracts';
-import { commandNames } from './names';
 
 export interface RentOptions {
   compare?: boolean;
@@ -717,7 +716,7 @@ export function registerRent(
   services: () => RentCliServices = defaults
 ): void {
   program
-    .command(commandNames('rent').name)
+    .command('rent')
     .description(
       'Compare, provision, monitor, extend, report on and tear down ephemeral cloud GPU nodes with strict cost and residency safeguards'
     )

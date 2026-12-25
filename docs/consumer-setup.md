@@ -35,7 +35,7 @@ version in `package.json` is the commit every machine runs.
 ## Rules for agents
 
 - **Do not clone, vendor or patch homelab.** Not `node_modules`, not a
-  checkout `sync` puts on a machine, not a file it manages there. The
+  checkout `converge` puts on a machine, not a file it manages there. The
   next install or sync replaces them. A bug or a missing feature is an issue
   at <https://github.com/crvouga-organization/homelab/issues>; tell the human what is
   blocked and link it. Issues are public: no credentials, hostnames,
@@ -45,9 +45,9 @@ version in `package.json` is the commit every machine runs.
   secret from the provider named under `secrets`.
 - **Do not bypass SSH host keys, forward SSH agents or copy login caches**
   between machines. Host trust, sudo and sign-ins are the human's steps.
-- **Previews are safe; applies are not.** `--dry-run`, `status`,
+- **Previews are safe; applies are not.** `--dry-run`, `check`,
   `state` (without flags) and `commands --json` change nothing.
-  `sync` without `--dry-run` changes every machine.
+  `converge` without `--dry-run` changes every machine.
 - **Use the command, never the code.** homelab has no library API: do not
   import anything from `node_modules/@crvouga/homelab/`. The project's own
   tools go in the project's `mise.toml`; the global mise configuration on a
@@ -237,7 +237,7 @@ command, `vault kv get` into the environment, or a git-ignored `.env` loaded
 with `set -a; . ./.env; set +a`. With neither variable set, the standard AWS
 environment or profile is used. A `"directory"` state needs none.
 
-Runs the manager starts by itself (a worker handing `sync` to the
+Runs the manager starts by itself (a worker handing `converge` to the
 manager) get no environment, so save the credentials on the manager once:
 
 ```sh
@@ -292,7 +292,7 @@ identity has been enrolled yet. Anything else is a problem to fix first (see
 
 ## 6. The first sync is the human's
 
-The first `sync` must run in a terminal the human is at. It:
+The first `converge` must run in a terminal the human is at. It:
 
 - enrolls each declared worker it reaches over host-key-verified SSH, binding
   it to its tailnet device;
@@ -367,7 +367,7 @@ Read `summary` and `remedy.action` of the failing check. The common ones:
 
 | Code or check                          | Meaning and remedy                                                                                                             |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `FLEET_MANAGER_ENROLLMENT_REQUIRED`    | No worker is enrolled yet. The human runs the first `sync` in a terminal.                                                      |
+| `FLEET_MANAGER_ENROLLMENT_REQUIRED`    | No worker is enrolled yet. The human runs the first `converge` in a terminal.                                                  |
 | `FLEET_NOT_MANAGER`                    | You are not on the machine `manager` names. Run there, or from a worker that can SSH to it.                                    |
 | `FLEET_REVISION_REQUIRED`              | No revision to converge to. Run the installed package (`npx homelab`), not a copy of its source.                               |
 | `FLEET_REVISION_UNMERGED`              | The revision is not on the default branch of the source repository. Nothing changed; a release always is.                      |

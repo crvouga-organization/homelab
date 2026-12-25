@@ -11,7 +11,7 @@ import type { ToolProfile } from '../bootstrap/worker-tools';
 import {
   featuresFault,
   workerFeatures,
-  type Preset,
+  type WorkerFeatures,
 } from '../bootstrap/worker-features';
 import { readFileSync } from 'node:fs';
 import { FleetUsageError } from './errors';
@@ -127,14 +127,8 @@ export interface ParkingPolicy {
 export function sshTarget(worker: MachineDefinition): string {
   return worker.ssh ?? worker.network!.tailscaleName;
 }
-/** Declared worker features (bootstrap/worker-features.ts): a preset, then
- * single features over it. Absent, a worker has containers. `session` may
- * still say `headless`, the only way a worker runs. */
-export interface FeaturesDefinition {
-  preset?: Preset;
-  containers?: boolean;
-  session?: 'headless';
-}
+/** Explicit feature overrides at fleet or worker scope. */
+export type FeaturesDefinition = Partial<WorkerFeatures>;
 /** The singleton manager: the human's machine. It runs converge, and hosts
  * the singleton services of a fleet without an anchor; it is never converged
  * over SSH. */
@@ -223,7 +217,6 @@ export interface FleetDefinition {
   /** Default parameters for ephemeral cloud GPU rentals (`homelab rent`). */
   rentals?: RentalDefaults;
   /** How the disk GC of every node treats what is on its disk. */
-  softwarePolicy?: 'latest-supported';
   storage?: StoragePolicy;
   updates?: UpdatesPolicy;
 }
@@ -687,7 +680,7 @@ function described(
 /** A `features` block: fleet-wide under `worker`, or one worker's own. */
 export function features(value: unknown, path: string): FeaturesDefinition {
   const fields = object(value, path);
-  keys(fields, ['preset', 'containers', 'session'], path);
+  keys(fields, ['containers'], path);
   const fault = featuresFault(fields);
   if (fault !== null)
     fail(`${path}.${fault.field}`, fault.expected, fields[fault.field]);
@@ -938,7 +931,6 @@ export function parseDefinition(value: unknown): FleetDefinition {
       'tailnet',
       'parking',
       'rentals',
-      'softwarePolicy',
       'storage',
       'updates',
     ],
@@ -1048,19 +1040,8 @@ function operations(
   | 'storage'
   | 'updates'
   | 'nativeSsh'
-  | 'softwarePolicy'
 > {
   return {
-    // Version parity is not optional: a fleet that sets the field gets the
-    // one value it ever had, and a fleet that does not gets it too.
-    softwarePolicy:
-      fields['softwarePolicy'] === undefined
-        ? ('latest-supported' as const)
-        : constant(
-            fields['softwarePolicy'],
-            'latest-supported' as const,
-            '$.softwarePolicy'
-          ),
     ...(fields['nativeSsh'] === undefined
       ? {}
       : {
@@ -1430,7 +1411,7 @@ const POLICY: Record<string, string> = {
   toolProfiles: 'a list of known tool profiles, each once',
   tools: 'a list of tool names from homelab’s mise.toml, each once',
   exposure: EXPOSURE_EXPECTED,
-  features: 'preset, containers and session',
+  features: 'a containers setting',
   agentSessionLimit: SESSION_LIMIT_EXPECTED,
 };
 function policy(value: unknown): WorkerPolicy {

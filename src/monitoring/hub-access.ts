@@ -20,28 +20,14 @@ export const fleetIdentity = (): string =>
 export const publicViewerIdentity = (): string =>
   fleet.services.monitoring.viewerAccount;
 
-/** Accept the plain password, or a legacy JSON identity/password pair. */
+/** Only fleet configuration selects the account. Reject structured credentials. */
 export function fleetCredentials(secret: string): {
   identity: string;
   password: string;
 } {
   const value = secret.trim();
-  if (!value) throw new Error('BESZEL_ACCOUNT_INVALID');
-  if (value.startsWith('{')) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(value);
-    } catch {
-      throw new Error('BESZEL_ACCOUNT_INVALID');
-    }
-    if (
-      !record(parsed) ||
-      typeof parsed['identity'] !== 'string' ||
-      typeof parsed['password'] !== 'string'
-    )
-      throw new Error('BESZEL_ACCOUNT_INVALID');
-    return { identity: parsed['identity'], password: parsed['password'] };
-  }
+  if (!value || value.startsWith('{'))
+    throw new Error('BESZEL_ACCOUNT_INVALID');
   return { identity: fleetIdentity(), password: value };
 }
 

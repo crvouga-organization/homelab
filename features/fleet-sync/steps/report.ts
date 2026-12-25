@@ -294,7 +294,7 @@ Given(
 );
 When('parity and acceptance are evaluated for publication', (world) => {
   const report = state(world).report!;
-  enforceParity({ ...fleet, softwarePolicy: 'latest-supported' }, report, true);
+  enforceParity(fleet, report, true);
   applyAcceptance(report, false);
   state(world).printed = managerText(report);
 });

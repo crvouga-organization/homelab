@@ -116,7 +116,7 @@ and database are unchanged.
 
 ## How a node is signed in
 
-`bootstrap/worker-github.ts` runs at every `sync` and, on a worker, every
+`bootstrap/worker-github.ts` runs at every `converge` and, on a worker, every
 ten minutes from the user timer `personal-worker-github`. It is apart from the
 Vault renewal (`personal-worker-auth`): one failing never stops or hides the
 other. It signs gh in with the stored token when the node is not signed in, or
@@ -126,7 +126,7 @@ declared login. git asks gh for the token at every use
 `ansible/github/git.yml` with the identity of the `git` block on every node),
 so a replaced token reaches git with no change and no second copy on disk.
 
-A `sync` fails with `github:sync` when the node cannot be signed in.
+A `converge` fails with `github:sync` when the node cannot be signed in.
 
 ## Rotating the token
 
@@ -224,6 +224,6 @@ queues an issue.
 - Short-lived GitHub App installation tokens minted by the manager.
 - A container registry, package registry and tool installer adapter: today
   only git takes its credential from gh.
-- A launchd timer for the manager: it is signed in at every `sync`.
+- A launchd timer for the manager: it is signed in at every `converge`.
 - `check-github` runs on the machine it is started on; `--node` and a
   scheduled run are not there yet.

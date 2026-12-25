@@ -1,4 +1,5 @@
 import { expect } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseDefinition, type FleetDefinition } from '../../../src/definition';
@@ -7,13 +8,14 @@ import {
   definitionSource,
   fleet,
   fleetJson,
+  installedPath,
   installConfig,
   reloadFleet,
 } from '../../../src/fleet-config';
 import { actAsOperator, isOperator } from '../../../src/state/operator';
 import { databasePath } from '../../../src/state/paths';
 import { storedDefinition, writeDocument } from '../../../src/state/store';
-import { exampleFleet } from './common';
+import { exampleFleet, write } from './common';
 import { EXAMPLE, WHO, act, phrase, state } from './world';
 
 const { Given, When, Then } = state;
@@ -191,6 +193,23 @@ Then(
 
 // ── The copy converge installs ─────────────────────────────────────────
 
+Given(
+  'the manager has a recorded copy of the example fleet with these settings:',
+  (world, settings: string) => {
+    const path = installedPath(world.manager().home);
+    const changes = JSON.parse(settings) as { worker?: object };
+    const body = JSON.stringify({
+      ...example(),
+      ...changes,
+      worker: { ...example().worker, ...changes.worker },
+    });
+    write(path, body);
+    write(
+      path + '.sha256',
+      createHash('sha256').update(body).digest('hex') + '\n'
+    );
+  }
+);
 Given(
   phrase('converge (installs|installed) the configuration on ', WHO),
   (world, verb: string, name: string | undefined) =>

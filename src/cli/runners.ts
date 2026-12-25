@@ -1,6 +1,5 @@
 import type { Command } from 'commander';
 import type { CommandOutcome } from './contracts';
-import { commandNames } from './names';
 import {
   ensureRunners,
   planRunners,
@@ -46,7 +45,7 @@ export function registerRunners(
   complete: (outcome: CommandOutcome) => void
 ): void {
   program
-    .command(commandNames('runners').name)
+    .command('runners')
     .description(
       'Register a fixed number of GitHub Actions runners on each CI worker. --dry-run lists their names and mints nothing'
     )

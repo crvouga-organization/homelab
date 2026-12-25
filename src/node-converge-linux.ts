@@ -166,10 +166,9 @@ export async function convergeLinux(
   checks.push(
     ...(await attempt('worker:readiness', () => workerReadiness(run, node)))
   );
-  if (fleet.softwarePolicy)
-    checks.push(
-      ...(await toolchainChecks(root, run, workerSelection(fleet, node)))
-    );
+  checks.push(
+    ...(await toolchainChecks(root, run, workerSelection(fleet, node)))
+  );
   return checks;
 }
 

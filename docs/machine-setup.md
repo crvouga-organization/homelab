@@ -380,8 +380,7 @@ It installs the `vars.worker_tools` subset from `mise.toml`, with versions and
 artifacts taken from the same `mise.lock`; native T3 and Ubuntu Docker/service
 policy remain source-pinned. `bun bootstrap/doctor.ts --worker --docker --json`
 checks that profile. It does not require unrelated cloud CLIs on workers. A
-worker whose `containers` feature is off (`features.containers: false`, or the
-`editing` preset) leaves `docker-cli` out of its base tools, and its doctor
+worker whose `containers` feature is off (`features.containers: false`) leaves `docker-cli` out of its base tools, and its doctor
 runs with `--no-containers` instead of `--docker`.
 
 Workers permitted to run `development` add locked tool sets. `worker.toolProfiles` in

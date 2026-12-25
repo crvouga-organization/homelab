@@ -21,6 +21,14 @@ Feature: converge never replaces a copy of the configuration that was edited by 
 
   Rule: A copy that is still what converge wrote is replaced as before
 
+    Scenario: A full converge from the updated project can replace a recorded copy with removed settings
+      Given the manager has a recorded copy of the example fleet with these settings:
+        """
+        {"softwarePolicy":"latest-supported","worker":{"features":{"session":"headless","preset":"editing"}}}
+        """
+      When converge runs for revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      Then the report contains "FLEET_MANAGER_ENROLLMENT_REQUIRED"
+
     Scenario: A copy nobody touched does not stop the run
       Given converge installed the configuration on the manager
       When converge runs for revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

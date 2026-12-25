@@ -11,12 +11,24 @@ where work can run.
 
 ## Upgrade an existing fleet
 
-Use the `HOMELAB_*` environment variables for configuration, state,
-bucket access and secrets. Update scripts using the previous
-`DEVFLEET_*` prefix before upgrading. Project actions now take the
-canonical command names `converge` and `check --workers`. Monitoring
-cleanup runs during convergence. Upgrade origins before publishing the
-Cloudflare gateway so every serving replica reports timestamped health.
+1. Start with the source project’s `fleet.json`. If the bucket holds the
+   only copy, run `homelab state --export > fleet.json` with the previous
+   release first. Remove `softwarePolicy` and all `features.session` fields.
+   Workers are headless and version verification always runs. Replace an
+   `editing` preset with `containers: false` unless the same block already
+   sets `containers`, then remove `preset`.
+2. Use the `HOMELAB_*` environment variables for configuration, state,
+   bucket access and secrets. Replace the `DEVFLEET_*` prefix in scripts.
+   Project actions take `converge` and `check --workers`. Monitoring cleanup
+   runs during convergence.
+3. For Vault, issue each worker its own [token](ubuntu-sync.md) and revoke
+   any worker tokens stored in a shared document. Set the monitoring
+   identity in `services.monitoring.managerAccount` and store only its
+   plain password in `monitoring-account-password`.
+4. From the updated project on the manager, run `homelab check-config`,
+   `homelab converge --dry-run` and then a full `homelab converge` to replace
+   managed copies. Upgrade origins before publishing the Cloudflare gateway
+   so every serving replica reports timestamped health.
 
 ## Inspect a worker
 
