@@ -85,6 +85,19 @@ with Server(arg("--host"), Handler) as server:
 
 
 class RouterLifetime(unittest.TestCase):
+    def test_cuda_relay_reaps_gpu_workers_when_origin_exits(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            # A worker holding stdout open must not survive its API server.
+            script = ("import subprocess, sys, time; "
+                      "subprocess.Popen([sys.executable, '-c', "
+                      "\"import time; print('ready', flush=True); time.sleep(15)\"]); time.sleep(15)")
+            cmd = [sys.executable, "-I", engine.__file__, "--cuda-relay", root + "/socket", "18000",
+                   sys.executable, "-I", "-c", script]
+            with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as relay:
+                self.assertEqual(relay.stdout.readline(), b"ready\n")
+                relay.communicate(timeout=5)
+                self.assertEqual(relay.returncode, 0)
+
     def test_supervisor_eof_reaps_the_isolated_server(self):
         if not engine._can_isolate():
             self.skipTest("requires Bubblewrap with private namespaces")
@@ -167,6 +180,21 @@ class InferenceEngine(unittest.TestCase):
             instance.close()
             self.assertEqual(engine.SERVER.with_suffix(".calls").read_text().splitlines(),
                              ["/models/load", "/models/unload?wait=1"])
+
+    def test_cuda_downloads_live_with_the_origin_outside_home_cache(self):
+        instance = self.instance(device="CUDA0")
+        instance.spec["engine"] = "vllm"
+        cuda = Mock()
+        cuda.gpu_index.return_value = "0"
+        with (patch.dict(sys.modules, cuda_engine=cuda),
+              patch.dict(os.environ, HF_HOME="/tmp/other", HF_TOKEN="private"),
+              patch.object(instance, "_command", return_value=["fixture"]),
+              patch.object(subprocess, "Popen", side_effect=OSError) as spawn):
+            with self.assertRaises(OSError):
+                instance.start()
+        env = spawn.call_args.kwargs["env"]
+        self.assertEqual(Path(env["HF_HOME"]), Path(engine.__file__).resolve().parent / "hf-cache")
+        self.assertNotIn("HF_TOKEN", env)
 
     def test_failed_start_is_sanitized(self):
         instance = self.instance("bad")

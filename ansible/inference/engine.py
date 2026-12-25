@@ -153,7 +153,7 @@ def _supervise():
                 return
 
 
-def _relay(path, port, command):
+def _relay(path, port, command, *, watch_owner=False):
     """Serve a TCP-only server on a Unix socket, inside its private network."""
     def pump(source, target):
         try:
@@ -179,17 +179,33 @@ def _relay(path, port, command):
                 pump(client, upstream)
                 back.join()
 
-    with subprocess.Popen(command, stdin=subprocess.DEVNULL) as server, socket.socket(socket.AF_UNIX) as listener:
+    with socket.socket(socket.AF_UNIX) as listener:
         listener.bind(path)
         listener.listen(64)
-        listener.settimeout(1)
-        while server.poll() is None:
+        # CUDA runs directly in its scope. The isolated relay instead has a
+        # supervisor outside Bubblewrap and inherits /dev/null as stdin.
+        readers = [listener, 0] if watch_owner else [listener]
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=watch_owner) as server:
             try:
-                client, _ = listener.accept()
-            except TimeoutError:
-                continue
-            client.settimeout(None)
-            threading.Thread(target=connect, args=(client,), daemon=True).start()
+                while server.poll() is None:
+                    ready = select.select(readers, [], [], 0.25)[0]
+                    if 0 in ready:
+                        break
+                    if listener in ready:
+                        client, _ = listener.accept()
+                        threading.Thread(target=connect, args=(client,), daemon=True).start()
+            finally:
+                if watch_owner:
+                    # The API server may exit before its GPU workers.
+                    try:
+                        os.killpg(server.pid, signal.SIGTERM)
+                        server.wait(3)
+                    except (ProcessLookupError, subprocess.TimeoutExpired):
+                        pass
+                    try:
+                        os.killpg(server.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
 
 class _Connection(http.client.HTTPConnection):
@@ -375,7 +391,7 @@ class Engine:
         violations = cuda_engine.verify_command_residency(inner)
         if violations:
             raise ValueError("; ".join(violations))
-        return [sys.executable, "-I", __file__, "--relay", self._socket, str(port), *inner]
+        return [sys.executable, "-I", __file__, "--cuda-relay", self._socket, str(port), *inner]
 
     def _command(self):
         s = self.spec
@@ -430,6 +446,8 @@ class Engine:
                 env = _environment()
                 if self.spec.get("engine") in ("vllm", "sglang", "tensorrt-llm"):
                     import cuda_engine
+                    # The home cache sweeper can remove a multi-GB download mid-write.
+                    env["HF_HOME"] = str(Path(__file__).resolve().parent / "hf-cache")
                     env["CUDA_VISIBLE_DEVICES"] = cuda_engine.gpu_index(self.spec["device"])
                 if self._router:
                     env["LLAMA_CACHE"] = self._directory.name
@@ -591,7 +609,7 @@ class Engine:
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--relay":
-        _relay(sys.argv[2], int(sys.argv[3]), sys.argv[4:])
+    if sys.argv[1] in ("--relay", "--cuda-relay"):
+        _relay(sys.argv[2], int(sys.argv[3]), sys.argv[4:], watch_owner=sys.argv[1] == "--cuda-relay")
     else:
         _supervise()
