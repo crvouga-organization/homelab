@@ -27,7 +27,7 @@ plus storage hourly rate win.
 - **License:** Apache-2.0
 - **Footprint:** 17.40 GB weights + 1.87 GB DFlash-2 assistant = 19.27 GB (~17.95 GiB), leaving ~10 GiB on an RTX 5090 (32 GB) for KV cache and ~70 GiB on an RTX PRO 6000 Workstation (96 GB).
 - **Compatible Engines:** `vllm` (recommended primary: native `dflash`, `nvfp4` KV cache, `--reasoning-parser muse_glimmer`, `--tool-call-parser muse_glimmer`), `sglang` (native `DFLASH`, `flashinfer_cutlass` FP4 GEMM, `--reasoning-parser muse`, `--tool-call-parser muse`), and `tensorrt-llm`.
-- **Cold starts:** Use a vLLM build with the Muse Glimmer parsers and no legacy `--swap-space` option. The first streaming request after idle unload allows up to nine minutes for startup within the ten-minute session deadline. Verify a follow-up in the same session, including a tool result. A single greeting does not exercise assistant history replay.
+- **Cold starts:** Use a vLLM build with the Muse Glimmer parsers and no legacy `--swap-space` option. The first streaming request after idle unload allows up to 30 minutes for the initial download and compilation, plus the usual ten minutes for generation. Verify a follow-up in the same session, including a tool result. A single greeting does not exercise assistant history replay.
 - **Hard Residency Guarantees:** Every CUDA placement launched by `ansible/inference/cuda_engine.py` enforces:
   1. Single GPU per replica (`CUDA_VISIBLE_DEVICES=<idx>`, TP=1, PP=1, DP=1).
   2. Zero CPU offloading (`--cpu-offload-gb 0`, no CPU KV swapping, no `--offload-*` or `--enable-hierarchical-cache`).

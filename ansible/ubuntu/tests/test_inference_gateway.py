@@ -138,6 +138,19 @@ def replies(*chunks):
     yield from chunks
 
 
+class ColdStart(unittest.TestCase):
+    def test_only_cold_vllm_calls_get_the_extra_startup_window(self):
+        config = settings()
+        s = session_module.Session(config, {})
+        self.assertEqual(s.request_timeout("load", "small"), 600)
+        config["models"][0]["engine"] = "vllm"
+        for action in ("chat", "targeted-chat", "load"):
+            self.assertEqual(s.request_timeout(action, "small"), 2400)
+        self.assertEqual(s.request_timeout("unload", "small"), 600)
+        s.status = {"models": {"small": {"loaded": True}}}
+        self.assertEqual(s.request_timeout("chat", "small"), 600)
+
+
 class Routing(unittest.TestCase):
     def setUp(self):
         nodes = {"first": settings(), "second": settings()}
