@@ -103,6 +103,7 @@ class Node:
         self.specs = {s["model"]: s for s in config["models"]}
         self.lock = threading.RLock()
         self.engines = {}
+        self.starting = None
         self.active = {m: 0 for m in self.specs}
         self.last = {}
         self.paths = {}
@@ -292,6 +293,9 @@ class Node:
         simple = bool(pin.get("variants")) and not spec["tools"]
         shards = artifacts.locations({k: v for k, v in pin.items() if k != "variants"})[1:] if "shards" in pin else []
         engine = Engine(dict(spec, engine=name, simple=simple, shards=shards), paths[name])
+        # Startup owns the scheduling lock and can take minutes. Publish a
+        # stable inventory for the status thread until the engine is ready.
+        self.starting = self.model_states(starting=True)
         try:
             engine.start()
             if memory()[1] < self.config["reserveMiB"]:
@@ -300,6 +304,8 @@ class Node:
         except Exception:
             engine.close()
             raise
+        finally:
+            self.starting = None
 
     def acquire(self, model, body=None, *, targeted=False):
         # The gateway gives a slot away as soon as it has asked to cancel its
@@ -378,26 +384,40 @@ class Node:
                 if model in self.unavailable:
                     self.stop(model)
 
+    def model_states(self, *, starting=False):
+        models = {}
+        for m, s in self.specs.items():
+            engine = None if starting else self.engines.get(m)
+            loaded = bool(engine and engine.healthy())
+            models[m] = {
+                "engine": self.selected.get(m), "candidates": list(self.paths.get(m, {})),
+                "benchmark": self.scores.get(m, {}), "degraded": m in self.partial or m in self.rejected,
+                "state": s["state"], "device": s["device"],
+                "cached": m in self.paths, "failed": m in self.failures,
+                "startFailed": m in self.unavailable or bool(engine and not loaded),
+                "loaded": loaded,
+                "active": self.active[m], "slots": s["slots"],
+                "downloadedBytes": self.downloaded.get(m, 0),
+                "stats": engine.stats() if engine else {},
+            }
+        return models
+
+    def status(self):
+        # Sample hardware even while starting. Never renew an old reading or
+        # offer a slot until the normal locked status can be measured again.
+        while not self.lock.acquire(timeout=0.1):
+            starting = self.starting
+            if starting is not None:
+                return dict(hardware=hardware(), building=self.building, starting=True, models=starting)
+        try:
+            models = self.model_states()
+        finally:
+            self.lock.release()
+        return dict(hardware=hardware(), building=self.building, models=models)
+
     def run(self, action, model, body, call=None):
         if action == "status":
-            info = hardware()
-            with self.lock:
-                result = {"hardware": info, "building": self.building, "models": {}}
-                for m, s in self.specs.items():
-                    engine = self.engines.get(m)
-                    loaded = bool(engine and engine.healthy())
-                    result["models"][m] = {
-                        "engine": self.selected.get(m), "candidates": list(self.paths.get(m, {})),
-                        "benchmark": self.scores.get(m, {}), "degraded": m in self.partial or m in self.rejected,
-                        "state": s["state"], "device": s["device"],
-                        "cached": m in self.paths, "failed": m in self.failures,
-                        "startFailed": m in self.unavailable or bool(engine and not loaded),
-                        "loaded": loaded,
-                        "active": self.active[m], "slots": s["slots"],
-                        "downloadedBytes": self.downloaded.get(m, 0),
-                        "stats": engine.stats() if engine else {},
-                    }
-            yield json.dumps(result).encode()
+            yield json.dumps(self.status()).encode()
         elif action == "unload":
             self.stop(model)
         elif action == "add":

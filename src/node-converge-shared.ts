@@ -1,7 +1,8 @@
+import { allowsWorkload } from '../bootstrap/worker-workloads';
 import { fingerprint, writeReceipt } from './fingerprint';
 import { stableWorkspace } from './platform/t3-policy';
 import { convergeGithub } from './github/converge';
-import { secretVia } from './fleet-config';
+import { fleet, secretVia } from './fleet-config';
 import type { Check, Runner } from './types';
 
 /** Phase wrapper: one failure code per phase, durations measured, no exception text. */
@@ -65,9 +66,13 @@ export async function configureWorkstation(
       summary:
         'The homelab launcher is linked to the applied revision; authentication remains a separate gate.',
     },
-    await convergeGithub(root, run, node, {
-      secrets: secretVia(run),
-      role: 'worker',
-    }),
+    ...(allowsWorkload(fleet, node, 'development')
+      ? [
+          await convergeGithub(root, run, node, {
+            secrets: secretVia(run),
+            role: 'worker',
+          }),
+        ]
+      : []),
   ];
 }

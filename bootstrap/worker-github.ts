@@ -1,3 +1,4 @@
+import { allowsWorkload } from './worker-workloads';
 /** GitHub sign-in of this node from the stored credential; never copies a
  * login directory. Runs from the timer (`personal-worker-github`) and from
  * every sync. One JSON line, never a token or raw output.
@@ -31,6 +32,8 @@ if (import.meta.main) {
   const flag = process.argv.indexOf('--node');
   const id = flag > 0 ? process.argv[flag + 1] : hostId(hostname());
   const target = githubNode(fleet, id);
+  // An installed timer may fire while a worker is changing workloads.
+  if (!allowsWorkload(fleet, target.node, 'development')) process.exit(0);
   const result: GithubSyncResult =
     target.login === null
       ? { code: 'GITHUB_LOGIN_MISMATCH', adopted: false }

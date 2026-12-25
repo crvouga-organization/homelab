@@ -1,3 +1,4 @@
+import { allowsWorkload } from '../../bootstrap/worker-workloads';
 import { spawnSync } from 'node:child_process';
 import type { FleetDefinition } from '../definition';
 import { remote, type TerminalRunner } from './fleet-sync-vault';
@@ -60,7 +61,11 @@ export async function recoverGithub(
   definition: FleetDefinition,
   context: { interactiveAuthorization: boolean; stop: () => void; run: Runner }
 ): Promise<boolean> {
-  if (!context.interactiveAuthorization || !definition.worker?.githubLogin)
+  if (
+    !context.interactiveAuthorization ||
+    !definition.worker?.githubLogin ||
+    !allowsWorkload(definition, node.id, 'development')
+  )
     return false;
   if (
     !checks.some(

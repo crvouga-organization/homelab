@@ -19,7 +19,14 @@ Feature: One command stores the fleet's shared GitHub token
     And the enrolled workers are "worker-one" and "worker-two"
     And it is "2026-12-01T10:00:00Z"
 
-  Rule: The token is verified, stored, read back, and used by every worker
+  Rule: The token is verified, stored, read back, and used by development workers
+
+    Scenario: Rotation leaves workers without development permission alone
+      Given the only workload of "worker-one" is "inference"
+      And the only workload of "worker-two" is "ci"
+      When the operator stores the token "TOKEN_N_PRIVATE_0009" at the terminal
+      Then the check "github:token-store" passes
+      And no worker was contacted
 
     Scenario: A good token is stored and every worker signs in with it
       When the operator stores the token "TOKEN_N_PRIVATE_0009" at the terminal

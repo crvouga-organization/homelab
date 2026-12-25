@@ -1,3 +1,4 @@
+import { allowsWorkload } from '../bootstrap/worker-workloads';
 import { fleet } from './fleet-config';
 import type { FleetDefinition } from './definition';
 import { isEphemeralGpuWorker } from './rental/types';
@@ -95,7 +96,9 @@ export function workerVaultPolicy(
   // Ephemeral rented GPU nodes never receive the fleet's shared secret
   // document (GitHub token, account passwords) or anchor secrets.
   const documents = new Set([
-    ...(ephemeral ? [] : [shared]),
+    ...(!ephemeral && allowsWorkload(definition, node, 'development')
+      ? [shared]
+      : []),
     own.path,
     ...(ephemeral ? [] : anchorDocuments(node, definition)),
     ...inferenceDocuments(node, definition),

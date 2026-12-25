@@ -142,3 +142,4 @@ Feature: converge --dry-run says what a sync would change, and changes nothing
       Then the plan removes from "worker-one":
         | managed headless Chromium builds |
         | managed GitHub Actions runners   |
+        | managed GitHub sign-in timer     |

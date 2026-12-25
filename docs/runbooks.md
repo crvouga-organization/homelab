@@ -268,7 +268,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 ## GitHub sign-in
 
-- **Meaning:** A node is not signed in to GitHub from the stored `github-token`, or the token belongs to another login. See [GitHub on every node](github.md).
+- **Meaning:** A node is not signed in to GitHub from the stored `github-token`, or the token belongs to another login. See [GitHub sign-in](github.md).
 - **Confirm:** The `worker:github-sync` and `github:*` checks of `homelab check --workers`; on the node, `gh auth status`.
 - **Fix:** Run `homelab state --github-token` in a terminal on the manager, or put a valid token for `worker.githubLogin` in the store as `github-token` yourself and run `homelab converge` (a worker also retries every ten minutes).
 - **Escalate:** A missing login or a token issued for another account needs a person to declare the login or issue a new token.

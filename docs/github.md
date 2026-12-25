@@ -1,7 +1,10 @@
-# GitHub on every node
+# GitHub on the manager and development workers
 
-Every node, the manager and each worker, signs in to GitHub from a stored
-credential. When a fresh worker has no stored token, an interactive converge starts
+The manager and workers that allow development sign in to GitHub.
+CI uses separate runner credentials. A worker without development access
+skips the user login, token rotation and Git push checks.
+
+When a fresh development worker has no stored token, an interactive converge starts
 GitHub's device authorization flow on that worker. Approve the device as
 the declared fleet login in your browser. The worker stores its own login
 and sync verifies it in the same run. Other workers cannot reuse that
@@ -45,7 +48,7 @@ message.
 - `env` and `sops` are not written to, and the command says so before it asks:
   store the token there yourself.
 
-The token is read back, then every enrolled worker that is not parked runs its
+The token is read back, then every active development worker runs its
 sign-in job at once, and `worker:github-sync` says how it went for each. A
 worker that does not answer is named and signs in by itself within ten minutes
 of being back. A fleet with `"credential": "per-node"` has no shared token, so
@@ -116,7 +119,7 @@ and database are unchanged.
 
 ## How a node is signed in
 
-`bootstrap/worker-github.ts` runs at every `converge` and, on a worker, every
+`bootstrap/worker-github.ts` runs at every `converge` and, on a development worker, every
 ten minutes from the user timer `personal-worker-github`. It is apart from the
 Vault renewal (`personal-worker-auth`): one failing never stops or hides the
 other. It signs gh in with the stored token when the node is not signed in, or
@@ -133,9 +136,9 @@ A `converge` fails with `github:sync` when the node cannot be signed in.
 1. Run `homelab state --github-token` ([above](#storing-the-shared-token)), or
    issue a new token for the fleet login and put it in the store as
    `github-token` yourself.
-2. Run `converge`, or wait up to ten minutes for every worker's timer. Each
+2. Run `converge`, or wait up to ten minutes for each development worker’s timer. Each
    node adopts the new token while the old one still works.
-3. When `github:token-current` passes on every node, revoke the old token.
+3. When `github:token-current` passes on each development worker and the manager, revoke the old token.
 
 ## Checks
 

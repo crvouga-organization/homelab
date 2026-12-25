@@ -1,3 +1,4 @@
+import { findT3 } from './t3/cli';
 import { resolveVaultConfig, usesVault } from './vault-config';
 import { fleet as definition } from './fleet-config';
 import { workerReadiness } from './worker-readiness';
@@ -135,18 +136,8 @@ async function t3Checks(
   return checks;
 }
 
-/** Workers run only the T3 desktop app, so no `t3` launcher need be on PATH.
- * Fall back to the newest pinned native CLI the shared installer verified.
- */
 async function t3Executable(run: Runner): Promise<string> {
-  const found = await run(
-    [
-      'sh',
-      '-c',
-      'command -v t3 || ls -d "$HOME"/.local/share/personal/tools/t3-*/t3 2>/dev/null | sort -V | tail -n 1',
-    ],
-    { timeoutMs: 5000 }
-  );
+  const found = await run(['sh', '-c', findT3], { timeoutMs: 5000 });
   const path = found.ok ? (found.stdout.trim().split('\n').pop() ?? '') : '';
   return /^\/[\x21-\x7e]+$/.test(path) ? path : 't3';
 }

@@ -1,3 +1,5 @@
+import { currentId } from './worker-renames';
+
 /** Permissions, independent of the hardware a worker reports. Also read by
  * the bootstrap before any dependencies are installed. */
 export const WORKLOADS = [
@@ -34,9 +36,10 @@ export function allowsWorkload(
   workload: Workload
 ): boolean {
   const workers = record(definition) ? definition['workers'] : undefined;
+  const id = node === undefined ? undefined : currentId(definition, node);
   const worker: unknown =
-    Array.isArray(workers) && node !== undefined
-      ? workers.find((item: unknown) => record(item) && item['id'] === node)
+    Array.isArray(workers) && id !== undefined
+      ? workers.find((item: unknown) => record(item) && item['id'] === id)
       : undefined;
   return workloadsFor(worker).includes(workload);
 }

@@ -82,7 +82,7 @@ Feature: A capability is checked only when it is required, and a check keeps not
     Then the first check has the status "fail"
 
   Scenario: With no t3 launcher on PATH, the pinned native CLI is used
-    Workers run only the T3 desktop app, so no `t3` launcher need be on PATH.
+    The SSH session may lack the user launcher on PATH.
     Given the shell finds the t3 executable only at "/home/dev/.local/share/personal/tools/t3-0.1.8-linux-arm64/t3"
     And a command with the argument "status" succeeds, printing:
       """

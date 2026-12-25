@@ -120,9 +120,12 @@
     - name: Install the credential helpers
       ansible.builtin.import_tasks: tasks/credentials.yml
       when: development_source is defined
-    - name: Sign the worker in to GitHub
+    - name: Sign development workers in to GitHub
       ansible.builtin.import_tasks: tasks/github.yml
-      when: development_source is defined
+      when: development_source is defined and worker_development | default(true) | bool
+    - name: Retire GitHub sign-in when development is disabled
+      ansible.builtin.import_tasks: tasks/github-off.yml
+      when: development_source is defined and not (worker_development | default(true) | bool)
     # Older managed runner trees predate the slice. Their marker alone
     # cannot grant ownership of an existing unit at this new path.
     - name: Check for an existing CI budget

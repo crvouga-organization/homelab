@@ -119,7 +119,7 @@ Also **Ask** for these, which only the human has:
 3. **The public origin** of the monitoring dashboard, and the two monitoring
    account emails (`services` below). It is a placeholder until the human has
    the domain.
-4. **The GitHub login** every worker signs in as, and the Vault user name.
+4. **The GitHub login** development workers sign in as, and the Vault user name.
 
 ## 2. Create the project
 
@@ -186,7 +186,7 @@ Then replace every placeholder. Each field, from
 | `services.monitoring.viewerAccount`   | The email of the read-only account visitors are signed in as.                                                                       |
 | `ubuntu`                              | `{ "release": "26.04", "architectures": ["amd64", "arm64"] }`: a release of the [support matrix](support-matrix.md).                |
 | `worker.requiredCapabilities`         | Normally all of `github`, `vault`, `t3`, `toolchain`, `workstation`, `worker`.                                                      |
-| `worker.githubLogin`                  | The GitHub login every worker must be signed in as.                                                                                 |
+| `worker.githubLogin`                  | The GitHub login development workers must use.                                                                                      |
 | `github` (optional)                   | Who the manager signs in to GitHub as, per-node tokens, required scopes; see [GitHub](github.md).                                   |
 | `worker.vaultUser`                    | The Vault user each worker's token is issued for.                                                                                   |
 | `worker.toolchain`                    | `"mise.lock"` (fixed).                                                                                                              |
@@ -214,10 +214,10 @@ homelab asks for two secrets by purpose: `monitoring-account-password` and
 | `file`   | `{ "provider": "file" }` (optional `"directory"`)                                                                                                                         | One private file per name, default `~/.config/homelab/secrets/NAME`.          |
 | `env`    | `{ "provider": "env" }`                                                                                                                                                   | `HOMELAB_SECRET_MONITORING_TUNNEL_TOKEN` and so on (upper case, `_` for `-`). |
 
-A third, `github-token`, is the GitHub token of `worker.githubLogin`: every
-node is signed in with it ([GitHub](github.md)). With `vault` it needs no
+A third, `github-token`, is the GitHub token of `worker.githubLogin`: development
+workers sign in with it ([GitHub](github.md)). With `vault` it needs no
 location of its own: it defaults to the field `GITHUB_TOKEN` of
-`secrets.document`, the Vault document every machine reads.
+`secrets.document`, the fleet’s shared Vault document.
 
 Only `vault` gives each worker its own login and renewal; with the other three
 that feature is not available yet. You never write a secret value into the project; the human puts

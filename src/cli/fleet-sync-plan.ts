@@ -1,3 +1,4 @@
+import { allowsWorkload } from '../../bootstrap/worker-workloads';
 import policy from '../../ansible/ubuntu/policy.json';
 import { join } from 'node:path';
 import type { Standing } from '../state/sync';
@@ -206,6 +207,11 @@ function removals(
       !hasWorkerRunners(definitions.selected, node)
     )
       removes.push('managed GitHub Actions runners');
+    if (
+      allowsWorkload(definitions.applied, node, 'development') &&
+      !allowsWorkload(definitions.selected, node, 'development')
+    )
+      removes.push('managed GitHub sign-in timer');
     return removes.length ? [{ node, removes }] : [];
   });
 }
