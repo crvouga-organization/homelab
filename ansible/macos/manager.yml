@@ -88,7 +88,15 @@
 # setting is the `dockerDesktop` object in policy.json; converge measures it
 # as part of manager:boot-recovery. Only that key of the user's settings file
 # is changed.
-- name: Start Docker Desktop at login
+#
+# A fleet with an anchor hosts the hub on the anchor instead, so the
+# manager needs no Docker Desktop: the same play retires it there. Turning
+# the setting off keeps Docker Desktop's own login item from relaunching
+# it, and the app and its user data are removed, so nothing on the
+# manager starts a container engine again. The socketforwarder daemon
+# Docker Desktop installs under /Library needs an administrator and
+# stays for a person to remove with it.
+- name: Start Docker Desktop at login, or retire it when the anchor hosts the hub
   hosts: localhost
   connection: local
   become: false
@@ -102,7 +110,6 @@
     # Defer an unavailable read to manager:boot-recovery, which can also use
     # the manager user's read-only shortcut. Writes still require direct access.
     - name: Find the Docker Desktop settings
-      when: fleet_monitoring_enabled | default(true) | bool
       ansible.builtin.stat:
         path: '{{ docker_settings }}'
         get_checksum: false
@@ -126,8 +133,21 @@
         current: '{{ docker_settings_text.content | b64decode | from_json }}'
       # Docker Desktop writes the file the first time it runs.
       when:
+        - fleet_monitoring_enabled | default(true) | bool
         - docker_settings_text.content is defined
         - not (current[dockerDesktop.key] | default(false) | bool)
+    - name: Turn off start at login, keeping every other setting
+      ansible.builtin.copy:
+        dest: '{{ docker_settings }}'
+        content: "{{ current | combine({dockerDesktop.key: false}) | to_nice_json(indent=2) }}\n"
+        mode: '0644'
+      no_log: true
+      vars:
+        current: '{{ docker_settings_text.content | b64decode | from_json }}'
+      when:
+        - not (fleet_monitoring_enabled | default(true) | bool)
+        - docker_settings_text.content is defined
+        - current[dockerDesktop.key] | default(false) | bool
     # Docker Desktop's own setting lives in a group container macOS may keep
     # from a scheduled job, so homelab also opens Docker Desktop at login
     # with its own LaunchAgent. manager:boot-recovery measures that agent
@@ -206,6 +226,28 @@
       ansible.builtin.file:
         path: "{{ lookup('ansible.builtin.env', 'HOME') }}/Library/LaunchAgents/{{ dockerDesktop.loginAgent }}.plist"
         state: absent
+      when: not (fleet_monitoring_enabled | default(true) | bool)
+    - name: Quit Docker Desktop when the anchor hosts the hub
+      ansible.builtin.command:
+        argv: [/usr/bin/pkill, -x, Docker]
+      when:
+        - not (fleet_monitoring_enabled | default(true) | bool)
+        - not ansible_check_mode
+      failed_when: false
+      register: docker_quit
+      changed_when: docker_quit.rc == 0
+    - name: Remove the Docker Desktop app when the anchor hosts the hub
+      ansible.builtin.file:
+        path: '{{ dockerDesktop.app }}'
+        state: absent
+      when: not (fleet_monitoring_enabled | default(true) | bool)
+    - name: Remove Docker Desktop user data when the anchor hosts the hub
+      ansible.builtin.file:
+        path: "{{ lookup('ansible.builtin.env', 'HOME') }}/{{ item }}"
+        state: absent
+      loop: '{{ dockerDesktop.retire }}'
+      loop_control:
+        label: '{{ item }}'
       when: not (fleet_monitoring_enabled | default(true) | bool)
 
 # notify compares the fleet's health with its last run, notifies on a

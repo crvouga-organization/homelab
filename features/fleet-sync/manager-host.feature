@@ -199,3 +199,8 @@ Feature: The manager runs on a host behind one interface, and comes back by itse
       Then the manager's policy declares "autorestart" as "1"
       And the manager's playbook turns on the Docker Desktop setting the policy names
       And the manager's playbook loads the LaunchAgent the policy names, which opens Docker Desktop at login
+
+  Scenario: When the anchor hosts the hub, the playbook retires Docker Desktop from the manager
+    Then the manager's playbook turns off the Docker Desktop setting the policy names
+    And the manager's playbook removes the Docker Desktop app the policy names
+    And the manager's playbook removes the Docker Desktop user data the policy names

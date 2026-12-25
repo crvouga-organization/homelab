@@ -29,7 +29,14 @@
     "key": "AutoStart",
     "settingsShortcut": "Read Docker Desktop Settings for homelab",
     "loginAgent": "dev.homelab.docker-desktop",
-    "bundleId": "com.docker.docker"
+    "bundleId": "com.docker.docker",
+    "app": "/Applications/Docker.app",
+    "retire": [
+      "Library/Group Containers/group.com.docker",
+      "Library/Application Support/Docker",
+      "Library/Containers/com.docker.docker",
+      ".docker"
+    ]
   },
   "fleetSync": {
     "label": "personal-fleet-sync",

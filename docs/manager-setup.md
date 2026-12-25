@@ -14,7 +14,7 @@ step added here must be added there too, with the check that verifies it.
 
 | Step                                                                                                       | Why a person                          | Verified by           |
 | ---------------------------------------------------------------------------------------------------------- | ------------------------------------- | --------------------- |
-| Install Docker Desktop at the release `mise.toml` pins and sign in to it                                   | A licence and an account              | `manager:docker`      |
+| Install Docker Desktop at the release `mise.toml` pins and sign in to it (only without an anchor)          | A licence and an account              | `manager:docker`      |
 | Sign this Mac in to Tailscale and approve it                                                               | A tailnet account and device approval | `tailscale:discovery` |
 | Pass the bucket credentials (`HOMELAB_BUCKET_*`) or save them with `state --init`                          | Credentials of an account you own     | `state:bucket`        |
 | Log the manager in to Vault                                                                                | A password or an identity provider    | `auth:vault`          |

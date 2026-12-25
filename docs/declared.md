@@ -41,7 +41,7 @@ meta-harness. See
 | notify on a schedule                                                           | `fleetWatch` in `ansible/macos/policy.json`, `manager.schedule.watchMinutes` in `fleet.json`                 | The commit                                                           | `sync` (`manager.yml`), or the anchor's pull agent                                         | `manager:watch`, `anchor:watch`               |
 | Rotation of the scheduled jobs' logs                                           | `jobLogs` in `ansible/macos/policy.json`                                                                     | The commit                                                           | `ansible/macos/manager-privilege.yml`, once, as an administrator                           | `manager:job-logs`                            |
 | The container watchdog of the hub's host                                       | `ansible/monitoring/container-watchdog.py`, `containerWatchdog` in `ansible/macos/policy.json`               | The commit                                                           | `sync` (`hub-darwin.yml`)                                                                  | `manager:container-watchdog`                  |
-| Docker Desktop on the manager                                                  | `docker_desktop_*` under `[vars]` in `mise.toml`                                                             | Version and build                                                    | You                                                                                        | `manager:docker` (warns)                      |
+| Docker Desktop on the manager                                                  | `docker_desktop_*` under `[vars]` in `mise.toml`                                                             | Version and build                                                    | You (only without an anchor; `sync` retires it with one)                                   | `manager:docker` (warns)                      |
 | Actions runners, when `github.runners` is set                                  | `github.runners` in `fleet.json`; Ubuntu `actionsRunner` and macOS `actionsRunners` in `policy.json`         | The commit, plus the runner archive digest in that policy            | `sync` (`ansible/ubuntu/baseline.yml`, `ansible/macos/manager.yml`)                        | `github:runners`                              |
 | CI                                                                             | `.github/workflows/`                                                                                         | Each action at a commit; tools from `mise.lock`                      | GitHub                                                                                     | `features/rules/`                             |
 
@@ -64,8 +64,9 @@ stays in the playbook: the playbook is its declaration.
   machine's own archive (the snapshot is HTTPS, and a new machine has no CA
   certificates yet). The baseline then pins each of them.
 - **The manager's applications.** Docker Desktop, Tailscale and Apple's
-  Command Line Tools are installed by a person. Docker Desktop is measured;
-  the other two are only required.
+  Command Line Tools are installed by a person. Docker Desktop is measured
+  (and retired by `sync` when an anchor hosts the hub); the other two are
+  only required.
 - **Files TypeScript and shell still write.** The installed `fleet.json`, the
   `current` and `homelab` links, the `PATH` lines in shell profiles, the
   global mise configuration, the T3 server archive and T3 settings. Each is derived

@@ -87,7 +87,9 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
 - Without an anchor it hosts every singleton service, today the Beszel hub
   (`services.monitoring`,
   [`ansible/monitoring`](../ansible/monitoring/README.md)). With one it hosts
-  none and needs no Docker Desktop. Either way it runs its own Beszel agent,
+  none and needs no Docker Desktop: `converge` turns off Docker Desktop's
+  start at login and removes the app and its user data from the manager.
+  Either way it runs its own Beszel agent,
   so it is always a system on the hub.
   When `github.runners` is declared, each worker runs that fixed count of
   persistent runners. The manager does not run them. It only unloads the
