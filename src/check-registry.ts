@@ -266,7 +266,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'github:runners':
     'Each CI worker runs the declared number of static runners, and the manager is not running the old listener.',
   'runners:group-access':
-    'The runner group is limited to the declared repositories.',
+    'The dedicated runner group serves only the declared workflows and holds the fleet’s existing CI registrations.',
   'github:sync':
     'converge signed this node in to GitHub from the stored credential.',
   'github:token-current': 'The node uses the GitHub token the store holds now.',

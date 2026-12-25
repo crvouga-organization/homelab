@@ -1087,10 +1087,10 @@
     },
     {
       "id": "runners:group-access",
-      "meaning": "The runner group is limited to the declared repositories.",
+      "meaning": "The dedicated runner group serves only the declared workflows and holds the fleet’s existing CI registrations.",
       "severity": "required",
       "repair": {
-        "manual": "Run homelab converge on the manager. It creates the declared runner group and limits it to github.runners.repositories."
+        "manual": "Run homelab converge on the manager. It restricts the dedicated group to github.runners.workflows and moves any misplaced idle CI registrations into it."
       }
     },
     {

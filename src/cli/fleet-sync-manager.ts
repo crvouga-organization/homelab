@@ -33,6 +33,7 @@ import { ansibleCommand } from '../platform/ansible';
 import { runAnsibleWithReceipt } from '../platform/ansible-receipt';
 import macos from '../../ansible/macos/policy.json';
 import { scheduleIntervals } from '../schedule-check';
+import { managerRunnerGroupCheck } from '../github/runners';
 import { convergeGithub } from '../github/converge';
 import { PACKAGE_ROOT } from '../package-info';
 import { managerHealth } from '../manager-health';
@@ -174,6 +175,7 @@ async function managerMeasures(
         run,
       }),
     () => managerHealth(run),
+    () => managerRunnerGroupCheck(definition, input.apply),
   ]);
   rest.push(
     ...(await toolchainChecks(

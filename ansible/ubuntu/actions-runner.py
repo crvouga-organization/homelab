@@ -143,15 +143,14 @@ def already(index, name, url, labels, group):
     if isinstance(github_url, str) and normalize_url(github_url) != normalize_url(url):
         return False
     meta = read_json(dest / META_FILE)
-    if meta is not None:
-        return (
-            meta.get('name') == name
-            and isinstance(meta.get('url'), str)
-            and normalize_url(meta['url']) == normalize_url(url)
-            and meta.get('group') == group
-            and meta.get('labels') == sorted(labels)
-        )
-    return True
+    return (
+        meta is not None
+        and meta.get('name') == name
+        and isinstance(meta.get('url'), str)
+        and normalize_url(meta['url']) == normalize_url(url)
+        and meta.get('group') == group
+        and meta.get('labels') == sorted(labels)
+    )
 
 
 def stop_unit(name):
@@ -247,6 +246,8 @@ def parse_request(request):
         or len(token) > 4096
         or not isinstance(group, str)
         or not GROUP.fullmatch(group)
+        or group.strip() != group
+        or group.lower() == 'default'
         or not isinstance(labels, list)
         or not 1 <= len(labels) <= 20
         or not isinstance(runners, list)

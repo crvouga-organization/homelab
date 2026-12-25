@@ -41,7 +41,7 @@ class ActionsRunnerHelper(unittest.TestCase):
         *,
         bom=False,
         credentials=True,
-        meta=None,
+        meta=True,
     ):
         dest = self.root / 'instances' / index
         dest.mkdir(parents=True, exist_ok=True)
@@ -51,6 +51,13 @@ class ActionsRunnerHelper(unittest.TestCase):
         runner_json = json.dumps({'agentName': name, 'gitHubUrl': url})
         encoding = 'utf-8-sig' if bom else 'utf-8'
         (dest / '.runner').write_text(runner_json, encoding=encoding)
+        if meta is True:
+            meta = {
+                'name': name,
+                'url': url,
+                'group': 'homelab',
+                'labels': ['homelab', 'worker-one'],
+            }
         if meta is not None:
             (dest / actions.META_FILE).write_text(json.dumps(meta))
         return dest
@@ -110,7 +117,7 @@ class ActionsRunnerHelper(unittest.TestCase):
         index='1',
         name='example--homelab--worker-one--1',
         labels=None,
-        group='Default',
+        group='homelab',
     ):
         return {
             'op': 'ensure',
@@ -154,6 +161,21 @@ class ActionsRunnerHelper(unittest.TestCase):
         self.assertFalse(any(item[:1] == ['./config.sh'] for item in commands))
         self.assertIn('example--homelab--worker-one--1', text)
 
+    def test_default_group_never_starts_a_runner(self):
+        commands = []
+        text = self.run_request(self.request(group='dEfAuLt'), commands)
+        self.assertIn('RUNNER_REQUEST', text)
+        self.assertEqual(commands, [])
+
+    def test_a_runner_without_group_metadata_needs_registration(self):
+        self.seed_instance(meta=None)
+        commands = []
+        request = self.request()
+        del request['token']
+        body = json.loads(self.run_request(request, commands))
+        self.assertTrue(body['configure'])
+        self.assertEqual(commands, [])
+
     def test_missing_credentials_triggers_reconfiguration(self):
         self.seed_instance(credentials=False)
         commands = []
@@ -168,7 +190,7 @@ class ActionsRunnerHelper(unittest.TestCase):
             meta={
                 'name': 'example--homelab--worker-one--1',
                 'url': 'https://github.com/example-org',
-                'group': 'Default',
+                'group': 'homelab',
                 'labels': ['homelab', 'worker-one'],
             }
         )

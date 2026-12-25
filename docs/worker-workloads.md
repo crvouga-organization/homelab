@@ -16,7 +16,10 @@ where work can run.
    release first. Remove `softwarePolicy` and all `features.session` fields.
    Workers are headless and version verification always runs. Replace an
    `editing` preset with `containers: false` unless the same block already
-   sets `containers`, then remove `preset`.
+   sets `containers`, then remove `preset`. For CI, choose a dedicated group
+   and replace `github.runners.repositories` with the [exact workflow
+   refs](github.md#restrict-access-to-trusted-workflows) allowed to use
+   the group. The manager derives repository access from these refs.
 2. Use the `HOMELAB_*` environment variables for configuration, state,
    bucket access and secrets. Replace the `DEVFLEET_*` prefix in scripts.
    Project actions take `converge` and `check --workers`. Monitoring cleanup
@@ -62,7 +65,7 @@ workstation permit development and model serving.
 | Permission       | Effect                                                                                                                |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `development`    | Enables development profiles, extra tools, the web profile's browser and eligibility for `homelab check --placement`. |
-| `ci`             | Allows the configured GitHub Actions runners. The runner group still requires a repository allowlist.                 |
+| `ci`             | Allows the configured GitHub Actions runners. The runner group requires exact workflow refs.                          |
 | `inference`      | Allows membership in the inference pool. A node budget and model declaration still control what can run.              |
 | `infrastructure` | Allows the worker to be the anchor. The anchor also needs networking and containers.                                  |
 

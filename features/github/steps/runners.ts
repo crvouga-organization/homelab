@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { group, WORKFLOW } from './runner-group';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect } from 'bun:test';
@@ -23,35 +23,11 @@ const UNIT_PATH = resolve(
   '../../../ansible/ubuntu/homelab-actions-runner@.service'
 );
 
-const TEST_APP_KEY = generateKeyPairSync('rsa', { modulusLength: 2048 })
-  .privateKey.export({ type: 'pkcs8', format: 'pem' })
-  .toString();
-
-function groupFetch(): typeof fetch {
-  return (async (input: RequestInfo | URL) => {
-    const url = String(input);
-    if (url.includes('/access_tokens'))
-      return Response.json({ token: 'INSTALLTOKEN' });
-    if (url.endsWith('/actions/runner-groups'))
-      return Response.json({
-        runner_groups: [{ id: 7, name: 'homelab', visibility: 'selected' }],
-      });
-    if (url.includes('/repos/example-org/homelab'))
-      return Response.json({ id: 99, full_name: 'example-org/homelab' });
-    if (url.includes('/runner-groups/7/repositories'))
-      return Response.json({
-        repositories: [{ full_name: 'example-org/homelab' }],
-      });
-    return Response.json({});
-  }) as typeof fetch;
-}
-
 interface Runners {
   report: RunnerReport;
   workerCheck: Check | null;
   stdin: string;
   command: string;
-  secretRead: boolean;
 }
 
 const runners = new WeakMap<GithubWorld, Runners>();
@@ -64,7 +40,6 @@ function state(world: GithubWorld): Runners {
       workerCheck: null,
       stdin: '',
       command: '',
-      secretRead: false,
     };
     runners.set(world, found);
   }
@@ -83,7 +58,7 @@ function declareRunners(world: GithubWorld, count: number) {
         labels: ['homelab'],
         group: 'homelab',
         count,
-        repositories: ['example-org/homelab'],
+        workflows: [WORKFLOW],
         app: { clientId: 'Iv1.example', installationId: 1 },
       },
     },
@@ -114,8 +89,8 @@ Given(
 When('the static runners are planned', (world) => {
   const kept = state(world);
   const secret = standInSecrets(() => {
-    kept.secretRead = true;
-    return TEST_APP_KEY;
+    group(world).secretRead = true;
+    return null;
   });
   kept.report = planRunners({
     definition: world.definition,
@@ -147,10 +122,7 @@ When(
   'the static runners are ensured and registration returns {string}',
   async (world, token: string) => {
     const kept = state(world);
-    const secret = standInSecrets(() => {
-      kept.secretRead = true;
-      return TEST_APP_KEY;
-    });
+    const hooks = group(world).hooks(token);
     const run: Runner = async (command, options) => {
       const input = options?.input ?? '';
       remember(kept, command, input);
@@ -158,20 +130,14 @@ When(
     };
     kept.report = await ensureRunners({
       definition: world.definition,
-      secret,
+      ...hooks,
       run,
-      mint: async () => ({ token }),
-      fetch: groupFetch(),
     });
   }
 );
 
 When('the static runners are already running', async (world) => {
   const kept = state(world);
-  const secret = standInSecrets(() => {
-    kept.secretRead = true;
-    return TEST_APP_KEY;
-  });
   const run: Runner = async (command, options) => {
     const input = options?.input ?? '';
     remember(kept, command, input);
@@ -179,12 +145,8 @@ When('the static runners are already running', async (world) => {
   };
   kept.report = await ensureRunners({
     definition: world.definition,
-    secret,
+    ...group(world).hooks(),
     run,
-    mint: async () => {
-      throw new Error('an already registered runner mints no token');
-    },
-    fetch: groupFetch(),
   });
 });
 
@@ -192,10 +154,7 @@ When(
   'the static runners are ensured with {string} unreachable and registration returns {string}',
   async (world, offlineWorker: string, token: string) => {
     const kept = state(world);
-    const secret = standInSecrets(() => {
-      kept.secretRead = true;
-      return TEST_APP_KEY;
-    });
+    const hooks = group(world).hooks(token);
     const run: Runner = async (command, options) => {
       const input = options?.input ?? '';
       remember(kept, command, input);
@@ -205,10 +164,8 @@ When(
     };
     kept.report = await ensureRunners({
       definition: world.definition,
-      secret,
+      ...hooks,
       run,
-      mint: async () => ({ token }),
-      fetch: groupFetch(),
     });
   }
 );
@@ -284,6 +241,11 @@ Then('no runner is assigned to {string}', (world, worker: string) => {
   expect(report.runners?.map((item) => item.worker)).not.toContain(worker);
 });
 
+Then('registration fails with {string}', (world, code: string) => {
+  expect(state(world).report.ok).toBe(false);
+  expect(state(world).report.code).toBe(code);
+});
+
 Then('the runner helper was not called', (world) => {
   expect(state(world).command).toBe('');
 });
@@ -300,11 +262,11 @@ Then('there is no runner health check', (world) => {
 });
 
 Then('the App key was not read', (world) => {
-  expect(state(world).secretRead).toBe(false);
+  expect(group(world).secretRead).toBe(false);
 });
 
 Then('the App key was read', (world) => {
-  expect(state(world).secretRead).toBe(true);
+  expect(group(world).secretRead).toBe(true);
 });
 
 Then('the helper ran', (world) => {

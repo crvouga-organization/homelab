@@ -1,8 +1,8 @@
 name: Runners
 # The self-hosted runner pool (docs/github.md) takes a job and keeps its
 # promises: the job runs on a worker as the unprivileged job user, with no
-# sudo. Only this workflow and one-off builds use the pool; every other
-# workflow stays on GitHub's runners. It runs every night and by hand, never
+# sudo. Only this workflow on the default branch uses the pool. Other
+# workflows stay on GitHub's runners. It runs every night and by hand, never
 # before a merge and never for a pull request, because a pool job runs on a
 # worker: a failure queues an issue.
 on:

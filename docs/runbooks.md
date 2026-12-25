@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 590 codes; 124 need a person.
+There are 591 codes; 124 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -300,7 +300,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 - **Meaning:** A worker is not running the fixed count `github.runners` declares, or the manager is still running the old listener.
 - **Confirm:** `github:runners` from `homelab check` on the manager, and `homelab runners --dry-run`. The old listener job is `dev.homelab.actions-runners`, and it is not loaded.
-- **Fix:** Run `homelab converge`. It installs the pinned runner on each worker, starts a runner that is already registered, registers one that is not, and unloads the old listener. A workflow opts in with the namespace as `runs-on`.
+- **Fix:** Run `homelab converge`. It installs the pinned runner on each worker, starts a runner that is already registered, registers one that is not, and unloads the old listener. Only workflows listed in `github.runners.workflows` can target the namespace with `runs-on`.
 - **Escalate:** Storing the App private key, or a worker that is not x86_64 or aarch64, needs a person.
 
 - `GITHUB_RUNNERS_LISTENER_LOADED`: the old listener job is still loaded. Run `homelab converge` on the manager. It unloads `dev.homelab.actions-runners`.
@@ -317,9 +317,10 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `RUNNER_SLICE_OWNER_CONFLICT`: an unmanaged systemd slice already owns the CI resource limits. Inspect homelabci.slice and move the conflicting unit before converging again.
 - `RUNNER_APPLY_FAILED`: the worker helper answered with something other than a result it is allowed to report. Run `homelab converge`.
 - `RUNNERS_GROUP_ACCESS`: converge could not create or narrow the declared runner group. Run `homelab converge`. When it repeats, confirm the App can manage runner groups.
-- `RUNNERS_GROUP_UNREADABLE`: the GitHub App could not read runner groups. Give it `organization_self_hosted_runners` and run `homelab converge`.
-- `RUNNERS_GROUP_WIDE`: the runner group is missing or not limited to selected repositories. Run `homelab converge`.
-- `RUNNERS_GROUP_REPOSITORIES`: the runner group serves repositories other than `github.runners.repositories`. Run `homelab converge`.
+- `RUNNERS_GROUP_UNREADABLE`: verify App access to organisation runners and repository metadata. Check for ambiguous names, incomplete listings, inherited groups or a protected group. Choose a dedicated writable group.
+- `RUNNERS_GROUP_WIDE`: the group is missing or its visibility, public access or exact workflow refs differ from policy. Run `homelab converge`.
+- `RUNNERS_GROUP_REPOSITORIES`: the selection differs from the repositories in `github.runners.workflows`. Run `homelab converge`.
+- `RUNNERS_GROUP_MEMBERSHIP`: a declared registration is in another group. Wait for active jobs to finish, resolve duplicate runner names and run `homelab converge`.
 
 ## Tailscale
 
