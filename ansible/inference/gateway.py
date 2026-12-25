@@ -79,6 +79,10 @@ class Router:
         # their budgets as soon as a request is assigned, even during startup.
         others = [other for other in session.node["models"] if other["model"] != model]
         available = session.node["budgetMiB"] - s["memoryMiB"]
+        if session.node.get("keepOneLoaded"):
+            # Choosing another model on a dedicated node authorizes a switch.
+            targeted = True
+            available = min(available, 0)
         reserved = sum(other["memoryMiB"] for other in others
                        if self.metrics[name, other["model"]]["active"])
         if reserved > available:

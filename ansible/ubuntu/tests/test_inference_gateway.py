@@ -99,6 +99,25 @@ class Nodes(unittest.TestCase):
         with self.assertRaises(node.Busy):
             self.node.acquire("large")
 
+    def test_dedicated_node_keeps_one_healthy_engine_until_switch_or_pressure(self):
+        self.node.config.update(keepOneLoaded=True, budgetMiB=8192)
+        self.hardware.return_value = {"deviceFreeMiB": {"Vulkan0": 4096}}
+        self.engine.chat.return_value = [b"ok"]
+        stream = self.node.run("chat", "small", {})
+        next(stream)
+        with self.assertRaises(node.Busy):
+            list(self.node.run("chat", "large", {}))
+        stream.close()
+        self.node.last["small"] -= 86401
+        self.node.expire()
+        self.engine.close.assert_not_called()
+        list(self.node.run("chat", "large", {}))
+        self.engine.close.assert_called_once()
+        self.assertEqual(list(self.node.engines), ["large"])
+        self.memory.return_value = (8192, 256)
+        self.node.expire()
+        self.assertFalse(self.node.engines)
+
     def test_only_explicit_switch_can_replace_an_idle_model(self):
         self.hardware.return_value = {"deviceFreeMiB": {"Vulkan0": 4096}}
         self.engine.chat.return_value = [b"ok"]
@@ -186,6 +205,19 @@ class Routing(unittest.TestCase):
                 self.assertEqual(selected[0], "second")
             self.assertFalse(self.router.ready(("first", "small"), targeted=True))
         self.assertTrue(self.router.ready(("first", "small")))
+
+    def test_dedicated_node_allows_switch_only_when_other_model_is_idle(self):
+        session = self.router.sessions["first"]
+        session.node.update(keepOneLoaded=True, budgetMiB=8192)
+        large = dict(session.node["models"][0], model="large")
+        session.node["models"].append(large)
+        self.router.routes["first", "large"] = large
+        session.status["models"]["large"] = {"cached": True, "loaded": True}
+        key = ("first", "small")
+        self.assertTrue(self.router.ready(key))
+        self.assertTrue(self.router.ready(key, targeted=True))
+        with self.router.reserve("large", "first", {}):
+            self.assertFalse(self.router.ready(key, targeted=True))
 
     def test_a_cold_start_is_measured_before_its_reply_ends(self):
         # Without it the next request for another model was offered the room
