@@ -23,7 +23,7 @@ const EXPECTED: Record<string, string> = {
     'The enrolled device identity is connected and reachable through the intended tailnet.',
   ubuntu:
     'Observed Ubuntu configuration matches the reviewed baseline without a distribution upgrade.',
-  t3: 'Pinned native T3 service and the specifically named runtime acceptance check pass.',
+  t3: 'Verified native T3 service and the specifically named runtime acceptance check pass.',
   beszel:
     'Pinned monitoring artifacts, canonical registration and fresh authenticated metrics are independently verified.',
   rollout: 'Required prerequisites and canary gates pass before promotion.',

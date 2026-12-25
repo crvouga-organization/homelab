@@ -271,6 +271,11 @@
       loop:
         - '{{ watch_logs }}'
         - '{{ watch_home }}/Library/LaunchAgents'
+    - name: Follow T3 nightlies even when the anchor watches the fleet
+      ansible.builtin.import_tasks: tasks/t3-update.yml
+      vars:
+        t3_label: dev.homelab.t3-update
+        t3_plist: '{{ watch_home }}/Library/LaunchAgents/{{ t3_label }}.plist'
     - name: Install the notify launch agent
       ansible.builtin.copy:
         dest: '{{ watch_plist }}'

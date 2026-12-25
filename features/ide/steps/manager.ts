@@ -1,3 +1,5 @@
+import { updateT3Worker } from '../../../src/t3/update';
+import { installedT3, latestT3 } from '../../../bootstrap/t3-release';
 import { runCommand } from '../../../src/runner';
 import type { Runner } from '../../../src/types';
 import { managerDesktop } from '../../../src/t3/manager-desktop';
@@ -9,12 +11,15 @@ import { parse } from 'yaml';
 import { nativeT3Artifact } from '../../../bootstrap/native-t3';
 import { updatesCheck, workerVersion } from '../../../src/t3/version';
 import { failed, succeeded } from '../../support/commands';
-import { ide, ROOT, withPin, type IdeWorld } from './world';
+import { ide, ROOT, withNightly, type IdeWorld } from './world';
 
 const { Given, When, Then } = ide;
 
 type Play = { tasks: { [module: string]: Record<string, unknown> }[] };
 interface Manager {
+  feed?: string;
+  requests?: number;
+  complete?: boolean;
   artifact?: { name: string; sha256: string; url: string } | null;
   desktopRoot?: string;
   desktopCommands?: string[];
@@ -28,14 +33,10 @@ const of = (world: IdeWorld): Manager => {
   return value;
 };
 
-const mise = (): string => readFileSync(join(ROOT, 'mise.toml'), 'utf8');
-
 When(
-  /^the pinned T3 archive for (\w+) (\w+) is resolved$/,
+  /^the nightly T3 archive for (\w+) (\w+) is resolved$/,
   (world, platform: string, architecture: string) => {
-    const config = Bun.TOML.parse(mise()) as Parameters<
-      typeof nativeT3Artifact
-    >[0];
+    const config = installedT3()!;
     try {
       of(world).artifact = nativeT3Artifact(config, architecture, platform);
     } catch {
@@ -45,23 +46,25 @@ When(
 );
 
 Then(
-  'it is the file {string} with a SHA-256 digest from mise.toml',
+  'it is the file {string} with a SHA-256 digest from the release',
   (world, name: string) => {
     const artifact = of(world).artifact!;
-    expect(artifact.url.endsWith(`/${withPin(name)}`)).toBe(true);
+    expect(artifact.url.endsWith(`/${withNightly(name)}`)).toBe(true);
     expect(artifact.sha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(mise()).toContain(`"${artifact.sha256}"`);
+    expect(installedT3()!.assets[withNightly(name)]).toBe(artifact.sha256);
   }
 );
 
-Then('no archive is pinned', (world) => {
+Then('no archive is available', (world) => {
   expect(of(world).artifact).toBeNull();
 });
 
 function reportDesktop(world: IdeWorld, version: string, owner: string) {
   world.commands.answer(
     (argv) => argv[0] === '/usr/bin/osascript',
-    succeeded(version ? owner + ' ' + withPin(version) : 'absent-or-ambiguous')
+    succeeded(
+      version ? owner + ' ' + withNightly(version) : 'absent-or-ambiguous'
+    )
   );
   world.commands.answer((argv) => argv[0] === '/usr/bin/codesign', succeeded());
 }
@@ -133,7 +136,7 @@ Given('the activation play opens the verified desktop', (world) => {
   world.commands.answer('ansible/macos/t3-activate.yml', () => {
     world.commands.answer(
       '/usr/bin/osascript',
-      succeeded('managed ' + withPin('<pinned>'))
+      succeeded('managed ' + withNightly('<nightly>'))
     );
     return succeeded();
   });
@@ -143,7 +146,7 @@ Given('the activation play hands the restart off', (world) => {
   world.commands.answer('ansible/macos/t3-activate.yml', (argv) => {
     const variables = JSON.parse(readFileSync(argv.at(-1)!.slice(1), 'utf8'));
     expect(variables.converge_pid).toBe(String(process.pid));
-    expect(variables.desktop_version).toBe(withPin('<pinned>'));
+    expect(variables.desktop_version).toBe(withNightly('<nightly>'));
     const play = parse(
       readFileSync(join(ROOT, 'ansible/macos/t3-activate.yml'), 'utf8')
     )[0];
@@ -232,7 +235,8 @@ async function stagePublishedDesktop(world: IdeWorld) {
   };
   world.checks = await managerDesktop(
     { id: 'manager', workspace: ROOT, apply: true, run },
-    of(world).desktopRoot!
+    of(world).desktopRoot!,
+    await latestT3()
   );
   of(world).desktopCommands = commands;
 }
@@ -287,7 +291,7 @@ Given(
             },
             NSBundle: {
               bundleWithURL: () => ({
-                objectForInfoDictionaryKey: () => withPin('<pinned>'),
+                objectForInfoDictionaryKey: () => withNightly('<nightly>'),
               }),
             },
           },
@@ -305,7 +309,7 @@ Given(
       (argv) =>
         argv[0] === (local ? 'curl' : 'ssh') &&
         argv.includes('http://127.0.0.1:3773/.well-known/t3/environment'),
-      body === 'unreachable' ? failed() : succeeded(withPin(body))
+      body === 'unreachable' ? failed() : succeeded(withNightly(body))
     );
   }
 );
@@ -316,8 +320,7 @@ When(
     world.checks = [
       await workerVersion(
         { id, ssh: id, workspace: '/w', required: [] },
-        world.run,
-        ROOT
+        world.run
       ),
     ];
   }
@@ -396,6 +399,88 @@ Then('{string} imports it', (_world, playbook: string) => {
 When(
   'the worker {string} checks its own T3 version',
   async (world, id: string) => {
-    world.checks = [await workerVersion(id, world.run, ROOT)];
+    world.checks = [await workerVersion(id, world.run)];
   }
 );
+
+Given(
+  'the upstream T3 feed lists {string} with {string} release assets',
+  (world, tags: string, assets: string) => {
+    of(world).feed = tags
+      .split(',')
+      .map(
+        (tag) =>
+          `<link href="https://github.com/pingdotgg/t3code/releases/tag/${tag}"/>`
+      )
+      .join('');
+    of(world).complete = assets === 'complete';
+  }
+);
+When('the machine checks for a newer nightly', async (world) => {
+  const state = of(world);
+  state.requests = 0;
+  const current = installedT3()!;
+  try {
+    world.result = (
+      await latestT3(current, async (url) => {
+        if (url.endsWith('/releases.atom')) return new Response(state.feed);
+        state.requests!++;
+        const tag = url.split('/').at(-1)!;
+        const assets = Object.entries(current.assets).map(([name, hash]) => ({
+          name: name.replace(current.version, tag.slice(1)),
+          digest: 'sha256:' + hash,
+        }));
+        if (!state.complete) assets.pop();
+        return Response.json({ tag_name: tag, draft: false, assets });
+      })
+    ).version;
+  } catch (error) {
+    world.refusal = error;
+  }
+});
+Then(
+  'the selected T3 release is {string} after {int} metadata requests',
+  (world, result: string, requests: number) => {
+    expect(of(world).requests).toBe(requests);
+    if (result === 'refused') expect(world.refusal).toBeInstanceOf(Error);
+    else expect(world.result).toBe(result);
+  }
+);
+
+Given('the worker unit uses T3 {string}', (world, version: string) => {
+  const running = withNightly(version);
+  world.commands.answer(
+    'systemctl --user show --property=ExecStart',
+    succeeded(`/managed/t3-${running}-linux-x64/t3 serve`)
+  );
+  world.commands.answer('t3 --version', succeeded('t3 v' + running));
+  world.commands.answer('systemctl --user is-active', succeeded());
+  world.commands.answer('systemctl --user is-enabled', succeeded());
+  world.commands.answer('ansible/ubuntu/t3-headless.yml', (command) => {
+    world.result = JSON.parse(readFileSync(command.at(-1)!.slice(1), 'utf8'));
+    return succeeded();
+  });
+});
+When('the scheduled worker update runs', async (world) => {
+  await updateT3Worker(
+    world.run,
+    {
+      version: installedT3()!.version,
+      path: withNightly('/managed/t3-<nightly>-linux-x64/t3'),
+    },
+    ROOT
+  );
+});
+Then(
+  'the headless installer receives the verified nightly with busy restarts disabled',
+  (world) => {
+    expect(world.result).toMatchObject({
+      t3_server_path: withNightly('/managed/t3-<nightly>-linux-x64/t3'),
+      t3_restart_busy: false,
+    });
+  }
+);
+Then('only the installed worker release was read', (world) => {
+  expect(world.commands.calls).toHaveLength(1);
+  expect(world.commands.calls[0]!.command).toContain('--property=ExecStart');
+});

@@ -338,6 +338,7 @@ Then(
   /^manager\.yml was given the watch interval of (\d+) minutes and (disposable|the default) storage$/,
   (world, minutes: string, storage: string) => {
     expect(playbook(world).variables).toEqual({
+      fleet_t3_enabled: true,
       fleet_watch_minutes: Number(minutes),
       fleet_storage_disposable: storage === 'disposable',
     });

@@ -12,7 +12,8 @@ import {
 import type { ManagerNode } from '../manager-sync';
 import { attempt } from '../node-converge-shared';
 import { toolchainChecks } from '../toolchain-checks';
-import { pinnedT3Version, versionCheck } from '../t3/version';
+import { installedT3 } from '../../bootstrap/t3-release';
+import { versionCheck } from '../t3/version';
 import { liveServerVersion } from '../platform/t3-service';
 import { loopbackOrigin } from '../t3/local-rpc';
 import { convergeManagerHub } from '../monitoring/manager-hub';
@@ -186,7 +187,7 @@ async function managerMeasures(
       rest.push({
         ...versionCheck(
           origin ? ((await liveServerVersion(run, [], origin)) ?? null) : null,
-          await pinnedT3Version(input.workspace),
+          installedT3()?.version ?? '',
           'the manager',
           'Restart the manager server when its active turns finish.'
         ),
@@ -340,7 +341,7 @@ export const MANAGER_RECEIPT = 'macos-manager';
 
 type ManagerPolicy = Pick<
   FleetDefinition,
-  'manager' | 'storage' | 'github' | 'services' | 'workers' | 'anchor'
+  'manager' | 'storage' | 'github' | 'services' | 'workers' | 'anchor' | 'ides'
 >;
 
 function inferenceInput({ services, workers, manager }: ManagerPolicy) {
@@ -373,6 +374,7 @@ function managerPlaybookInput(
     ...(!hostsHub(definition, definition.manager.id)
       ? { fleet_monitoring_enabled: false }
       : {}),
+    fleet_t3_enabled: idesOf(definition).includes('t3'),
     fleet_watch_minutes: scheduleIntervals(definition.manager).watchMinutes,
     fleet_placement: definition.manager.placement,
     // The disk GC's policy (storage.disposable in fleet.json).
@@ -388,7 +390,11 @@ async function managerPolicyHolds(
   run: Runner,
   host: ManagerHost,
   uid: number,
-  { monitoring, watches }: { monitoring: boolean; watches: boolean }
+  {
+    monitoring,
+    watches,
+    t3,
+  }: { monitoring: boolean; watches: boolean; t3: boolean }
 ): Promise<boolean> {
   if (
     !monitoring &&
@@ -398,6 +404,7 @@ async function managerPolicyHolds(
   if ((await host.powerDrift(run)).drifted.length !== 0) return false;
   if ((await launcherCheck(run)).status !== 'pass') return false;
   if ((await watchLoaded(run, uid)) !== watches) return false;
+  if ((await jobLoaded(run, uid, 'dev.homelab.t3-update')) !== t3) return false;
   if (!(await jobLoaded(run, uid, macos.diskGc.label))) return false;
   if (!(await jobLoaded(run, uid, macos.worktreeReaper.label))) return false;
   if (!(await jobLoaded(run, uid, macos.buildPressure.label))) return false;
@@ -543,6 +550,7 @@ export async function convergeManagerPolicy(
       verify: async () =>
         (await managerPolicyHolds(run, host, uid, {
           monitoring: hostsHub(definition, definition.manager.id),
+          t3: idesOf(definition).includes('t3'),
           watches,
         })) && (await inferenceHolds(run, definition, uid, home ?? homedir())),
       ...(receipts ? { directory: receipts } : {}),

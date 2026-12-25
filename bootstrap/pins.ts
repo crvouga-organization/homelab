@@ -6,11 +6,9 @@
  * pull request when the file changed.
  *
  *   bun bootstrap/pins.ts mise     # min_version and mise_*_sha256 in mise.toml
- *   bun bootstrap/pins.ts t3       # t3_version and t3_*_sha256 in mise.toml
  *
  * Prints `<pin> <from> -> <to>`, or `<pin> <version> is current`.
  */
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -20,8 +18,6 @@ export interface Upstream {
   tags(repository: string): Promise<string[]>;
   /** The body of a file at a URL. */
   text(url: string): Promise<string>;
-  /** The SHA-256 of a file at a URL. */
-  sha256(url: string): Promise<string>;
 }
 
 export interface Change {
@@ -38,7 +34,6 @@ const MISE_PLATFORMS = [
   'macos_x64',
   'macos_arm64',
 ] as const;
-const T3_NIGHTLY = /^v(\d+\.\d+\.\d+-nightly\.\d{8}\.\d+)$/;
 const MISE_RELEASE = /^v(\d{4}\.\d+\.\d+)$/;
 
 function value(text: string, name: string): string {
@@ -90,44 +85,10 @@ async function mise(text: string, upstream: Upstream): Promise<Change> {
   return { pin: 'mise', from, to, text: next };
 }
 
-async function t3(text: string, upstream: Upstream): Promise<Change> {
-  const from = value(text, 't3_version');
-  const tag = (await upstream.tags('pingdotgg/t3code')).find((candidate) =>
-    T3_NIGHTLY.test(candidate)
-  );
-  if (!tag) throw new Error('pingdotgg/t3code has no nightly release.');
-  const to = T3_NIGHTLY.exec(tag)![1]!;
-  if (to === from) return { pin: 't3', from, to, text };
-  const base = `https://github.com/pingdotgg/t3code/releases/download/${tag}`;
-  // Upstream's SHA256SUMS omits the manager's desktop bundle: every artifact
-  // is hashed from the release itself, the way bootstrap/native-t3.ts checks
-  // it.
-  const artifacts: [string, string][] = [
-    ['t3_linux_x64_sha256', `t3-${to}-linux-x64.tar.gz`],
-    ['t3_linux_arm64_sha256', `t3-${to}-linux-arm64.tar.gz`],
-    // The manager's own T3: without it the manager refuses the new release.
-    ['t3_darwin_arm64_sha256', `t3-${to}-darwin-arm64.tar.gz`],
-    ['t3_desktop_darwin_arm64_sha256', `T3-Code-${to}-arm64.zip`],
-  ];
-  let next = replace(text, 't3_version', to);
-  // These downloads are independent. Bound the bandwidth used on a runner
-  // and wait for all four checks before the caller writes the pin.
-  for (let i = 0; i < artifacts.length; i += 2) {
-    const batch = await Promise.all(
-      artifacts.slice(i, i + 2).map(async ([name, asset]) => ({
-        name,
-        hash: digest(await upstream.sha256(`${base}/${asset}`), asset),
-      }))
-    );
-    for (const { name, hash } of batch) next = replace(next, name, hash);
-  }
-  return { pin: 't3', from, to, text: next };
-}
-
 export const PINS: Record<
   string,
   (text: string, upstream: Upstream) => Promise<Change>
-> = { mise, t3 };
+> = { mise };
 
 /** The newest release of one pin, as the new text of mise.toml. */
 export async function update(
@@ -169,18 +130,6 @@ export function githubUpstream(token = process.env['GH_TOKEN']): Upstream {
     },
     async text(url) {
       return (await fetchOk(url)).text();
-    },
-    async sha256(url) {
-      const { body } = await fetchOk(url);
-      if (!body) throw new Error(`Missing download body for ${url}.`);
-      const hash = createHash('sha256');
-      let size = 0;
-      for await (const chunk of body) {
-        hash.update(chunk);
-        size += chunk.byteLength;
-      }
-      if (!size) throw new Error(`Empty download for ${url}.`);
-      return hash.digest('hex');
     },
   };
 }

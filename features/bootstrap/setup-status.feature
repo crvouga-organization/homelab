@@ -28,5 +28,9 @@ Feature: The installer leaves evidence of how far it got
       Then no failure code is recorded
 
     Scenario: A known failure is recorded as its code
-      When the installer fails with the error "Pinned T3 executable verification failed."
+      When the installer fails with the error "T3 executable verification failed."
       Then the failure code "T3_EXECUTABLE_FAILED" is recorded
+
+    Scenario: A nightly without all the required digests cannot be installed
+      When the installer fails with the error "Incomplete T3 nightly."
+      Then the failure code "T3_DOWNLOAD_UNAVAILABLE" is recorded

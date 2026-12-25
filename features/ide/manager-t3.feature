@@ -1,26 +1,24 @@
 Feature: The manager runs the T3 release the workers run
-  Workers get a pinned, checksum-verified T3 with updates off by policy. The
-  manager gets the same pin and the same policy, so the IDE that drives the
-  workers never runs another release and never updates itself.
+  The manager and workers follow the same nightly channel. The fleet checks
+  upstream digests and controls restarts while the in-app updater stays off.
 
-  Scenario Outline: The pinned server archive for <platform> <architecture> is <file>
-    When the pinned T3 archive for <platform> <architecture> is resolved
-    Then it is the file "<file>" with a SHA-256 digest from mise.toml
+  Scenario Outline: The nightly server archive for <platform> <architecture> is <file>
+    When the nightly T3 archive for <platform> <architecture> is resolved
+    Then it is the file "<file>" with a SHA-256 digest from the release
 
     Examples:
       | platform | architecture | file                                 |
-      | linux    | x64          | t3-<pinned>-linux-x64.tar.gz    |
-      | linux    | arm64        | t3-<pinned>-linux-arm64.tar.gz  |
-      | darwin   | arm64        | t3-<pinned>-darwin-arm64.tar.gz |
+      | linux    | x64          | t3-<nightly>-linux-x64.tar.gz    |
+      | linux    | arm64        | t3-<nightly>-linux-arm64.tar.gz  |
+      | darwin   | arm64        | t3-<nightly>-darwin-arm64.tar.gz |
 
-  Scenario: No T3 is pinned for a Mac on Intel
+  Scenario: No T3 is published for a Mac on Intel
     Upstream publishes no server archive for it.
-    When the pinned T3 archive for darwin x64 is resolved
-    Then no archive is pinned
+    When the nightly T3 archive for darwin x64 is resolved
+    Then no archive is available
 
   Rule: Every machine reports the version it runs
-    `<pinned>` stands for the t3_version that mise.toml pins, so moving the pin
-    leaves these examples true.
+    `<nightly>` stands for the verified nightly in the tool cache.
 
     Scenario Outline: The manager running <running> <outcome>
       Given the running desktop on the manager reports "<running>"
@@ -29,7 +27,7 @@ Feature: The manager runs the T3 release the workers run
 
       Examples:
         | running                     | outcome                           |
-        | <pinned>                    | passes                            |
+        | <nightly>                    | passes                            |
         | 0.1.9-nightly.20261111.4501 | warns with "T3_VERSION_SKEW"      |
         |                             | warns with "T3_VERSION_UNKNOWN"   |
 
@@ -55,9 +53,9 @@ Feature: The manager runs the T3 release the workers run
       And the check "t3:version" warns with "T3_DESKTOP_ACTIVATION_SCHEDULED"
 
     Scenario: A sync of the pinned release leaves the running desktop alone
-      Given the running desktop on the manager reports "<pinned>" from another installation
+      Given the running desktop on the manager reports "<nightly>" from another installation
       When the T3 desktop of the manager is applied
-      Then the check "t3:version" warns with "T3 on the manager runs <pinned> from another installation."
+      Then the check "t3:version" warns with "T3 on the manager runs <nightly> from another installation."
       And the playbook "ansible/macos/t3-activate.yml" was not run
 
     Scenario: A sync started inside the desktop hands the restart off
@@ -94,7 +92,7 @@ Feature: The manager runs the T3 release the workers run
 
       Examples:
         | response                      | outcome                         |
-        | {"serverVersion":"<pinned>"}  | passes                          |
+        | {"serverVersion":"<nightly>"}  | passes                          |
         | {"serverVersion":"0.1.0"}     | warns with "T3_VERSION_SKEW"    |
         | {}                            | warns with "T3_VERSION_UNKNOWN" |
         | malformed                     | warns with "T3_VERSION_UNKNOWN" |
@@ -107,7 +105,7 @@ Feature: The manager runs the T3 release the workers run
 
       Examples:
         | response                      | outcome                         |
-        | {"serverVersion":"<pinned>"}  | passes                          |
+        | {"serverVersion":"<nightly>"}  | passes                          |
         | {"serverVersion":"0.1.0"}     | warns with "T3_VERSION_SKEW"    |
         | unreachable                   | warns with "T3_VERSION_UNKNOWN" |
 
@@ -132,3 +130,27 @@ Feature: The manager runs the T3 release the workers run
       Then it installs "../ubuntu/t3/policy.json" at "/Library/Application Support/T3Code/policy.json"
       And it records the ownership marker "ansible/ubuntu/t3/policy.json"
       And "ansible/macos/manager-privilege.yml" imports it
+
+  Rule: Updates follow upstream independently of the homelab release
+    Scenario Outline: Only complete nightlies can advance the fleet
+      Given the upstream T3 feed lists "<tags>" with "<assets>" release assets
+      When the machine checks for a newer nightly
+      Then the selected T3 release is "<result>" after <requests> metadata requests
+
+      Examples:
+        | tags                                                                  | assets     | result                       | requests |
+        | v0.2.0,v0.2.1-preview.1,v0.2.1-nightly.20261201.100                    | complete   | 0.2.1-nightly.20261201.100   | 1        |
+        | v0.2.1-nightly.20261201.100                                           | incomplete | refused                      | 1        |
+        | v0.1.10-nightly.20261111.4544                                         | complete   | 0.1.10-nightly.20261111.4544 | 0        |
+        | v0.1.10-nightly.20261111.999                                          | complete   | 0.1.10-nightly.20261111.4544 | 0        |
+        | v0.2.0                                                                | complete   | refused                      | 0        |
+
+    Scenario: The scheduled update stages a new server without forcing busy turns to stop
+      Given the worker unit uses T3 "0.1.9-nightly.20261111.4501"
+      When the scheduled worker update runs
+      Then the headless installer receives the verified nightly with busy restarts disabled
+
+    Scenario: The scheduled update leaves an up-to-date worker alone
+      Given the worker unit uses T3 "<nightly>"
+      When the scheduled worker update runs
+      Then only the installed worker release was read

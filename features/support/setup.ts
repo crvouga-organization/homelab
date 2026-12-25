@@ -1,5 +1,11 @@
 import { afterAll, mock } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -31,6 +37,22 @@ mock.module('node:os', () => ({
     homedir: options?.encoding === 'buffer' ? Buffer.from(state) : state,
   }),
 }));
+// A verified nightly in the disposable tool cache. No test resolves a live release.
+const version = '0.1.10-nightly.20261111.4544';
+const tools = join(state, '.local/share/personal/tools');
+mkdirSync(tools, { recursive: true });
+writeFileSync(
+  join(tools, 't3-release.json'),
+  JSON.stringify({
+    version,
+    assets: Object.fromEntries(
+      ['linux-x64', 'linux-arm64', 'darwin-arm64']
+        .map((platform) => `t3-${version}-${platform}.tar.gz`)
+        .concat(`T3-Code-${version}-arm64.zip`)
+        .map((file, i) => [file, String(i + 1).repeat(64)])
+    ),
+  })
+);
 process.env['HOMELAB_STATE'] = join(state, 'state');
 process.env['HOMELAB_BUCKET'] = join(state, 'bucket.json');
 // `bun test` does not emit 'exit'; the directory goes when the run ends.

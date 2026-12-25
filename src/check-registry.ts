@@ -434,12 +434,12 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'The complete T3 desktop preferences match the manager’s snapshot.',
   't3:running-version':
     'The running T3 server is the installed release and no restart of it is pending; a pending restart waits for running agent turns, until its deadline.',
-  't3:service': 'The pinned T3 app runs.',
+  't3:service': 'The managed T3 app runs.',
   't3:settings': 'T3 settings are readable.',
   't3:updates': "T3's own updater is off, as the fleet's policy declares.",
   't3:desktop-installed':
     'The manager has the signed desktop bundle for the pinned release.',
-  't3:version': 'This machine runs the T3 version the fleet pins.',
+  't3:version': 'This machine runs the selected T3 nightly.',
   'tailscale:configuration': 'Tailscale is configured as declared.',
   'tailscale:device':
     "A replaced or retired worker's old tailnet device was removed.",

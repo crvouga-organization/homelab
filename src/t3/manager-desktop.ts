@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { installedT3, type Release } from '../../bootstrap/t3-release';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { runAnsible } from '../platform/ansible';
@@ -22,25 +22,27 @@ function run(argv) {
 
 export async function managerDesktop(
   context: MachineContext,
-  home = homedir()
+  home = homedir(),
+  release: Release | undefined = installedT3()
 ): Promise<Check[]> {
-  const { vars } = Bun.TOML.parse(
-    await readFile(join(context.workspace, 'mise.toml'), 'utf8')
-  ) as { vars: { t3_version: string; t3_desktop_darwin_arm64_sha256: string } };
-  const version = String(vars.t3_version);
-  const digest = String(vars.t3_desktop_darwin_arm64_sha256);
-  if (
-    !/^\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?$/.test(version) ||
-    !/^[a-f0-9]{64}$/.test(digest)
-  )
-    throw new Error('Invalid macOS desktop pin.');
+  if (!release)
+    return [
+      {
+        id: 't3:desktop-installed',
+        status: context.apply ? 'fail' : 'warn',
+        summary: 'T3_VERSION_UNKNOWN',
+        remedy: { action: 'Run converge to install the latest T3 nightly.' },
+      },
+    ];
+  const { version } = release;
+  const digest = release.assets[`T3-Code-${version}-arm64.zip`]!;
   const parent = join(
     home,
     'Applications/homelab',
     version + '-' + digest.slice(0, 12)
   );
   const app = join(parent, APP);
-  // The archive pin authenticates the download. Check the installed bundle's
+  // The release digest authenticates the download. Check the installed bundle's
   // sealed resources, publisher, bundle identity and release on every sync.
   const requirement = `anchor apple generic and identifier "${BUNDLE_ID}" and certificate leaf[subject.OU] = "ARK85ZXQ4Z" and info[CFBundleShortVersionString] = "${version}"`;
   const verify = async () =>
@@ -77,7 +79,7 @@ export async function managerDesktop(
     ...(!installed
       ? {
           remedy: {
-            action: `Run converge to stage the pinned app. If ${app} already exists and fails verification, quit it during maintenance and move it aside first.`,
+            action: `Run converge to stage the latest nightly. If ${app} already exists and fails verification, quit it during maintenance and move it aside first.`,
           },
         }
       : {}),

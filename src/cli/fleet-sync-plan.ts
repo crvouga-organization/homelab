@@ -51,7 +51,7 @@ function section(text: string, name: string): string {
   return (end < 0 ? rest : rest.slice(0, end)).join('\n');
 }
 
-/** The exact pins under [tools], and T3's under [vars]. */
+/** The exact pins under [tools]. */
 export function pins(miseToml: string): Map<string, string> {
   const found = new Map<string, string>();
   for (const line of section(miseToml, 'tools').split('\n')) {
@@ -61,8 +61,6 @@ export function pins(miseToml: string): Map<string, string> {
       );
     if (match) found.set(match[1]!, (match[2] ?? match[3])!);
   }
-  const t3 = /^\s*t3_version\s*=\s*"([^"]+)"/m.exec(section(miseToml, 'vars'));
-  if (t3) found.set('t3', t3[1]!);
   return found;
 }
 
@@ -80,11 +78,7 @@ export function toolChanges(
     }));
 }
 
-export function restarts(
-  tools: ToolChange[],
-  files: string[],
-  restartBusy = true
-): Restart[] {
+export function restarts(files: string[], restartBusy = true): Restart[] {
   const found: Restart[] = [];
   const when = restartBusy
     ? 'at once, ending running agent turns.'
@@ -92,14 +86,7 @@ export function restarts(
   const deferred = restartBusy
     ? {}
     : { deadlineHours: policy.t3RestartMaxDeferralHours };
-  if (tools.some((change) => change.tool === 't3'))
-    found.push({
-      service: 't3',
-      reason: `T3 is upgraded on every worker and restarted ${when}`,
-      endsRunningTurns: restartBusy,
-      ...deferred,
-    });
-  else if (
+  if (
     files.some((file) => /^ansible\/ubuntu\/(t3-policy\.yml|t3\/)/.test(file))
   )
     found.push({
@@ -163,9 +150,7 @@ export async function syncPlan(
     revision: { from: input.from, to: input.to },
     known: changes !== null,
     tools: changes?.tools ?? [],
-    restarts: changes
-      ? restarts(changes.tools, changes.files, input.restartBusy)
-      : [],
+    restarts: changes ? restarts(changes.files, input.restartBusy) : [],
     nodes: input.nodes.map((node) => ({
       node,
       from: input.from,

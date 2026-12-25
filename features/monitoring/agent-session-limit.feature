@@ -8,11 +8,11 @@ Feature: A declared limit on agent sessions refuses the next session of a runnin
 
   It lives beside the monitoring agent because the disposable systemd machine
   does. Runs only when HOMELAB_TEST_AGENT_BOX is set, because it downloads
-  the pinned T3 server.
+  the verified T3 server.
 
   Background:
     Given a disposable Ubuntu 26.04 machine booted with systemd
-    And the pinned T3 Code server runs there in the user manager of "ubuntu"
+    And the verified T3 Code server runs there in the user manager of "ubuntu"
     And the baseline declared a limit of 2 agent sessions there
     And no agent session runs
 

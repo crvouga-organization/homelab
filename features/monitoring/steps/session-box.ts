@@ -1,8 +1,9 @@
+import { latestT3 } from '../../../bootstrap/t3-release';
 import { expect } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { nativeT3Artifact } from '../../../bootstrap/native-t3';
 import { runCommand } from '../../../src/runner';
 import { readHashed, writeHashed } from './download-cache';
@@ -11,7 +12,6 @@ import { monitoring, type MonitoringWorld } from './world';
 
 const { Given, When, Then } = monitoring;
 
-const root = resolve(import.meta.dir, '../../..');
 const FLEET = '/fleet';
 const SUPPORT = `${FLEET}/features/monitoring/support/session-box`;
 const UBUNTU = `${FLEET}/ansible/ubuntu`;
@@ -77,9 +77,7 @@ async function until(
 
 /** The pinned T3 server archive, checked against its pin before it is used. */
 async function pinnedServer(container: string): Promise<void> {
-  const config = Bun.TOML.parse(
-    await readFile(join(root, 'mise.toml'), 'utf8')
-  ) as Parameters<typeof nativeT3Artifact>[0];
+  const config = await latestT3();
   const artifact = nativeT3Artifact(config, process.arch, 'linux');
   const scratch = await mkdtemp(join(tmpdir(), 'fleet-session-box-'));
   try {
@@ -277,7 +275,7 @@ async function status(world: MonitoringWorld): Promise<string | undefined> {
 }
 
 Given(
-  'the pinned T3 Code server runs there in the user manager of {string}',
+  'the verified T3 Code server runs there in the user manager of {string}',
   async (world, user: string) => {
     expect(user).toBe(USER);
     const box = await agentBox();

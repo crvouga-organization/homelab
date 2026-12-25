@@ -1,5 +1,6 @@
+import { installedT3 } from '../../../bootstrap/t3-release';
 import { expect } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CommandWorld, commandSteps } from '../../support/command-steps';
@@ -8,13 +9,8 @@ import type { Check, Status } from '../../../src/types';
 
 export const ROOT = resolve(import.meta.dir, '../../..');
 
-/** Replaces `<pinned>` with the T3 version mise.toml pins. */
-export const withPin = (text: string): string => {
-  const config = Bun.TOML.parse(
-    readFileSync(join(ROOT, 'mise.toml'), 'utf8')
-  ) as { vars: { t3_version: string } };
-  return text.replaceAll('<pinned>', config.vars.t3_version);
-};
+export const withNightly = (text: string): string =>
+  text.replaceAll('<nightly>', installedT3()!.version);
 
 /** One scenario: a T3 home, what commands answer, and the checks reported. */
 export class IdeWorld extends CommandWorld {
@@ -67,7 +63,7 @@ Then(
   (world, id: string, verdict: string, summary: string) => {
     const check = world.checks.find(
       (candidate) =>
-        candidate.id === id && candidate.summary === withPin(summary)
+        candidate.id === id && candidate.summary === withNightly(summary)
     );
     expect(check, `no ${id} with ${summary}`).toBeDefined();
     expect(check!.status).toBe(verdict === 'warns' ? 'warn' : 'fail');
@@ -81,7 +77,7 @@ Then(
       world.checks.find(
         (candidate) => candidate.id === id && candidate.remedy
       ) ?? named(world, id);
-    expect(check.remedy?.action).toContain(withPin(text));
+    expect(check.remedy?.action).toContain(withNightly(text));
   }
 );
 

@@ -1,6 +1,6 @@
-Feature: Every worker runs the pinned T3 server, with no display
+Feature: Every worker runs the nightly T3 server, with no display
   A worker has no display manager, no desktop session, no GPU and nobody to
-  log in. It runs the pinned T3 server: the native archive the release ships,
+  log in. It runs the verified T3 server: the native archive the release ships,
   which the toolchain installs on every worker. `t3 serve` runs with no
   browser. It is a lingering user service, so it starts at boot with nobody
   logged in, and it listens on 127.0.0.1:3773. A worker that ran the desktop
@@ -8,7 +8,7 @@ Feature: Every worker runs the pinned T3 server, with no display
   and this only measures the result.
 
   Background:
-    Given the pinned T3 release is "0.1.8", installed at "/managed/t3"
+    Given the selected T3 release is "0.1.8", installed at "/managed/t3"
 
   Scenario: A running server is checked without a restart or pairing
     Given these commands answer:
@@ -18,7 +18,7 @@ Feature: Every worker runs the pinned T3 server, with no display
       | systemctl --user is-enabled t3code-headless.service | succeeds         |
     When the headless worker's T3 server is converged
     Then the check passes
-    And the summary of the check is "Pinned T3 server is enabled as a lingering user service and running, with no display. Private routing, policy and pairing remain separate checks."
+    And the summary of the check is "Nightly T3 server is enabled as a lingering user service and running, with no display. Private routing, policy and pairing remain separate checks."
     And no command with any of these words was run:
       | start                  |
       | restart                |

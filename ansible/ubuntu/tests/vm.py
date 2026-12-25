@@ -10,7 +10,7 @@ from pathlib import Path
 import socket
 import subprocess
 import time
-import tomllib
+import re
 import urllib.request
 
 import soak_fixture
@@ -429,7 +429,7 @@ ssh_keys:
             (ROOT / 'fixture-before-reboot.log').write_text(setup.stdout + setup.stderr)
             reboot(ssh)
             t3 = test_headless(ssh)
-            assert t3, 'the desktop image test requires the pinned T3 build'
+            assert t3, 'the desktop image test requires the verified T3 build'
             test_desktop_image(ssh, command, fixture_setup)
             return
         if not RUNTIME:
@@ -496,11 +496,17 @@ ssh_keys:
         log.close()
 
 
-def pins():
-    """The T3 release mise.toml pins, with its digests: never written here."""
-    with open('/workspace/mise.toml', 'rb') as source:
-        variables = tomllib.load(source)['vars']
-    return variables['t3_version'], variables['t3_linux_x64_sha256']
+def nightly():
+    with urllib.request.urlopen('https://api.github.com/repos/pingdotgg/t3code/releases?per_page=10', timeout=30) as response:
+        releases = json.load(response)
+    release = next(item for item in releases if not item['draft'] and
+                   re.fullmatch(r'v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+', item['tag_name']))
+    version = release['tag_name'][1:]
+    digest = next(asset['digest'] for asset in release['assets']
+                  if asset['name'] == f't3-{version}-linux-x64.tar.gz')
+    if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+        raise ValueError('Missing nightly checksum')
+    return version, digest[7:]
 
 
 def download(url, target, digest):
@@ -651,9 +657,9 @@ def test_soak(ssh, unit):
 
 
 def test_headless(ssh):
-    """A headless worker on a stock server image: the pinned T3 server as a
+    """A headless worker on a stock server image: the verified T3 server as a
     lingering user service (t3-headless.yml), recovered by the timer."""
-    version, server_sha = pins()
+    version, server_sha = nightly()
     name = f't3-{version}-linux-x64'
     archive = ROOT / f'{name}.tar.gz'
     download(f'https://github.com/pingdotgg/t3code/releases/download/v{version}/{name}.tar.gz', archive, server_sha)

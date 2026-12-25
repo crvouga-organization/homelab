@@ -37,7 +37,7 @@ HEAD. Private rosters contain connection paths and identities, not weaker policy
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | One consistent dependency set      | `mise.toml` worker profile, `mise.lock`, Ubuntu snapshot/package pins; exact versions and deployed input hashes checked live                                                                                                                                    |
 | Common service access              | Canonical required capabilities; declared GitHub account, worker's own renewable Vault session                                                                                                                                                                  |
-| T3 connected and persistent        | One pinned T3 process: the pinned server as a lingering user unit; enabled/active with restart policy, bounded recovery timer, private endpoint, manager link matched to SSH-observed environment identity                                                      |
+| T3 connected and persistent        | One verified T3 process: the verified server as a lingering user unit; enabled/active with restart policy, bounded recovery timer, private endpoint, manager link matched to SSH-observed environment identity                                                  |
 | No idle sleep and session survival | systemd sleep masks, logind policy, designated-user lingering; running policy and boot timing checked, not inferred from files alone                                                                                                                            |
 | GPU device access                  | The designated user belongs to `video` and `render`, so a headless session can open DRM devices (`ansible/ubuntu/tasks/user.yml`)                                                                                                                               |
 | Recovery after power loss          | Required boot services and recovery timers; on a physical worker the recognized restore-after-AC-loss firmware setting is set when the firmware exposes it, and read back afterwards (not applicable on a virtual machine); macOS `autorestart` where supported |
@@ -79,7 +79,7 @@ job and does not choose which worker gets one.
 ### Every worker is headless
 
 Decision (issue 495, since extended to every worker): a worker runs T3 as the
-pinned server, `t3code-headless.service`, a lingering user service, and boots
+verified server, `t3code-headless.service`, a lingering user service, and boots
 with no display manager or desktop. Nobody sits at a worker: a person uses T3
 through the manager's desktop app, which connects to the worker's server.
 
@@ -102,7 +102,7 @@ What a worker needs, and where each is established without a desktop:
 | Pairing with the manager                              | The manager has the worker mint a code with the pinned `t3 auth pairing create --json` over SSH and links it through its own T3 (`src/t3/peer-link.ts`, `src/t3/mesh.ts`); `~/.t3` and with it the environment identity are kept. The VM test mints a code against the server |
 | The IDE interface (`src/ide/t3.ts`, #98)              | What the manager measures of a worker's T3 is the private route, the environment identity at `/.well-known/t3/environment`, the link and the version: all served by the server on `127.0.0.1:3773`                                                                            |
 | Browser tests (Playwright, Storybook)                 | The `web` tool profile installs a pinned headless Chromium (`tasks/browser.yml`), checked by `worker:browser`. The VM test launches it with the server's environment and no display                                                                                           |
-| T3's own preview browser                              | Not settled: nothing in this repository starts, configures or checks it on a worker; it is a feature of the pinned T3 release, so a canary check below confirms the server offers it                                                                                          |
+| T3's own preview browser                              | Not settled: nothing in this repository starts, configures or checks it on a worker; it is a feature of the verified T3 release, so a canary check below confirms the server offers it                                                                                        |
 | Resource limits and the pressure guard                | They act on `app-t3code-agents.slice`, `t3code-*.scope` and `run-*` units under the user manager (`tasks/resources.yml`, `pressure-guard.py`)                                                                                                                                 |
 | Recovery (`personal-worker-recovery`, `t3-health.sh`) | It recovers `t3code-headless.service` and waits for no graphical session                                                                                                                                                                                                      |
 
@@ -175,7 +175,7 @@ A `features.session` of `"desktop"` in `fleet.json` is refused: remove it (or
 set `"headless"`) in the consumer project, commit, and run `homelab converge`. `t3-headless.yml` stops and removes
 `t3code-desktop.service`, deletes `/opt/T3 Code (Nightly)`, its AppArmor
 profile and launcher entry, purges a `t3code` package an earlier install left,
-installs `t3code-headless.service` from the pinned server archive the
+installs `t3code-headless.service` from the verified server archive the
 toolchain already holds, keeps `~/.t3` (environment identity, pairing,
 history), repoints recovery to the server and starts it. A worker that shared
 its screen has the sharing retired (`retire-screen-sharing.yml`);
@@ -361,7 +361,7 @@ stop the unit (`systemctl --user stop personal-fleet-agent-session-limit.service
 it puts the kernel's limit back to `max` as it ends. To remove it, delete
 `agentSessionLimit` and run `sync`.
 `features/monitoring/agent-session-limit.feature` proves each of these
-against the pinned T3 server on a disposable machine.
+against the verified T3 server on a disposable machine.
 
 Projects can serialize heavy builds across their worktrees by running them
 under the same user-owned lock, for example
@@ -491,7 +491,7 @@ converge, especially on workers with layered storage.
 
 The application slice adds a shared memory and swap ceiling for the agents
 slice, ACP children and the T3 backend. SSH login scopes and system
-services such as Tailscale sit outside it. The pinned T3 backend creates ACP
+services such as Tailscale sit outside it. The verified T3 backend creates ACP
 groups inside its own cgroup. ACP therefore shares the application ceiling
 with the backend and its relay client. Independent ACP disk limits and
 per-session OOM isolation require T3 to launch ACP under a separate workload

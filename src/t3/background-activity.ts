@@ -114,7 +114,7 @@ export async function backgroundActivityChecks(
     return [
       failure(
         'T3_BACKGROUND_ACTIVITY_UNSUPPORTED',
-        'The T3 this machine runs has no background activity profile. Update the T3 pin and converge, or remove t3.backgroundActivity for this machine from fleet.json.'
+        'The T3 this machine runs has no background activity profile. Check for a newer T3 nightly and converge, or remove t3.backgroundActivity for this machine from fleet.json.'
       ),
     ];
   if (before.profile === desired)

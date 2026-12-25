@@ -37,8 +37,8 @@ job alongside baseline, runtime and bootstrap, each with a 30-minute limit.
 `baseline` and `runtime` each converge their own guest: the repeated applies
 and the reboots, T3 and pressure tests do not fit that limit in one.
 
-The harness downloads the T3 server archive `mise.toml` pins and verifies the
-Ubuntu image and the T3 archive against their pinned checksums before use. It generates
+The harness downloads the latest nightly T3 server archive and verifies the
+Ubuntu image against its pin and the T3 archive against the release digest. It generates
 fixture SSH identities, trusts only that explicit host key, and uses QEMU's
 private forwarded SSH port. It does not mount host credentials, host networking,
 the Docker socket, or production application data. All VM logs and fixture keys
@@ -94,7 +94,7 @@ The tracked test covers:
   the rule also closes it to containers, and that the tailnet reaches it, are
   **not** shown here.
 - The T3 server on a stock server image with no display manager:
-  `t3-headless.yml` runs the pinned T3 server as a lingering user service, a
+  `t3-headless.yml` runs the verified T3 server as a lingering user service, a
   second run changes nothing and keeps its PID, a killed server process is
   restarted by its unit, a stopped server is started by the recovery timer
   within its bound (one minute plus one run of the health script), and after
