@@ -2,10 +2,21 @@
 import json
 import os
 from pathlib import Path
+import signal
 import threading
 
 import control
 from gateway import Failure, Handler, Router, Server
+
+
+class OriginServer(Server):
+    # ThreadingHTTPServer normally abandons requests when the listener exits.
+    # Keep the session reader and engine alive until the last handler returns.
+    daemon_threads = False
+
+    def stop(self, *_):
+        # shutdown must run outside the thread running serve_forever.
+        threading.Thread(target=self.shutdown, daemon=True).start()
 
 
 class OriginHandler(Handler):
@@ -29,8 +40,12 @@ class OriginHandler(Handler):
         # unload idle models here to make room, as an explicit target does.
         return self.server.node if self.headers.get("X-Homelab-Reclaim") == "true" else None
 
-    def queue_node(self):
-        return self.server.node if self.headers.get("X-Homelab-Wait") == "true" else None
+    def queue_node(self, model):
+        if self.headers.get("X-Homelab-Wait") == "true":
+            return self.server.node
+        with self.server.router.lock:
+            if self.target() and self.server.router.recovery_capacity((self.server.node, model)):
+                return self.server.node
 
     def route(self):
         if (self.command, self.path) == ("POST", "/v1/chat/completions"):
@@ -49,9 +64,12 @@ class OriginHandler(Handler):
                 if key[0] != node:
                     continue
                 state = summary["models"].get(key[1])
-                if not state or state["health"] not in ("healthy", "degraded", "busy"):
+                if not state:
                     continue
-                models.append(dict(id=key[1], health=state["health"], reclaim=not router.ready(key),
+                health = router.recovery_capacity(key) if state["health"] == "recovering" else state["health"]
+                if health not in ("healthy", "degraded", "busy"):
+                    continue
+                models.append(dict(id=key[1], health=health, reclaim=not router.ready(key),
                                    loaded=bool(state.get("loaded")), active=state["active"],
                                    slots=state["effectiveSlots"], tools=spec["tools"], context=spec["context"],
                                    tokensPerSecond=state["tokensPerSecond"], recoveries=state["recoveries"]))
@@ -67,7 +85,7 @@ def main():
     if len(token) < 32:
         raise ValueError("invalid origin credential")
     node = config["id"]
-    with Server(("127.0.0.1", config["port"]), OriginHandler) as server:
+    with OriginServer(("127.0.0.1", config["port"]), OriginHandler) as server:
         server.node = node
         server.token, server.admin = b"Bearer " + token, None
         placement, catalog = dict(config["node"], ssh=None), config["catalog"]
@@ -75,6 +93,7 @@ def main():
         server.router = Router(dict(nodes={node: placement}, catalog=catalog))
         control.serve(control.Control(server.router, node, runtime))
         threading.Thread(target=server.router.monitor, args=(root / "edge-origin.json",), daemon=True).start()
+        signal.signal(signal.SIGTERM, server.stop)
         server.serve_forever()
 
 

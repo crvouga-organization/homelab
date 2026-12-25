@@ -365,9 +365,9 @@ class Node:
             self.active[model] += 1
             return self.engines[model]
 
-    def recover(self, model, call):
+    def recover(self, model, call, *, switch=False):
         with self.lock:
-            if self.config.get("keepOneLoaded") and self.engines.keys() - {model}:
+            if not switch and self.config.get("keepOneLoaded") and self.engines.keys() - {model}:
                 raise Busy()
             self.stop(model)  # Refuses a restart while any generation is active.
             engine = self.acquire(model)
@@ -425,7 +425,7 @@ class Node:
         elif action == "remove":
             self.remove(model)
         elif action == "recover":
-            self.recover(model, call or Call())
+            self.recover(model, call or Call(), switch=body == {"switch": True})
         elif action in ("load", "chat", "targeted-chat"):
             engine = self.acquire(model, body, targeted=action != "chat")
             try:

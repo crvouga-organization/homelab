@@ -139,6 +139,11 @@ can still serve concurrent requests up to its slot limit. Low memory, engine
 failure, explicit unload and service shutdown can still release the model.
 The setting does not affect rental expiration or billing.
 
+When systemd replaces an updated origin it closes the listener to new
+requests and allows up to ten minutes for existing streams to finish.
+Drain before planned maintenance, especially for long cold starts or
+when there is only one replica.
+
 ## Change models without a converge
 
 A worker with an inference origin loads a model on its first request and
