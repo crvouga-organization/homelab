@@ -1,3 +1,4 @@
+import { runT3 } from './cli';
 import { record } from '../config';
 import type { FleetDefinition } from '../definition';
 import { sshArgs, shellQuote } from '../ssh';
@@ -7,8 +8,6 @@ import type { Check, FleetNode, Runner } from '../types';
 
 const identityPath = '/.well-known/t3/environment';
 const renewalWindow = 7 * 86400000;
-const t3 =
-  't3="$(command -v t3 || ls -d "$HOME"/.local/share/personal/tools/t3-*/t3 2>/dev/null | sort -V | tail -n 1)" && exec "$t3" ';
 type Member = {
   name: string;
   node?: FleetNode;
@@ -20,7 +19,7 @@ type Member = {
 function command(node: FleetNode | undefined, args: string[]): string[] {
   const script =
     args[0] === 't3'
-      ? t3 + args.slice(1).map(shellQuote).join(' ')
+      ? runT3 + args.slice(1).map(shellQuote).join(' ')
       : args.map(shellQuote).join(' ');
   return node ? [...sshArgs(node), script] : ['sh', '-c', script];
 }

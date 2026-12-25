@@ -1,3 +1,4 @@
+import { runT3 } from './cli';
 import { record } from '../config';
 import { sshArgs } from '../ssh';
 import { observedIdentity } from '../t3-linked-check';
@@ -101,12 +102,9 @@ function refusal(cause: unknown): string {
     : 'unavailable';
 }
 
-/** Run on the worker, as its development user, over SSH: mints a pairing
- * code for the manager with the worker's own T3 (the CLI on PATH, or the
- * pinned one the toolchain installed) and prints it as JSON on stdout. */
+/** Mint with the worker's running release, including during a deferred update. */
 export const MINT_PAIRING_CODE =
-  't3="$(command -v t3 || ls -d "$HOME"/.local/share/personal/tools/t3-*/t3 2>/dev/null | sort -V | tail -n 1)" && ' +
-  'exec "$t3" auth pairing create --json --ttl 5m --label "homelab manager"';
+  runT3 + 'auth pairing create --json --ttl 5m --label "homelab manager"';
 
 /** Mints a one-time pairing code on the worker. The code stays in memory. */
 async function mintPairingCode(
