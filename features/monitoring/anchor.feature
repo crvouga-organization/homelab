@@ -36,6 +36,7 @@ Feature: The anchor hosts the singleton services
         | curl … https://worker-one.tail0a1b2c.ts.net:8443/api/health                                                   | succeeds                               |
         | sudo -n test -s /var/lib/homelab/anchor/beszel-tunnel/token                                                   | fails                                  |
         | docker ps … --format {{.Names}}                                                                               | prints personal-beszel-cloudflared-1\n |
+        | docker inspect … personal-beszel-hub-1                                                                        | prints AUTO_LOGIN=public-viewer@example.com\n |
         | curl … https://beszel.example.com/api/health                                                                  | prints 200                             |
       And the playbook "hub-anchor.yml" succeeds
       And until the playbook "hub-anchor.yml" has run the command "tailscale serve status --json" prints "{}", and afterwards:
@@ -74,11 +75,12 @@ Feature: The anchor hosts the singleton services
       And no command contains "never-output"
       And the checks do not contain "never-output"
 
-    Scenario: A dashboard that asks for a login signs nobody in
-      Given the fleet declares that the dashboard signs nobody in
+    Scenario: A hub running without AUTO_LOGIN fails, although it answers
+      A healthy hub that asks visitors to sign in is not converged: the
+      dashboard is public, so the running container must carry the value.
+      Given the command "docker inspect … personal-beszel-hub-1" prints "AUTO_LOGIN=\n"
       When the hub is converged on the anchor
-      Then the first playbook run, "hub-anchor.yml", was given these variables among others:
-        | beszel_auto_login |  |
+      Then the summary of the check is "BESZEL_AUTO_LOGIN_NOT_SET"
 
     Scenario: A port that something else serves is left alone
       Given the command "tailscale serve status --json" prints:
