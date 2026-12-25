@@ -1,3 +1,4 @@
+import { canParkForAgentInactivity } from './workload-policy';
 import { record } from './config';
 import type { FleetDefinition, MachineDefinition } from './definition';
 import { sshArgs } from './ssh';
@@ -248,10 +249,9 @@ export async function fleetUsage(
       const judged = idleCheck(
         worker.id,
         activity,
-        // The anchor's work is its services, not agent turns.
-        definition.anchor === worker.id
-          ? undefined
-          : definition.parking?.idleAfterHours,
+        canParkForAgentInactivity(definition, worker)
+          ? definition.parking?.idleAfterHours
+          : undefined,
         now
       );
       checks.set(worker.id, judged.check);

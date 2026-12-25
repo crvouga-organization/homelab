@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { FleetUsageError } from '../errors';
+import { record } from '../config';
 import type { FleetDefinition } from '../definition';
 import { currentId } from '../../bootstrap/worker-renames';
+import { allowsWorkload } from '../../bootstrap/worker-workloads';
 
 /** How the fleet signs in to GitHub, from the optional `github` block of its
  * fleet configuration. The fleet login itself is `worker.githubLogin`.
@@ -26,7 +28,7 @@ export interface GithubPolicy {
    * and open pull requests on, then clean up.
    */
   sandbox?: string;
-  /** A fixed number of self-hosted runners on each worker. Absent, the fleet
+  /** A fixed number of self-hosted runners on each CI worker. Absent, the fleet
    * runs none.
    */
   runners?: GithubRunners;
@@ -34,7 +36,7 @@ export interface GithubPolicy {
 
 /** One organisation's static runners. `globalNamespace` and `name` are the
  * first two parts of each runner's name. `name` is also the `runs-on`
- * label. `count` is how many each worker keeps running.
+ * label. `count` is how many each CI worker keeps running.
  */
 export interface GithubRunners {
   organization: string;
@@ -158,6 +160,26 @@ export interface GithubNode {
 
 export function githubPolicy(definition: FleetDefinition): GithubPolicy {
   return definition.github ?? DEFAULT_GITHUB;
+}
+
+/** Also usable with the previous, possibly older, document in a dry run. */
+export function hasWorkerRunners(definition: unknown, node: string): boolean {
+  const github = record(definition) ? definition['github'] : undefined;
+  return (
+    record(github) &&
+    record(github['runners']) &&
+    allowsWorkload(definition, node, 'ci')
+  );
+}
+
+/** The same decision drives installation, registration and health checks. */
+export function workerRunners(
+  definition: FleetDefinition,
+  node: string
+): GithubRunners | undefined {
+  return hasWorkerRunners(definition, node)
+    ? githubPolicy(definition).runners
+    : undefined;
 }
 
 /** The manager when `node` is not a declared worker. */

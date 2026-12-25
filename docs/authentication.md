@@ -19,18 +19,18 @@ rewrites them).
 
 ## How they reach each node
 
-- **Vault.** A person logs each machine in once (`sync` asks on the
-  manager and passes the password to the worker over SSH on standard input).
-  From then on the worker's `personal-worker-auth` timer renews its own token
-  (`bootstrap/worker-auth.ts`). Nothing renders provider configuration from
-  Vault on a worker: agent profiles come from `sync`.
+- **Vault.** The manager delivers a worker’s issued token from that
+  worker’s private Vault document over SSH standard input. Only
+  `converge --vault-password-login` allows a password prompt on the worker’s
+  terminal. The worker’s `personal-worker-auth` timer renews its own token
+  (`bootstrap/worker-auth.ts`). T3 Code manages agent sign-in.
 - **GitHub.** The same job restores the declared account (`worker.githubLogin`)
   with the GitHub service token it reads from its own Vault session
-  (`bootstrap/worker-github.ts`, on standard input, never argv). `sync`
+  (`bootstrap/worker-github.ts`, on standard input, never argv). `converge`
   makes `gh` git's credential helper and writes the declared identity
   (`git` in `fleet.json`, `ansible/github/git.yml`) on every node.
 - **The monitoring hub's backup storage keys** are read on the manager by
-  `sync` and handed to the hub's playbook in a private variables file.
+  `converge` and handed to the hub's playbook in a private variables file.
 
 ## Rotation and failure
 
@@ -126,7 +126,6 @@ For [Turborepo](turbo-cache.md), append the project suffix to the
 | --------------------------- | ----------------------------------------------------------- |
 | `auth:github`               | `src/github/checks.ts`                                      |
 | `auth:vault`                | `src/auth-checks.ts`, `src/cli/fleet-sync-vault.ts`         |
-| `auth:vault-isolation`      | `src/cli/fleet-sync-vault.ts`                               |
 | `worker:credential-renewal` | `src/worker-host-checks.ts`                                 |
 | `worker:git-identity`       | `src/git-identity.ts`                                       |
 | `worker:git-push-auth`      | `src/definition.ts`, `src/git-identity.ts`                  |

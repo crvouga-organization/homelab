@@ -162,6 +162,14 @@ Feature: check checks the manager and its workers without changing them
         | state    | "parked"                   |
         | parkedAt | "2026-11-01T00:00:00.000Z" |
 
+    Scenario: A worker serving inference cannot be parked for lack of coding activity
+      Given "worker-two" is in the inference pool with automatic parking after 12 hours
+      And the T3 of "worker-two" runs 0 agent turns, its last agent activity was at "2026-11-01T00:00:00.000Z", and it is up 90000 seconds
+      When the operator runs "homelab check --require none"
+      Then in the answer, the worker "worker-two" has:
+        | idle            | false |
+        | runningSessions | 0     |
+
     Scenario: The answer carries uptime, agent turns and last activity for every reachable worker
       Given the T3 of "worker-one" runs 1 agent turn, its last agent activity was at "2026-11-01T00:00:00.000Z", and it is up 7200 seconds
       And the T3 of "worker-two" runs 0 agent turns, its last agent activity was at "2026-11-01T00:00:00.000Z", and it is up 90000 seconds

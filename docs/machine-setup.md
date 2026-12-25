@@ -14,7 +14,7 @@ install the toolchain.
 
 ### New machine
 
-A manager or a worker is set up by `sync`, run from the published
+A manager or a worker is set up by `converge`, run from the published
 package ([README](../README.md#quickstart)): it checks out the revision on the
 machine and runs `bootstrap/bootstrap.sh` from that checkout. Nothing is
 downloaded and run by hand.
@@ -143,7 +143,7 @@ railway login
 
 Only sign into providers the task actually needs. On fleet machines the Git
 identity and the GitHub credential helper come from the `git` block of
-`fleet.json`: `sync` writes them in `~/.config/git/config` and checks
+`fleet.json`: `converge` writes them in `~/.config/git/config` and checks
 them as `worker:git-identity` and `worker:git-push-auth`. The helper
 `gh auth setup-git` writes in `~/.gitconfig` may stay; a `user.name`,
 `user.email` or other GitHub helper there wins over the block and fails
@@ -329,7 +329,7 @@ the server restarts into them at the first idle check (`t3:running-version`,
 `t3:policy-loaded`). The server prints a one-time pairing token to its own
 journal at start, as `t3 serve` does anywhere; homelab never reads it.
 Pairing is done from the manager: by a person the first time, and by
-`replace` or the next `sync` for a machine that replaces a
+`replace` or the next `converge` for a machine that replaces a
 worker. Private routing and paired execution require separate evidence.
 
 The baseline also removes the desktop an Ubuntu Desktop image brings and
@@ -363,19 +363,13 @@ is not a reason to skip drift inspection.
 ### T3 project actions
 
 Project scripts use `bash bootstrap/project-action.sh ACTION` from the checkout.
-`ACTION` is the homelab command: `converge`, `converge-local`, `check`,
-`tailnet`, `state`, `repair`, `workers`. Label each T3 script
-`Homelab: Command words` (`Homelab: Sync` runs `converge`).
+Use the homelab command name for `ACTION`. Supported actions are
+`converge`, `check`, `capabilities`, `tailnet`, `state`, `repair` and
+`workers`. For the worker audit run `check --workers`.
 
-`converge` and `converge-local` select the current checkout HEAD as their
-exact revision. A caller that already passed `--revision` or `--rollback`
-keeps that choice, and so does `--schedule` or `--only`. Extra arguments
-such as `--dry-run` are forwarded. `sync` is the same action as `converge`.
-
-`check` runs `homelab check`. `status` runs `homelab check --workers`, the
-canonical worker audit that reports excluded service hosts, unless the caller
-already passed `--local`, `--workers`, `--tailnet`, `--node` or `--all`.
-`repair` previews and does not apply. Each invocation runs the shared
+`converge` selects the current checkout HEAD unless the caller sets
+`--revision`, `--rollback` or `--schedule`. Extra arguments such as
+`--dry-run` are forwarded. `repair` previews and does not apply. Each invocation runs the shared
 bootstrap first, reusing installed locked tools. `warm` performs only that
 setup. Setup may install tools on first use.
 
@@ -386,11 +380,10 @@ It installs the `vars.worker_tools` subset from `mise.toml`, with versions and
 artifacts taken from the same `mise.lock`; native T3 and Ubuntu Docker/service
 policy remain source-pinned. `bun bootstrap/doctor.ts --worker --docker --json`
 checks that profile. It does not require unrelated cloud CLIs on workers. A
-worker whose `containers` feature is off (`features.containers: false`, or the
-`editing` preset) leaves `docker-cli` out of its base tools, and its doctor
+worker whose `containers` feature is off (`features.containers: false`) leaves `docker-cli` out of its base tools, and its doctor
 runs with `--no-containers` instead of `--docker`.
 
-Tool profiles add locked tool sets on top of it: `worker.toolProfiles` in
+Workers permitted to run `development` add locked tool sets. `worker.toolProfiles` in
 `fleet.json` (fleet-wide) or `toolProfiles` on one worker selects `web` (pnpm,
 Deno, Yarn and headless Chromium for browser tests), `go`, `rust` (with CMake
 and Ninja) or `jvm` (Temurin), each a `worker_profile_<name>` under `[vars]` in
@@ -398,6 +391,14 @@ and Ninja) or `jvm` (Temurin), each a `worker_profile_<name>` under `[vars]` in
 installs them (`--node` reads the installed configuration) and the doctor
 checks each as `tool:<name>` (`--profiles`, `--tools`). The base tools include
 `tmux`, for sessions that outlive an SSH connection.
+
+Other workers skip the profiles, headless Chromium and extra tools. They
+keep their management tools, including SOPS if it supplies their secrets.
+CPU inference workers and workers configured to build `ik_llama.cpp` keep
+CMake for that build.
+After a change, converge removes marked browser builds when the web profile
+no longer applies. It leaves shared libraries, older unmarked builds and
+previously installed mise tools in place.
 
 A tool homelab does not ship belongs to the project that needs it: pin it in
 the project's own `mise.toml` and lock it with `mise lock`. On every fleet

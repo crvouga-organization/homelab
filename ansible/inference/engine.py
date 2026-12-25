@@ -221,6 +221,120 @@ class _Connection(http.client.HTTPConnection):
         self.sock.connect(self.path)
 
 
+_VLLM_FIELDS = {
+    "num_requests_running": "requestsRunning",
+    "num_requests_waiting": "requestsWaiting",
+    "kv_cache_usage_perc": "kvCacheUtilization",
+    "num_preemptions_total": "preemptionsTotal",
+    "prompt_tokens_total": "promptTokensTotal",
+    "generation_tokens_total": "generatedTokensTotal",
+    "time_to_first_token_seconds_sum": "ttftSecondsSum",
+    "time_to_first_token_seconds_count": "ttftSamples",
+    "prefix_cache_queries_total": "prefixCacheQueriesTotal",
+    "prefix_cache_hits_total": "prefixCacheHitsTotal",
+    "spec_decode_num_drafts_total": "dflashDraftsTotal",
+    "spec_decode_num_draft_tokens_total": "dflashDraftTokensTotal",
+    "spec_decode_num_accepted_tokens_total": "dflashAcceptedTokensTotal",
+    "request_failure_total": "requestsFailedTotal",
+    "request_queue_time_seconds_sum": "queueTimeSecondsSum",
+    "request_queue_time_seconds_count": "queueTimeSecondsCount",
+}
+
+
+def _vllm_values(text, dflash):
+    """One private server per replica. Aggregate series and discard every label."""
+    values = {}
+    for line in text.splitlines():
+        match = re.fullmatch(r"vllm:(\w+)(?:\{(.*)\})?\s+(\S+)(?:\s+\d+)?", line.strip())
+        if not match:
+            continue
+        name, labels, raw = match.groups()
+        key = _VLLM_FIELDS.get(name)
+        if name == "request_success_total":
+            reason = re.search(r'(?:^|,)\s*finish(?:ed)?_reason="(error|abort)"(?:,|$)', labels or "")
+            if reason:
+                key = "errorsTotal" if reason[1] == "error" else "requestsAbortedTotal"
+        if not key or (key.startswith("dflash") and not dflash):
+            continue
+        try:
+            value = float(raw)
+        except ValueError:
+            continue
+        if not 0 <= value <= 2**53 - 1:
+            continue
+        if key not in ("kvCacheUtilization", "ttftSecondsSum", "queueTimeSecondsSum"):
+            if not value.is_integer():
+                continue
+            value = int(value)
+        values[key] = values.get(key, 0) + value
+    if "errorsTotal" in values:
+        values.setdefault("requestsFailedTotal", values.pop("errorsTotal"))
+    if values.get("kvCacheUtilization", 0) > 1:
+        del values["kvCacheUtilization"]
+    return {k: v for k, v in values.items() if v <= 2**53 - 1}
+
+
+def _vllm_measurements(values, previous, seconds):
+    result = dict(values)
+    for key, numerator, denominator in (
+        ("prefixCacheHitRate", "prefixCacheHitsTotal", "prefixCacheQueriesTotal"),
+        ("dflashAcceptanceRate", "dflashAcceptedTokensTotal", "dflashDraftTokensTotal"),
+    ):
+        if values.get(denominator) and numerator in values and values[numerator] <= values[denominator]:
+            result[key] = values[numerator] / values[denominator]
+    if values.get("ttftSamples") and "ttftSecondsSum" in values:
+        result["ttftMeanMs"] = 1000 * values["ttftSecondsSum"] / values["ttftSamples"]
+    if values.get("dflashDraftsTotal") and "dflashAcceptedTokensTotal" in values:
+        result["dflashMeanAcceptanceLength"] = 1 + values["dflashAcceptedTokensTotal"] / values["dflashDraftsTotal"]
+    # A reset, missing counter or failed scrape must not produce a rate.
+    for key in ("promptTokens", "generatedTokens"):
+        total = key + "Total"
+        if seconds > 0 and total in previous and total in values and values[total] >= previous[total]:
+            result["windowSeconds"] = seconds
+            result[key] = values[total] - previous[total]
+            result[key + "PerSecond"] = result[key] / seconds
+    return result
+
+
+class _VllmMetrics:
+    """Sample outside both engine and node locks. Never wait on a scrape in stats()."""
+    def __init__(self, path, dflash):
+        self.path = path
+        self.dflash = dflash
+        self.stop = threading.Event()
+        self.latest = None
+
+    def _read(self):
+        conn = _Connection(self.path, 1)
+        try:
+            conn.request("GET", "/metrics")
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    return {}
+                body = response.read(MIB + 1)
+                return _vllm_values(body.decode(), self.dflash) if len(body) <= MIB else {}
+        except (OSError, http.client.HTTPException, ValueError):
+            return {}
+        finally:
+            conn.close()
+
+    def run(self):
+        previous, last = {}, 0
+        while not self.stop.is_set():
+            values = self._read()
+            now = time.monotonic()
+            sample = _vllm_measurements(values, previous, now - last)
+            self.latest = (now, dict(sample, sampledAt=time.time())) if sample else None
+            previous, last = values, now
+            self.stop.wait(10)
+
+    def snapshot(self):
+        sample = self.latest
+        if sample and time.monotonic() - sample[0] <= 25:
+            return {"vllm": sample[1]}
+        return {}
+
+
 def _hang_up(sock):
     try:
         sock.shutdown(socket.SHUT_RDWR)
@@ -338,6 +452,7 @@ class Engine:
         self._process = self._directory = self._socket = None
         self._active = self._completed = 0
         self._router = False
+        self._metrics = None
 
     def _llama(self):
         s = self.spec
@@ -508,6 +623,13 @@ class Engine:
                         check = cuda_engine.verify_live_residency(process.pid, self.spec["device"], expected_mib)
                         if self.spec.get("strictGpuResidency", True) and not check["verified"]:
                             raise RuntimeError("GPU residency unconfirmed: " + "; ".join(check["reasons"]))
+                        if self.spec["engine"] == "vllm":
+                            dflash = (self.path.get("assistant") or {}).get("method") == "dflash"
+                            self._metrics = _VllmMetrics(self._socket, dflash)
+                            try:
+                                threading.Thread(target=self._metrics.run, daemon=True).start()
+                            except RuntimeError:
+                                self._metrics = None  # Optional telemetry cannot prevent a load.
                         return
                     if self.spec["device"] == "cpu" or offloaded.wait(0.5):
                         return
@@ -522,6 +644,9 @@ class Engine:
 
     def _cleanup(self):
         atexit.unregister(self.close)
+        if self._metrics:
+            self._metrics.stop.set()
+            self._metrics = None
         process = self._process
         if process:
             process.stdin.close()
@@ -653,8 +778,9 @@ class Engine:
 
     def stats(self):
         with self._lock:
+            native = self._metrics.snapshot() if self._metrics and self._process.poll() is None else {}
             return dict(**self.memory_usage(), active=self._active, completed=self._completed, device=self.spec["device"],
-                        slots=self.spec["slots"])
+                        slots=self.spec["slots"], **native)
 
 
 if __name__ == "__main__":

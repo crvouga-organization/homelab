@@ -19,7 +19,7 @@ already commonly have noninteractive sudo; otherwise establish the repository's
 `authorize-sudo.sh` policy once during administrator enrollment. An image that
 lets only root in (many rented servers) needs no hands either: when the
 account `workers[].network.user` names cannot log in yet, or the SSH alias
-logs in as root, `sync` creates that account once over the root login
+logs in as root, `converge` creates that account once over the root login
 (`ansible/ubuntu/worker-account.yml`: the key root was reached with and the
 fleet's sudo rule) and continues as it. The developer toolchain never runs as
 root, and the SSH policy turns root login off afterwards. Routine commands
@@ -50,15 +50,10 @@ HEAD. Private rosters contain connection paths and identities, not weaker policy
 
 What a worker is built with beyond the base is declared in `fleet.json`:
 fleet-wide under `worker.features`, or for one worker under its own
-`features`. Each block may name a `preset` first; its own fields override
-it. A fleet that names no feature gets what every worker had before features
-existed.
-
-| Feature      | Values          | Default    | What it decides                                                                                                                                    |
-| ------------ | --------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `containers` | `true`, `false` | `true`     | Docker: the Ubuntu packages, `docker.service`, the developer's `docker` group membership, the `docker-cli` tool and the Docker step of the disk GC |
-| `session`    | `headless`      | `headless` | Still accepted for compatibility: every worker is headless (below), and `desktop` is refused                                                       |
-| `preset`     | `editing`       | none       | `editing`: no containers and only the base tools (it adds no tool profile)                                                                         |
+`features`. Set `features.containers` to enable or disable Docker. It defaults
+to `true` for development, CI and infrastructure workers. Workers dedicated
+to inference and workers with an empty workload list start with containers
+off. An explicit per-worker setting takes precedence.
 
 What each feature installs is listed once, under `features` in
 `ansible/ubuntu/policy.json`. A worker without it installs none of it, and its
@@ -71,10 +66,11 @@ membership. `converge --dry-run` lists what each worker will lose (`plan`,
 under `removals`), and `worker:features` reports what the run removed and
 fails with `WORKER_FEATURE_REMOVAL_INCOMPLETE` while any of it remains.
 
-Actions runners are not a worker feature. When `github.runners` is declared,
-every worker runs the declared count as `homelab-runner`: no developer home,
-no sudo and no docker group. The unit stays up. The manager does not run a
-job and does not choose which worker gets one.
+When `github.runners` is declared, workers permitted to run `ci` run the
+declared count as `homelab-runner`. These jobs have no developer home, sudo
+or Docker group. All runners on a worker share [one resource
+budget](github.md#self-hosted-runners). The manager registers the runners
+and GitHub assigns jobs to them.
 
 ### Every worker is headless
 
@@ -171,8 +167,7 @@ installed from an Ubuntu Server image converge to the same machine.
 
 ### A worker that ran the desktop app
 
-A `features.session` of `"desktop"` in `fleet.json` is refused: remove it (or
-set `"headless"`) in the consumer project, commit, and run `homelab converge`. `t3-headless.yml` stops and removes
+`t3-headless.yml` stops and removes
 `t3code-desktop.service`, deletes `/opt/T3 Code (Nightly)`, its AppArmor
 profile and launcher entry, purges a `t3code` package an earlier install left,
 installs `t3code-headless.service` from the verified server archive the
@@ -359,7 +354,7 @@ it started", and `Failed to create cgroup` is in the user's journal.
 Ending a session admits the next one. To lift the limit at once on a worker,
 stop the unit (`systemctl --user stop personal-fleet-agent-session-limit.service`):
 it puts the kernel's limit back to `max` as it ends. To remove it, delete
-`agentSessionLimit` and run `sync`.
+`agentSessionLimit` and run `converge`.
 `features/monitoring/agent-session-limit.feature` proves each of these
 against the verified T3 server on a disposable machine.
 
@@ -435,7 +430,7 @@ checks remain visible without inventing a pass.
 
 The desired fleet contract is stronger than today's live acceptance. A real
 power-loss test cannot be proved by the firmware reporting the setting:
-`sync` sets a recognized restore-after-AC-loss setting when the
+`converge` sets a recognized restore-after-AC-loss setting when the
 firmware exposes one, and `worker:power-loss-recovery` reads it back.
 Firmware that exposes no such setting stays unverified. A virtual machine's
 provider restarts it. External providers can

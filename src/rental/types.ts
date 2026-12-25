@@ -226,12 +226,4 @@ export interface RentalDefaults {
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-/** Whether a worker definition represents an ephemeral rented GPU node that
- * must receive least-privilege secret isolation (no fleet shared secrets) and
- * never become the fleet anchor or canary.
- */
-export function isEphemeralGpuWorker(
-  worker: { labels?: Record<string, string> } | undefined
-): boolean {
-  return worker?.labels?.['role'] === 'ephemeral-gpu';
-}
+export { isEphemeralGpuWorker } from '../../bootstrap/worker-workloads';

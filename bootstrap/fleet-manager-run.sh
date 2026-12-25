@@ -30,7 +30,7 @@ fleet="$HOME/.local/share/personal/fleet"
 # converge names the one it prepared, and a hand-off (which names none) uses
 # the manager's own copy of the source repository, or the checkout the homelab
 # launcher is linked into.
-repo=${HOMELAB_REPO:-${DEVFLEET_REPO:-}}
+repo=${HOMELAB_REPO:-}
 if [ -z "$repo" ] && git -C "$fleet/manager/source" rev-parse --git-dir >/dev/null 2>&1; then
   repo="$fleet/manager/source"
 fi

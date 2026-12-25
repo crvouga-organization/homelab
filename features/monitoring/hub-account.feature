@@ -1,8 +1,6 @@
 Feature: The manager signs in to the hub with one fleet account
   The fleet's secrets hold the password of the hub account the manager enrolls
-  machines with. The account itself is named in the fleet configuration. A
-  secret written before that, as a JSON pair of identity and password, still
-  works.
+  machines with. Only the fleet configuration can select that account.
 
   Background:
     Given the fleet configuration names the manager's hub account "fleet-manager@example.com"
@@ -12,10 +10,6 @@ Feature: The manager signs in to the hub with one fleet account
     When the secret 'generated-secret-value\n' is read as the hub login
     Then the login is "fleet-manager@example.com" with the password "generated-secret-value"
 
-  Scenario: The earlier JSON pair still works
-    When the secret '{"identity":"ops@example.test","password":"p"}' is read as the hub login
-    Then the login is "ops@example.test" with the password "p"
-
   Scenario Outline: A secret that is <what> is refused
     When the secret <secret> is read as the hub login
     Then it is refused with "BESZEL_ACCOUNT_INVALID"
@@ -24,6 +18,7 @@ Feature: The manager signs in to the hub with one fleet account
       | what                    | secret             |
       | empty                   | ''                 |
       | blank                   | '   '              |
+      | an account override     | '{"identity":"ops@example.test","password":"p"}' |
       | a pair without password | '{"identity":"x"}' |
       | not JSON                | '{not json'        |
 

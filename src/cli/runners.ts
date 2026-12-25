@@ -1,6 +1,5 @@
 import type { Command } from 'commander';
 import type { CommandOutcome } from './contracts';
-import { commandNames } from './names';
 import {
   ensureRunners,
   planRunners,
@@ -25,6 +24,7 @@ export async function runnersCommand(
 
 function runnerText(report: RunnerReport): string {
   if (report.declared === false) return 'Runners are not declared.';
+  if (report.ok && !report.runners?.length) return 'No worker permits CI.';
   const lines = (report.runners ?? []).map(
     (item) => `${item.worker}: ${item.names.join(', ')}`
   );
@@ -35,7 +35,7 @@ function runnerText(report: RunnerReport): string {
     return [report.code, ...lines, ...failed].join('\n');
   }
   const heading = report.dryRun
-    ? `Static runners, ${report.count} on each worker.`
+    ? `Static runners, ${report.count} on each CI worker.`
     : 'Static runners ensured.';
   return [heading, ...lines].join('\n');
 }
@@ -45,9 +45,9 @@ export function registerRunners(
   complete: (outcome: CommandOutcome) => void
 ): void {
   program
-    .command(commandNames('runners').name)
+    .command('runners')
     .description(
-      'Register a fixed number of GitHub Actions runners on each worker. --dry-run lists their names and mints nothing'
+      'Register a fixed number of GitHub Actions runners on each CI worker. --dry-run lists their names and mints nothing'
     )
     .option('--dry-run', 'List the runner names; mint and change nothing')
     .action(async (_options: unknown, command: Command) => {

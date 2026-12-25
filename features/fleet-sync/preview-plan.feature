@@ -117,9 +117,9 @@ Feature: converge --dry-run says what a sync would change, and changes nothing
           Removes from worker-one: package docker.io, package docker-compose-v2, package docker-buildx, service docker.service (with its package), dev's membership of the docker group, tool docker-cli, the Docker step of the disk GC
         """
 
-    Scenario: Moving a worker to the editing preset removes only its containers
+    Scenario: Disabling containers on one worker removes only its containers
       Given the fleet configuration last applied gives the worker "worker-two" the features {}
-      And the fleet configuration to apply gives the worker "worker-two" the features {"preset": "editing"}
+      And the fleet configuration to apply gives the worker "worker-two" the features {"containers": false}
       When the plan from "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" is made for the machines "worker-two"
       Then the plan removes from "worker-two":
         | package docker.io                                                         |
@@ -135,3 +135,10 @@ Feature: converge --dry-run says what a sync would change, and changes nothing
       And the fleet configuration to apply gives the worker "worker-one" the features {"containers": true}
       When the plan from "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" is made for the machines "worker-one"
       Then the plan removes nothing
+
+    Scenario: Removing development and CI previews cleanup even when the fleet settings remain
+      Given the fleet keeps Actions runners and the "web" profile but changes "worker-one" to "infrastructure" only
+      When the plan from "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" is made for the machines "worker-one, worker-two"
+      Then the plan removes from "worker-one":
+        | managed headless Chromium builds |
+        | managed GitHub Actions runners   |

@@ -14,6 +14,8 @@ legacy = label.endswith('/dev.devfleet.beszel-agent')
 if operation == 'print':
     if legacy:
         sys.exit(0 if state['legacy'] else 1)
+    if not label.endswith('/dev.homelab.beszel-agent'):
+        sys.exit(1)
     if state['replacement'] == 'missing':
         sys.exit(1)
     print('state = ' + ('waiting' if state['replacement'] == 'waiting' else 'running'))

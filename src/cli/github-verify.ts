@@ -8,7 +8,6 @@ import { runCommand } from '../runner';
 import { hostId } from '../topology';
 import type { Runner } from '../types';
 import type { CommandOutcome } from './contracts';
-import { commandNames } from './names';
 
 /** Runs the GitHub workflow an agent depends on from this machine against
  * the declared sandbox repository, and cleans up after itself.
@@ -44,7 +43,7 @@ export function registerGithubVerify(
   complete: (outcome: CommandOutcome) => void
 ): void {
   program
-    .command(commandNames('check-github').name)
+    .command('check-github')
     .description(
       'Prove this machine can clone, push, open a pull request, read checks and comment on GitHub'
     )

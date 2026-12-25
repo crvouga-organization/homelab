@@ -10,7 +10,11 @@
 - name: Name the headless shell build of this architecture
   ansible.builtin.set_fact:
     browser_build: "{{ browser.headlessShell['arm64' if ansible_facts.architecture == 'aarch64' else 'amd64'] }}"
-    browser_root: '/opt/personal-fleet/browser/{{ browser.headlessShell.version }}'
+    browser_root: '{{ browser.root }}/{{ browser.headlessShell.version }}'
+- name: Check for an existing version directory before claiming a new build
+  ansible.builtin.stat:
+    path: '{{ browser_root }}'
+  register: browser_previous
 - name: Create the package cache and the browser directory
   ansible.builtin.file:
     path: '{{ item }}'
@@ -34,6 +38,15 @@
     dest: '{{ browser_root }}'
     remote_src: true
     creates: '{{ browser_root }}/{{ browser_build.archive | basename }}/chrome-headless-shell'
+  register: browser_unpack
+- name: Mark only headless shell builds installed by this play
+  ansible.builtin.copy:
+    dest: '{{ browser_root }}/.homelab-owned'
+    content: "Managed by homelab: headless Chromium\n"
+    owner: root
+    group: root
+    mode: '0644'
+  when: not browser_previous.stat.exists and browser_unpack.changed and not ansible_check_mode
 - name: Launch headless as the developer, load a blank page and exit (BROWSER_LAUNCH_FAILED)
   ansible.builtin.command:
     argv:

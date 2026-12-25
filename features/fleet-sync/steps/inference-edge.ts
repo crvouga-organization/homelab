@@ -40,7 +40,7 @@ Then(
 );
 
 Given(
-  'the Cloudflare gateway has these ready replicas:',
+  /^the Cloudflare gateway has these (?:ready )?replicas:$/,
   (world, replicas: DataTable) => {
     const placements = replicas.hashes();
     const origins = Object.fromEntries(
@@ -67,20 +67,35 @@ Given(
         if (edge.waits < (edge.unavailableUntil ?? 0)) {
           return new Response(null, { status: 503 });
         }
+        const rows = placements.filter((row) => row['worker'] === worker);
+        const node = rows[0]!;
         return Response.json({
           node: worker,
-          models: placements
-            .filter((row) => row['worker'] === worker)
-            .map((row) => ({
-              id: row['model'],
-              loaded: row['loaded'] === 'true',
-              ...(row['reclaim'] && { reclaim: row['reclaim'] === 'true' }),
-              active: Number(row['active']),
-              slots: Number(row['slots']),
-              context: 1024,
-              tools: false,
-              tokensPerSecond: 0,
-            })),
+          health:
+            node['health'] === 'missing'
+              ? undefined
+              : node['health'] || 'healthy',
+          sampledAt:
+            node['age'] === 'missing'
+              ? undefined
+              : Date.now() / 1000 - Number(node['age'] ?? 0),
+          rented: node['rented'] === 'true',
+          hourlyRate: node['rate'] ? Number(node['rate']) : undefined,
+          currency: node['currency'],
+          models: rows.map((row) => ({
+            id: row['model'],
+            health:
+              row['model health'] === 'missing'
+                ? undefined
+                : row['model health'] || row['health'] || 'healthy',
+            loaded: row['loaded'] === 'true',
+            ...(row['reclaim'] && { reclaim: row['reclaim'] === 'true' }),
+            active: Number(row['active']),
+            slots: Number(row['slots']),
+            context: 1024,
+            tools: false,
+            tokensPerSecond: 0,
+          })),
         });
       }
       expect(url.pathname).toBe('/v1/chat/completions');
@@ -232,7 +247,9 @@ Then(
 Then(
   'the gateway sent generation requests in this order to {string}',
   (world, workers: string) => {
-    expect(edges.get(world)!.attempts).toEqual(workers.split(','));
+    expect(edges.get(world)!.attempts).toEqual(
+      workers ? workers.split(',') : []
+    );
   }
 );
 

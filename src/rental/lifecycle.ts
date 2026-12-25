@@ -905,6 +905,7 @@ export function leaseToWorkerRecord(lease: RentalLease): WorkerRecord {
     user: lease.sshUser,
     port: lease.sshPort,
     hostKey: lease.hostKey,
+    workloads: ['inference'],
     labels: {
       role: 'ephemeral-gpu',
       provider: lease.provider,

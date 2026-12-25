@@ -84,6 +84,7 @@ Feature: The command catalog
         | check-github   |
         | runners        |
         | cache          |
+        | capabilities   |
         | models         |
         | rent           |
         | workload       |

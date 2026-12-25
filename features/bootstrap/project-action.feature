@@ -34,14 +34,6 @@ Feature: Checkout project actions run homelab
       When the project action "converge --schedule status" runs
       Then homelab was asked to "converge --schedule status"
 
-    Scenario: A scoped run does not move the fleet to this checkout
-      When the project action "converge --only legacy-monitoring" runs
-      Then homelab was asked to "converge --only legacy-monitoring"
-
-    Scenario: sync is converge
-      When the project action "sync" runs
-      Then homelab was asked to converge to that checkout
-
   Rule: The other actions are the current homelab commands
 
     Scenario Outline: "<action>" runs "<command>"
@@ -52,9 +44,9 @@ Feature: Checkout project actions run homelab
       Examples:
         | action                                | command                         |
         | check                                 | check                           |
-        | status                                | check --workers                 |
-        | status --local                        | check --local                   |
-        | status --node node-a                  | check --node node-a             |
+        | check --workers                       | check --workers                 |
+        | capabilities --local                  | capabilities --local            |
+        | check --node node-a                   | check --node node-a             |
         | repair                                | repair                          |
         | repair --list                         | repair --list                   |
         | tailnet                               | tailnet                         |
@@ -69,11 +61,17 @@ Feature: Checkout project actions run homelab
       And homelab was not run
       And it exits with 0
 
-    Scenario: An unknown action is refused before the toolchain is warmed
-      When the project action "fleet-sync" runs
+    Scenario Outline: A retired action is refused before the toolchain is warmed
+      When the project action "<action>" runs
       Then it exits with 2
       And the toolchain was not warmed
       And homelab was not run
+
+      Examples:
+        | action     |
+        | fleet-sync |
+        | sync       |
+        | status     |
 
     Scenario: No action is refused before the toolchain is warmed
       When the project action runs with no name

@@ -1,4 +1,9 @@
 ---
+- name: Preserve another owner's CI budget
+  ansible.builtin.assert:
+    that: not runner_slice_file.stat.exists or runner_slice_owned | bool
+    fail_msg: RUNNER_SLICE_OWNER_CONFLICT
+
 - name: Require a runner architecture the pin builds
   ansible.builtin.assert:
     that: ansible_architecture in ['x86_64', 'aarch64']
@@ -65,6 +70,15 @@
     group: root
     mode: '0755'
 
+- name: Install the shared CI budget
+  ansible.builtin.copy:
+    src: homelabci.slice
+    dest: /etc/systemd/system/homelabci.slice
+    owner: root
+    group: root
+    mode: '0644'
+  register: runner_slice
+
 - name: Install the runner unit
   ansible.builtin.copy:
     src: homelab-actions-runner@.service
@@ -82,10 +96,10 @@
     group: root
     mode: '0644'
 
-- name: Reload systemd when the unit changed
+- name: Reload systemd when the unit or its shared budget changed
   ansible.builtin.systemd:
     daemon_reload: true
-  when: runner_unit.changed
+  when: runner_unit.changed or runner_slice.changed
 
 # A running runner keeps the sandbox it started with. try-restart leaves a
 # runner that is not running as it is.

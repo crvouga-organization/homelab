@@ -41,7 +41,6 @@ import {
   release,
   scheduledEnvironment,
 } from './fleet-sync-schedule';
-import { commandNames } from './names';
 import { projectDirectory } from './project';
 import { benchmarked, drafted, evaluate } from './workload-measure';
 import {
@@ -575,7 +574,7 @@ export function registerWorkload(
   services: () => WorkloadServices = defaults
 ): void {
   program
-    .command(commandNames('workload').name)
+    .command('workload')
     .description(
       'Report what the coding agents of the fleet did and what serving them locally would take. Reads local histories; calls no model'
     )

@@ -138,7 +138,6 @@ interface Look {
 const guard = part((world) => ({
   root: world.directory('disk-guard-'),
   low: undefined as boolean | undefined,
-  threshold: undefined as number | undefined,
   /** How much each service wrote since the guard last looked, if it did. */
   wrote: undefined as ((service: string) => number) | undefined,
   look: undefined as Look | undefined,
@@ -151,12 +150,11 @@ import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location('guard', sys.argv[1])
 guard = importlib.util.module_from_spec(spec); spec.loader.exec_module(guard)
 current = guard.leaf_writes(sys.argv[2])
-print(json.dumps({'current': current, 'victim': guard.choose_victim(json.loads(sys.argv[3]), current, sys.argv[4] == '1', int(sys.argv[5]))}))`;
+print(json.dumps({'current': current, 'victim': guard.choose_victim(json.loads(sys.argv[3]), current, sys.argv[4] == '1')}))`;
 
 function decide(world: BootstrapWorld, previous: Record<string, number>): Look {
-  const { root, low, threshold } = guard(world);
-  if (low === undefined || threshold === undefined)
-    throw new Error('Say how full the disk is and what a runaway is.');
+  const { root, low } = guard(world);
+  if (low === undefined) throw new Error('Say how full the disk is.');
   const out = Bun.spawnSync([
     'python3',
     '-I',
@@ -167,7 +165,6 @@ function decide(world: BootstrapWorld, previous: Record<string, number>): Look {
     root,
     JSON.stringify(previous),
     low ? '1' : '0',
-    String(threshold),
   ]);
   expect(out.exitCode).toBe(0);
   return JSON.parse(out.stdout.toString()) as Look;
@@ -194,13 +191,6 @@ Given(
       join(guard(world).root, slice, 'io.stat'),
       'parent totals are ignored\n'
     );
-  }
-);
-
-Given(
-  'a service that wrote {int} MiB since the guard last looked is a runaway',
-  (world, megabytes: number) => {
-    guard(world).threshold = megabytes * MiB;
   }
 );
 
@@ -810,21 +800,32 @@ Given(
 
 When('worker launcher cleanup runs twice', async (world) => {
   const { home } = launcherMigration(world);
+  await cleanupTwice(home, 'retire-agent-launchers.yml', {
+    development_home: home,
+  });
+});
+
+async function cleanupTwice(
+  home: string,
+  task: string,
+  vars: Record<string, unknown>
+) {
   const playbook = join(home, 'migration.yml');
   writeFileSync(
     playbook,
     JSON.stringify([
       {
-        name: 'Retire launchers in the disposable worker home',
+        name: 'Retire an installation in the disposable worker home',
         hosts: 'localhost',
         connection: 'local',
         gather_facts: false,
-        vars: { development_home: home },
+        vars,
         tasks: [
           {
             'ansible.builtin.import_tasks': join(
               checkout,
-              'ansible/ubuntu/tasks/retire-agent-launchers.yml'
+              'ansible/ubuntu/tasks',
+              task
             ),
           },
         ],
@@ -840,7 +841,7 @@ When('worker launcher cleanup runs twice', async (world) => {
       throw new Error([result.reason, result.stdout, result.stderr].join('\n'));
     if (attempt === 1) expect(result.stdout).toContain('changed=0');
   }
-});
+}
 
 Then('the old launcher path remains missing', (world) => {
   expect(
@@ -859,3 +860,30 @@ Then(
     expect(readFileSync(legacyLauncher(world), 'utf8')).toBe(content);
   }
 );
+
+const browserMigration = part((world) => ({
+  home: world.directory('browser-builds-'),
+}));
+
+Given('the worker holds these browser builds:', (world, table: DataTable) => {
+  const { home } = browserMigration(world);
+  for (const { version, marker } of table.hashes()) {
+    const path = join(home, 'browser', version!);
+    mkdirSync(path, { recursive: true });
+    if (marker) writeFileSync(join(path, '.homelab-owned'), marker + '\n');
+  }
+});
+
+When('browser cleanup runs twice', async (world) => {
+  const { home } = browserMigration(world);
+  await cleanupTwice(home, 'browser-off.yml', {
+    browser: { root: join(home, 'browser') },
+  });
+});
+
+Then('the remaining browser builds are:', (world, table: DataTable) => {
+  const { home } = browserMigration(world);
+  expect(readdirSync(join(home, 'browser')).sort()).toEqual(
+    table.list().sort()
+  );
+});

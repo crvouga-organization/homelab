@@ -38,12 +38,13 @@ When(
     const state = states.get(world)!;
     const result = await runAnsible(
       lockedRunner(state.root),
-      join(PACKAGE_ROOT, 'ansible/macos/legacy-monitoring.yml'),
+      join(PACKAGE_ROOT, 'ansible/macos/manager.yml'),
       {
         input: JSON.stringify({
           migration_home: state.root,
           migration_launchctl: join(state.root, 'launchctl'),
         }),
+        tags: 'retire_replaced_agents',
         check: mode === 'preview',
         timeoutMs: 60_000,
       },

@@ -261,7 +261,7 @@ export const CHECK_OWNERS: CheckOwner[] = [
   {
     pattern: 'github:runners',
     manual:
-      'Run homelab converge on the manager. It installs the runner on every worker and registers the count github.runners declares. The App private key is github-runners-app-key (field GITHUB_RUNNERS_APP_KEY) and stays on the manager. The App needs organization_self_hosted_runners on the organisation.',
+      'Run homelab converge on the manager. It installs the runner on every CI worker and registers the count github.runners declares. The App private key is github-runners-app-key (field GITHUB_RUNNERS_APP_KEY) and stays on the manager. The App needs organization_self_hosted_runners on the organisation.',
   },
   { pattern: 'github:workflow', manual: EVIDENCE },
   { pattern: 'fleet:*', manual: DECLARATION },

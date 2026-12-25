@@ -23,7 +23,7 @@ What is proven, and where:
 
 A container has no systemd, so the fresh-box runs prove bootstrap,
 interruption and fault handling, not a booted system. What only a
-live fleet can show is checked by `sync` itself on every run and stays a
+live fleet can show is checked by `converge` itself on every run and stays a
 failed or skipped required check until it is true; nothing advances a success
 receipt before then:
 
@@ -148,9 +148,9 @@ homelab converge --revision FULL_40_CHARACTER_SHA --non-interactive --json
 Preview can query Tailscale and establish read-only SSH sessions. It never enrolls,
 authenticates to a provider, installs, creates pairing material, schedules work or
 writes configuration. JSON/noninteractive modes never prompt or open a browser.
-`sync` applies on invocation with no confirmation prompt; use `--dry-run`
-to preview. `--apply --yes` is still accepted for existing scripts. Initial
-trust/enrollment of new connections still asks separately.
+`converge` applies on invocation. Use `--dry-run` to preview. Schedule
+changes require `--apply --yes`. On a full converge, either flag suppresses
+interactive enrollment prompts.
 
 Select one full lowercase commit SHA. Approval is saved on the manager and
 retained throughout the run. New package versions do not silently replace saved
@@ -183,7 +183,7 @@ declarative owner: T3 service lifecycle and Beszel enrollment tokens.
 | Never sleep                 | systemd sleep targets masked; logind lid/idle policy; GNOME power plugin set to `nothing` where its schema is installed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | never sleeps on AC power (`pmset -c sleep 0`, `macos/manager.yml`, verified as `manager:power`); battery sleep is left to the human |
 | No automatic logout or lock | designated-user lingering; GNOME `lock-enabled false`, `idle-delay 0` where its schemas are installed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | not managed (the human uses it)                                                                                                     |
 | Always-on services          | drop-ins `Restart=always`, `StartLimitIntervalSec=0` for ssh, tailscaled, docker, beszel-agent                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | singleton services under launchd and Docker Desktop (see the last row)                                                              |
-| T3 health and connection    | `sync` and `status --workers` require `worker:t3-health` (local API answers), `t3:manager-endpoint` (manager HTTPS over Tailscale) and `t3:paired-access` (manager T3 link reachable)                                                                                                                                                                                                                                                                                                                                                                                                                          | the human's T3 desktop holds the links to every worker (`t3:paired-access`)                                                         |
+| T3 health and connection    | `converge` and `check --workers` require `worker:t3-health` (local API answers), `t3:manager-endpoint` (manager HTTPS over Tailscale) and `t3:paired-access` (manager T3 link reachable)                                                                                                                                                                                                                                                                                                                                                                                                                       | the human's T3 desktop holds the links to every worker (`t3:paired-access`)                                                         |
 | Memory safety               | `systemd-oomd` (swap 90%; no aggregate agent PSI kills); `user.slice` `MemoryMax=90%`; T3 reserves memory and CPU/I/O weight in its service; each `t3code-*.scope` agent `MemoryMax=30%`, `OOMPolicy=continue`, `IOAccounting=yes`; zram at priority 100 (25% of memory up to 8 GiB), with disk swap retained for overflow; the pressure monitor reports stalls and requests settled-worktree cleanup                                                                                                                                                                                                          | not managed                                                                                                                         |
 | Disk safety                 | `personal-fleet-disk-guard` kills only the top user-cgroup writer below 3 GiB free, never deletes files; hourly (every 15 minutes with `storage.disposable`) `personal-fleet-disk-gc.timer` deletes git-ignored build output (`node_modules`, `.cache`, `dist`, ...) in checkouts idle 7d (12h under 15 GiB free) with no process inside, plus unused Docker images and build cache, never source, worktrees or volumes; journal 1G; `/tmp` 25% of RAM, aged 2d hourly, a measured write probe (`TMP_QUOTA_EXHAUSTED`), and T3 agents use disk-backed `/var/tmp` (`TMPDIR`, aged 14d); Docker log rotation     | not managed                                                                                                                         |
 | Tailscale                   | pinned APT package, `tailscaled` enabled, native login required                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Tailscale app, human login                                                                                                          |
@@ -263,10 +263,7 @@ proves it against a Vault development server). The manager's own login needs
 to write policies, create tokens and write the mount.
 
 `homelab converge` delivers each node's token over SSH stdin (never as an
-argument) whenever that node has no working Vault session. A token still kept
-in the shared document as `FLEET_WORKER_TOKEN_<NODE>` is delivered too, with
-the warning `VAULT_WORKER_TOKEN_SHARED`: every worker can read that document,
-so issue the worker its own token and remove the field. A password login with
+argument) whenever that node has no working Vault session. A password login with
 the fleet's shared Vault user on the worker's own terminal happens only with
 `converge --vault-password-login`. Without a token the node reports
 `VAULT_LOGIN_REQUIRED` and cannot read its secrets. A node
@@ -279,8 +276,7 @@ after the worker itself answered with the new token's accessor.
 
 From then on the node's `personal-worker-auth` timer renews that token and its
 `personal-worker-github` timer keeps its GitHub sign-in current
-([GitHub](github.md)). It renders no provider configuration: agent profiles
-are applied by `sync`. See [Authentication and accounts](authentication.md).
+([GitHub](github.md)). T3 Code manages agent sign-in. See [Authentication and accounts](authentication.md).
 
 ## Ubuntu and remote-work safety
 
@@ -372,7 +368,7 @@ without the rule it fails as `WORKER_TAILNET_ONLY_RULE_MISSING`, whatever
 `otherListeners` says, until converge has loaded it. The T3
 server counts as a fleet service in `t3code-headless.service`. It serves on
 127.0.0.1 only: the unit starts it with `--host 127.0.0.1`.
-`worker:public-reachability` (from the manager, in `status --workers`)
+`worker:public-reachability` (from the manager, in `check --workers`)
 tries the SSH, T3 and monitoring ports on the public address Tailscale knows
 for the worker; it never blocks readiness, because the manager may share the
 worker's network. Both are not applicable without an address outside the

@@ -14,21 +14,14 @@ Feature: Every machine keeps its own Vault session
     Scenario: The issued token of a worker is kept in a document of its own
       Then the issued token of "worker-two" is kept in "fleet/workers/worker-two", field "token"
 
-    Scenario: A token still kept in the shared document is delivered, and reported
-      Every worker that can read the shared document could read it, so the
-      sync says so until the worker has a token of its own.
-      Given looking up the Vault session answers, in turn, "no, yes"
+    Scenario: Missing credentials never cause a search for a token in a shared document
+      Given looking up the Vault session answers, in turn, "no"
       And Vault answers a request for its status
-      And Vault holds the issued token "hvs.issued-worker-token-0123456789" for that machine
-      But the worker's own document holds no token
-      And that machine accepts a login with a token
+      And the worker's own document holds no token
       And a prompt on the terminal would fail the scenario
       When the Vault session of that machine is authorized in a noninteractive sync
-      Then the statuses of the checks are exactly:
-        | pass |
-        | warn |
-      And the token was read from Vault with "-field=FLEET_WORKER_TOKEN_WORKER_ONE"
-      And the last check's summary is "VAULT_WORKER_TOKEN_SHARED"
+      Then the first check's summary is "VAULT_LOGIN_REQUIRED"
+      And the only token lookup in Vault was for "fleet/workers/worker-one"
 
     Scenario: A worker that already has a session passes without a read or a prompt
       Given looking up the Vault session answers, in turn, "yes"
@@ -53,7 +46,7 @@ Feature: Every machine keeps its own Vault session
       When the Vault session of that machine is authorized in a noninteractive sync
       Then the statuses of the checks are exactly:
         | pass |
-      And the token was read from Vault with "fleet/workers/worker-one"
+      And the only token lookup in Vault was for "fleet/workers/worker-one"
       And the login on that machine was given "hvs.issued-worker-token-0123456789" and a new line on standard input
       And no command line contains "hvs.issued-worker-token-0123456789"
 

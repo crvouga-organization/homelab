@@ -1,3 +1,5 @@
+import { canParkForAgentInactivity } from '../workload-policy';
+import { registerCapabilities } from './capabilities';
 import { registerCache } from './cache';
 import type { Command } from 'commander';
 import type { CliOptions } from './options';
@@ -49,7 +51,6 @@ import {
   parkServices,
   type NodeParkOptions,
 } from './fleet-node-park';
-import { commandNames } from './names';
 
 type Complete = (outcome: CommandOutcome) => void;
 
@@ -92,10 +93,9 @@ function fleetAction(name: string, options: CliOptions): string {
 
 function register(
   { program, defaults, complete }: Registration,
-  legacy: string,
+  name: string,
   description: string
 ): Command {
-  const { name } = commandNames(legacy);
   const command = program.command(name).description(description);
   return command.action(async (_options, command: Command) => {
     const options = command.optsWithGlobals<CliOptions>();
@@ -213,8 +213,7 @@ function registerNodes(registration: Registration) {
     .option('--yes', 'Confirm an explicitly requested --apply operation');
 }
 
-function named(program: Command, legacy: string, description: string): Command {
-  const { name } = commandNames(legacy);
+function named(program: Command, name: string, description: string): Command {
   return program.command(name).description(description);
 }
 
@@ -280,9 +279,12 @@ function registerSync({ program, defaults, complete }: Registration) {
     )
     .option(
       '--apply',
-      'Accepted for compatibility; converge applies by default (schedule writes still need --apply --yes)'
+      'Authorize a schedule change with --yes. Suppress interactive enrollment prompts on a full converge.'
     )
-    .option('--yes', 'Accepted for compatibility with --apply')
+    .option(
+      '--yes',
+      'Confirm a schedule change with --apply. Suppress interactive enrollment prompts on a full converge.'
+    )
     .option(
       '--maintenance-reboot',
       'Reboot each worker whose installed updates wait for a reboot (only while it runs no agent turn) and upgrade a Tailscale older than its pin: one at a time, canary first, verified ready before the next'
@@ -298,10 +300,6 @@ function registerSync({ program, defaults, complete }: Registration) {
     .option(
       '--schedule <action>',
       'Schedule, kept by the anchor of a fleet that has one: enable (pinned; without an anchor), follow (latest published release), pause, resume, disable, status'
-    )
-    .option(
-      '--only <scope>',
-      'legacy-monitoring: retire only the replaced manager monitoring job (supports --dry-run)'
     )
     .option(
       '--no-wait',
@@ -435,8 +433,7 @@ function registerWatch({ program, defaults, complete }: Registration) {
               entry.id === report.node ||
               entry.network?.tailscaleName === report.node
           );
-          // The anchor is never idle: its services run on it alone.
-          if (!worker || worker.id === fleet.anchor) continue;
+          if (!worker || !canParkForAgentInactivity(fleet, worker)) continue;
           const parked = await fleetNodePark(
             { id: worker.id },
             parkServices(settings.config, () =>
@@ -698,6 +695,7 @@ export function registerFleet(
   registerGithubVerify(program, complete);
   registerRunners(program, complete);
   registerCache(program, complete);
+  registerCapabilities(program, complete);
   registerModels(program, complete);
   registerRent(program, complete);
   registerWorkload(program, complete);

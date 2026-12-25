@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect } from 'bun:test';
 import ubuntu from '../../../ansible/ubuntu/policy.json';
-import { fleet } from '../../../src/fleet-config';
-import { DEFAULT_GITHUB } from '../../../src/github/policy';
+import type { Workload } from '../../../bootstrap/worker-workloads';
+import { DEFAULT_GITHUB, workerRunners } from '../../../src/github/policy';
 import {
   checkWorkerRunners,
   ensureRunners,
@@ -47,7 +47,6 @@ function groupFetch(): typeof fetch {
 }
 
 interface Runners {
-  count: number;
   report: RunnerReport;
   workerCheck: Check | null;
   stdin: string;
@@ -61,7 +60,6 @@ function state(world: GithubWorld): Runners {
   let found = runners.get(world);
   if (!found) {
     found = {
-      count: 1,
       report: { ok: false },
       workerCheck: null,
       stdin: '',
@@ -73,9 +71,9 @@ function state(world: GithubWorld): Runners {
   return found;
 }
 
-function definition(count: number) {
-  return {
-    ...fleet,
+function declareRunners(world: GithubWorld, count: number) {
+  world.definition = {
+    ...world.definition,
     github: {
       ...DEFAULT_GITHUB,
       runners: {
@@ -95,10 +93,21 @@ function definition(count: number) {
 Given(
   'the fleet declares {int} static runner(s) under {string} named {string}',
   (world, count: number, globalNamespace: string, name: string) => {
-    const kept = state(world);
-    kept.count = count;
+    declareRunners(world, count);
     if (globalNamespace !== 'example' || name !== 'homelab')
       throw new Error('this scenario only declares example/homelab');
+  }
+);
+
+Given(
+  'the only workload of {string} is {string}',
+  (world, id: string, workload: Workload) => {
+    world.definition = {
+      ...world.definition,
+      workers: world.definition.workers.map((worker) =>
+        worker.id === id ? { ...worker, workloads: [workload] } : worker
+      ),
+    };
   }
 );
 
@@ -109,7 +118,7 @@ When('the static runners are planned', (world) => {
     return TEST_APP_KEY;
   });
   kept.report = planRunners({
-    definition: definition(kept.count),
+    definition: world.definition,
     secret,
   });
 });
@@ -148,7 +157,7 @@ When(
       return helperAnswer(input, false);
     };
     kept.report = await ensureRunners({
-      definition: definition(kept.count),
+      definition: world.definition,
       secret,
       run,
       mint: async () => ({ token }),
@@ -169,7 +178,7 @@ When('the static runners are already running', async (world) => {
     return helperAnswer(input, true);
   };
   kept.report = await ensureRunners({
-    definition: definition(kept.count),
+    definition: world.definition,
     secret,
     run,
     mint: async () => {
@@ -195,7 +204,7 @@ When(
       return helperAnswer(input, false);
     };
     kept.report = await ensureRunners({
-      definition: definition(kept.count),
+      definition: world.definition,
       secret,
       run,
       mint: async () => ({ token }),
@@ -205,14 +214,16 @@ When(
 );
 
 When(
-  'the worker runner health check runs with all units active, enabled and restarting',
-  async (world) => {
+  'the worker runner health check runs with all units active, enabled and restarting in {string}',
+  async (world, slice: string) => {
     const kept = state(world);
     const run: Runner = async () =>
-      succeeded('UnitFileState=enabled\nActiveState=active\nRestart=always\n');
+      succeeded(
+        `UnitFileState=enabled\nActiveState=active\nRestart=always\nSlice=${slice}\n`
+      );
     kept.workerCheck = await checkWorkerRunners(
       run,
-      definition(kept.count).github.runners
+      world.definition.github?.runners
     );
   }
 );
@@ -222,10 +233,12 @@ When(
   async (world, _unit: number) => {
     const kept = state(world);
     const run: Runner = async () =>
-      succeeded('UnitFileState=static\nActiveState=active\nRestart=always\n');
+      succeeded(
+        'UnitFileState=static\nActiveState=active\nRestart=always\nSlice=homelabci.slice\n'
+      );
     kept.workerCheck = await checkWorkerRunners(
       run,
-      definition(kept.count).github.runners
+      world.definition.github?.runners
     );
   }
 );
@@ -264,6 +277,27 @@ Then(
     expect(state(world).command).not.toContain(secret);
   }
 );
+
+Then('no runner is assigned to {string}', (world, worker: string) => {
+  const { report } = state(world);
+  expect(report.ok).toBe(true);
+  expect(report.runners?.map((item) => item.worker)).not.toContain(worker);
+});
+
+Then('the runner helper was not called', (world) => {
+  expect(state(world).command).toBe('');
+});
+
+When('the runner health check runs on {string}', async (world, id: string) => {
+  state(world).workerCheck = await checkWorkerRunners(
+    world.commands.run,
+    workerRunners(world.definition, id)
+  );
+});
+
+Then('there is no runner health check', (world) => {
+  expect(state(world).workerCheck).toBeNull();
+});
 
 Then('the App key was not read', (world) => {
   expect(state(world).secretRead).toBe(false);
@@ -305,6 +339,14 @@ Then(
     expect(state(world).workerCheck?.summary).toContain(code);
   }
 );
+
+Then('the shared CI slice declares {string}', (_world, line: string) => {
+  const slice = readFileSync(
+    resolve(import.meta.dir, '../../../ansible/ubuntu/homelabci.slice'),
+    'utf8'
+  );
+  expect(slice.split('\n')).toContain(line);
+});
 
 Then('the runner systemd unit declares {string}', (_world, line: string) => {
   const unit = readFileSync(UNIT_PATH, 'utf8');

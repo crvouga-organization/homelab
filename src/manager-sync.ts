@@ -294,7 +294,6 @@ async function applyNodes(
   // applied, which is what the rollout is about to do. Only a version check
   // that ran and failed holds the other workers back.
   const unverified = (node: ManagerNode) =>
-    input.definition.softwarePolicy &&
     pendingVersions(input.definition, node, input.revision).some(
       (pending) =>
         pending !== 'rollout' &&

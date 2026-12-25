@@ -1,9 +1,10 @@
 # homelab
 
-Keeps a set of development machines in sync: one **manager** and many
-**workers**. One command, `converge`, brings every machine to the same
-pinned tools, the same uptime policy and the same monitoring. Adding or removing a machine is one
-entry in `fleet.json`.
+One **manager** keeps Ubuntu **workers** in sync. Every worker reports
+its capabilities and current availability. The manager sets
+[workload permissions](docs/worker-workloads.md) in `fleet.json`.
+`homelab converge` applies the common management baseline and the tools
+and services each worker needs.
 
 Status: extracted from a working three-machine fleet and in daily use there.
 It has not yet been set up from nothing by a second person; expect rough edges
@@ -173,6 +174,15 @@ See [worker job admission](docs/ubuntu-sync.md#worker-job-admission) for the
 local status and retry contract and [manual maintenance](docs/ubuntu-sync.md#manual-worker-maintenance)
 for preview and recovery.
 
+## Worker workloads
+
+Run `homelab capabilities` to see CPUs, memory, GPU drivers, verified
+backends and allowed workloads together. Use `homelab capabilities --local`
+on an Ubuntu worker before enrollment. Set `workloads` on each worker to
+choose development, CI, inference or infrastructure. The
+[workload guide](docs/worker-workloads.md) covers defaults, isolation,
+automatic model placement and draining a worker for maintenance.
+
 ## Inference
 
 The manager and workers can also host [inference](docs/inference.md), including
@@ -304,7 +314,7 @@ fleet state and `watch` say what selected the approved revision.
 
 mise's own pin (`min_version`) is a minimum. A machine that runs a newer mise
 than a revision pins keeps it, after a rollback too: replacing it would break
-every checkout on the machine whose pin is newer. `status` reports that
+every checkout on the machine whose pin is newer. `check` reports that
 as the warning `TOOLCHAIN_DOWNGRADE` of `tool:mise`, and
 `converge --allow-mise-downgrade` installs the older one on purpose, on
 every machine it converges. Each revision runs its own bootstrap, and one from
@@ -407,7 +417,7 @@ pins its own tools in its own `mise.toml` and installs them with
 `mise install --locked` in its checkout. On a fleet machine mise installs a
 project's tools only from the project's `mise.lock` (run `mise lock` after
 changing a pin); a tool the lock does not name is refused. A project never
-publishes a global configuration. If anything replaces homelab's, `status` fails the check
+publishes a global configuration. If anything replaces homelab's, `check` fails the check
 `tool:global-mise-config` until the next `converge`.
 
 For compatible builds, [share signed Turborepo outputs across workers](docs/turbo-cache.md)
@@ -489,10 +499,9 @@ starts no agent through a launcher of its own.
 
    Every worker is headless: T3 runs as the verified server, and converge
    removes the desktop of an Ubuntu Desktop image, so a Desktop or a Server
-   image both work. A worker may add `"features": { "preset": "editing" }`
-   for a rented machine that only edits code: no Docker and only the base
-   tools. `containers` sets Docker alone; fleet-wide defaults go under
-   `worker.features`. The [worker contract](docs/worker-contract.md)
+   image both work. To omit Docker, set `"features": { "containers": false }`
+   on a worker or set `worker.features.containers` to `false` fleet-wide.
+   The [worker contract](docs/worker-contract.md)
    says what each feature installs and the minimum size of a worker.
    `"agentSessionLimit": 12`, on a worker or under `worker`, has the worker
    refuse agent sessions above that number; without it nothing is refused
@@ -691,7 +700,7 @@ fleet.json contents.
   in `fleet.json`, or 30 minutes. A scheduled run also reboots a worker
   whose installed updates are waiting, and only while that worker runs no
   agent turn. `converge --schedule status` lists its last runs, and
-  `status` fails `manager:schedule` when it has not converged the fleet for
+  `check` fails `manager:schedule` when it has not converged the fleet for
   two intervals.
 - Not everything on a machine is pinned. [What is declared, and
   where](docs/declared.md) lists what is and what is not: most of a worker's

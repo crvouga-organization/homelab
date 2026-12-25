@@ -11,7 +11,7 @@ It is a local CLI, not a library, a daemon or a cloud manager. It reuses the
 existing mise/workstation owners rather than introducing another installer.
 
 The fleet is one singleton **manager** (the human's macOS machine, which runs
-`sync`)
+`converge`)
 and stateless Linux **workers**, one of which, the anchor, hosts every
 singleton service such as the Beszel hub. See [topology](topology.md).
 
@@ -23,12 +23,12 @@ the manager-driven public command and its outstanding full-machine gates.
 Use `homelab converge` to reconcile all declared workers and
 `homelab check --workers` to inspect remaining gaps. See
 [worker-contract.md](worker-contract.md) for bootstrap, ownership and the exact
-scope of readiness. `status` without flags diagnoses the local roster.
+scope of readiness. `check` without flags diagnoses the local roster.
 Workers are Ubuntu 26.04 or 24.04; the manager is macOS and never sleeps on AC power
 (`ansible/macos/manager.yml`). Machine policy (never sleep, no automatic
 logout, always-on Tailscale/SSH/Docker/Beszel, memory and disk safety, per-node
 credential renewal) is
-declared in Ansible and measured by `status --workers`, which also verifies
+declared in Ansible and measured by `check --workers`, which also verifies
 the centralized Beszel dashboard. See the
 [platform matrix](ubuntu-sync.md#machine-policy-by-platform).
 
@@ -142,7 +142,7 @@ With `tailnet` in `fleet.json` and the secret `tailnet-admin`, nothing needs
 renewing: every worker joins with a key that carries the fleet's tag, and a
 tagged device has key expiry disabled on the hosted Tailscale. For an enrolled
 worker whose key still expires (one that joined before it was tagged),
-`sync` disables expiry through the control plane
+`converge` disables expiry through the control plane
 (`tailscale:key-expiry-policy`); `tailscale:key-expiry` measures the result on
 the next run. Headscale gives a node registered with a pre-authorised key no
 expiry.
@@ -175,7 +175,7 @@ pending: one at a time, the canary first, only while it runs no agent turn
 (`--force` ends them), through `ansible/ubuntu/reboot.yml`. Each worker is
 converged again once it answers; a worker that does not come back ready stops
 the ones after it. A new worker that was never ready is rebooted once after its
-first converge in any `sync`, so it reaches ready in one run; a worker
+first converge in any `converge`, so it reaches ready in one run; a worker
 that was ready before is rebooted only by `--maintenance-reboot`.
 
 A converge never upgrades Tailscale on a worker that is older than its pin
@@ -230,43 +230,26 @@ need normal repository validation. A green install is not a healthy fleet.
 5. Authenticate separately: GitHub, Git SSH, Vault, coding providers and T3 pairing
    are distinct sessions. Use gh auth login/setup-git, approved vault login and
    operator-driven t3 up --connect as needed. Never put secrets in reports.
-   Workstation and provider configuration are applied by `homelab converge`.
+   `homelab converge` applies workstation policy. T3 Code manages agent sign-in.
 6. In VS Code's local profile install Remote-SSH, select the same SSH binary,
    alias/config, enable its login terminal temporarily and inspect Output →
    Remote - SSH. Restart after PATH/agent changes. Check disk space, remote
    server prerequisites and TCP forwarding policy. Onboarding includes a
    loopback-only forwarding test against a known service, not a public listener.
-7. Run doctor, review remedies and explicitly sync if needed. Actually open the
+7. Run `homelab check`, review remedies and converge if needed. Actually open the
    remote workspace in VS Code and test the linked peer in T3 Settings →
    Connections. These are the end-to-end acceptance gates.
 
 Remote nodes require macOS/Linux/WSL and a **POSIX SSH shell**.
 
-## Explicit sync
+## Applying a revision
 
-`sync` is a plan unless **both --apply --yes** are present. Selected nodes apply
-serially; diagnostics run at most four remote probes concurrently.
-
-- `--pull` requires a clean attached branch, then runs git pull --ff-only against
-  its upstream. No stash/reset/force/rebase/discard. Without it, the branch stays.
-- Invalidate the old receipt, then delegate to
-  `mise exec --locked bun -- bun bootstrap/setup.ts --non-interactive`.
-  This existing owner installs locked tools, publishes user mise config, sets
-  shell PATH and installs frozen Bun dependencies. Review OS-specific effects
-  and existing config conflict guards in the shared bootstrap runbook.
-- Record input hashes only after success and stable checkout inputs. Failed
-  setup can leave partial installs, which the next sync completes. Going back
-  is `converge --rollback`, as the [README](../README.md#the-version) says. Trusted checkout
-  package lifecycle scripts can execute during installation.
-- No other application repos, credentials, provider settings or cloud resources
-  are synchronized. `homelab converge` remains the broader convergence.
-- Run doctor again afterward; successful sync does not prove connectivity/auth.
-
-Subprocesses have deadlines and a combined 1 MiB output cap. SSH probes default
-to 120s per node; --timeout MS allows 1s–30m. Applied sync defaults to a 25m SSH
-envelope and 20m setup deadline. A killed/disconnected SSH session does **not**
-guarantee remote installers stop: inspect the node before retrying. POSIX local
-subprocess groups are killed at their deadline.
+Run `homelab converge --dry-run` to preview. Review the selected workers,
+model placements and removals, then run `homelab converge` to apply the
+project’s pinned revision. The manager verifies a canary before promoting
+a new revision to the other workers. Use `homelab check --workers` to
+verify the result and `homelab converge --rollback` to return to the
+previous revision. See [convergence](convergence.md) for rollout details.
 
 ## Agent contract
 
@@ -278,7 +261,7 @@ snapshots include platform and revision/hash fingerprints. Preserve skips and
 warnings: neither is a pass. A plan is not completed work.
 
 Exit 0: no failing checks (warnings/skips remain visible). Exit 1: health or
-operation failure. Exit 2: usage/config error. `doctor --strict` also fails on
+operation failure. Exit 2: usage/config error. `check --strict` also fails on
 warnings/skips, including intentional end-to-end skips: it is a **coverage gate**,
 not a way to certify the whole fleet from one shell. Usage errors use
 `code: invalid_usage`; unexpected errors use `operation_failed` without exposing
@@ -290,7 +273,7 @@ sync/repairs.
 
 ## Notifications and the heartbeat
 
-`homelab notify` runs `status --workers`, compares the result with
+`homelab notify` runs `check --workers`, compares the result with
 the previous run and notifies only when a worker changes between ready and
 degraded, and again every `repeatHours` (default 24) while it stays degraded.
 It also notifies once when the approved revision of the fleet is another one
@@ -319,10 +302,10 @@ sends one test notification to every target.
 
 Every run stores what it saw, and when, as `watch.json` beside the fleet state
 in the bucket. That time is the manager's heartbeat. Nobody has to run it:
-`sync` installs it on the manager as the launchd job
+`converge` installs it on the manager as the launchd job
 `dev.homelab.notify` (`ansible/macos/manager.yml`), which runs every
 `manager.schedule.watchMinutes` minutes of `fleet.json` (15 by default) from
-the checkout `sync` last applied, and `manager:watch` fails when it is
+the checkout `converge` last applied, and `manager:watch` fails when it is
 not loaded. It reads the bucket credentials `state --init` saved.
 
 A watcher on the manager notices nothing when the manager itself is off, so

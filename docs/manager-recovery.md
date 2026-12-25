@@ -69,22 +69,19 @@ was only on the old manager.
 ## Coming back by itself
 
 A manager restarts after a power cut only when it is set up to
-(`manager:boot-recovery` in `status`): `autorestart` and Docker Desktop
+(`manager:boot-recovery` in `check`): `autorestart` and Docker Desktop
 at login (Docker’s own setting and homelab’s LaunchAgent
 `dev.homelab.docker-desktop`) are applied by `ansible/macos/manager.yml`. The per-user services
 need a user session. **With FileVault on, a Mac waits at the login window
 after every restart until a person signs in**, so nothing comes back
 unattended. That is the trade-off: FileVault protects the manager's logins and
 the bucket credentials on a stolen Mac; automatic login without FileVault
-lets the fleet recover from a power cut alone. `status` reports
+lets the fleet recover from a power cut alone. `check` reports
 FileVault as a warning with that consequence; the choice is yours.
 
-To retire only a replaced legacy monitoring job, first run
-`homelab converge --only legacy-monitoring --dry-run`. Apply the same command
-without `--dry-run`. This runs only the migration playbook, without toolchain
-upgrades, enrollment or service restarts. It requires a running replacement,
-retires the exact legacy label and verifies that the replacement PID survived;
-it preserves monitoring identity, configuration and history.
+Manager convergence removes a replaced monitoring job only after verifying
+that its replacement is running. It checks the process ID again after
+cleanup so a restart during the migration is reported.
 
 ## Docker Desktop settings from a scheduled run
 

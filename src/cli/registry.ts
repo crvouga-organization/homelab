@@ -65,7 +65,7 @@ export const COMMANDS: CommandSpec[] = [
     [
       'converge',
       'Synchronize the enrolled Ubuntu fleet',
-      'Manager push to all enrolled Ubuntu nodes at one approved revision over verified SSH: the commit the homelab package was published from, with the fleet.json of the project it is run from. Interactive confirmation or --apply --yes. Readiness is verified separately.',
+      'Manager push to all enrolled Ubuntu nodes at one approved revision over verified SSH: the commit the homelab package was published from, with the fleet.json of the project it is run from. Use --dry-run to preview. Schedule changes require --apply --yes. Readiness is verified separately.',
       ['ubuntu', 'enrollment', 'converge', 'sync'],
       true,
     ],
@@ -182,7 +182,7 @@ export const COMMANDS: CommandSpec[] = [
     [
       'runners',
       'Run self-hosted Actions runners',
-      'Register a fixed number of GitHub Actions runners on each worker. The count and the name parts come from github.runners. --dry-run lists the names and mints nothing.',
+      'Register a fixed number of GitHub Actions runners on each CI worker. The count and the name parts come from github.runners. --dry-run lists the names and mints nothing.',
       ['runners', 'github', 'actions', 'self-hosted'],
       true,
     ],
@@ -192,6 +192,12 @@ export const COMMANDS: CommandSpec[] = [
       'Preview a temporary loopback cache for --project. --apply --yes starts it in the foreground.',
       ['turbo', 'build', 'artifacts'],
       true,
+    ],
+    [
+      'capabilities',
+      'Inspect worker capabilities and availability',
+      'Read-only inventory of detected accelerators, usable inference runtimes, allowed workloads and free resources. --node selects workers. --local checks hardware without fleet configuration.',
+      ['inventory', 'hardware', 'gpu', 'workloads', 'availability'],
     ],
     [
       'models',

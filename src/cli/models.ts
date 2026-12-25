@@ -9,7 +9,6 @@ import { sshArgs, sshFailure } from '../ssh';
 import { hostId } from '../topology';
 import type { Runner } from '../types';
 import type { CommandOutcome } from './contracts';
-import { commandNames } from './names';
 
 /** What a running inference origin serves, and changes to it that need no
  * converge. The origin (ansible/inference/control.py) judges and carries out
@@ -62,7 +61,7 @@ const model = z.object({
   building: z.boolean().default(false),
   bytes: z.number(),
   downloadedBytes: z.number(),
-  tokensPerSecond: z.number(),
+  tokensPerSecond: z.number().nonnegative().nullable(),
   placement: z.record(z.string(), z.unknown()).optional(),
   artifact: z.record(z.string(), z.unknown()).optional(),
 });
@@ -318,7 +317,7 @@ export function registerModels(
   })
 ): void {
   program
-    .command(commandNames('models').name)
+    .command('models')
     .description(
       'List the models of the inference workers; flags load, unload, add and remove one without a converge'
     )

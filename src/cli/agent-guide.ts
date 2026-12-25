@@ -19,6 +19,7 @@ const EXAMPLES = [
   'homelab check --json --strict --timeout 120000',
   'homelab check --tailnet --json',
   'homelab check --workers --json',
+  'homelab capabilities --json',
   'homelab enroll --id dev-linux --ssh dev-linux --path /home/dev/workspace --require github,t3,toolchain --json',
   'homelab enroll --id dev-linux --ssh dev-linux --path /home/dev/workspace --apply --yes --json',
   'homelab check --node dev-linux --json',

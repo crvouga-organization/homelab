@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import policy from '../ansible/ubuntu/policy.json';
 import { workerFeatures } from './worker-features';
 import { currentId } from './worker-renames';
+import { allowsWorkload } from './worker-workloads';
 
 /** A worker installs only this declared subset; every version still comes from mise.lock. */
 export function workerTools<T>(
@@ -64,10 +65,30 @@ const list = (value: unknown): string[] =>
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** The selection a fleet configuration makes for one worker: the fleet-wide
- * `worker.toolProfiles` and `worker.tools`, plus that worker's own
- * `toolProfiles`. Read from the plain document, so the bootstrap needs no
- * fleet code.
+/** CPU origins can build ik_llama.cpp for a model added after converge.
+ * An accelerated origin can also declare a CPU model with that engine. */
+function buildsInferenceEngine(
+  definition: Record<string, unknown>,
+  node?: string
+): boolean {
+  const services = definition['services'];
+  const inference = record(services) ? services['inference'] : undefined;
+  const nodes = record(inference) ? inference['nodes'] : undefined;
+  const origin = node && record(nodes) ? nodes[node] : undefined;
+  if (!record(origin)) return false;
+  const models = origin['models'];
+  return (
+    origin['backend'] === 'cpu' ||
+    (Array.isArray(models) &&
+      models.some(
+        (model: unknown) => record(model) && model['engine'] === 'ik_llama.cpp'
+      ))
+  );
+}
+
+/** Profiles (including web and its browser) and extra tools belong to the
+ * development account. CI runs under a separate, sandboxed account. Keep the
+ * shared management tools and the configured secrets reader on every worker.
  */
 export function workerSelection(
   definition: unknown,
@@ -75,6 +96,22 @@ export function workerSelection(
 ): ToolSelection {
   if (!record(definition)) return NO_SELECTION;
   const policy = record(definition['worker']) ? definition['worker'] : {};
+  const { containers } = workerFeatures(definition, node);
+  if (!allowsWorkload(definition, node, 'development')) {
+    const secrets = definition['secrets'];
+    const tools: string[] = [];
+    if (record(secrets) && secrets['provider'] === 'sops') tools.push('sops');
+    if (
+      allowsWorkload(definition, node, 'inference') &&
+      buildsInferenceEngine(definition, node)
+    )
+      tools.push('cmake');
+    return {
+      profiles: [],
+      tools,
+      ...(containers ? {} : { containers }),
+    };
+  }
   const workers: unknown[] = Array.isArray(definition['workers'])
     ? definition['workers']
     : [];
@@ -82,7 +119,6 @@ export function workerSelection(
     .filter(record)
     .filter((entry) => node !== undefined && entry['id'] === node)
     .flatMap((entry) => list(entry['toolProfiles']));
-  const containers = workerFeatures(definition, node).containers;
   return {
     profiles: [...new Set([...list(policy['toolProfiles']), ...own])],
     tools: [...new Set(list(policy['tools']))],

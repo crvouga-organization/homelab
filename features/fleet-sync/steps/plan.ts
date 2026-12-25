@@ -57,6 +57,23 @@ Given(
     );
   }
 );
+Given(
+  'the fleet keeps Actions runners and the {string} profile but changes {string} to {string} only',
+  (world, profile: string, id: string, workload: string) => {
+    const { state: _bucket, ...applied } = structuredClone(example);
+    applied.worker.toolProfiles = [profile];
+    const selected = structuredClone(applied);
+    Object.assign(
+      selected.workers.find((worker) => worker.id === id)!,
+      { workloads: [workload] }
+    );
+    const github = { runners: {} };
+    definitions.set(world, {
+      applied: { ...applied, github },
+      selected: { ...selected, github },
+    });
+  }
+);
 const plan = (world: FleetSyncWorld): SyncPlan => {
   const found = plans.get(world);
   if (!found) throw new Error('No plan was made.');

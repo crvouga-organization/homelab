@@ -13,7 +13,7 @@ between samples cannot be stopped; managed fetches also have admission and
 per-file limits.
 
 Usage: disk-guard.py --path / --path /home/me [--floor-mib N]
-                     [--inode-floor-percent N] [--write-mib N] [--interval S] [--cgroup-root DIR] [--dry-run]
+                     [--inode-floor-percent N] [--interval S] [--cgroup-root DIR] [--dry-run]
 """
 import argparse
 import json
@@ -54,8 +54,8 @@ def protected_cgroup(path):
     )
 
 
-def choose_victim(previous, current, low, threshold):
-    """The top active writer below the reserve; threshold is a legacy argument."""
+def choose_victim(previous, current, low):
+    """The top active writer below the reserve."""
     if not low or not previous:
         return None
     best, best_delta = None, 0
@@ -99,16 +99,15 @@ def main(argv):
     parser.add_argument('--path', action='append', required=True)
     parser.add_argument('--floor-mib', type=int, default=3072)
     parser.add_argument('--inode-floor-percent', type=float, default=2)
-    parser.add_argument('--write-mib', type=int, default=32)
     parser.add_argument('--interval', type=float, default=5.0)
     parser.add_argument('--cgroup-root', default='/sys/fs/cgroup/user.slice')
     parser.add_argument('--managed-cgroup', action='append', default=[])
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args(argv)
-    floor, threshold = args.floor_mib * MIB, args.write_mib * MIB
+    floor = args.floor_mib * MIB
     log(event='started', paths=args.path, floor_mib=args.floor_mib,
         inode_floor_percent=args.inode_floor_percent,
-        write_mib=args.write_mib, interval=args.interval, dry_run=args.dry_run)
+        interval=args.interval, dry_run=args.dry_run)
     def writes():
         current = leaf_writes(args.cgroup_root)
         for managed in args.managed_cgroup:
@@ -123,7 +122,7 @@ def main(argv):
             free = {path: free_bytes(path) for path in args.path}
             inodes = {path: free_inodes_percent(path) for path in args.path}
             low = low_paths(free, inodes, floor, args.inode_floor_percent)
-            victim = choose_victim(previous, current, bool(low), threshold)
+            victim = choose_victim(previous, current, bool(low))
             previous = current
             if victim is None:
                 continue

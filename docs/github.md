@@ -116,7 +116,7 @@ and database are unchanged.
 
 ## How a node is signed in
 
-`bootstrap/worker-github.ts` runs at every `sync` and, on a worker, every
+`bootstrap/worker-github.ts` runs at every `converge` and, on a worker, every
 ten minutes from the user timer `personal-worker-github`. It is apart from the
 Vault renewal (`personal-worker-auth`): one failing never stops or hides the
 other. It signs gh in with the stored token when the node is not signed in, or
@@ -126,7 +126,7 @@ declared login. git asks gh for the token at every use
 `ansible/github/git.yml` with the identity of the `git` block on every node),
 so a replaced token reaches git with no change and no second copy on disk.
 
-A `sync` fails with `github:sync` when the node cannot be signed in.
+A `converge` fails with `github:sync` when the node cannot be signed in.
 
 ## Rotating the token
 
@@ -151,7 +151,7 @@ A `sync` fails with `github:sync` when the node cannot be signed in.
 | `github:git-credential` | git asks gh for its GitHub credential.                                                                                                                                  |
 | `worker:github-sync`    | Why a worker is not signed in: `GITHUB_TOKEN_MISSING`, `GITHUB_TOKEN_REJECTED`, `GITHUB_LOGIN_MISMATCH`, `GITHUB_UNREACHABLE`.                                          |
 | `github:workflow`       | From `check-github`: the first step of clone, branch, commit, push, pull request, checks and comment that failed.                                                       |
-| `github:runners`        | Each worker runs the declared number of static runners, and the manager is not running the old listener.                                                                |
+| `github:runners`        | Each CI worker runs the declared number of static runners in the shared CI slice, and the manager has unloaded the old listener.                                        |
 | `runners:group-access`  | The runner group is limited to the declared repositories.                                                                                                               |
 
 ## Verifying the whole workflow
@@ -164,10 +164,12 @@ whatever failed, and reports anything it could not remove.
 
 ## Self-hosted runners
 
-When `github.runners` is set, every worker runs `count` runners and keeps
-them running. Nothing measures load or chooses a machine. The manager does
-not run a job, and converge unloads the old listener
-`dev.homelab.actions-runners`.
+When `github.runners` is set, every worker that allows `ci` keeps `count`
+runners running. Ordinary workers without a workload list retain the old
+behavior. Removing `ci` from a worker stops and removes its homelab-owned
+runners on the next converge. The manager unloads the old listener
+`dev.homelab.actions-runners`. With no eligible workers, registration
+skips the App key and the GitHub API.
 
 A runner's name is `globalNamespace--name--machine--index`, for example
 `example--homelab--worker-one--1`. `name` is the `runs-on` label. The
@@ -191,15 +193,21 @@ The App private key is the secret `github-runners-app-key` (field
 `GITHUB_RUNNERS_APP_KEY`). It stays on the manager. A Vault fleet names a
 location workers are not granted; it is not in the shared document. The App
 needs `organization_self_hosted_runners` on the organisation. Converge
-asks each worker first. It reads the App key and mints a registration
-token only when a runner is not registered yet, and passes that token to
-the worker helper on stdin. A runner that is already registered is only
-started, and converge does not call GitHub. The token is not printed.
+uses the key to reconcile the runner group and mints a registration
+token only when a runner needs configuring. It passes that token to
+the worker helper on stdin. The token is never printed.
 
 `homelab runners --dry-run` lists the names and mints nothing. Converge
 installs the pinned actions runner and registers the count. The job user
 `homelab-runner` has no developer home, no sudo and no docker group, so a
 job that needs apt, docker or the developer home fails on purpose.
+
+All runner instances on one worker share `homelabci.slice`. Under load,
+CPU and I/O weights of 10 give priority to the system services and the
+user slice that hosts development and inference. CI jobs can use idle
+cores. The kernel starts reclaiming memory from CI at 35% of host RAM
+and limits all runners together to 45%, with no swap. A job can be
+terminated if that budget is exhausted.
 
 The runner group is never Default. Converge creates the declared group if
 needed and limits it to `github.runners.repositories`. If someone widened it
@@ -216,6 +224,6 @@ queues an issue.
 - Short-lived GitHub App installation tokens minted by the manager.
 - A container registry, package registry and tool installer adapter: today
   only git takes its credential from gh.
-- A launchd timer for the manager: it is signed in at every `sync`.
+- A launchd timer for the manager: it is signed in at every `converge`.
 - `check-github` runs on the machine it is started on; `--node` and a
   scheduled run are not there yet.

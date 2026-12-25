@@ -39,17 +39,21 @@ class OriginHandler(Handler):
         self.authorize()
         router = self.server.router
         with router.lock:
+            node = self.server.node
+            summary = router.node_snapshot(node)
             models = []
             for key, spec in router.routes.items():
-                spare = router.ready(key)
-                if spare or router.ready(key, targeted=True):
-                    node, model = key
-                    state = router.sessions[node].status["models"][model]
-                    metrics = router.metrics[key]
-                    models.append(dict(id=model, reclaim=not spare, loaded=bool(state.get("loaded")),
-                                       active=metrics["active"], slots=spec["slots"], tools=spec["tools"],
-                                       context=spec["context"], tokensPerSecond=metrics["tokensPerSecond"]))
-        self.reply(dict(node=self.server.node, models=models))
+                if key[0] != node:
+                    continue
+                state = summary["models"].get(key[1])
+                if not state or state["health"] not in ("healthy", "degraded", "busy"):
+                    continue
+                models.append(dict(id=key[1], health=state["health"], reclaim=not router.ready(key),
+                                   loaded=bool(state.get("loaded")), active=state["active"],
+                                   slots=state["effectiveSlots"], tools=spec["tools"], context=spec["context"],
+                                   tokensPerSecond=state["tokensPerSecond"], recoveries=state["recoveries"]))
+        self.reply(dict(node=node, models=models, **{k: summary[k] for k in
+                        ("health", "sampledAt", "rented", "hourlyRate", "currency") if k in summary}))
 
 
 def main():
@@ -67,7 +71,7 @@ def main():
         runtime = control.restore(placement, catalog)
         server.router = Router(dict(nodes={node: placement}, catalog=catalog))
         control.serve(control.Control(server.router, node, runtime))
-        threading.Thread(target=server.router.monitor, daemon=True).start()
+        threading.Thread(target=server.router.monitor, args=(root / "edge-origin.json",), daemon=True).start()
         server.serve_forever()
 
 

@@ -145,7 +145,32 @@ function conformsCombinators(schema: Schema, value: unknown): boolean {
   return true;
 }
 
+/** Resolve local JSON pointers in the fleet schema before descending. */
+function expandPointers(root: Schema, item: unknown): unknown {
+  if (Array.isArray(item))
+    return item.map((child) => expandPointers(root, child));
+  if (item === null || typeof item !== 'object') return item;
+  const value = item as Schema;
+  const pointer = value['$ref'];
+  if (typeof pointer === 'string') {
+    if (!pointer.startsWith('#/$defs/'))
+      throw new Error('Only local definitions are supported');
+    const target = pointer
+      .slice(2)
+      .split('/')
+      .reduce<Schema>((at, key) => at[key] as Schema, root);
+    if (!target) throw new Error('Unknown schema reference ' + pointer);
+    return expandPointers(root, target);
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([k]) => k !== '$defs')
+      .map(([k, v]) => [k, expandPointers(root, v)])
+  );
+}
+
 export function conforms(schema: Schema, value: unknown): boolean {
+  if (schema['$defs']) schema = expandPointers(schema, schema) as Schema;
   for (const key of Object.keys(schema))
     if (!KNOWN.has(key)) throw new Error(`Unsupported schema keyword ${key}.`);
   if (schema['type'] !== undefined) {

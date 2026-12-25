@@ -91,14 +91,6 @@
       }
     },
     {
-      "id": "auth:vault-isolation",
-      "meaning": "A worker reads its Vault token from a document of its own, not from the fleet's shared one.",
-      "severity": "required",
-      "repair": {
-        "manual": "It needs a person: a sign-in, an approval or a choice only the operator can make."
-      }
-    },
-    {
       "id": "auth:vercel",
       "meaning": "A required login or capability works in this process context.",
       "severity": "required",
@@ -605,10 +597,10 @@
     },
     {
       "id": "github:runners",
-      "meaning": "Each worker runs the declared number of static runners, and the manager is not running the old listener.",
+      "meaning": "Each CI worker runs the declared number of static runners, and the manager is not running the old listener.",
       "severity": "required",
       "repair": {
-        "manual": "Run homelab converge on the manager. It installs the runner on every worker and registers the count github.runners declares. The App private key is github-runners-app-key (field GITHUB_RUNNERS_APP_KEY) and stays on the manager. The App needs organization_self_hosted_runners on the organisation."
+        "manual": "Run homelab converge on the manager. It installs the runner on every CI worker and registers the count github.runners declares. The App private key is github-runners-app-key (field GITHUB_RUNNERS_APP_KEY) and stays on the manager. The App needs organization_self_hosted_runners on the organisation."
       }
     },
     {
@@ -2014,7 +2006,7 @@
     },
     {
       "id": "worker:idle",
-      "meaning": "An active worker runs an agent turn, or has run one within fleet.json's parking.idleAfterHours; warns once it has been idle longer.",
+      "meaning": "Warns when a development worker without an anchor role, CI runners or inference placement exceeds parking.idleAfterHours without an agent turn.",
       "severity": "advisory",
       "repair": {
         "manual": "Whether a worker runs is the operator’s choice: park it with park or resume it with resume."

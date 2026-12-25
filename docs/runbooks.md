@@ -5,14 +5,14 @@ the code that opens it, at the start of a refusal, in a bootstrap phase, in
 what a script on a machine says, in an Ansible message or in the error of a
 workflow a fleet's repository calls. A few are warnings or notes rather than
 failures; their entries say so. Each family says what its codes
-mean, how to confirm one, the fix (a command or a `sync` that applies
+mean, how to confirm one, the fix (a command or a `converge` that applies
 the playbook that owns it) and when to escalate. A code whose fix needs a
 person (a login, an approval, a choice) is marked **needs a person**.
 `features/rules/runbooks.feature` fails when a code in the source has no
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 588 codes; 125 need a person.
+There are 590 codes; 124 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -314,6 +314,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `RUNNER_NAME`: a declared runner name is longer than GitHub allows. Shorten `globalNamespace`, `name`, or the worker id. **Needs a person.**
 - `RUNNER_START_FAILED`: the runner process did not stay up. Run `homelab converge` and read the worker's journal for `homelab-actions-runner`.
 - `RUNNER_UNIT_UNHEALTHY`: a declared static runner systemd unit on the worker is inactive, not enabled for boot, or not set to restart unconditionally. Run `homelab converge` on the manager and inspect the worker's journal for `homelab-actions-runner`.
+- `RUNNER_SLICE_OWNER_CONFLICT`: an unmanaged systemd slice already owns the CI resource limits. Inspect homelabci.slice and move the conflicting unit before converging again.
 - `RUNNER_APPLY_FAILED`: the worker helper answered with something other than a result it is allowed to report. Run `homelab converge`.
 - `RUNNERS_GROUP_ACCESS`: converge could not create or narrow the declared runner group. Run `homelab converge`. When it repeats, confirm the App can manage runner groups.
 - `RUNNERS_GROUP_UNREADABLE`: the GitHub App could not read runner groups. Give it `organization_self_hosted_runners` and run `homelab converge`.
@@ -446,7 +447,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `SUPER_NOT_RUNNING`: a warning of `super:app` or `super:workspace`: the CLI is there and no running app answers it, as during a scheduled sync on a manager nobody is logged in to. Start super.engineering on the manager; the next `homelab converge` creates the workspaces that are missing.
 - `SUPER_REMOTE_WORKSPACES_OFF`: a warning of `super:workspace`: the app refused to create a remote workspace because the feature is off. In the app open Settings → Experimental and enable Remote workspaces, then run `homelab converge`. **Needs a person.**
 - `SUPER_REFUSED`: a warning of `super:app` or `super:workspace`: the app answered with an error homelab does not know, or with something that is not its JSON; the remedy names the app's error code and nothing else of what it said. Update the app and start it again, then run `homelab converge`; when it repeats, raise an issue with that code.
-- `SUPER_SSH_UNREACHABLE`: a warning of `super:ssh`: the app connects with the manager's own SSH configuration, never with the options `sync` uses, and that plain `ssh` does not reach the worker without a prompt. A worker `fleet.json` declares without an `ssh` alias is the usual cause: its host key is pinned in the fleet state, which the operator's SSH does not read. Add an alias to `~/.ssh/config` on the manager, accept the host key once, name the alias as the worker's `ssh`, then run `homelab converge`. No workspace is created until then. **Needs a person.**
+- `SUPER_SSH_UNREACHABLE`: a warning of `super:ssh`: the app connects with the manager's own SSH configuration, never with the options `converge` uses, and that plain `ssh` does not reach the worker without a prompt. A worker `fleet.json` declares without an `ssh` alias is the usual cause: its host key is pinned in the fleet state, which the operator's SSH does not read. Add an alias to `~/.ssh/config` on the manager, accept the host key once, name the alias as the worker's `ssh`, then run `homelab converge`. No workspace is created until then. **Needs a person.**
 - `SUPER_HOST_INCOMPLETE`: a warning of `super:ssh`: an SSH session without a terminal finds no `git` or no `flock` on the worker; the remedy names which. The app's helper cannot be installed without them. Run `homelab converge --node ID`: the baseline installs both.
 
 ## Orca
@@ -481,7 +482,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - **Fix:** Run `homelab converge`, which converges the hub, its accounts, its backups and every agent. Hub data is never deleted.
 - **Escalate:** BESZEL_HUB_UPGRADE_PENDING needs a verified backup and a planned upgrade by a person.
 
-- `BESZEL_ACCOUNT_INVALID`: beszel account invalid.
+- `BESZEL_ACCOUNT_INVALID`: store a plain password in `monitoring-account-password` and set the account in `services.monitoring.managerAccount`.
 - `BESZEL_ACCOUNT_REQUIRED`: beszel account required. **Needs a person.**
 - `BESZEL_AGENT_CONNECTION_PENDING`: beszel agent connection pending.
 - `BESZEL_AGENT_DISCONNECTED`: beszel agent disconnected.
@@ -587,7 +588,6 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `VAULT_WORKER_TOKEN_NOT_ISSUED`: Vault did not create the worker's own token (`auth:worker-token`), or its answer held none. Log the manager in to Vault with a token that may write policies, issue tokens and write the fleet mount, then run the command again. **Needs a person.**
 - `VAULT_WORKER_TOKEN_NOT_STORED`: the worker's token was issued and could not be written to the worker's own document. The same login is missing: log the manager in with a token that may write the fleet mount, then run the command again, which issues and stores a new one. **Needs a person.**
 - `VAULT_WORKER_TOKEN_NOT_REVOKED`: a retirement or replacement could not revoke the worker's token: the accessor kept beside it is not one, or Vault refused the revocation. The token still works. Log the manager in with a token that may revoke it, then run the command again. **Needs a person.**
-- `VAULT_WORKER_TOKEN_SHARED`: a warning of `auth:vault-isolation`: the worker's token was read from the fleet's shared document, which every worker can read. `homelab replace` issues it one of its own (the remedy prints the command and where it is kept); then remove the worker's field from the shared document. **Needs a person.**
 
 ## The fleet definition and a worker's lifecycle
 
@@ -758,6 +758,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `MANAGER_JOB_LOG_ROTATION_MISSING`: manager job log rotation missing: the newsyslog drop-in the grant installs is missing or outdated. **Needs a person.**
 - `MANAGER_PLAYBOOK_CHECK_FAILED`: manager playbook check failed: nothing was applied.
 - `MANAGER_PLAYBOOK_FAILED`: manager playbook failed.
+- `INFERENCE_REPLICAS_REQUIRE_FLEET`: a scoped run would change a fleet placement decision. Preview and apply a full converge so the manager and workers use the same assignments.
+- `INFERENCE_REPLICAS_UNAVAILABLE`: the requested replicas did not fit. Inspect `homelab capabilities --json`, worker permissions and node budgets. Restore the missing runtime, capacity or connectivity and repeat the preview.
 - `INFERENCE_CREDENTIALS_INVALID`: The manager could not read two distinct gateway keys. Check the provider login and the [inference key requirements](inference.md), then converge again.
 - `INFERENCE_ORIGIN_CREDENTIALS_REQUIRED`: a worker has an inference placement but no origin or tunnel credential, neither installed nor readable with its own login. Declare `inference-origin-token` and `inference-tunnel-token` ([inference](inference.md#cloudflare-worker-gateway)) and let that worker's login read them, then converge again. **Needs a person.**
 - `INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE`: the inference origin or its tunnel did not install or does not stay up on this worker. Read `journalctl --user -u homelab-inference-origin` and `journalctl -u homelab-inference-tunnel` there and check free disk, then converge again.

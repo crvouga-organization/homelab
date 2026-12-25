@@ -11,7 +11,7 @@ import type { SecretsProvider } from '../secrets';
 import { unreadSecretCode } from '../secrets-blocked';
 import { sshArgs } from '../ssh';
 import type { Check, Runner } from '../types';
-import { githubPolicy, type GithubRunners } from './policy';
+import { githubPolicy, hasWorkerRunners, type GithubRunners } from './policy';
 
 /** Between the global namespace, the namespace, the machine and the index. */
 const RUNNER_SEPARATOR = '--';
@@ -96,7 +96,9 @@ function assignments(
   only?: string
 ): Assignment[] | { code: 'RUNNER_NAME' } {
   const workers = definition.workers.filter(
-    (worker) => only === undefined || worker.id === only
+    (worker) =>
+      (only === undefined || worker.id === only) &&
+      hasWorkerRunners(definition, worker.id)
   );
   const planned: Assignment[] = [];
   for (const worker of workers) {
@@ -566,9 +568,8 @@ async function configureWorkers(
   );
 }
 
-/** Register the declared runners. The App key stays on the manager and is
- * read only when a runner is missing. The registration token goes to the
- * helper on stdin and is not reported.
+/** Reconcile the runner group and register any missing runners. The App key
+ * stays on the manager. The token goes to the helper on stdin and is not reported.
  */
 export async function ensureRunners(
   hooks: RunnerHooks = {}
@@ -578,6 +579,7 @@ export async function ensureRunners(
   if (!policy) return { ok: true, declared: false };
   const planned = assignments(policy, definition, hooks.only);
   if ('code' in planned) return { ok: false, code: planned.code };
+  if (!planned.length) return reportOf(policy, planned, false);
   const run = hooks.run ?? runCommand;
   const secret = hooks.secret ?? fleetSecret;
   const privateKey = await secret('github-runners-app-key');
@@ -600,6 +602,7 @@ function runnerUnitState(stdout: string): string | null {
     !/^ActiveState=active$/m.test(stdout) ? 'inactive' : '',
     !/^UnitFileState=enabled$/m.test(stdout) ? 'not-enabled' : '',
     !/^Restart=always$/m.test(stdout) ? 'no-restart' : '',
+    !/^Slice=homelabci\.slice$/m.test(stdout) ? 'outside-ci-slice' : '',
   ].filter(Boolean);
   return missing.length > 0 ? missing.join(',') : null;
 }
@@ -612,7 +615,7 @@ async function runnerUnitProblem(
     'systemctl',
     'show',
     unit,
-    '--property=UnitFileState,ActiveState,Restart',
+    '--property=UnitFileState,ActiveState,Restart,Slice',
   ]);
   if (!shown.ok) return `${unit} (unreachable)`;
   const state = runnerUnitState(shown.stdout);
@@ -620,7 +623,7 @@ async function runnerUnitProblem(
 }
 
 /** Read-only worker check: every declared runner service must be active,
- * enabled for boot, and configured with Restart=always.
+ * enabled for boot, configured with Restart=always and in the shared CI slice.
  */
 export async function checkWorkerRunners(
   run: Runner,
@@ -655,14 +658,14 @@ export async function checkWorkerRunners(
 }
 
 /** One worker, after its converge has installed the runner. Null when the
- * fleet declares none. The check summary is a code, never a token.
+ * worker takes no runners. The check summary is a code, never a token.
  */
 export async function ensureWorkerRunners(
   id: string,
   hooks: RunnerHooks = {}
 ): Promise<Check | null> {
   const definition = hooks.definition ?? fleet;
-  if (!githubPolicy(definition).runners) return null;
+  if (!hasWorkerRunners(definition, id)) return null;
   const report = await ensureRunners({ ...hooks, only: id });
   if (report.declared === false) return null;
   if (!report.ok)
@@ -672,7 +675,7 @@ export async function ensureWorkerRunners(
       summary: report.code ?? 'RUNNER_APPLY_FAILED',
       remedy: {
         action:
-          'Run homelab converge on the manager. It registers the declared count on each worker. The App private key stays on the manager.',
+          'Run homelab converge on the manager. It registers the declared count on each CI worker. The App private key stays on the manager.',
       },
     };
   const names = report.runners?.flatMap((item) => item.names) ?? [];

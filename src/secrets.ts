@@ -172,11 +172,7 @@ function reader(
   const env = options.env ?? process.env;
   const run = options.run;
   if (config.provider === 'env')
-    return async (name, node) =>
-      present(
-        env[envName(name, node)] ??
-          env[envName(name, node).replace('HOMELAB_', 'DEVFLEET_')]
-      );
+    return async (name, node) => present(env[envName(name, node)]);
   if (config.provider === 'file') {
     // One private file per secret, named after it.
     const directory =

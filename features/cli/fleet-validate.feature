@@ -195,7 +195,7 @@ Feature: Validating the fleet configuration
         | workers.0.port    | 0            | DEFINITION_INVALID   | $.workerRecords[0].workers[0].port     | a port from 1 to 65535            |
         | workers.0.hostKey | "not a key"  | DEFINITION_INVALID   | $.workerRecords[0].workers[0].hostKey  | one SSH public key, \"TYPE BASE64\" |
         | workers.0.id      | "worker-one" | DEFINITION_DUPLICATE | $.workerRecords[0].workers[0].id       | an id no other worker has         |
-        | workers.0.zone    | "a"          | DEFINITION_UNKNOWN   | $.workerRecords[0].workers[0].zone     | one of id, renamedFrom, tailnetName, address, user, port, hostKey, t3Port, t3ConnectOrigin, labels, billing |
+        | workers.0.zone    | "a"          | DEFINITION_UNKNOWN   | $.workerRecords[0].workers[0].zone     | one of id, renamedFrom, tailnetName, address, user, port, hostKey, t3Port, t3ConnectOrigin, labels, billing, workloads, draining |
         | workers.0.t3ConnectOrigin | "https://example.com/?token=example" | DEFINITION_INVALID | $.workerRecords[0].workers[0].t3ConnectOrigin | an HTTPS origin without credentials or a path |
         | version           | 2            | DEFINITION_INVALID   | $.workerRecords[0].version             | 1                                 |
 

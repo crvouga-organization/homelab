@@ -1,3 +1,4 @@
+import { workerAdmission } from '../workload-policy';
 import { enrolledRoster } from '../enrolled-roster';
 import { workerDashboard } from './worker-dashboard';
 import { readParked } from '../state/workers';
@@ -210,7 +211,12 @@ async function placementCommand(
     )
   );
   const placement = await workerPlacement(
-    eligible,
+    eligible.filter((node) => {
+      const worker = fleet.workers.find((worker) => worker.id === node.id);
+      if (!worker) return false;
+      const policy = workerAdmission(worker);
+      return !policy.draining && policy.workloads.includes('development');
+    }),
     services.run,
     fleet.manager.placement
   );

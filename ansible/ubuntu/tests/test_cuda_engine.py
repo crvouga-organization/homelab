@@ -107,24 +107,12 @@ class CudaEngineTests(unittest.TestCase):
             self.assertFalse(bad["verified"])
             self.assertTrue(bad["reasons"])
 
-    def test_prometheus_metrics_parsing(self):
-        sample = """
-# HELP vllm:num_requests_running Number of requests currently running
-vllm:num_requests_running{model="muse"} 4
-vllm:num_requests_waiting{model="muse"} 1
-vllm:kv_cache_usage_perc{model="muse"} 0.64
-vllm:prefix_cache_queries_total{model="muse"} 100000
-vllm:prefix_cache_hits_total{model="muse"} 81000
-vllm:num_preemptions_total{model="muse"} 0
-vllm:request_queue_time_seconds_sum{model="muse"} 4.5
-vllm:request_queue_time_seconds_count{model="muse"} 10
-"""
-        parsed = cuda_engine.parse_prometheus_metrics(sample)
-        self.assertEqual(parsed["requestsRunning"], 4.0)
-        self.assertEqual(parsed["requestsWaiting"], 1.0)
-        self.assertAlmostEqual(parsed["kvCacheUtilization"], 0.64)
-        self.assertAlmostEqual(parsed["prefixCacheHitRate"], 0.81)
-        self.assertEqual(parsed["kvCacheEvictions"], 0.0)
+    def test_private_vllm_is_both_discovered_and_launched(self):
+        path = str(Path.home() / ".local/share/homelab/vllm/bin/vllm")
+        with patch.object(cuda_engine.shutil, "which", side_effect=lambda name: path if name == path else None):
+            self.assertTrue(cuda_engine.available("vllm"))
+            args = cuda_engine.build_args("vllm", BASE_SPEC, MUSE_CHECKPOINT, port=18000)
+            self.assertEqual(args[0], path)
 
 
 if __name__ == "__main__":

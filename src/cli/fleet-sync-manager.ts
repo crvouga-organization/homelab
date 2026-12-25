@@ -1,3 +1,5 @@
+import { inferenceNodes } from '../inference';
+import { inferenceAdmission } from '../workload-policy';
 import { anchorWatches, readJobs } from '../anchor-jobs/record';
 import { pullStore } from '../pull/store';
 import { connection } from '../state/connection';
@@ -173,27 +175,25 @@ async function managerMeasures(
       }),
     () => managerHealth(run),
   ]);
-  if (definition.softwarePolicy) {
-    rest.push(
-      ...(await toolchainChecks(
-        input.workspace,
-        run,
-        undefined,
-        hostsHub(definition, id)
-      ))
-    );
-    if (idesOf(definition).includes('t3')) {
-      const origin = await loopbackOrigin();
-      rest.push({
-        ...versionCheck(
-          origin ? ((await liveServerVersion(run, [], origin)) ?? null) : null,
-          installedT3()?.version ?? '',
-          'the manager',
-          'Restart the manager server when its active turns finish.'
-        ),
-        id: 't3:running-version',
-      });
-    }
+  rest.push(
+    ...(await toolchainChecks(
+      input.workspace,
+      run,
+      undefined,
+      hostsHub(definition, id)
+    ))
+  );
+  if (idesOf(definition).includes('t3')) {
+    const origin = await loopbackOrigin();
+    rest.push({
+      ...versionCheck(
+        origin ? ((await liveServerVersion(run, [], origin)) ?? null) : null,
+        installedT3()?.version ?? '',
+        'the manager',
+        'Restart the manager server when its active turns finish.'
+      ),
+      id: 't3:running-version',
+    });
   }
   return [...vault, ...rest];
 }
@@ -347,7 +347,8 @@ type ManagerPolicy = Pick<
 function inferenceInput({ services, workers, manager }: ManagerPolicy) {
   if (!services.inference || services.inference.gateway === 'cloudflare-worker')
     return undefined;
-  const { catalog, nodes, cloudflare } = services.inference;
+  const { catalog, cloudflare } = services.inference;
+  const nodes = inferenceNodes(services.inference);
   const parked = readParked();
   const active = Object.entries(nodes).filter(
     ([id]) => id === manager.id || !Object.hasOwn(parked, id)
@@ -360,7 +361,7 @@ function inferenceInput({ services, workers, manager }: ManagerPolicy) {
         if (id === manager.id) return [id, { ...node, ssh: null }];
         const worker = workers.find((entry) => entry.id === id)!;
         const ssh = sshArgs({ id, ssh: sshTarget(worker) });
-        return [id, { ...node, ssh }];
+        return [id, { ...node, ...inferenceAdmission(worker), ssh }];
       })
     ),
   };

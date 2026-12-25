@@ -85,6 +85,9 @@
     - name: Install the browser for web workers
       ansible.builtin.import_tasks: tasks/browser.yml
       when: "'web' in worker_tool_profiles | default([])"
+    - name: Retire owned browser builds when this worker no longer selects web
+      ansible.builtin.import_tasks: tasks/browser-off.yml
+      when: "'web' not in worker_tool_profiles | default([])"
     - name: Keep the always-on services running
       ansible.builtin.import_tasks: tasks/services.yml
     - name: Keep the worker pull agent enabled
@@ -120,9 +123,24 @@
     - name: Sign the worker in to GitHub
       ansible.builtin.import_tasks: tasks/github.yml
       when: development_source is defined
-    - name: Install actions runners when the fleet declares them
+    # Older managed runner trees predate the slice. Their marker alone
+    # cannot grant ownership of an existing unit at this new path.
+    - name: Check for an existing CI budget
+      ansible.builtin.stat:
+        path: /etc/systemd/system/homelabci.slice
+      register: runner_slice_file
+    - name: Read the CI budget ownership marker
+      ansible.builtin.slurp:
+        src: /etc/systemd/system/homelabci.slice
+      when: runner_slice_file.stat.isreg | default(false)
+      register: runner_slice_text
+      no_log: true
+    - name: Identify the managed CI budget
+      ansible.builtin.set_fact:
+        runner_slice_owned: "{{ 'Managed by homelab: actions runner' in (runner_slice_text.content | default('') | b64decode) }}"
+    - name: Install declared Actions runners on an eligible CI worker
       ansible.builtin.import_tasks: tasks/actions-runner.yml
       when: actions_runners | default(false) | bool
-    - name: Remove actions runners when the fleet does not declare them
+    - name: Retire owned Actions runners when this worker no longer takes CI
       ansible.builtin.import_tasks: tasks/actions-runner-off.yml
       when: not (actions_runners | default(false) | bool)

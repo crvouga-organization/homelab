@@ -166,12 +166,14 @@ Then(
 );
 
 Then(
-  'the token was read from Vault with {string}',
+  'the only token lookup in Vault was for {string}',
   (world, argument: string) => {
     const reads = world.commands.calls
-      .map((call) => call.command.join(' '))
-      .filter((line) => /kv get/.test(line));
-    expect(reads.some((line) => line.includes(argument))).toBe(true);
+      .filter(
+        (call) => call.command.includes('kv') && call.command.includes('get')
+      )
+      .map((call) => call.command.at(-1));
+    expect(reads).toEqual([argument]);
   }
 );
 

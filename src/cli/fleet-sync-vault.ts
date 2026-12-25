@@ -22,15 +22,6 @@ const terminal: TerminalRunner = (args) =>
 
 type VaultState = 'authenticated' | 'unauthenticated' | 'unavailable';
 
-/** The field of the fleet's shared document that held a worker's token
- * before each worker had a document of its own (src/worker-credentials.ts).
- * Read only when the worker's own document holds none, and reported: every
- * worker that can read the shared document can read that field.
- */
-export function workerTokenField(node: string): string {
-  return `FLEET_WORKER_TOKEN_${node.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
-}
-
 /**
  * The manager reads each node's own token from Vault, so it must be logged in
  * first. Interactive runs prompt once on this terminal; the password never
@@ -86,9 +77,7 @@ export async function authorizeVault(
   // Fresh node: the locked toolchain (including vault) is not installed yet.
   if (before === 'unavailable') return [];
   if (!(await vaultAnswers(node, run))) return [unreachable(node)];
-  const delivered = await deliverWorkerToken(node, run);
-  if (delivered === 'own') return [pass(node)];
-  if (delivered === 'shared') return [pass(node), shared(node)];
+  if (await deliverWorkerToken(node, run)) return [pass(node)];
   if (!options.interactive || !options.passwordLogin) return [required(node)];
   process.stderr.write(
     `[${node.id}] No issued worker token found. Enter the Vault password to log this machine in.\n`
@@ -101,54 +90,38 @@ export async function authorizeVault(
   ];
 }
 
-/** Delivers the worker's token, from its own document or else from the
- * field it used to have in the shared one; says which, or that none was.
- */
+/** Only the worker's own document may supply its login token. */
 export async function deliverWorkerToken(
   node: FleetNode,
   run: Runner
-): Promise<'own' | 'shared' | null> {
+): Promise<boolean> {
   const vault = resolveVaultConfig();
-  const own = workerTokenLocation(node.id, vault);
-  const sources = [
-    { from: 'own' as const, ...own },
-    {
-      from: 'shared' as const,
-      mount: vault.mount,
-      path: `${vault.project}/${vault.config}`,
-      field: workerTokenField(node.id),
-    },
-  ];
-  for (const source of sources) {
-    const secret = await run(
-      [
-        'vault',
-        'kv',
-        'get',
-        `-address=${vault.addr}`,
-        `-mount=${source.mount}`,
-        `-field=${source.field}`,
-        source.path,
-      ],
-      { timeoutMs: 20_000 }
-    );
-    const token = secret.ok ? secret.stdout.trim() : '';
-    if (!/^[\x21-\x7e]{16,4096}$/.test(token)) continue;
-    const delivered = await run(
-      remote(node, [
-        'vault',
-        'login',
-        `-address=${vault.addr}`,
-        '-no-print',
-        '-',
-      ]),
-      { input: token + '\n', timeoutMs: 30_000 }
-    );
-    return delivered.ok && (await vaultState(node, run)) === 'authenticated'
-      ? source.from
-      : null;
-  }
-  return null;
+  const source = workerTokenLocation(node.id, vault);
+  const secret = await run(
+    [
+      'vault',
+      'kv',
+      'get',
+      `-address=${vault.addr}`,
+      `-mount=${source.mount}`,
+      `-field=${source.field}`,
+      source.path,
+    ],
+    { timeoutMs: 20_000 }
+  );
+  const token = secret.ok ? secret.stdout.trim() : '';
+  if (!/^[\x21-\x7e]{16,4096}$/.test(token)) return false;
+  const delivered = await run(
+    remote(node, [
+      'vault',
+      'login',
+      `-address=${vault.addr}`,
+      '-no-print',
+      '-',
+    ]),
+    { input: token + '\n', timeoutMs: 30_000 }
+  );
+  return delivered.ok && (await vaultState(node, run)) === 'authenticated';
 }
 
 /** The accessor of the token the worker is logged in with, asked on the worker
@@ -235,18 +208,6 @@ function pass(node: FleetNode): Check {
     id: 'auth:vault',
     status: 'pass',
     summary: `${node.id} has its own Vault session; its secrets can be read.`,
-  };
-}
-
-function shared(node: FleetNode): Check {
-  const own = workerTokenLocation(node.id);
-  return {
-    id: 'auth:vault-isolation',
-    status: 'warn',
-    summary: 'VAULT_WORKER_TOKEN_SHARED',
-    remedy: {
-      action: `${node.id}'s token was read from the fleet's shared document, which every worker can read. Issue it a token of its own with homelab replace --id ${node.id} --apply --yes (kept at ${own.mount}/${own.path}), then remove ${workerTokenField(node.id)} from the shared document.`,
-    },
   };
 }
 

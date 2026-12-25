@@ -27,7 +27,7 @@ Feature: Cloud GPU rental lifecycle, approval gates and cost safety
     Then the rental command succeeds
     And the create result is applied
     And the provider "tensordock" has 1 active instance
-    And the worker record file lists "gpu-rtx5090-1" with role "ephemeral-gpu"
+    And the worker record file lists "gpu-rtx5090-1" with role "ephemeral-gpu" and only the "inference" workload
     And the host key for "gpu-rtx5090-1" is pinned
 
   Scenario: Repeating approved provisioning for an active rental is idempotent and creates no duplicate instance

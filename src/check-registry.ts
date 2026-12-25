@@ -173,8 +173,6 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'auth:toolchain':
     'The pinned toolchain, dependencies and Docker could be checked.',
   'auth:vault': 'This machine has its own Vault session.',
-  'auth:vault-isolation':
-    "A worker reads its Vault token from a document of its own, not from the fleet's shared one.",
   'auth:worker-token':
     "A worker has a Vault token of its own that only it and the manager can read, or a retired worker's token is revoked. As a result of rename, the worker uses a token of its new id and the one of its old id is revoked.",
   'beszel:access': 'The monitoring dashboard answers privately.',
@@ -266,7 +264,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'github:principal': 'The node is signed in to GitHub as its declared login.',
   'github:rate-limit': 'The GitHub rate limit left is above the warning floor.',
   'github:runners':
-    'Each worker runs the declared number of static runners, and the manager is not running the old listener.',
+    'Each CI worker runs the declared number of static runners, and the manager is not running the old listener.',
   'runners:group-access':
     'The runner group is limited to the declared repositories.',
   'github:sync':
@@ -518,7 +516,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'worker:github-sync':
     'The worker is signed in to GitHub from the stored credential as the declared login.',
   'worker:idle':
-    "An active worker runs an agent turn, or has run one within fleet.json's parking.idleAfterHours; warns once it has been idle longer.",
+    'Warns when a development worker without an anchor role, CI runners or inference placement exceeds parking.idleAfterHours without an agent turn.',
   'worker:manifest':
     'A worker is made of what the declared pins and a fresh build of the same revision are made of.',
   'worker:package:*':

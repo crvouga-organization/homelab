@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -18,6 +19,9 @@ from engine import Engine, hardware, memory, admission_memory
 
 GGUF = ("llama.cpp", ikllama.NAME)
 SLOT_WAIT = 3  # Seconds.
+PROBE_SECONDS = 30
+PROBE_TOKENS = 512  # Reasoning before a tool call also counts against this budget.
+PROBE_BYTES = 65536
 
 
 class Busy(Exception):
@@ -48,6 +52,48 @@ class Call:
             abort = self.abort
         if abort:
             abort()
+
+
+def probe(engine, spec, call):
+    """Exercise the chat path, including a local, synthetic tool round trip."""
+    timer = threading.Timer(PROBE_SECONDS, call.cancel)
+    timer.daemon = True
+    timer.start()
+    messages = []
+
+    def complete(**options):
+        if call.cancelled:
+            raise RuntimeError("probe cancelled")
+        body = dict(model=spec["model"], messages=list(messages), temperature=0,
+                    max_tokens=min(PROBE_TOKENS, max(1, spec["context"] // 4)), **options)
+        response = bytearray()
+        for chunk in engine.chat(body, call.started):
+            if call.cancelled or len(response) + len(chunk) > PROBE_BYTES:
+                raise RuntimeError("probe exceeded limit")
+            response.extend(chunk)
+        choice = json.loads(response)["choices"][0]
+        if choice.get("finish_reason") in ("length", "error", "content_filter"):
+            raise RuntimeError("incomplete probe response")
+        return choice["message"]
+
+    try:
+        if spec["tools"]:
+            tool = dict(type="function", function=dict(name="ping", parameters=dict(type="object", properties={})))
+            messages.append(dict(role="user", content="Call ping with no arguments. Then repeat its result."))
+            message = complete(tools=[tool], tool_choice=dict(type="function", function=dict(name="ping")))
+            invocation, = message["tool_calls"]
+            if (invocation["function"]["name"] != "ping" or not invocation["id"]
+                    or json.loads(invocation["function"]["arguments"]) != {}):
+                raise RuntimeError("invalid probe tool call")
+            messages.extend([dict(role="assistant", content="", tool_calls=[invocation]),
+                             dict(role="tool", tool_call_id=invocation["id"], content="OK")])
+        else:
+            messages.append(dict(role="user", content="Reply OK."))
+        content = complete()["content"]
+        if call.cancelled or not isinstance(content, str) or not re.search(r"\bOK\b", content, re.IGNORECASE):
+            raise RuntimeError("invalid probe response")
+    finally:
+        timer.cancel()
 
 
 class Node:
@@ -105,6 +151,19 @@ class Node:
                 raise Removed()
             self.downloaded[model] = done
         return report
+
+    def downloads(self):
+        """Retry incomplete artifacts until ready. A catalog change wakes us immediately."""
+        delays = (60, 300, 1800)
+        attempt = 0
+        while True:
+            self.changed.clear()
+            self.reconcile()
+            pending = self.failures or self.partial
+            if self.changed.wait(delays[attempt] if pending else None):
+                attempt = 0
+            else:
+                attempt = min(attempt + 1, len(delays) - 1)
 
     def reconcile(self):
         wanted = set()
@@ -192,11 +251,12 @@ class Node:
                 return
             pressure = memory()[1] < self.config["reserveMiB"]
             for model in list(self.engines):
-                if not self.active[model] and (
-                    (not self.config.get("keepOneLoaded") and
-                     time.monotonic() - self.last[model] >= self.specs[model]["idleSeconds"])
-                    or pressure or not self.engines[model].healthy()
-                ):
+                if self.active[model]:
+                    continue
+                if not self.engines[model].healthy():
+                    self.unavailable.add(model)
+                if (model in self.unavailable or pressure or (not self.config.get("keepOneLoaded") and
+                        time.monotonic() - self.last[model] >= self.specs[model]["idleSeconds"])):
                     self.stop(model)
 
     def make_room(self, needed, *, targeted):
@@ -259,7 +319,11 @@ class Node:
                 if "llama.cpp" not in paths:
                     raise ValueError("unsupported native request")
                 paths = {"llama.cpp": paths["llama.cpp"]}
-            if model in self.engines and (self.selected[model] not in paths or not self.engines[model].healthy()):
+            if model in self.engines and not self.engines[model].healthy():
+                self.unavailable.add(model)
+            if model in self.unavailable and body is not None:
+                raise RuntimeError("engine needs verification")
+            if model in self.engines and (self.selected[model] not in paths or model in self.unavailable):
                 self.stop(model)
             free = memory()[1] - self.config["reserveMiB"]
             if free < 0:
@@ -295,6 +359,25 @@ class Node:
             self.active[model] += 1
             return self.engines[model]
 
+    def recover(self, model, call):
+        with self.lock:
+            if self.config.get("keepOneLoaded") and self.engines.keys() - {model}:
+                raise Busy()
+            self.stop(model)  # Refuses a restart while any generation is active.
+            engine = self.acquire(model)
+        try:
+            probe(engine, self.specs[model], call)
+        except Exception:
+            with self.lock:
+                self.unavailable.add(model)
+            raise
+        finally:
+            with self.lock:
+                self.active[model] -= 1
+                self.last[model] = time.monotonic()
+                if model in self.unavailable:
+                    self.stop(model)
+
     def run(self, action, model, body, call=None):
         if action == "status":
             info = hardware()
@@ -302,12 +385,14 @@ class Node:
                 result = {"hardware": info, "building": self.building, "models": {}}
                 for m, s in self.specs.items():
                     engine = self.engines.get(m)
+                    loaded = bool(engine and engine.healthy())
                     result["models"][m] = {
                         "engine": self.selected.get(m), "candidates": list(self.paths.get(m, {})),
                         "benchmark": self.scores.get(m, {}), "degraded": m in self.partial or m in self.rejected,
                         "state": s["state"], "device": s["device"],
-                        "cached": m in self.paths, "failed": m in self.failures, "startFailed": m in self.unavailable,
-                        "loaded": bool(engine and engine.healthy()),
+                        "cached": m in self.paths, "failed": m in self.failures,
+                        "startFailed": m in self.unavailable or bool(engine and not loaded),
+                        "loaded": loaded,
                         "active": self.active[m], "slots": s["slots"],
                         "downloadedBytes": self.downloaded.get(m, 0),
                         "stats": engine.stats() if engine else {},
@@ -319,6 +404,8 @@ class Node:
             self.add(body["placement"], body["artifact"])
         elif action == "remove":
             self.remove(model)
+        elif action == "recover":
+            self.recover(model, call or Call())
         elif action in ("load", "chat", "targeted-chat"):
             engine = self.acquire(model, body, targeted=action != "chat")
             try:
@@ -365,17 +452,8 @@ def main():
             time.sleep(3)
             node.expire()
 
-    def downloads():
-        delays = [60, 300, 1800]
-        while True:
-            node.changed.clear()
-            node.reconcile()
-            retry = delays.pop(0) if delays and (node.failures or node.partial) else None
-            if node.changed.wait(retry):
-                delays = [60, 300, 1800]  # A model was added.
-
     # Do not suspend eviction during a long download.
-    threading.Thread(target=downloads, daemon=True).start()
+    threading.Thread(target=node.downloads, daemon=True).start()
     threading.Thread(target=maintain, daemon=True).start()
     try:
         for line in sys.stdin.buffer:

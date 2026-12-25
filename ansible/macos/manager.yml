@@ -904,7 +904,8 @@
 
 # A label migration is complete only once its replacement is loaded. Exact
 # historical labels are deliberately enumerated; never remove a wildcard.
-- name: Retire replaced legacy manager launch agents
+- name: Retire replaced manager launch agents
+  tags: [retire_replaced_agents]
   hosts: localhost
   connection: local
   become: false

@@ -131,6 +131,17 @@ const model = z.strictObject({
   strictGpuResidency: z.boolean().optional(),
 });
 
+const workerId = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
+const placement = model.omit({ device: true, state: true }).extend({
+  backend: z.enum(['cpu', 'cuda', 'vulkan']),
+  replicas: z.int().min(1).max(64),
+  minVramMiB: z.int().min(1).max(16777216).optional(),
+  // Converge records its selection with the approved definition. Workers
+  // never independently select replicas on a pull.
+  assigned: z.record(workerId, model.shape.device).optional(),
+});
+export type Placement = z.infer<typeof placement>;
+
 const node = z.strictObject({
   backend: z.enum(['cpu', 'vulkan', 'metal', 'cuda']),
   reserveMiB: z.int().min(0).max(16777216),
@@ -166,7 +177,8 @@ const inference = z
     cloudflare: cloudflare.optional(),
     credentials: z.enum(['local', 'provider']).optional(),
     catalog: z.record(alias, artifact),
-    nodes: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,62}$/), node),
+    nodes: z.record(workerId, node),
+    placements: z.array(placement).min(1).max(128).optional(),
   })
   .refine(
     (value) => !value.gateway || (!value.cloudflare && !value.credentials),
@@ -314,7 +326,7 @@ function verifyCudaPlacement(
     );
 }
 
-function checkResources(
+export function checkResources(
   id: string,
   settings: z.infer<typeof node>,
   catalog: Inference['catalog']
@@ -336,13 +348,84 @@ function checkResources(
     throw new Error(`models that fit the download budget on ${id}`);
 }
 
+export function placedModel(
+  rule: Placement,
+  device: string
+): z.infer<typeof model> {
+  const {
+    backend: _backend,
+    replicas: _replicas,
+    assigned: _assigned,
+    minVramMiB: _minVram,
+    ...instance
+  } = rule;
+  return { ...instance, device, state: 'serve' };
+}
+
+/** Both pinned and selected replicas use the same budget and engine checks. */
+export function inferenceNodes(settings: Inference): Inference['nodes'] {
+  if (!settings.placements) return settings.nodes;
+  const nodes = structuredClone(settings.nodes);
+  for (const rule of settings.placements) {
+    for (const [id, device] of Object.entries(rule.assigned ?? {})) {
+      const target = nodes[id];
+      if (
+        !target ||
+        target.backend !== rule.backend ||
+        target.models.length >= 128
+      )
+        throw new Error(`an eligible placement for ${rule.model} on ${id}`);
+      target.models.push(placedModel(rule, device));
+    }
+  }
+  return nodes;
+}
+
+function validateAssigned(rule: Placement, managerId: string) {
+  const assigned = Object.entries(rule.assigned ?? {});
+  if (rule.assigned && assigned.length !== rule.replicas)
+    throw new Error('one worker per replica');
+  for (const [id, device] of assigned) {
+    if (id === managerId || !device.toLowerCase().startsWith(rule.backend))
+      throw new Error('a matching worker device for every replica');
+  }
+}
+
+function validatePlacements(settings: Inference, managerId: string) {
+  const used = new Set(
+    Object.values(settings.nodes).flatMap((node) =>
+      node.models.map((m) => m.model)
+    )
+  );
+  for (const rule of settings.placements ?? []) {
+    if (used.has(rule.model) || !Object.hasOwn(settings.catalog, rule.model))
+      throw new Error(
+        `one placement policy or explicit nodes for catalog model ${rule.model}`
+      );
+    used.add(rule.model);
+    if (rule.backend === 'cpu' && rule.minVramMiB)
+      throw new Error('a GPU backend for a VRAM requirement');
+    validateAssigned(rule, managerId);
+    const device = { cpu: 'cpu', cuda: 'CUDA0', vulkan: 'Vulkan0' }[
+      rule.backend
+    ];
+    const instance = placedModel(rule, device);
+    const pin = settings.catalog[rule.model]!;
+    if (!downloads(instance, rule.backend, pin).length)
+      throw new Error(`a compatible inference engine for ${rule.model}`);
+    verifyCudaPlacement(rule.model, instance, rule.backend, pin);
+  }
+}
+
 export function parseInference(
   value: unknown,
   ids: ReadonlySet<string>,
   managerId: string
 ): Inference {
   const parsed = parseShape(value);
-  const { catalog, nodes } = parsed;
+  validatePlacements(parsed, managerId);
+  const { catalog } = parsed;
+  const nodes = inferenceNodes(parsed);
   if (parsed.gateway && Object.hasOwn(nodes, managerId)) {
     throw new Error(
       'Cloudflare Worker origins only, with no manager inference settings'

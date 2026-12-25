@@ -31,6 +31,52 @@ Feature: Workers add locked tool profiles to their base tools
     And the worker "worker-two" installs the base tools, then these:
       | go |
 
+  Scenario: A dedicated inference worker skips inherited development tools, Chromium and Docker
+    Given the fleet configuration sets "worker.toolProfiles" to ["web"]
+    And the fleet configuration sets "worker.tools" to ["fd"]
+    And the fleet configuration sets the "toolProfiles" of the worker "worker-two" to ["go"]
+    And the fleet configuration sets the "workloads" of the worker "worker-two" to ["inference"]
+    When the fleet configuration is read
+    Then the worker "worker-two" installs the base tools without "docker-cli"
+    And the worker "worker-two" has containers off
+    And the worker "worker-one" installs the base tools, then these:
+      | pnpm                  |
+      | deno                  |
+      | npm:@yarnpkg/cli-dist |
+      | fd                    |
+
+  Scenario: A worker sharing development and inference keeps its selected toolchain
+    Given the fleet configuration sets the "workloads" of the worker "worker-one" to ["development", "inference"]
+    When the fleet configuration is read
+    Then the worker "worker-one" installs the base tools, then these:
+      | go |
+
+  Scenario: The doctor only requires the selected inference worker's base tools
+    Given the fleet configuration sets "worker.toolProfiles" to ["web"]
+    And the fleet configuration sets the "workloads" of the worker "worker-one" to ["inference"]
+    And the doctor of the checkout reports ok, with these checks:
+      | id  | status | detail |
+      | bun | pass   | 1.4.4  |
+    When the toolchain of the worker "worker-one" in the checkout at "/repo" is checked
+    Then the doctor was run with "--json --worker --no-containers"
+    And the check "tool:docker-cli" is not applicable
+
+  Scenario: An infrastructure worker keeps its containers without adding the development toolchain
+    Given the fleet configuration sets the "workloads" of the worker "worker-one" to ["infrastructure"]
+    When the fleet configuration is read
+    Then the worker "worker-one" has containers on
+    And the worker "worker-one" installs the base tools, then these:
+      | (none) |
+
+  Scenario: The secrets reader and an explicit container requirement survive on an inference worker
+    Given the fleet configuration sets "secrets" to {"provider":"sops","file":"/x/secrets.yaml"}
+    And the fleet configuration sets the "workloads" of the worker "worker-two" to ["inference"]
+    And the fleet configuration sets the "features" of the worker "worker-two" to {"containers":true}
+    When the fleet configuration is read
+    Then the worker "worker-two" has containers on
+    And the worker "worker-two" installs the base tools, then these:
+      | sops |
+
   Scenario: A worker's own profile is added to the fleet-wide ones for that worker only
     Given the fleet configuration sets "worker.toolProfiles" to ["go"]
     And the fleet configuration sets the "toolProfiles" of the worker "worker-two" to ["rust"]

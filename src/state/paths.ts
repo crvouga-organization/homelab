@@ -7,11 +7,7 @@ import { join } from 'node:path';
  * names another directory (a test fixture, a second fleet).
  */
 export function stateRoot(env = process.env, home = homedir()): string {
-  return (
-    env['HOMELAB_STATE'] ||
-    env['DEVFLEET_STATE'] ||
-    join(home, '.local/share/homelab/state')
-  );
+  return env['HOMELAB_STATE'] || join(home, '.local/share/homelab/state');
 }
 
 /** The fleet state database Litestream replicates. */
@@ -35,11 +31,7 @@ export const definitionPath = (root: string): string =>
  * file that is not a copy of something else. `HOMELAB_BUCKET` names another.
  */
 export function bucketPath(env = process.env, home = homedir()): string {
-  return (
-    env['HOMELAB_BUCKET'] ||
-    env['DEVFLEET_BUCKET'] ||
-    join(home, '.config/homelab/bucket.json')
-  );
+  return env['HOMELAB_BUCKET'] || join(home, '.config/homelab/bucket.json');
 }
 
 /** The home directory whose earlier files (kept before the fleet state
@@ -48,5 +40,5 @@ export function bucketPath(env = process.env, home = homedir()): string {
  * part of it.
  */
 export function legacyHome(env = process.env, home = homedir()): string | null {
-  return env['HOMELAB_STATE'] || env['DEVFLEET_STATE'] ? null : home;
+  return env['HOMELAB_STATE'] ? null : home;
 }

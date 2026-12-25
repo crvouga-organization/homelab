@@ -2,6 +2,7 @@
 const MAX_BODY = 1024 * 1024;
 const NODE_ID = /^[a-z][a-z0-9-]{0,62}$/;
 const responseHeaders = { 'Cache-Control': 'no-store, no-transform' };
+const serving = new Set(['healthy', 'degraded', 'busy']);
 
 function json(data, status = 200) {
   return Response.json(data, { status, headers: responseHeaders });
@@ -78,7 +79,25 @@ async function status(origin) {
     if (!reply.ok) return [];
     const data = await reply.json();
     if (data.node !== origin.id || !Array.isArray(data.models)) return [];
-    return data.models.map((model) => ({ ...model, origin }));
+    const age = Date.now() / 1000 - data.sampledAt;
+    if (
+      !serving.has(data.health) ||
+      !Number.isFinite(data.sampledAt) ||
+      age < -5 ||
+      age >= 45
+    )
+      return [];
+    return data.models
+      .filter((model) => serving.has(model.health))
+      .map((model) => ({
+        ...model,
+        origin,
+        rented: data.rented === true,
+        hourlyRate: data.hourlyRate,
+        currency: data.currency,
+        busy: data.health === 'busy' || model.health === 'busy',
+        degraded: data.health === 'degraded' || model.health === 'degraded',
+      }));
   } catch {
     return [];
   }
@@ -141,17 +160,42 @@ function compatibleModels(models, { body, limit }) {
 }
 
 function candidatesFor(compatible) {
-  return compatible
-    .filter((model) => model.active < model.slots)
+  const ranked = compatible
+    .filter((model) => !model.busy && model.active < model.slots)
     .map((model) => ({ ...model, tie: Math.random() }))
     .sort(
       (a, b) =>
         Number(a.reclaim === true) - Number(b.reclaim === true) ||
+        Number(a.degraded) - Number(b.degraded) ||
+        Number(a.rented) - Number(b.rented) ||
         Number(b.loaded) - Number(a.loaded) ||
         a.active / a.slots - b.active / b.slots ||
         b.tokensPerSecond - a.tokensPerSecond ||
         a.tie - b.tie
     );
+  // Price only reorders equally available rentals in the same currency.
+  // A pairwise sort comparing prices conditionally would be non-transitive.
+  const groups = new Map();
+  for (const [index, model] of ranked.entries()) {
+    if (!model.rented || !model.currency || !Number.isFinite(model.hourlyRate))
+      continue;
+    const group = JSON.stringify([
+      !!model.reclaim,
+      model.degraded,
+      model.currency,
+    ]);
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(index);
+  }
+  for (const indexes of groups.values()) {
+    const sorted = indexes
+      .map((i) => ranked[i])
+      .sort((a, b) => a.hourlyRate - b.hourlyRate);
+    indexes.forEach((i, j) => {
+      ranked[i] = sorted[j];
+    });
+  }
+  return ranked;
 }
 
 function backoff(ms, signal) {

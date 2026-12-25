@@ -10,7 +10,6 @@ Feature: The disk guard stops a runaway writer before a worker's disk is full
       | user-1000.slice/app.slice/board-relay.service   | 900 MiB |
       | user-1000.slice/app.slice/t3code-claude-a.scope | 100 MiB |
     And "user-1000.slice" has totals of its own that are not a service's
-    And a service that wrote 32 MiB since the guard last looked is a runaway
 
   Rule: Below the floor, only the top runaway writer is chosen
 

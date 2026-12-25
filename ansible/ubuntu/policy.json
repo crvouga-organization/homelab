@@ -356,7 +356,6 @@
       "refusedExitCode": 75
     },
     "diskGuardScript": "/usr/local/lib/personal-fleet-disk-guard.py",
-    "diskGuardWriteMiB": 32,
     "diskGuardIntervalSeconds": 5,
     "diskGcIdleDays": 7,
     "diskGcPressureIdleHours": 12,
@@ -498,6 +497,7 @@
     "timeoutSeconds": 60
   },
   "browser": {
+    "root": "/opt/personal-fleet/browser",
     "packages": {
       "fonts-liberation": "1:2.1.5-3build1",
       "libasound2t64": "1.2.15.3-1ubuntu1.3",

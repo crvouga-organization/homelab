@@ -164,3 +164,25 @@ Then(
     ).toBe(0);
   }
 );
+
+Given(
+  '{string} is in the inference pool with automatic parking after {int} hours',
+  (world, id: string, hours: number) => {
+    declareFleet(world, (fleet) => {
+      fleet['parking'] = { idleAfterHours: hours, autoPark: true };
+      Object.assign(fleet['services'] as object, {
+        inference: {
+          catalog: {},
+          nodes: {
+            [id]: {
+              backend: 'cpu',
+              reserveMiB: 512,
+              budgetMiB: 2048,
+              models: [],
+            },
+          },
+        },
+      });
+    });
+  }
+);

@@ -158,7 +158,7 @@ with the password OpenTofu generates as `BESZEL_FLEET_AUTH` in
 changed. Sign in to the dashboard with that account.
 The hub runs with `SHARE_ALL_SYSTEMS=true`, so systems that account registers are
 visible to every hub login.
-A legacy JSON `identity`/`password` value is still accepted. The manager's existing
+Store only the password in the secret. The manager's existing
 Vault credential must renew unattended. Superuser credentials are not distributed
 to nodes or needed for enrollment. Revocation produces action-required results.
 

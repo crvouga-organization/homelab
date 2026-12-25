@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import { workloadsFor, type Workload } from '../bootstrap/worker-workloads';
+import { workloadFields } from './workload-policy';
 import {
   parseWorkerPolicy,
   policyFault,
@@ -8,7 +11,7 @@ import type { ToolProfile } from '../bootstrap/worker-tools';
 import {
   featuresFault,
   workerFeatures,
-  type Preset,
+  type WorkerFeatures,
 } from '../bootstrap/worker-features';
 import { readFileSync } from 'node:fs';
 import { FleetUsageError } from './errors';
@@ -59,6 +62,8 @@ export interface MachineDefinition {
    */
   ssh?: string;
   os: 'linux';
+  workloads?: Workload[];
+  draining?: boolean;
   /** Tool profiles this worker adds to the fleet-wide ones. */
   toolProfiles?: ToolProfile[];
   /** This worker's exposure, over the fleet-wide one (src/exposure.ts). */
@@ -88,7 +93,7 @@ export interface MachineDefinition {
   };
   /** Free-form labels from a worker record; only displayed. */
   labels?: Record<string, string>;
-  /** What the worker costs while it runs; only displayed and summed. */
+  /** Hourly cost for usage, inference estimates and rental preference. */
   billing?: WorkerBilling;
   /** `records`: read from a file or command `workerRecords` names, so it is
    * retired by itself when its record disappears.
@@ -122,14 +127,8 @@ export interface ParkingPolicy {
 export function sshTarget(worker: MachineDefinition): string {
   return worker.ssh ?? worker.network!.tailscaleName;
 }
-/** Declared worker features (bootstrap/worker-features.ts): a preset, then
- * single features over it. Absent, a worker has containers. `session` may
- * still say `headless`, the only way a worker runs. */
-export interface FeaturesDefinition {
-  preset?: Preset;
-  containers?: boolean;
-  session?: 'headless';
-}
+/** Explicit feature overrides at fleet or worker scope. */
+export type FeaturesDefinition = Partial<WorkerFeatures>;
 /** The singleton manager: the human's machine. It runs converge, and hosts
  * the singleton services of a fleet without an anchor; it is never converged
  * over SSH. */
@@ -218,7 +217,6 @@ export interface FleetDefinition {
   /** Default parameters for ephemeral cloud GPU rentals (`homelab rent`). */
   rentals?: RentalDefaults;
   /** How the disk GC of every node treats what is on its disk. */
-  softwarePolicy?: 'latest-supported';
   storage?: StoragePolicy;
   updates?: UpdatesPolicy;
 }
@@ -520,6 +518,23 @@ function port(value: unknown, path: string): number {
     return fail(path, 'a port from 1 to 65535', value);
   return value as number;
 }
+function workloadPolicy(fields: Record<string, unknown>, path: string) {
+  const parsed = z.object(workloadFields).safeParse(fields);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!;
+    return fail(
+      path + '.' + issue.path.join('.'),
+      issue.message,
+      'invalid workload policy'
+    );
+  }
+  const { workloads, draining } = parsed.data;
+  return {
+    ...(workloads && { workloads }),
+    ...(draining !== undefined && { draining }),
+  };
+}
+
 function worker(value: unknown, path: string): MachineDefinition {
   const fields = object(value, path);
   keys(
@@ -529,6 +544,8 @@ function worker(value: unknown, path: string): MachineDefinition {
       'ssh',
       'os',
       'network',
+      'workloads',
+      'draining',
       'toolProfiles',
       't3ConnectOrigin',
       'exposure',
@@ -564,6 +581,7 @@ function worker(value: unknown, path: string): MachineDefinition {
     ...(fields['network']
       ? { network: network(fields['network'], `${path}.network`) }
       : {}),
+    ...workloadPolicy(fields, path),
     ...described(fields, path),
     ...parseT3ConnectOrigin(fields['t3ConnectOrigin'], path),
     ...(fields['toolProfiles'] === undefined
@@ -662,7 +680,7 @@ function described(
 /** A `features` block: fleet-wide under `worker`, or one worker's own. */
 export function features(value: unknown, path: string): FeaturesDefinition {
   const fields = object(value, path);
-  keys(fields, ['preset', 'containers', 'session'], path);
+  keys(fields, ['containers'], path);
   const fault = featuresFault(fields);
   if (fault !== null)
     fail(`${path}.${fault.field}`, fault.expected, fields[fault.field]);
@@ -768,6 +786,30 @@ function schedule(
   }
   return result;
 }
+function validateWorkloads(definition: FleetDefinition) {
+  const { workers, services, manager } = definition;
+  workers.forEach((worker, index) => {
+    const allowed = workloadsFor(worker);
+    const requireWorkload = (name: Workload, reason: string) => {
+      if (!allowed.includes(name))
+        fail(`$.workers[${index}].workloads`, `${name} for ${reason}`, allowed);
+    };
+    if (manager.placement?.worker === worker.id)
+      requireWorkload('development', 'manager placement');
+    if (Object.hasOwn(services.inference?.nodes ?? {}, worker.id))
+      requireWorkload('inference', 'an inference node');
+    if (
+      isEphemeralGpuWorker(worker) &&
+      allowed.some((name) => name !== 'inference')
+    )
+      fail(
+        `$.workers[${index}].workloads`,
+        'only inference on an ephemeral GPU worker',
+        allowed
+      );
+  });
+}
+
 function validatePlacement(
   lead: ManagerDefinition,
   workers: MachineDefinition[]
@@ -889,7 +931,6 @@ export function parseDefinition(value: unknown): FleetDefinition {
       'tailnet',
       'parking',
       'rentals',
-      'softwarePolicy',
       'storage',
       'updates',
     ],
@@ -942,6 +983,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
         }),
     ...operations(fields),
   };
+  validateWorkloads(definition);
   // A worker's list replaces the fleet-wide one of the same name only: its
   // other list still comes from worker.exposure.
   workers.forEach((entry, index) => {
@@ -998,19 +1040,8 @@ function operations(
   | 'storage'
   | 'updates'
   | 'nativeSsh'
-  | 'softwarePolicy'
 > {
   return {
-    // Version parity is not optional: a fleet that sets the field gets the
-    // one value it ever had, and a fleet that does not gets it too.
-    softwarePolicy:
-      fields['softwarePolicy'] === undefined
-        ? ('latest-supported' as const)
-        : constant(
-            fields['softwarePolicy'],
-            'latest-supported' as const,
-            '$.softwarePolicy'
-          ),
     ...(fields['nativeSsh'] === undefined
       ? {}
       : {
@@ -1179,6 +1210,8 @@ function anchor(
   if (!found) return fail('$.anchor', 'the id of a declared worker', value);
   if (isEphemeralGpuWorker(found))
     return fail('$.anchor', 'a non-ephemeral worker', value);
+  if (!workloadsFor(found).includes('infrastructure'))
+    return fail('$.anchor', 'a worker allowed to run infrastructure', value);
   if (!found.network)
     return fail('$.anchor', 'a worker with a network block', value);
   if (!workerFeatures(definition, found.id).containers)
@@ -1378,7 +1411,7 @@ const POLICY: Record<string, string> = {
   toolProfiles: 'a list of known tool profiles, each once',
   tools: 'a list of tool names from homelab’s mise.toml, each once',
   exposure: EXPOSURE_EXPECTED,
-  features: 'preset, containers and session',
+  features: 'a containers setting',
   agentSessionLimit: SESSION_LIMIT_EXPECTED,
 };
 function policy(value: unknown): WorkerPolicy {

@@ -32,6 +32,27 @@ Feature: The manager configures inference for active nodes
       }
       """
 
+  Scenario: The manager applies a replica on the selected worker and device
+    Given fleet.json declares inference:
+      """
+      {
+        "catalog":{"tiny":{"huggingface":{"repo":"example/tiny","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","quantization":"FP8","weightsBytes":1024}}},
+        "nodes":{"worker-one":{"backend":"cuda","reserveMiB":512,"budgetMiB":2048,"models":[]}},
+        "placements":[{"model":"tiny","backend":"cuda","engine":"vllm","replicas":1,"assigned":{"worker-one":"CUDA0"},
+            "context":1024,"slots":1,"threads":2,"memoryMiB":1024,"tools":true,"idleSeconds":120}]
+      }
+      """
+    When an applying sync converges the manager's policy
+    Then manager.yml was given this inference policy using fleet SSH for each alias:
+      """
+      {
+        "catalog":{"tiny":{"huggingface":{"repo":"example/tiny","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","quantization":"FP8","weightsBytes":1024}}},
+        "nodes":{"worker-one":{"backend":"cuda","reserveMiB":512,"budgetMiB":2048,"ssh":"worker-one",
+          "models":[{"model":"tiny","device":"CUDA0","engine":"vllm","state":"serve",
+            "context":1024,"slots":1,"threads":2,"memoryMiB":1024,"tools":true,"idleSeconds":120}]}}
+      }
+      """
+
   Scenario: Adding inference changes the manager's policy while a receipt is fresh
     Given an applying sync converged the manager's policy
     And fleet.json declares inference:
@@ -111,6 +132,62 @@ Feature: The manager configures inference for active nodes
       """
     When the fleet inference configuration is validated
     Then the inference configuration is refused with "Cloudflare Worker origins only"
+
+  Scenario Outline: Edge routing uses rented capacity for overflow from healthy owned workers
+    Given the Cloudflare gateway has these replicas:
+      | worker     | model | health   | model health | rented | loaded | active   | slots | age   |
+      | worker-one | small | <health> | <model>      | false  | false  | <active> | 1     | <age> |
+      | worker-two | small | healthy  | healthy      | true   | true   | 0        | 1     | 0     |
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is 200 and reports worker "<worker>"
+    And the gateway sent generation requests in this order to "<worker>"
+
+    Examples:
+      | health      | model      | active | age     | worker     |
+      | healthy     | healthy    | 0      | 0       | worker-one |
+      | healthy     | healthy    | 1      | 0       | worker-two |
+      | healthy     | healthy    | 0      | 45      | worker-two |
+      | missing     | healthy    | 0      | 0       | worker-two |
+      | healthy     | missing    | 0      | 0       | worker-two |
+      | healthy     | healthy    | 0      | missing | worker-two |
+      | busy        | healthy    | 0      | 0       | worker-two |
+      | degraded    | degraded   | 0      | 0       | worker-two |
+      | draining    | healthy    | 0      | 0       | worker-two |
+      | unavailable | healthy    | 0      | 0       | worker-two |
+      | recovering  | healthy    | 0      | 0       | worker-two |
+      | healthy     | recovering | 0      | 0       | worker-two |
+      | healthy     | degraded   | 0      | 0       | worker-two |
+
+  Scenario Outline: Edge routing compares hourly rates only within a currency
+    Given the Cloudflare gateway has these replicas:
+      | worker     | model | health  | rented | rate | currency   | loaded | active | slots |
+      | worker-one | small | healthy | true   | 1.50 | USD        | true   | 0      | 1     |
+      | worker-two | small | healthy | true   | 0.75 | <currency> | false  | 0      | 1     |
+    When the Cloudflare gateway receives a streaming chat request for "small"
+    Then the Cloudflare response is 200 and reports worker "<worker>"
+
+    Examples:
+      | currency | worker     |
+      | USD      | worker-two |
+      | EUR      | worker-one |
+
+  Scenario: A targeted request waits for a draining worker without falling back to another worker
+    Given the Cloudflare gateway has these replicas:
+      | worker     | model | health   | loaded | active | slots |
+      | worker-one | small | draining | true   | 0      | 1     |
+      | worker-two | small | healthy  | true   | 0      | 1     |
+    When the Cloudflare gateway receives a streaming chat request for "small" on "worker-one"
+    Then the Cloudflare response is 503 and reports worker ""
+    And the gateway sent generation requests in this order to ""
+
+  Scenario: Edge discovery excludes a failed model even when the worker can serve other models
+    Given the Cloudflare gateway has these replicas:
+      | worker     | model | health   | model health | loaded | active | slots |
+      | worker-one | small | healthy  | unavailable  | false  | 0      | 1     |
+      | worker-one | large | healthy  | healthy      | true   | 0      | 1     |
+      | worker-two | small | degraded | degraded     | true   | 0      | 1     |
+    When the Cloudflare gateway receives a model discovery request
+    Then the Cloudflare model "small" lists ready workers "worker-two"
 
   Scenario Outline: Edge routing prefers a warm worker and moves on when it cannot answer
     Given the Cloudflare gateway has these ready replicas:
