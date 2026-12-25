@@ -1,5 +1,10 @@
 # Inference
 
+The manager can [place replicas by requirements](worker-workloads.md#request-replicas)
+or apply explicit pins. Both gateways use the same approved placements and
+[health states](worker-workloads.md#drain-move-and-recover). The dashboard
+includes [native vLLM measurements and cost estimates](inference-metrics.md).
+
 ## Cloudflare Worker gateway
 
 Set `services.inference.gateway` to `cloudflare-worker`. Keep the catalog
@@ -11,11 +16,17 @@ tunnel and API credentials.
 After the public cutover, manager convergence retires its inference
 LaunchAgent, local listener, tunnel connector, and gateway credentials.
 
+Converge the origins before publishing the gateway. Check that each
+authenticated `/status` response includes a fresh `sampledAt`, a node
+`health` and a `health` for every advertised replica. The gateway skips
+origins and models with missing readiness information.
+
 Each worker with a placement installs its origin itself, on every pull: two
 independently supervised systemd services, one for the origin and one for its
 tunnel (`ansible/inference/edge/origins.yml`). No manager takes part, and a
 release or a changed placement reaches every origin with the worker's own
-update. The origin restarts then, which interrupts its active generations. Its
+update. Runtime and model changes restart the origin and interrupt active
+generations. Drain and price changes alone reload in place. Its
 runtime and artifacts use a directory of their own, so plan disk space for
 both caches while an earlier SSH deployment still has one. A worker that loses
 its placement stops both services and keeps its models.
@@ -78,9 +89,10 @@ these bindings.
 To require a client token, add a `CLIENT_TOKEN` binding to `gateway/main.tf`
 and drop `ALLOW_ANONYMOUS`.
 
-The gateway compares live readiness from the worker origins. It prefers a
-warm replica with an available slot, then compares occupancy and measured
-generation speed. Only when no replica has room does it let one unload its idle
+The gateway compares live readiness from worker origins. Among replicas
+with room it favors healthy workers, then owned capacity. It uses comparable
+hourly rates for rentals, warm models, occupancy and measured generation
+speed to choose between peers. Only when no replica has room does it let one unload its idle
 models to serve another; active generations are never displaced. Each origin reserves capacity before dispatch and loads
 and expires models using the placement's normal budgets. When an origin has no
 room, the gateway tries the next worker. If none can accept the request,
@@ -237,8 +249,9 @@ Identical digests count once. Explicitly retire old files to reclaim space. Neve
 
 Commit the configuration. Preview with `homelab converge --dry-run`, then
 run `homelab converge --no-restart-busy` on the manager. Changes to the
-gateway or placement restart the gateway and interrupt active generations.
-Allow them to finish first. The manager playbook installs engines in
+gateway runtime or model placements restart the gateway and interrupt active
+generations. [Drain first](worker-workloads.md#drain-move-and-recover) and
+wait for active requests to finish. The manager playbook installs engines in
 parallel. The gateway verifies and downloads models asynchronously. Check
 `homelab check --dashboard --json` before sending traffic. A parked worker
 is excluded when the manager reconverges.

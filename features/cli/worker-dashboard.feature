@@ -136,6 +136,32 @@ Feature: A private worker monitoring snapshot on the manager
       | t3Probes24h   | {"recoveries":0,"lastRecoveryIntervalSeconds":null,"lastOk":false} |
       | blockedWorkMs | null                                                               |
 
+  Scenario: Development placement skips a dedicated origin and a draining worker
+    Given one worker permits only inference and the other is draining
+    When the operator runs "homelab check --placement --json"
+    Then the dashboard did not contact "worker-one"
+    And the dashboard did not contact "worker-two"
+    And in the answer, "decision" is "queue"
+
+  Scenario: A selected origin reports an automatic replica before the project knows its assignment
+    Given a Cloudflare worker pool requesting one automatic replica of "tiny" at 9 USD per hour
+    And the origin on "worker-one" reports these measurements:
+      """
+      {"sampledAt":$TIME,"health":"healthy",
+       "hardware":{"ramMiB":8192,"availableMiB":4096,"gpuUtilization":80,"gpuTemperatureC":72,"vramMiB":4096,"vramFreeMiB":512},
+       "models":{"private":{}, "tiny":{"engine":"vllm","loaded":true,"cached":true,"failed":false,"active":1,"slots":2,"requests":10,"errors":0,"latencyMs":100,"tokensPerSecond":0,
+         "stats":{"vllm":{"sampledAt":$TIME,"windowSeconds":10,"promptTokens":800,"generatedTokens":200,"generatedTokensPerSecond":20}}}}}
+      """
+    When the operator runs "homelab check --dashboard --node worker-one"
+    Then the HTML dashboard includes:
+      | Health: healthy                     |
+      | GPU temperature: 72°C               |
+      | <td>20</td><td>vllm</td>            |
+      | 125 USD (generated only)            |
+    And the dashboard did not read gateway metrics
+    And the dashboard did not contact "worker-two"
+    And nothing it answers contains "private"
+
   Rule: Native vLLM measurements describe one worker and one running model
 
     Background:

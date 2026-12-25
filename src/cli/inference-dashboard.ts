@@ -129,7 +129,7 @@ const model = z.object({
   requests: count,
   errors: count,
   latencyMs: measurement,
-  tokensPerSecond: measurement,
+  tokensPerSecond: measurement.nullable().optional(),
   stats: z
     .object({
       memoryMiB: count.optional(),
@@ -171,16 +171,35 @@ function modelMetrics(
 export function nodeMetrics(
   raw: unknown,
   settings: Inference['nodes'][string],
-  billing?: WorkerBilling,
-  now = Date.now() / 1000
+  {
+    billing,
+    now = Date.now() / 1000,
+    placements = [],
+  }: {
+    billing: WorkerBilling | undefined;
+    now?: number;
+    placements: Inference['placements'];
+  }
 ) {
   const parsed = node.safeParse(raw);
   if (!parsed.success) return { status: 'Unavailable' } as const;
   const { models, ...details } = parsed.data;
-  const assigned = settings.models.flatMap(({ model: alias, state }) => {
-    if (state === 'absent') return [];
-    return [[alias, modelMetrics(models[alias], billing, now)] as const];
-  });
+  // Project files omit assignments. Display a reported alias only if its
+  // rule allows it on this backend. Keep untrusted metric names out of HTML.
+  const observed = placements
+    .filter(
+      (rule) =>
+        !rule.assigned &&
+        rule.backend === settings.backend &&
+        Object.hasOwn(models, rule.model)
+    )
+    .map(({ model }) => ({ model, state: 'serve' as const }));
+  const assigned = [...settings.models, ...observed].flatMap(
+    ({ model: alias, state }) => {
+      if (state === 'absent') return [];
+      return [[alias, modelMetrics(models[alias], billing, now)] as const];
+    }
+  );
   return {
     status: 'Available',
     ...details,
@@ -209,7 +228,13 @@ export async function inferenceDashboard(
       .filter(([id]) => !selected?.length || selected.includes(id))
       .map(([id, config]) => {
         const billing = workers.find((worker) => worker.id === id)?.billing;
-        return [id, nodeMetrics(nodes[id], config, billing)] as const;
+        return [
+          id,
+          nodeMetrics(nodes[id], config, {
+            billing,
+            placements: settings.placements,
+          }),
+        ] as const;
       });
     return {
       status: 'Available',
@@ -289,7 +314,7 @@ export function inferenceHtml(
       return `<tr>${name}<td>${modelState(m)}</td><td>${m.active} / ${m.effectiveSlots ?? m.slots}</td><td>${m.stats?.memoryMiB ?? 'Unavailable'}</td><td>${m.requests}</td><td>${m.errors}</td><td>${m.latencyMs}</td><td>${speed}</td><td>${m.engine ?? 'Pending'}</td></tr>${vllmHtml(native, m.cost)}`;
     });
     return `${title}${metrics.health ? `<p>Health: ${metrics.health}</p>` : ''}
-<p>Available RAM: ${h.availableMiB} / ${h.ramMiB} MiB · GPU utilization: ${gpu} · Free VRAM: ${h.vramFreeMiB} / ${h.vramMiB} MiB</p>
+<p>Available RAM: ${h.availableMiB} / ${h.ramMiB} MiB · GPU utilization: ${gpu} · Free VRAM: ${h.vramFreeMiB} / ${h.vramMiB} MiB · GPU temperature: ${display(h.gpuTemperatureC, '°C')}</p>
 <div class="measurements"><table>
 <thead><tr><th>Model</th><th>Status</th><th>Active / slots</th><th>Memory (MiB)</th><th>Requests</th><th>Errors</th><th>Latency (ms)</th><th>Generated tokens/s</th><th>Engine</th></tr></thead>
 <tbody>${rows.join('\n')}</tbody></table></div>`;

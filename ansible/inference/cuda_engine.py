@@ -23,10 +23,16 @@ REVISION = re.compile(r"^[0-9a-f]{40}$")
 DEVICE = re.compile(r"^CUDA([0-9]+)$")
 
 
+def vllm_executable():
+    # The worker probe also looks here. Services can have a shorter PATH
+    # than the login shell that installed the dedicated virtual environment.
+    return shutil.which("vllm") or shutil.which(str(Path.home() / ".local/share/homelab/vllm/bin/vllm"))
+
+
 def available(name):
     """Whether a CUDA serving engine executable is installed on this host."""
     if name == "vllm":
-        return bool(shutil.which("vllm"))
+        return bool(vllm_executable())
     if name == "sglang":
         return bool(shutil.which("python3")) and _module_present("sglang")
     if name == "tensorrt-llm":
@@ -100,7 +106,7 @@ def build_args(engine, spec, checkpoint, port=18000):
 
     if engine == "vllm":
         args = [
-            "vllm", "serve", checkpoint["repo"],
+            vllm_executable() or "vllm", "serve", checkpoint["repo"],
             "--revision", checkpoint["revision"],
             "--served-model-name", spec["model"],
             "--host", "127.0.0.1",
@@ -276,36 +282,4 @@ def verify_live_residency(pid, device, expected_weights_mib):
         "reasons": reasons,
         "telemetry": telemetry,
         "hostSwapMiB": round(swap_kib / 1024, 2),
-    }
-
-
-def parse_prometheus_metrics(text):
-    """Extract KV-cache utilization, prefix-cache hit rate, queue depth, and evictions."""
-    values = {}
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        match = re.match(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{[^}]*\})?\s+([-+0-9.eE]+)$", line)
-        if not match:
-            continue
-        name, raw = match.groups()
-        values[name] = values.get(name, 0.0) + float(raw)
-
-    def first(*names):
-        for name in names:
-            if name in values:
-                return values[name]
-        return None
-
-    queried = first("vllm:prefix_cache_queries_total", "sglang:prompt_tokens_total")
-    hits = first("vllm:prefix_cache_hits_total", "sglang:cached_tokens_total")
-    return {
-        "requestsRunning": first("vllm:num_requests_running", "sglang:num_running_reqs"),
-        "requestsWaiting": first("vllm:num_requests_waiting", "sglang:num_queue_reqs"),
-        "kvCacheUtilization": first("vllm:kv_cache_usage_perc", "sglang:token_usage"),
-        "prefixCacheHitRate": (hits / queried) if queried and hits is not None else None,
-        "kvCacheEvictions": first("vllm:num_preemptions_total", "sglang:num_retracted_requests_total"),
-        "queueTimeSecondsSum": first("vllm:request_queue_time_seconds_sum", "sglang:queue_time_seconds_sum"),
-        "queueTimeSecondsCount": first("vllm:request_queue_time_seconds_count", "sglang:queue_time_seconds_count"),
     }

@@ -32,10 +32,8 @@ export interface Connection {
 export function environmentCredentials(
   env: NodeJS.ProcessEnv
 ): { accessKeyId: string; secretAccessKey: string } | null {
-  const accessKeyId =
-    env[ACCESS_KEY_ID_ENV] || env['DEVFLEET_BUCKET_ACCESS_KEY_ID'];
-  const secretAccessKey =
-    env[SECRET_ACCESS_KEY_ENV] || env['DEVFLEET_BUCKET_SECRET_ACCESS_KEY'];
+  const accessKeyId = env[ACCESS_KEY_ID_ENV];
+  const secretAccessKey = env[SECRET_ACCESS_KEY_ENV];
   if (!accessKeyId && !secretAccessKey) return null;
   if (!accessKeyId || !secretAccessKey)
     throw new FleetUsageError(

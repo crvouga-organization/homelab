@@ -122,17 +122,20 @@ Feature: The manager configures inference for active nodes
     And the gateway sent generation requests in this order to "<worker>"
 
     Examples:
-      | health      | model       | active | age | worker     |
-      | healthy     | healthy     | 0      | 0   | worker-one |
-      | healthy     | healthy     | 1      | 0   | worker-two |
-      | healthy     | healthy     | 0      | 45  | worker-two |
-      | busy        | healthy     | 0      | 0   | worker-two |
-      | degraded    | degraded    | 0      | 0   | worker-two |
-      | draining    | healthy     | 0      | 0   | worker-two |
-      | unavailable | healthy     | 0      | 0   | worker-two |
-      | recovering  | healthy     | 0      | 0   | worker-two |
-      | healthy     | recovering  | 0      | 0   | worker-two |
-      | healthy     | degraded    | 0      | 0   | worker-two |
+      | health      | model      | active | age     | worker     |
+      | healthy     | healthy    | 0      | 0       | worker-one |
+      | healthy     | healthy    | 1      | 0       | worker-two |
+      | healthy     | healthy    | 0      | 45      | worker-two |
+      | missing     | healthy    | 0      | 0       | worker-two |
+      | healthy     | missing    | 0      | 0       | worker-two |
+      | healthy     | healthy    | 0      | missing | worker-two |
+      | busy        | healthy    | 0      | 0       | worker-two |
+      | degraded    | degraded   | 0      | 0       | worker-two |
+      | draining    | healthy    | 0      | 0       | worker-two |
+      | unavailable | healthy    | 0      | 0       | worker-two |
+      | recovering  | healthy    | 0      | 0       | worker-two |
+      | healthy     | recovering | 0      | 0       | worker-two |
+      | healthy     | degraded   | 0      | 0       | worker-two |
 
   Scenario Outline: Edge routing compares hourly rates only within a currency
     Given the Cloudflare gateway has these replicas:

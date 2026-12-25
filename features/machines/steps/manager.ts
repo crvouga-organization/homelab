@@ -1,5 +1,4 @@
 import { expect } from 'bun:test';
-import type { Check } from '../../../src/types';
 import {
   access,
   mkdir,
@@ -297,30 +296,3 @@ Given('a sync failed inside its operation', async (world) => {
     })
   ).rejects.toThrow('operation failed');
 });
-
-When(
-  'legacy monitoring retirement is requested with preview {string}',
-  async (world, preview: string) => {
-    const { retireLegacyMonitoring } =
-      await import('../../../src/cli/legacy-monitoring');
-    const result = await retireLegacyMonitoring(
-      { dryRun: preview === 'yes' },
-      world.run
-    );
-    world.checks = (result.data as { checks: Check[] }).checks;
-  }
-);
-
-Then(
-  'only the monitoring migration playbook runs with preview {string}',
-  (world, preview: string) => {
-    expect(world.commands.calls).toHaveLength(1);
-    const command = world.commands.calls[0]!.command;
-    expect(
-      command.some((arg) =>
-        arg.endsWith('/ansible/macos/legacy-monitoring.yml')
-      )
-    ).toBe(true);
-    expect(command.includes('--check')).toBe(preview === 'yes');
-  }
-);

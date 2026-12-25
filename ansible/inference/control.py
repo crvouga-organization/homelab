@@ -291,7 +291,7 @@ class Control:
                     failed=bool(state.get("failed") or state.get("startFailed")),
                     bytes=sum(file.get("bytes", 0) for file in [pin, *pin.get("shards", [])]),
                     downloadedBytes=state.get("downloadedBytes", 0),
-                    tokensPerSecond=self.router.metrics[self.name, name]["tokensPerSecond"])
+                    tokensPerSecond=self.router.speed((self.name, name)))
                 if name in self.runtime:
                     # What fleet.json needs to keep this model for good.
                     entry.update(placement=spec, artifact=pin)

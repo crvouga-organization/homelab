@@ -1,3 +1,4 @@
+import { canParkForAgentInactivity } from '../workload-policy';
 import { registerCapabilities } from './capabilities';
 import { registerCache } from './cache';
 import type { Command } from 'commander';
@@ -301,10 +302,6 @@ function registerSync({ program, defaults, complete }: Registration) {
       'Schedule, kept by the anchor of a fleet that has one: enable (pinned; without an anchor), follow (latest published release), pause, resume, disable, status'
     )
     .option(
-      '--only <scope>',
-      'legacy-monitoring: retire only the replaced manager monitoring job (supports --dry-run)'
-    )
-    .option(
       '--no-wait',
       'Publish the approved deployment to the bucket without waiting for pull-enrolled workers to report convergence'
     )
@@ -436,8 +433,7 @@ function registerWatch({ program, defaults, complete }: Registration) {
               entry.id === report.node ||
               entry.network?.tailscaleName === report.node
           );
-          // The anchor is never idle: its services run on it alone.
-          if (!worker || worker.id === fleet.anchor) continue;
+          if (!worker || !canParkForAgentInactivity(fleet, worker)) continue;
           const parked = await fleetNodePark(
             { id: worker.id },
             parkServices(settings.config, () =>

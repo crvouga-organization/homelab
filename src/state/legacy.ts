@@ -71,7 +71,7 @@ export function adoptEarlier(
 ): DocumentName[] {
   const root = stateRoot(env, home);
   if (existsSync(databasePath(root))) return [];
-  const named = env['HOMELAB_CONFIG'] || env['DEVFLEET_CONFIG'];
+  const named = env['HOMELAB_CONFIG'];
   const earlier = DOCUMENTS.map((name) => ({
     name,
     text: readLegacy(name, env, home),

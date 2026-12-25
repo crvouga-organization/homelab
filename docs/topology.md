@@ -189,10 +189,15 @@ turns under way and the time of the last agent activity, read from what T3
 records (status and times, never a session's content), in its text and as
 `workers` in its JSON. With `parking.idleAfterHours`, a worker with no agent
 activity for longer is `worker:idle` (a warning whose remedy is to park it);
-one with a turn under way never is. `billing.hourlyRate` on a worker (or its
-record) is only displayed and summed: `usage` says how many workers run, how
-many are idle and what the idle ones cost per day. `parking.autoPark: true`
-lets `watch` park idle workers by itself; it is off unless set.
+one with a turn under way never is. Only development workers without
+an anchor role, inference pool membership or configured CI runners can be
+parked for lack of coding activity. `parking.autoPark: true` enables this
+behavior in `watch`. It defaults to off.
+
+`usage` shows how many workers run, how many are idle and what the idle
+ones cost per day. The [workload policy](worker-workloads.md) also uses
+`billing.hourlyRate` and `billing.currency` to compare rentals and estimate
+inference costs.
 
 - **Replace the manager:** follow
   [replacing the manager](manager-recovery.md).

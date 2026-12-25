@@ -35,7 +35,7 @@ export function managerHolder(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform
 ): string | null {
-  const named = env['HOMELAB_MANAGER_HOLDER'] || env['DEVFLEET_MANAGER_HOLDER'];
+  const named = env['HOMELAB_MANAGER_HOLDER'];
   if (named) return named;
   if (!known.has(platform)) {
     const id = machineId(platform);

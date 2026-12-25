@@ -79,12 +79,9 @@ the bucket credentials on a stolen Mac; automatic login without FileVault
 lets the fleet recover from a power cut alone. `status` reports
 FileVault as a warning with that consequence; the choice is yours.
 
-To retire only a replaced legacy monitoring job, first run
-`homelab converge --only legacy-monitoring --dry-run`. Apply the same command
-without `--dry-run`. This runs only the migration playbook, without toolchain
-upgrades, enrollment or service restarts. It requires a running replacement,
-retires the exact legacy label and verifies that the replacement PID survived;
-it preserves monitoring identity, configuration and history.
+Manager convergence removes a replaced monitoring job only after verifying
+that its replacement is running. It checks the process ID again after
+cleanup so a restart during the migration is reported.
 
 ## Docker Desktop settings from a scheduled run
 

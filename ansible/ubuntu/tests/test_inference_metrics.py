@@ -34,6 +34,26 @@ vllm:private{label="private"} 12
 
 
 class NativeMetrics(unittest.TestCase):
+    def test_prometheus_metrics_parsing(self):
+        sample = """
+# HELP vllm:num_requests_running Number of requests currently running
+vllm:num_requests_running{model="muse"} 4
+vllm:num_requests_waiting{model="muse"} 1
+vllm:kv_cache_usage_perc{model="muse"} 0.64
+vllm:prefix_cache_queries_total{model="muse"} 100000
+vllm:prefix_cache_hits_total{model="muse"} 81000
+vllm:num_preemptions_total{model="muse"} 0
+vllm:request_queue_time_seconds_sum{model="muse"} 4.5
+vllm:request_queue_time_seconds_count{model="muse"} 10
+"""
+        parsed = engine._vllm_measurements(engine._vllm_values(sample, False), {}, 0)
+        self.assertEqual(parsed["requestsRunning"], 4.0)
+        self.assertEqual(parsed["requestsWaiting"], 1.0)
+        self.assertAlmostEqual(parsed["kvCacheUtilization"], 0.64)
+        self.assertAlmostEqual(parsed["prefixCacheHitRate"], 0.81)
+        self.assertEqual(parsed["preemptionsTotal"], 0.0)
+
+
     def test_measurement_units_and_scope(self):
         values = engine._vllm_values(METRICS, True)
         previous = dict(promptTokensTotal=200, generatedTokensTotal=250)
@@ -115,7 +135,7 @@ vllm:request_success_total{finished_reason="error"} 3
             self.assertEqual(sampler.snapshot(), {})
         self.assertNotIn("generatedTokensPerSecond", snapshots[0]["vllm"])
         self.assertEqual(snapshots[1]["vllm"]["generatedTokensPerSecond"], 2)
-        self.assertEqual(snapshots[1]["generatedTokensPerSecond"], 2)
+        self.assertEqual(set(snapshots[1]), {"vllm"})
         self.assertEqual(snapshots[2], {})
         self.assertNotIn("generatedTokensPerSecond", snapshots[3]["vllm"])
 

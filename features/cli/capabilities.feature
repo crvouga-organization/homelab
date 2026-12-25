@@ -86,3 +86,9 @@ Feature: The manager assigns models using capability, permission and availabilit
       | currency | worker     |
       | USD      | worker-two |
       | EUR      | worker-one |
+
+  Scenario: An unenrolled worker can inspect its hardware offline
+    Given an unenrolled worker with 16 CPUs and 32000 MiB of RAM
+    When the operator inspects only local hardware
+    Then the inventory includes "16 CPUs" and excludes "private output"
+    And the local probe claims no fleet permissions and makes no SSH calls

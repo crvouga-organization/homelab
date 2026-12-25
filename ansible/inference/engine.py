@@ -236,6 +236,8 @@ _VLLM_FIELDS = {
     "spec_decode_num_draft_tokens_total": "dflashDraftTokensTotal",
     "spec_decode_num_accepted_tokens_total": "dflashAcceptedTokensTotal",
     "request_failure_total": "requestsFailedTotal",
+    "request_queue_time_seconds_sum": "queueTimeSecondsSum",
+    "request_queue_time_seconds_count": "queueTimeSecondsCount",
 }
 
 
@@ -260,7 +262,7 @@ def _vllm_values(text, dflash):
             continue
         if not 0 <= value <= 2**53 - 1:
             continue
-        if key not in ("kvCacheUtilization", "ttftSecondsSum"):
+        if key not in ("kvCacheUtilization", "ttftSecondsSum", "queueTimeSecondsSum"):
             if not value.is_integer():
                 continue
             value = int(value)
@@ -329,12 +331,7 @@ class _VllmMetrics:
     def snapshot(self):
         sample = self.latest
         if sample and time.monotonic() - sample[0] <= 25:
-            metrics = sample[1]
-            result = {"vllm": metrics}
-            # The gateway ranks engines by a common speed field.
-            if "generatedTokensPerSecond" in metrics:
-                result["generatedTokensPerSecond"] = metrics["generatedTokensPerSecond"]
-            return result
+            return {"vllm": sample[1]}
         return {}
 
 

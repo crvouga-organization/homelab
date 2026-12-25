@@ -93,7 +93,7 @@ export interface MachineDefinition {
   };
   /** Free-form labels from a worker record; only displayed. */
   labels?: Record<string, string>;
-  /** What the worker costs while it runs; only displayed and summed. */
+  /** Hourly cost for usage, inference estimates and rental preference. */
   billing?: WorkerBilling;
   /** `records`: read from a file or command `workerRecords` names, so it is
    * retired by itself when its record disappears.

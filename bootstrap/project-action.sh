@@ -2,15 +2,14 @@
 # A T3 project script in a homelab checkout calls this. It warms the pinned
 # toolchain, then runs one homelab command. converge takes
 # this checkout's HEAD unless the caller already named a revision, asked to
-# roll back, or limited the run to accounts or the schedule.
+# roll back, or asked about the schedule.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 if [[ $# -lt 1 ]]; then
   echo 'Usage: bootstrap/project-action.sh ACTION [args...]' >&2
-  echo 'ACTION is a homelab command: converge, check, tailnet, state, repair, workers, warm.' >&2
-  echo 'sync is converge. status is check --workers.' >&2
+  echo 'ACTION is a homelab command: converge, check, capabilities, tailnet, state, repair, workers, warm.' >&2
   exit 2
 fi
 
@@ -19,25 +18,10 @@ shift
 
 command=()
 case "$action" in
-  converge|sync) command=(converge) ;;
-  check) command=(check) ;;
-  status)
-    command=(check)
-    scoped=false
-    for arg in "$@"; do
-      case "$arg" in
-        --local|--workers|--tailnet|--all|--node|--node=*) scoped=true ;;
-      esac
-    done
-    [[ "$scoped" == true ]] || command+=(--workers)
-    ;;
-  tailnet) command=(tailnet) ;;
-  state) command=(state) ;;
-  repair) command=(repair) ;;
-  workers) command=(workers) ;;
+  converge|check|capabilities|tailnet|state|repair|workers) command=("$action") ;;
   warm) ;;
   *)
-    echo "Unknown project action '$action'. The homelab commands are converge, check, tailnet, state, repair, workers and warm." >&2
+    echo "Unknown project action '$action'. The homelab commands are converge, check, capabilities, tailnet, state, repair, workers and warm." >&2
     exit 2
     ;;
 esac
@@ -52,7 +36,7 @@ if [[ "${command[0]}" == converge ]]; then
   pin=true
   for arg in "$@"; do
     case "$arg" in
-      --revision|--revision=*|--rollback|--schedule|--schedule=*|--only|--only=*) pin=false ;;
+      --revision|--revision=*|--rollback|--schedule|--schedule=*) pin=false ;;
     esac
   done
   if [[ "$pin" == true ]]; then

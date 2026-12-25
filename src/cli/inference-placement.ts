@@ -19,7 +19,8 @@ type Rule = { rule: Placement; catalog: Inference['catalog'] };
 
 function deviceFor(
   { rule, catalog }: Rule,
-  hw: NonNullable<InventoryRow['capabilities']>
+  hw: NonNullable<InventoryRow['capabilities']>,
+  row: InventoryRow
 ) {
   if (rule.backend === 'cpu') return 'cpu';
   const pin = catalog[rule.model]!;
@@ -29,13 +30,17 @@ function deviceFor(
       'huggingface' in pin &&
       pin.huggingface?.quantization === 'NVFP4');
   const required = Math.max(rule.minVramMiB ?? 0, rule.memoryMiB);
-  return hw.accelerators.find(
+  const matches = hw.accelerators.filter(
     (gpu) =>
       gpu.backend === rule.backend &&
       gpu.device?.toLowerCase().startsWith(rule.backend) &&
       (gpu.vramMiB ?? 0) >= required &&
       (!nvfp4 || gpu.nvfp4)
-  )?.device;
+  );
+  return (
+    matches.find((gpu) => !tooHot(row, gpu.device!))?.device ??
+    matches[0]?.device
+  );
 }
 
 function eligibleRuntime(
@@ -44,6 +49,15 @@ function eligibleRuntime(
 ) {
   // The installer supplies GGUF and native adapters. CUDA servers must
   // already be available on the worker, including in its private venv.
+  if (rule.backend === 'cpu') {
+    if (
+      rule.engine === 'ik_llama.cpp' ||
+      rule.engine === 'onnx' ||
+      !('url' in catalog[rule.model]!)
+    )
+      return hw.architecture === 'x86_64';
+    return true;
+  }
   if (rule.backend !== 'cuda') return true;
   if (rule.engine === 'llama.cpp') return true;
   if (rule.engine && rule.engine !== 'auto')
@@ -54,12 +68,21 @@ function eligibleRuntime(
   );
 }
 
-function availabilityFault(row: InventoryRow, device: string) {
+function tooHot(row: InventoryRow, device: string) {
   const sample = row.availability?.devices.find((d) => d.device === device);
-  if ((sample?.temperatureC ?? 0) >= 85) return 'GPU too hot';
+  return (sample?.temperatureC ?? 0) >= 85;
+}
+
+function availabilityFault(row: InventoryRow, device: string, model: string) {
+  if (tooHot(row, device)) return 'GPU too hot';
   const origin = row.availability?.inference;
-  if (origin?.status === 'Available' && origin.health === 'recovering')
-    return 'recovering';
+  if (origin?.status === 'Available') {
+    const replica = origin.models[model];
+    const health = replica?.health ?? origin.health;
+    // Only the desired policy decides a drain. An old sample must allow resuming.
+    if (health === 'recovering') return health;
+    if (replica && health === 'unavailable') return health;
+  }
   return undefined;
 }
 
@@ -75,9 +98,9 @@ function candidate(
   if (node.reserveMiB + request.rule.memoryMiB > hw.ramMiB)
     return 'insufficient RAM';
   if (!eligibleRuntime(request, hw)) return 'missing runtime';
-  const device = deviceFor(request, hw);
+  const device = deviceFor(request, hw, row);
   if (!device) return 'no compatible accelerator';
-  const fault = availabilityFault(row, device);
+  const fault = availabilityFault(row, device, request.rule.model);
   if (fault) return fault;
   if (node.models.length >= 128) return 'model limit';
   try {

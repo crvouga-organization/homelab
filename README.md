@@ -1,9 +1,10 @@
 # homelab
 
-Keeps a set of development machines in sync: one **manager** and many
-**workers**. One command, `converge`, brings every machine to the same
-pinned tools, the same uptime policy and the same monitoring. Adding or removing a machine is one
-entry in `fleet.json`.
+One **manager** keeps Ubuntu **workers** in sync. Every worker reports
+its capabilities and current availability. The manager sets
+[workload permissions](docs/worker-workloads.md) in `fleet.json`.
+`homelab converge` applies the common management baseline and the tools
+and services each worker needs.
 
 Status: extracted from a working three-machine fleet and in daily use there.
 It has not yet been set up from nothing by a second person; expect rough edges
@@ -172,6 +173,15 @@ with `homelab-admit --kind test --cpus 2 --memory-mib 4096 --wait 30 -- bun test
 See [worker job admission](docs/ubuntu-sync.md#worker-job-admission) for the
 local status and retry contract and [manual maintenance](docs/ubuntu-sync.md#manual-worker-maintenance)
 for preview and recovery.
+
+## Worker workloads
+
+Run `homelab capabilities` to see CPUs, memory, GPU drivers, verified
+backends and allowed workloads together. Use `homelab capabilities --local`
+on an Ubuntu worker before enrollment. Set `workloads` on each worker to
+choose development, CI, inference or infrastructure. The
+[workload guide](docs/worker-workloads.md) covers defaults, isolation,
+automatic model placement and draining a worker for maintenance.
 
 ## Inference
 

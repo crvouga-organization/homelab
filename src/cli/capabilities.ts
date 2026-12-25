@@ -40,6 +40,10 @@ const sample = z.object({
           backend: z.enum(['cuda', 'vulkan']).nullable(),
           device: device.nullable(),
           vramMiB: count.nullable(),
+          computeCapability: z
+            .string()
+            .regex(/^\d{1,2}\.\d$/)
+            .optional(),
           nvfp4: z.boolean(),
         })
       )
@@ -94,23 +98,20 @@ export interface InventoryRow {
   };
 }
 
-async function probe(
-  worker: MachineDefinition,
-  script: string,
-  local: string,
-  run: Runner
-) {
+const probeScript = () =>
+  readFile(join(PACKAGE_ROOT, 'ansible/net/capabilities.py'), 'utf8');
+
+async function probe(script: string, run: Runner, worker?: MachineDefinition) {
   const command = ['/usr/bin/python3', '-I', '-'];
-  const argv =
-    local === worker.id
-      ? command
-      : [
-          ...sshArgs(
-            { id: worker.id, ssh: sshTarget(worker) },
-            { readOnly: true }
-          ),
-          command.join(' '),
-        ];
+  const argv = !worker
+    ? command
+    : [
+        ...sshArgs(
+          { id: worker.id, ssh: sshTarget(worker) },
+          { readOnly: true }
+        ),
+        command.join(' '),
+      ];
   const result = await run(argv, { input: script, timeoutMs: 15_000 });
   if (!result.ok) return;
   try {
@@ -132,16 +133,13 @@ export async function inventory(
   inference: Inference | undefined,
   { run, local, parked, now = Date.now }: InventoryServices
 ): Promise<InventoryRow[]> {
-  const script = await readFile(
-    join(PACKAGE_ROOT, 'ansible/net/capabilities.py'),
-    'utf8'
-  );
+  const script = await probeScript();
   const nodes = inference && inferenceNodes(inference);
   const rows = await mapBounded(workers, async (worker) => ({
     worker,
     data: Object.hasOwn(parked, worker.id)
       ? undefined
-      : await probe(worker, script, local, run),
+      : await probe(script, run, local === worker.id ? undefined : worker),
   }));
   const time = now() / 1000;
   return rows.map(({ worker, data }) => {
@@ -159,7 +157,11 @@ export async function inventory(
       node &&
       time - metrics.sampledAt >= 0 &&
       time - metrics.sampledAt <= 45
-        ? nodeMetrics(metrics, node, worker.billing, time)
+        ? nodeMetrics(metrics, node, {
+            billing: worker.billing,
+            now: time,
+            placements: inference?.placements,
+          })
         : undefined;
     return {
       ...base,
@@ -191,12 +193,20 @@ function render(row: InventoryRow) {
     policy.workloads.join(', ') || 'no workloads',
   ].join('  ');
   if (!hw || !live) return title;
+  return renderSample(title, hw, live);
+}
+
+function renderSample(
+  title: string,
+  hw: Sample['capabilities'],
+  live: Pick<Sample['availability'], 'devices' | 'availableMiB' | 'freeDiskMiB'>
+) {
   return [
     title,
     `  ${hw.architecture} · ${hw.cores} CPUs · ${live.availableMiB}/${hw.ramMiB} MiB RAM free · ${live.freeDiskMiB} MiB disk free`,
     ...hw.accelerators.map((card) => {
       const gpu = live.devices.find((d) => d.device === card.device);
-      return `  ${card.name} (${card.driver}) · ${card.device ?? 'detected, no verified backend'} · ${gpu?.freeMiB ?? '?'}/${card.vramMiB ?? '?'} MiB VRAM free${card.nvfp4 ? ' · NVFP4' : ''}`;
+      return `  ${card.name} (${card.driver}) · ${card.device ?? 'detected, no verified backend'} · ${gpu?.freeMiB ?? '?'}/${card.vramMiB ?? '?'} MiB VRAM free${card.computeCapability ? ' · compute ' + card.computeCapability : ''}${card.nvfp4 ? ' · NVFP4' : ''}${gpu?.temperatureC != null ? ' · ' + gpu.temperatureC + '°C' : ''}`;
     }),
     `  Inference runtimes: ${hw.runtimes.join(', ') || 'none detected'}`,
   ].join('\n');
@@ -226,6 +236,33 @@ export async function capabilities(
   };
 }
 
+/** A worker can verify its hardware before enrollment. A local probe can
+ * never assert permissions or name machines from an unvalidated fleet. */
+export async function localCapabilities(run: Runner): Promise<CommandOutcome> {
+  const data = await probe(await probeScript(), run);
+  const base = { version: 1, command: 'capabilities', local: true };
+  if (!data || Math.abs(Date.now() / 1000 - data.sampledAt) > 30)
+    return {
+      exitCode: 1,
+      data: { ...base, ok: false },
+      text: 'No fresh local Ubuntu worker sample.',
+    };
+  const {
+    sampledAt,
+    capabilities,
+    availability: { inference: _metrics, ...availability },
+  } = data;
+  return {
+    exitCode: 0,
+    data: { ...base, ok: true, sampledAt, capabilities, availability },
+    text: renderSample(
+      'Local worker · fleet policy unknown',
+      capabilities,
+      availability
+    ),
+  };
+}
+
 export function registerCapabilities(
   program: Command,
   complete: (result: CommandOutcome) => void
@@ -241,7 +278,14 @@ export function registerCapabilities(
       (id: string, ids: string[]) => [...ids, id],
       []
     )
-    .action(async ({ node }: { node: string[] }) =>
-      complete(await capabilities(fleet, node, inventoryServices(runCommand)))
-    );
+    .option('--local', 'Probe this Ubuntu worker without loading fleet policy')
+    .action(async ({ node, local }: { node: string[]; local?: boolean }) => {
+      if (local && node.length)
+        throw new FleetUsageError('Choose either --local or --node.');
+      complete(
+        local
+          ? await localCapabilities(runCommand)
+          : await capabilities(fleet, node, inventoryServices(runCommand))
+      );
+    });
 }

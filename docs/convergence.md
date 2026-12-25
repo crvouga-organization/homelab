@@ -100,4 +100,5 @@ recovering these files from fleet state.
 
 The manager switches a running desktop to its verified release with `ansible/macos/t3-activate.yml` when its release differs from the selected nightly. The same release stays running, including a copy that is not the managed path. A converge started inside the desktop schedules activation in a detached Ansible job (`T3_DESKTOP_ACTIVATION_SCHEDULED`). The job waits for converge and active turns to finish, then restarts T3 and verifies the running release.
 
-`ansible/macos/legacy-monitoring.yml` applies only the guarded legacy monitoring retirement through `converge --only legacy-monitoring`; `--dry-run` uses Ansible check mode. It verifies the replacement process before and after retiring the exact predecessor, without restarting it.
+The manager playbook retires replaced monitoring jobs after verifying
+that the new process is running and confirms the same process survived cleanup.

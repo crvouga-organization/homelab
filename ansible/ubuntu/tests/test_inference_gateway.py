@@ -245,7 +245,9 @@ class Routing(unittest.TestCase):
     def test_capacity_and_health_precede_cost_and_degraded_slots_are_limited(self):
         first, second = self.router.sessions.values()
         first.node.update(rented=True, hourlyRate=1, currency="USD")
-        first.status["models"]["small"].update(loaded=True, stats=dict(generatedTokensPerSecond=250))
+        first.status["models"]["small"].update(loaded=True, engine="vllm")
+        self.assertIsNone(self.router.speed(("first", "small")))
+        first.status["models"]["small"]["stats"] = dict(vllm=dict(generatedTokensPerSecond=250))
         self.assertEqual(self.router.snapshot()["nodes"]["first"]["models"]["small"]["tokensPerSecond"], 250)
         with self.router.reserve("small", None, {}) as (owned, _):
             self.assertEqual(owned[0], "second")

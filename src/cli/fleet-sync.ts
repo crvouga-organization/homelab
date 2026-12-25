@@ -69,7 +69,6 @@ import { managerIdentity } from './fleet-sync-manager';
 import { inRunCheckout, managerRunScript, rehome } from './fleet-sync-checkout';
 import { workerCopyRefusal } from './fleet-sync-worker-copy';
 import { packageInfo } from '../package-info';
-import { retireLegacyMonitoring } from './legacy-monitoring';
 import {
   asksAncestry,
   asksMise,
@@ -135,8 +134,6 @@ export interface FleetSyncOptions {
   vaultPasswordLogin?: boolean;
   all?: boolean;
   schedule?: ScheduleAction;
-  /** `legacy-monitoring`: only retire the replaced manager monitoring job. */
-  only?: string;
   /** Internal: this revision already converged the whole fleet, so no canary
    * has to prove it first and every worker converges at once.
    */
@@ -201,7 +198,6 @@ export async function fleetSync(
       home: undefined,
     });
   if (options.schedule === 'status') return scheduleStatus(settings, run);
-  if (options.only) return onlyScope(options, settings, run);
   const sync = (request = options): Promise<CommandOutcome> =>
     managerSync(request, settings, {
       run,
@@ -964,11 +960,9 @@ async function offManager(
       `converge runs only on the manager (${definition.manager.id}), which is always a macOS machine; nothing was changed. Run it there, or from a worker that can SSH to the manager.`,
       revision ?? null
     );
-  // A scoped request is the manager's installed launcher's.
-  const runScript =
-    revision && !options.only
-      ? await managerRunScript(settings.workspace, revision, run)
-      : null;
+  const runScript = revision
+    ? await managerRunScript(settings.workspace, revision, run)
+    : null;
   const local = hostId(hostname());
   return forwardToManager(definition, options, revision, {
     spawn: forward,
@@ -1023,13 +1017,12 @@ function validate(options: FleetSyncOptions): void {
     throw new FleetUsageError(
       '--revision requires an exact lowercase 40-character commit SHA.'
     );
-  validateOnly(options);
   validateRollback(options);
   validateUnmerged(options);
   validateMeasure(options);
-  if (options.restartBusy && (options.only || options.schedule))
+  if (options.restartBusy && options.schedule)
     throw new FleetUsageError(
-      '--restart-busy applies to one full sync: it takes neither --only nor --schedule.'
+      '--restart-busy applies to one full sync: drop --schedule.'
     );
   validateAcceptance(options);
   validateMaintenance(options);
@@ -1039,22 +1032,19 @@ function validate(options: FleetSyncOptions): void {
     );
 }
 function validateAcceptance(options: FleetSyncOptions): void {
-  if (
-    options.failOnWarning &&
-    (options.only || options.schedule || options.measureMise)
-  )
+  if (options.failOnWarning && (options.schedule || options.measureMise))
     throw new FleetUsageError(
       '--fail-on-warning applies to a full sync or preview.'
     );
 }
 function validateUnmerged(options: FleetSyncOptions): void {
-  if (options.allowUnmerged && (options.only || options.schedule))
+  if (options.allowUnmerged && options.schedule)
     throw new FleetUsageError(
-      '--allow-unmerged applies to one sync a person starts: it takes neither --only nor --schedule.'
+      '--allow-unmerged applies to one sync a person starts: drop --schedule.'
     );
-  if (options.allowMiseDowngrade && (options.only || options.schedule))
+  if (options.allowMiseDowngrade && options.schedule)
     throw new FleetUsageError(
-      '--allow-mise-downgrade applies to one sync a person starts: it takes neither --only nor --schedule.'
+      '--allow-mise-downgrade applies to one sync a person starts: drop --schedule.'
     );
 }
 function validateMeasure(options: FleetSyncOptions): void {
@@ -1062,7 +1052,6 @@ function validateMeasure(options: FleetSyncOptions): void {
   const others = [
     options.rollback,
     options.schedule,
-    options.only,
     options.dryRun,
     options.apply,
     options.yes,
@@ -1082,12 +1071,9 @@ function validateMaintenance(options: FleetSyncOptions): void {
     throw new FleetUsageError(
       '--force only goes with --maintenance-reboot: it reboots a worker even while agent turns run.'
     );
-  if (
-    options.maintenanceReboot &&
-    (options.dryRun || options.schedule || options.only)
-  )
+  if (options.maintenanceReboot && (options.dryRun || options.schedule))
     throw new FleetUsageError(
-      '--maintenance-reboot reboots workers; it takes neither --dry-run, --schedule nor --only.'
+      'Use --maintenance-reboot without --dry-run or --schedule.'
     );
 }
 function validateRollback(options: FleetSyncOptions): void {
@@ -1096,25 +1082,6 @@ function validateRollback(options: FleetSyncOptions): void {
     throw new FleetUsageError(
       '--rollback chooses the revision itself: drop --revision and --schedule.'
     );
-  if (options.only)
-    throw new FleetUsageError(
-      '--rollback converges the whole fleet; it takes no --only.'
-    );
-}
-
-function validateOnly(options: FleetSyncOptions): void {
-  if (options.only !== undefined && options.only !== 'legacy-monitoring')
-    throw new FleetUsageError('--only takes one scope: legacy-monitoring.');
-  if (options.only && options.schedule)
-    throw new FleetUsageError('--only takes no --schedule.');
-}
-
-function onlyScope(
-  options: FleetSyncOptions,
-  _settings: Settings,
-  run: Runner
-): Promise<CommandOutcome> {
-  return retireLegacyMonitoring(options, run);
 }
 
 /** The workers that converged before this run. A fleet state written before

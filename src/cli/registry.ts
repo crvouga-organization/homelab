@@ -196,7 +196,7 @@ export const COMMANDS: CommandSpec[] = [
     [
       'capabilities',
       'Inspect worker capabilities and availability',
-      'Read-only inventory of detected accelerators, usable inference runtimes, allowed workloads and free resources. --node selects workers.',
+      'Read-only inventory of detected accelerators, usable inference runtimes, allowed workloads and free resources. --node selects workers. --local checks hardware without fleet configuration.',
       ['inventory', 'hardware', 'gpu', 'workloads', 'availability'],
     ],
     [

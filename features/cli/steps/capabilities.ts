@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import schema from '../../../schema/fleet.schema.json';
 import { conforms } from '../../core/support/json-schema';
-import { capabilities } from '../../../src/cli/capabilities';
+import { capabilities, localCapabilities } from '../../../src/cli/capabilities';
 import {
   selectReplicas,
   retainedReplicas,
@@ -257,5 +257,46 @@ Given(
   (world, id: string, amount: number, currency: string) => {
     const worker = workersOf(state(world).doc).find((w) => w['id'] === id)!;
     worker['billing'] = { hourlyRate: amount, currency };
+  }
+);
+
+Given(
+  'an unenrolled worker with {int} CPUs and {int} MiB of RAM',
+  (world, cores: number, ramMiB: number) => {
+    state(world).commands.answer('/usr/bin/python3 -I -', () =>
+      succeeded(
+        JSON.stringify({
+          sampledAt: Date.now() / 1000,
+          policy: { workloads: ['private output'] },
+          capabilities: {
+            architecture: 'x86_64',
+            cores,
+            ramMiB,
+            accelerators: [],
+            runtimes: [],
+          },
+          availability: {
+            availableMiB: 1000,
+            load1: 1,
+            freeDiskMiB: 2000,
+            devices: [],
+          },
+        })
+      )
+    );
+  }
+);
+
+When('the operator inspects only local hardware', async (world) => {
+  world.outcome = await localCapabilities(state(world).commands.run);
+});
+
+Then(
+  'the local probe claims no fleet permissions and makes no SSH calls',
+  (world) => {
+    expect(world.outcome?.data).not.toHaveProperty('policy');
+    expect(state(world).commands.calls.map(({ command }) => command)).toEqual([
+      ['/usr/bin/python3', '-I', '-'],
+    ]);
   }
 );

@@ -62,7 +62,7 @@ const model = z.object({
   building: z.boolean().default(false),
   bytes: z.number(),
   downloadedBytes: z.number(),
-  tokensPerSecond: z.number(),
+  tokensPerSecond: z.number().nonnegative().nullable(),
   placement: z.record(z.string(), z.unknown()).optional(),
   artifact: z.record(z.string(), z.unknown()).optional(),
 });

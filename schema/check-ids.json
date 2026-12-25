@@ -2014,7 +2014,7 @@
     },
     {
       "id": "worker:idle",
-      "meaning": "An active worker runs an agent turn, or has run one within fleet.json's parking.idleAfterHours; warns once it has been idle longer.",
+      "meaning": "Warns when a development worker without an anchor role, CI runners or inference placement exceeds parking.idleAfterHours without an agent turn.",
       "severity": "advisory",
       "repair": {
         "manual": "Whether a worker runs is the operator’s choice: park it with park or resume it with resume."

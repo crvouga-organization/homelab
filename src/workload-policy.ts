@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { WORKLOADS, workloadsFor } from '../bootstrap/worker-workloads';
 import { isEphemeralGpuWorker } from './rental/types';
-import type { MachineDefinition } from './definition';
+import type { FleetDefinition, MachineDefinition } from './definition';
+import { hasWorkerRunners } from './github/policy';
 
 export const workloadFields = {
   workloads: z
@@ -36,4 +37,18 @@ export function inferenceAdmission(worker?: MachineDefinition) {
     ...(hourlyRate !== undefined && { hourlyRate }),
     ...(currency && { currency }),
   };
+}
+
+/** Lack of T3 turns is evidence of idleness only for a development worker
+ * with no other assigned service or build queue. */
+export function canParkForAgentInactivity(
+  definition: FleetDefinition,
+  worker: MachineDefinition
+): boolean {
+  return (
+    workloadsFor(worker).includes('development') &&
+    definition.anchor !== worker.id &&
+    !Object.hasOwn(definition.services.inference?.nodes ?? {}, worker.id) &&
+    !hasWorkerRunners(definition, worker.id)
+  );
 }

@@ -724,7 +724,7 @@ export async function managerLegacyAgents(
         summary: `MANAGER_LEGACY_AGENTS_REMAIN ${remaining.join(', ')}`,
         remedy: {
           action:
-            'Run converge to retire replaced and retired LaunchAgents. For monitoring only, preview with homelab converge --only legacy-monitoring --dry-run, then omit --dry-run; the replacement must remain running.',
+            'Run converge to retire superseded LaunchAgents. The replacement monitoring process must stay running.',
         },
       }
     : {

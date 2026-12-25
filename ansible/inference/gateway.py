@@ -60,6 +60,13 @@ class Router:
         slots = self.routes[key]["slots"]
         return max(1, slots // 2) if state.get("degraded") else slots
 
+    def speed(self, key):
+        name, model = key
+        state = self.sessions[name].status.get("models", {}).get(model, {})
+        if state.get("engine") == "vllm":
+            return state.get("stats", {}).get("vllm", {}).get("generatedTokensPerSecond")
+        return self.metrics[key]["tokensPerSecond"]
+
     def node_snapshot(self, name):
         session = self.sessions[name]
         age = time.monotonic() - session.sampled
@@ -84,9 +91,7 @@ class Router:
             models[model] = dict(state, health=health, effectiveSlots=slots,
                                  **{k: v for k, v in stats.items()
                                     if k not in ("last", "retry", "backoff", "probing")})
-            speed = state.get("stats", {}).get("generatedTokensPerSecond")
-            if speed is not None:
-                models[model]["tokensPerSecond"] = speed
+            models[model]["tokensPerSecond"] = self.speed(key)
         # One bad model should not sideline healthy siblings.
         states = {m["health"] for m in models.values()}
         health = next((s for s in ("healthy", "degraded", "busy", "recovering") if s in states), "unavailable")
@@ -275,9 +280,9 @@ class Router:
             m = self.metrics[key]
             session = self.sessions[key[0]]
             state = session.status.get("models", {}).get(model, {})
-            speed = state.get("stats", {}).get("generatedTokensPerSecond", m["tokensPerSecond"])
+            speed = self.speed(key) or 0
             return (bool(state.get("degraded")), bool(session.node.get("rented")),
-                    m["active"] / self.slots(key), not state.get("loaded"), -speed, m["last"])
+                    not state.get("loaded"), m["active"] / self.slots(key), -speed, m["last"])
 
         with self.lock:
             until = time.monotonic() + 3

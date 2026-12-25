@@ -71,16 +71,23 @@ Given(
         const node = rows[0]!;
         return Response.json({
           node: worker,
-          ...(node['health'] && {
-            health: node['health'],
-            sampledAt: Date.now() / 1000 - Number(node['age'] ?? 0),
-          }),
+          health:
+            node['health'] === 'missing'
+              ? undefined
+              : node['health'] || 'healthy',
+          sampledAt:
+            node['age'] === 'missing'
+              ? undefined
+              : Date.now() / 1000 - Number(node['age'] ?? 0),
           rented: node['rented'] === 'true',
           hourlyRate: node['rate'] ? Number(node['rate']) : undefined,
           currency: node['currency'],
           models: rows.map((row) => ({
             id: row['model'],
-            health: row['model health'] || row['health'],
+            health:
+              row['model health'] === 'missing'
+                ? undefined
+                : row['model health'] || row['health'] || 'healthy',
             loaded: row['loaded'] === 'true',
             ...(row['reclaim'] && { reclaim: row['reclaim'] === 'true' }),
             active: Number(row['active']),

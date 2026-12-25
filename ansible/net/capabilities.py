@@ -142,12 +142,12 @@ def edge_node(now):
     if not number(sampled) or not 0 <= now - sampled <= 45 or len(nodes) != 1:
         return None
     node = obj(next(iter(nodes.values())))
-    sampled = node.get("sampledAt", sampled)
+    sampled = node.get("sampledAt")
     if not number(sampled) or not 0 <= now - sampled <= 45:
         return None
-    if not isinstance(node.get("models"), dict) or not isinstance(node.get("hardware"), dict):
+    if node.get("health") not in HEALTH or not isinstance(node.get("models"), dict) or not isinstance(node.get("hardware"), dict):
         return None
-    return dict(node, sampledAt=sampled)
+    return node
 
 
 def inference(node, hardware):
@@ -157,8 +157,7 @@ def inference(node, hardware):
     for key in ("building", "draining", "rented"):
         if type(node.get(key)) is bool:
             result[key] = node[key]
-    if node.get("health") in HEALTH:
-        result["health"] = node["health"]
+    result["health"] = node["health"]
     return result
 
 
@@ -257,7 +256,7 @@ def nvidia(cards, devices):
         if bus in cards and (cards[bus]["driver"] != "nvidia" or cards[bus]["device"]):
             continue
         card = cards[bus] = accelerator(name, "nvidia", integer(total))
-        card.update(backend="cuda", device=device, nvfp4=int(capability.split(".")[0]) >= 10)
+        card.update(backend="cuda", device=device, computeCapability=capability, nvfp4=int(capability.split(".")[0]) >= 10)
         devices[device] = dict(device=device, freeMiB=integer(free), temperatureC=integer(temp, 150),
                                utilization=integer(busy, 100))
 

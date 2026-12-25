@@ -78,7 +78,7 @@ find_spec = lambda name: None
         self.card("0000:43:00.0", "1002", "1234", None, "030200")
         self.executable(self.bin / "nvidia-smi",
                         "echo '0, 00000000:42:00.0, NVIDIA GT 710, 3.5, 1024, 700, 30, 0'")
-        self.snapshot(hardware={"devices": ["CUDA0"]}, models={})
+        self.snapshot(sampledAt=999, health="healthy", hardware={"devices": ["CUDA0"]}, models={})
         result = self.sample()
         self.assertEqual(result["capabilities"]["accelerators"], [
             dict(name="NVIDIA GK208B [GeForce GT 710]", driver="nouveau", backend=None,
@@ -100,7 +100,7 @@ echo "2, 0000:db:00.0, NVIDIA GB10, 12.1, [N/A], [N/A], N/A, [N/A]"
         result = self.sample()
         cards = result["capabilities"]["accelerators"]
         self.assertEqual(cards[0], dict(name="NVIDIA GeForce RTX 5090", driver="nvidia", backend="cuda",
-                                        device="CUDA0", vramMiB=32607, nvfp4=True))
+                                        device="CUDA0", vramMiB=32607, computeCapability="12.0", nvfp4=True))
         self.assertEqual([c["nvfp4"] for c in cards], [True, False, True])
         self.assertIsNone(cards[2]["vramMiB"])
         self.assertEqual(result["availability"]["devices"], [
@@ -158,13 +158,20 @@ def hardware():
         self.assertEqual(result["availability"]["devices"][0]["freeMiB"], 0)
         self.assertFalse((installed / "__pycache__").exists())
 
-    def test_legacy_snapshot_keeps_its_timestamp_and_aggregate_metrics_off_individual_cards(self):
-        self.snapshot(models={}, hardware=dict(devices=["Vulkan0", "Vulkan1"], gpuUtilization=97,
+    def test_incomplete_origin_data_cannot_advertise_a_backend(self):
+        for fields in (dict(sampledAt=999), dict(health="healthy")):
+            self.snapshot(hardware=dict(devices=["Vulkan0"]), models={}, **fields)
+            result = self.sample()
+            self.assertNotIn("inference", result["availability"])
+            self.assertEqual(result["capabilities"]["accelerators"], [])
+
+    def test_aggregate_metrics_stay_off_individual_cards(self):
+        self.snapshot(health="healthy", sampledAt=999, models={}, hardware=dict(devices=["Vulkan0", "Vulkan1"], gpuUtilization=97,
                                               vramMiB=8192, deviceFreeMiB={"Vulkan1": 4000}))
         result = self.sample()
         metrics = result["availability"]["inference"]
         self.assertEqual(metrics["sampledAt"], 999)
-        self.assertNotIn("health", metrics)
+        self.assertEqual(metrics["health"], "healthy")
         self.assertEqual(metrics["hardware"]["gpuUtilization"], 97)
         self.assertEqual([c["vramMiB"] for c in result["capabilities"]["accelerators"]], [None, None])
         self.assertEqual(result["availability"]["devices"], [

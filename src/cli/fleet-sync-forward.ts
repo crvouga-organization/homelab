@@ -213,8 +213,7 @@ function handOffFailure(
  * Either way the manager is first asked whether the default branch holds the
  * revision and whether it would replace the mise of the manager or of a
  * worker the request converges with an older one, and is told what selected
- * it. An accounts-only request names no
- * revision, so it is the installed launcher's and nothing is asked.
+ * it.
  */
 export function managerCommand(
   definition: FleetDefinition,
@@ -228,7 +227,7 @@ export function managerCommand(
   } = {}
 ): string[] {
   const { script: runScript = null, selection } = remote;
-  const revision = pinned(options, selected);
+  const revision = selected;
   const { manager } = definition;
   const target: FleetNode = {
     id: manager.id,
@@ -325,7 +324,6 @@ export const HAND_OFF: {
   node: '--node',
   canary: '--canary',
   schedule: '--schedule',
-  only: '--only',
   all: '--all',
   vaultPasswordLogin: '--vault-password-login',
   restartBusy: '--restart-busy',
@@ -361,17 +359,6 @@ export const HAND_OFF: {
   replaces: INTERNAL,
 };
 
-/** The revision a hand-off pins the manager's run to. An accounts-only
- * request pins none: it moves no machine to a revision, so the manager's
- * installed launcher runs it, as when it is started on the manager.
- */
-function pinned(
-  options: FleetSyncOptions,
-  revision: string | undefined
-): string | undefined {
-  return options.only ? undefined : revision;
-}
-
 /** The flags of a request, for the run of the revision's own code. That code
  * may be older than a flag, so --allow-unmerged and --allow-mise-downgrade
  * are not among them: the run that hands the request on answers for them,
@@ -392,8 +379,7 @@ export function forwardedFlags(
   options: FleetSyncOptions,
   revision: string | undefined
 ): string[] {
-  const named = pinned(options, revision);
-  const flags = named ? ['--revision', named] : [];
+  const flags = revision ? ['--revision', revision] : [];
   for (const [option, flag] of Object.entries(HAND_OFF)) {
     if (typeof flag !== 'string') continue;
     flags.push(

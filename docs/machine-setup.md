@@ -14,7 +14,7 @@ install the toolchain.
 
 ### New machine
 
-A manager or a worker is set up by `sync`, run from the published
+A manager or a worker is set up by `converge`, run from the published
 package ([README](../README.md#quickstart)): it checks out the revision on the
 machine and runs `bootstrap/bootstrap.sh` from that checkout. Nothing is
 downloaded and run by hand.
@@ -143,7 +143,7 @@ railway login
 
 Only sign into providers the task actually needs. On fleet machines the Git
 identity and the GitHub credential helper come from the `git` block of
-`fleet.json`: `sync` writes them in `~/.config/git/config` and checks
+`fleet.json`: `converge` writes them in `~/.config/git/config` and checks
 them as `worker:git-identity` and `worker:git-push-auth`. The helper
 `gh auth setup-git` writes in `~/.gitconfig` may stay; a `user.name`,
 `user.email` or other GitHub helper there wins over the block and fails
@@ -329,7 +329,7 @@ the server restarts into them at the first idle check (`t3:running-version`,
 `t3:policy-loaded`). The server prints a one-time pairing token to its own
 journal at start, as `t3 serve` does anywhere; homelab never reads it.
 Pairing is done from the manager: by a person the first time, and by
-`replace` or the next `sync` for a machine that replaces a
+`replace` or the next `converge` for a machine that replaces a
 worker. Private routing and paired execution require separate evidence.
 
 The baseline also removes the desktop an Ubuntu Desktop image brings and
@@ -363,19 +363,13 @@ is not a reason to skip drift inspection.
 ### T3 project actions
 
 Project scripts use `bash bootstrap/project-action.sh ACTION` from the checkout.
-`ACTION` is the homelab command: `converge`, `converge-local`, `check`,
-`tailnet`, `state`, `repair`, `workers`. Label each T3 script
-`Homelab: Command words` (`Homelab: Sync` runs `converge`).
+Use the homelab command name for `ACTION`. Supported actions are
+`converge`, `check`, `capabilities`, `tailnet`, `state`, `repair` and
+`workers`. For the worker audit run `check --workers`.
 
-`converge` and `converge-local` select the current checkout HEAD as their
-exact revision. A caller that already passed `--revision` or `--rollback`
-keeps that choice, and so does `--schedule` or `--only`. Extra arguments
-such as `--dry-run` are forwarded. `sync` is the same action as `converge`.
-
-`check` runs `homelab check`. `status` runs `homelab check --workers`, the
-canonical worker audit that reports excluded service hosts, unless the caller
-already passed `--local`, `--workers`, `--tailnet`, `--node` or `--all`.
-`repair` previews and does not apply. Each invocation runs the shared
+`converge` selects the current checkout HEAD unless the caller sets
+`--revision`, `--rollback` or `--schedule`. Extra arguments such as
+`--dry-run` are forwarded. `repair` previews and does not apply. Each invocation runs the shared
 bootstrap first, reusing installed locked tools. `warm` performs only that
 setup. Setup may install tools on first use.
 

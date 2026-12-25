@@ -518,7 +518,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'worker:github-sync':
     'The worker is signed in to GitHub from the stored credential as the declared login.',
   'worker:idle':
-    "An active worker runs an agent turn, or has run one within fleet.json's parking.idleAfterHours; warns once it has been idle longer.",
+    'Warns when a development worker without an anchor role, CI runners or inference placement exceeds parking.idleAfterHours without an agent turn.',
   'worker:manifest':
     'A worker is made of what the declared pins and a fresh build of the same revision are made of.',
   'worker:package:*':

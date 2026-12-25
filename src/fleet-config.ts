@@ -56,7 +56,7 @@ export function definitionSource(
 ): DefinitionSource {
   const root = stateRoot(env, home);
   const copy = definitionPath(root);
-  const named = env['HOMELAB_CONFIG'] || env['DEVFLEET_CONFIG'];
+  const named = env['HOMELAB_CONFIG'];
   // A homelab command names the state's copy for the commands it starts.
   const inherited = named === copy && isOperator();
   if (named && !inherited) return { kind: 'file', path: named };

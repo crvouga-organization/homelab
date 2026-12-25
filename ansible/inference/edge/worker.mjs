@@ -79,20 +79,16 @@ async function status(origin) {
     if (!reply.ok) return [];
     const data = await reply.json();
     if (data.node !== origin.id || !Array.isArray(data.models)) return [];
-    // Older origins already filter their own samples. During a rolling
-    // upgrade, require fresh timestamps whenever health is advertised.
-    if (data.health !== undefined || data.sampledAt !== undefined) {
-      const age = Date.now() / 1000 - data.sampledAt;
-      if (
-        !serving.has(data.health) ||
-        !Number.isFinite(age) ||
-        age < -5 ||
-        age >= 45
-      )
-        return [];
-    }
+    const age = Date.now() / 1000 - data.sampledAt;
+    if (
+      !serving.has(data.health) ||
+      !Number.isFinite(data.sampledAt) ||
+      age < -5 ||
+      age >= 45
+    )
+      return [];
     return data.models
-      .filter((model) => serving.has(model.health ?? data.health ?? 'healthy'))
+      .filter((model) => serving.has(model.health))
       .map((model) => ({
         ...model,
         origin,

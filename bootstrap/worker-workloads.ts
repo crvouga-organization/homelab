@@ -11,6 +11,12 @@ export type Workload = (typeof WORKLOADS)[number];
 const record = (item: unknown): item is Record<string, unknown> =>
   item !== null && typeof item === 'object' && !Array.isArray(item);
 
+/** The existing rental marker also constrains credentials, the canary and the anchor. */
+export function isEphemeralGpuWorker(worker: unknown): boolean {
+  const labels = record(worker) ? worker['labels'] : undefined;
+  return record(labels) && labels['role'] === 'ephemeral-gpu';
+}
+
 export function workloadsFor(worker: unknown): readonly Workload[] {
   if (!record(worker)) return WORKLOADS;
   const requested = worker['workloads'];
@@ -18,9 +24,7 @@ export function workloadsFor(worker: unknown): readonly Workload[] {
     return WORKLOADS.filter(
       (name) => Array.isArray(requested) && requested.includes(name)
     );
-  const labels = worker['labels'];
-  if (record(labels) && labels['role'] === 'ephemeral-gpu')
-    return ['inference'];
+  if (isEphemeralGpuWorker(worker)) return ['inference'];
   return WORKLOADS;
 }
 
