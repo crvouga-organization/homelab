@@ -112,6 +112,16 @@ that. Start it with this to leave them out and to show the speed of each reply:
 DEFAULT_MODEL_METADATA='{"capabilities":{"builtin_tools":false,"usage":true}}'
 ```
 
+## Dedicated inference machines
+
+Set `keepOneLoaded: true` on a node under `services.inference.nodes` to
+keep the last requested model warm. This ignores the idle timeout for that
+node. A switch waits for active requests to finish or returns busy. The old
+model exits before the next one loads, even if both would fit. Each model
+can still serve concurrent requests up to its slot limit. Low memory, engine
+failure, explicit unload and service shutdown can still release the model.
+The setting does not affect rental expiration or billing.
+
 ## Change models without a converge
 
 A worker with an inference origin loads a model on its first request and

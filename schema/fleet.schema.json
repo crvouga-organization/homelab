@@ -624,6 +624,7 @@
                     "minimum": 1,
                     "maximum": 16777216
                   },
+                  "keepOneLoaded": { "type": "boolean" },
                   "models": {
                     "maxItems": 128,
                     "type": "array",

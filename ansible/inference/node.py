@@ -193,7 +193,8 @@ class Node:
             pressure = memory()[1] < self.config["reserveMiB"]
             for model in list(self.engines):
                 if not self.active[model] and (
-                    time.monotonic() - self.last[model] >= self.specs[model]["idleSeconds"]
+                    (not self.config.get("keepOneLoaded") and
+                     time.monotonic() - self.last[model] >= self.specs[model]["idleSeconds"])
                     or pressure or not self.engines[model].healthy()
                 ):
                     self.stop(model)
@@ -201,7 +202,12 @@ class Node:
     def make_room(self, needed, *, targeted):
         # Plan the whole eviction before stopping anything. With an active
         # generation the remaining budget may be too small even after eviction.
-        spare = self.config["budgetMiB"] - sum(self.specs[m]["memoryMiB"] for m in self.engines)
+        # A dedicated node reserves its entire capacity for one model.
+        budget = self.config["budgetMiB"]
+        if self.config.get("keepOneLoaded"):
+            targeted = True
+            budget = min(budget, needed)
+        spare = budget - sum(self.specs[m]["memoryMiB"] for m in self.engines)
         if spare >= needed:
             return
         if not targeted:

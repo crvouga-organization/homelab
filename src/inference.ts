@@ -136,6 +136,7 @@ const node = z.strictObject({
   reserveMiB: z.int().min(0).max(16777216),
   cacheMiB: z.int().min(1).max(16777216).optional(),
   budgetMiB: z.int().min(1).max(16777216),
+  keepOneLoaded: z.boolean().optional(),
   models: z.array(model).max(128),
 });
 
