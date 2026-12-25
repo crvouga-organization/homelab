@@ -9,6 +9,9 @@ ExecStart=/usr/bin/sudo -n -u {{ edge_user }} -g render -- /usr/bin/env XDG_RUNT
 {% else %}
 ExecStart=/usr/bin/python3 -B {{ edge_root }}/origin.py
 {% endif %}
+# Let the HTTP origin finish admitted calls before systemd reaps its engines.
+KillMode=mixed
+TimeoutStopSec=600
 Restart=on-failure
 RestartSec=5
 UMask=0077

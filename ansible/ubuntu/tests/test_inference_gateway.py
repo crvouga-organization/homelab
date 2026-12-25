@@ -232,6 +232,23 @@ class Nodes(unittest.TestCase):
         self.node.expire()
         self.assertFalse(self.node.engines)
 
+    def test_only_a_requested_recovery_can_replace_an_idle_dedicated_model(self):
+        self.node.config["keepOneLoaded"] = True
+        self.hardware.return_value = {"deviceFreeMiB": {"Vulkan0": 4096}}
+        self.engine.chat.return_value = [b"ok"]
+        stream = self.node.run("chat", "small", {})
+        next(stream)
+        with self.assertRaises(node.Busy):
+            list(self.node.run("recover", "large", {"switch": True}))
+        stream.close()
+        with self.assertRaises(node.Busy):
+            list(self.node.run("recover", "large", None))
+        self.engine.close.assert_not_called()
+        with patch.object(node, "probe") as probe:
+            list(self.node.run("recover", "large", {"switch": True}))
+            probe.assert_called_once()
+        self.assertEqual(list(self.node.engines), ["large"])
+
     def test_only_explicit_switch_can_replace_an_idle_model(self):
         self.hardware.return_value = {"deviceFreeMiB": {"Vulkan0": 4096}}
         self.engine.chat.return_value = [b"ok"]
@@ -824,6 +841,99 @@ sys.stdin.read()
                         conn.close()
                 finally:
                     server.shutdown()
+
+    def test_requested_switch_verifies_a_failed_model_before_serving_the_stream(self):
+        session = self.router.sessions["first"]
+        session.node.update(keepOneLoaded=True)
+        large = dict(session.node["models"][0], model="large")
+        session.node["models"].append(large)
+        self.router.routes["first", "large"] = large
+        models = session.status["models"]
+        models["large"] = {"cached": True, "loaded": True}
+        stats = self.router.metrics["first", "small"]
+        stats.update(backoff=15, retry=time.monotonic() + 15)
+        release = threading.Event()
+        actions = []
+
+        def rpc(action, model, body=None, **kwargs):
+            actions.append((action, model, body))
+            if action == "recover":
+                release.wait(3)
+                models["large"]["loaded"] = False
+                models["small"]["loaded"] = True
+                return []
+            return [b"data: [DONE]\n\n"]
+
+        headers = {"Authorization": "Bearer origin", "X-Homelab-Reclaim": "true"}
+        with gateway.Server(("127.0.0.1", 0), origin.OriginHandler) as server:
+            server.node, server.token, server.admin = "first", b"Bearer origin", None
+            server.router = self.router
+            with ThreadPoolExecutor(1) as pool, patch.object(gateway, "LOOK", .01), \
+                    patch.object(session, "refresh"), patch.object(session, "rpc", rpc):
+                pool.submit(server.serve_forever, 0.01)
+                conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                def discovery():
+                    conn.request("GET", "/status", headers=headers)
+                    with conn.getresponse() as response:
+                        return {m["id"]: m for m in json.load(response)["models"]}
+                try:
+                    self.assertNotIn("small", discovery())
+                    stats["retry"] = 0
+                    self.router.schedule_recovery()
+                    with self.router.reserve("large", "first", {}):
+                        self.assertEqual(discovery()["small"]["health"], "busy")
+                    candidate = discovery()["small"]
+                    self.assertTrue(candidate["reclaim"])
+                    self.assertEqual(candidate["health"], "degraded")
+                    self.assertEqual(actions, [])
+                    body = {"model": "small", "stream": True}
+                    conn.request("POST", "/v1/chat/completions", json.dumps(body), headers)
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.readline(), b": waiting\n")
+                        self.assertEqual(actions, [("recover", "small", {"switch": True})])
+                        self.assertEqual(stats["requests"], 0)
+                        release.set()
+                        self.assertEqual(response.read(), b"\ndata: [DONE]\n\n")
+                    self.assertEqual(actions[1:], [("targeted-chat", "small", dict(body, max_tokens=2047))])
+                    self.assertEqual((stats["requests"], stats["recoveries"], self.router.queue), (1, 1, 0))
+                finally:
+                    release.set()
+                    conn.close()
+                    server.shutdown()
+
+    def test_origin_stop_waits_for_the_last_stream_to_finish(self):
+        session = self.router.sessions["first"]
+        release = threading.Event()
+
+        def rpc(*args, **kwargs):
+            yield b"data: {}\n\n"
+            release.wait(3)
+            yield b"data: [DONE]\n\n"
+
+        server = origin.OriginServer(("127.0.0.1", 0), origin.OriginHandler)
+        server.node, server.token, server.admin = "first", b"Bearer origin", None
+        server.router = self.router
+        with ThreadPoolExecutor(1) as pool, patch.object(session, "refresh"), patch.object(session, "rpc", rpc):
+            serving = pool.submit(server.serve_forever, 0.01)
+            conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+            try:
+                conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small", "stream": True}),
+                             {"Authorization": "Bearer origin", "X-Homelab-Reclaim": "true"})
+                with conn.getresponse() as response:
+                    self.assertEqual(response.readline(), b"data: {}\n")
+                    server.stop()
+                    serving.result(timeout=2)
+                    closed = pool.submit(server.server_close)
+                    with self.assertRaises(TimeoutError):
+                        closed.result(timeout=.1)
+                    release.set()
+                    self.assertEqual(response.read(), b"\ndata: [DONE]\n\n")
+                    closed.result(timeout=2)
+            finally:
+                release.set()
+                conn.close()
+                server.shutdown()
+                server.server_close()
 
     def test_origin_keeps_a_queued_stream_alive_until_startup_finishes(self):
         session = self.router.sessions["first"]

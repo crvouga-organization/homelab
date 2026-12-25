@@ -209,6 +209,13 @@ whichever is smaller. Truncated answers fail the probe. Repeated probe
 failures back off to five minutes. Recovery continues independently of
 any one client's retry limit. A partially delivered answer is never replayed.
 
+On a dedicated worker, background probes leave the warm model in place.
+After cooldown, the edge can request a switch to a failed model as a last
+resort. The origin waits for the current model to become idle, then runs the
+same synthetic probe before admitting the waiting stream. A failed probe
+keeps the client prompt out of the engine. Non-streaming callers can retry
+after the probe finishes.
+
 If a model download fails or an engine variant is missing, the worker
 tries again after one minute, then five minutes, then every 30 minutes until
 the artifacts are ready. Adding a model wakes the worker immediately.

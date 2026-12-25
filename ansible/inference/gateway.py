@@ -24,6 +24,7 @@ STALE = 45
 HOT_C = 85
 KV_LIMIT = .95
 COOLDOWN = 15
+QUEUE_LIMIT = 8
 
 
 class Router:
@@ -122,24 +123,40 @@ class Router:
                 pass
             time.sleep(10)
 
-    def schedule_recovery(self):
-        # At most one probe per node. Never displace another model for a
-        # probe, or allow a client request to serve as one.
+    def recovery_capacity(self, key, *, switch=True):
+        """Only an explicit switch may replace a warm sibling to run a probe."""
+        name, model = key
+        session = self.sessions.get(name)
+        if not session or key not in self.routes or (switch and not session.node.get("keepOneLoaded")):
+            return None
+        stats = self.metrics[key]
+        state = session.status.get("models", {}).get(model, {})
+        if stats["retry"] > time.monotonic() or not (
+                stats["backoff"] or stats["probing"] or state.get("startFailed")):
+            return None
+        capacity = self.capacity(key, targeted=switch, probe=True)
+        if capacity == "unavailable":
+            return None
+        if stats["probing"] or stats["active"] or state.get("active") or capacity == "busy":
+            return "busy"
+        return "degraded"
+
+    def schedule_recovery(self, requested=None):
+        # Only a request for this model authorizes replacing an idle sibling.
+        # The probe itself is always synthetic and runs once per node.
         with self.lock:
             probing = {name for (name, _), stats in self.metrics.items() if stats["probing"]}
-            for key in self.routes:
-                name, model = key
-                state = self.sessions[name].status.get("models", {}).get(model, {})
-                stats = self.metrics[key]
-                if (name in probing or stats["active"] or state.get("active")
-                        or not (stats["backoff"] or state.get("startFailed"))
-                        or stats["retry"] > time.monotonic() or not self.ready(key, probe=True)):
+            switch = requested is not None
+            for key in (requested,) if switch else self.routes:
+                name = key[0]
+                if name in probing or self.recovery_capacity(key, switch=switch) != "degraded":
                     continue
+                stats = self.metrics[key]
                 stats["probing"] = True
                 probing.add(name)
-                threading.Thread(target=self.recover, args=(key, stats), daemon=True).start()
+                threading.Thread(target=self.recover, args=(key, stats, switch), daemon=True).start()
 
-    def recover(self, key, stats):
+    def recover(self, key, stats, switch):
         name, model = key
         session = self.sessions[name]
         with self.lock:
@@ -149,7 +166,8 @@ class Router:
                 return
         try:
             startup = VLLM_START_SECONDS if spec.get("engine") == "vllm" else 180
-            list(session.rpc("recover", model, timeout=startup + 60))
+            options = {"body": {"switch": True}} if switch else {}
+            list(session.rpc("recover", model, timeout=startup + 60, **options))
             session.refresh()
             state = session.status.get("models", {}).get(model, {})
             if not state.get("cached") or state.get("failed") or state.get("startFailed"):
@@ -203,7 +221,7 @@ class Router:
         available = session.node["budgetMiB"] - s["memoryMiB"]
         if session.node.get("keepOneLoaded"):
             # Choosing another model on a dedicated node authorizes a switch.
-            targeted = not probe
+            targeted = targeted or not probe
             available = min(available, 0)
         def occupied(other):
             usage = self.metrics[name, other["model"]]
@@ -299,8 +317,12 @@ class Router:
             until = time.monotonic() + (VLLM_START_SECONDS if waiting else 3)
             while True:
                 ready = [k for k in candidates if self.ready(k, targeted=target is not None)]
-                if not ready and not (waiting and any(
-                        self.capacity(k, targeted=target is not None) == "busy" for k in candidates)):
+                recovery = self.recovery_capacity((target, model)) if target and not ready else None
+                if recovery == "degraded" and (not waiting or (
+                        self.queue < QUEUE_LIMIT and time.monotonic() < until)):
+                    self.schedule_recovery((target, model))
+                if not ready and not (waiting and (recovery or any(
+                        self.capacity(k, targeted=target is not None) == "busy" for k in candidates))):
                     self.rejected += 1
                     raise Failure(503)
                 free = [k for k in ready if self.metrics[k]["active"] < self.slots(k)]
@@ -318,7 +340,7 @@ class Router:
                     stats = self.metrics[key]
                     break
                 remaining = until - time.monotonic()
-                if remaining <= 0 or self.queue >= 8:
+                if remaining <= 0 or self.queue >= QUEUE_LIMIT:
                     self.rejected += 1
                     raise Failure(429)
                 self.queue += 1
@@ -414,7 +436,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.started = self.streaming = True
 
-    def queue_node(self):
+    def queue_node(self, model):
         return None
 
     def route(self):
@@ -471,7 +493,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b": waiting\n\n")
                 last_beat = now
 
-        queue_node = self.queue_node() if stream else None
+        queue_node = self.queue_node(model) if stream else None
         with router.reserve(model, target, body, waiting=waiting if queue_node else None) as ((name, _), stats):
             if "max_tokens" not in body and "max_completion_tokens" not in body:
                 context = router.routes[name, model]["context"]
