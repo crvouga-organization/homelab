@@ -1,3 +1,4 @@
+import { allowsWorkload } from '../../bootstrap/worker-workloads';
 import type { FleetDefinition } from '../definition';
 import { FleetUsageError } from '../errors';
 import { mapBounded } from '../report';
@@ -232,7 +233,10 @@ export async function storeSharedToken(
     ]);
   const kept = await keep(store, token);
   if (kept[0]!.status === 'fail') return manager(kept);
-  const workers = await mapBounded(services.nodes, async (node) => ({
+  const developers = services.nodes.filter((node) =>
+    allowsWorkload(definition, node.id, 'development')
+  );
+  const workers = await mapBounded(developers, async (node) => ({
     node: node.id,
     checks: [await signInWorker(node, services.run)],
   }));

@@ -57,6 +57,31 @@
     install_pins:
       systemd-zram-generator: "{{ packages['systemd-zram-generator'] }}"
       systemd-oomd: "{{ packages['systemd-oomd'] }}"
+# Minimal Ubuntu images can omit zram. The only compatible modules are
+# those built for the booted kernel, which can differ from the snapshot.
+- name: Check whether the running kernel provides compressed swap
+  ansible.builtin.command:
+    argv: [/usr/sbin/modinfo, zram]
+  register: zram_module
+  changed_when: false
+  failed_when: false
+  check_mode: false
+- name: Install the missing modules at the exact version of the booted Ubuntu kernel
+  vars:
+    kernel_modules: 'linux-modules-{{ ansible_facts.kernel }}'
+  ansible.builtin.apt:
+    name: 'linux-modules-extra-{{ ansible_facts.kernel }}={{ ansible_facts.packages[kernel_modules][0].version }}'
+    state: present
+    install_recommends: false
+    lock_timeout: '{{ aptLockTimeoutSeconds }}'
+    allow_downgrade: false
+    allow_unauthenticated: false
+    fail_on_autoremove: true
+    policy_rc_d: 101
+  when:
+    - zram_module.rc != 0
+    - kernel_modules in ansible_facts.packages
+  register: zram_modules_installed
 - name: Declare compressed memory as the primary swap device
   ansible.builtin.copy:
     dest: /etc/systemd/zram-generator.conf
@@ -73,7 +98,7 @@
 - name: Start compressed swap and retain any disk swap for overflow
   ansible.builtin.systemd_service:
     name: dev-zram0.swap
-    daemon_reload: '{{ zram_config.changed }}'
+    daemon_reload: '{{ zram_config.changed or zram_modules_installed.changed }}'
     state: started
 - name: Declare reclaim tuning for compressed swap
   ansible.builtin.copy:

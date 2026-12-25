@@ -1,3 +1,4 @@
+import { allowsWorkload } from '../bootstrap/worker-workloads';
 import { convergeSingletons } from './anchor';
 import { convergeInferenceOrigin } from './inference-origin';
 import { workerVersion } from './t3/version';
@@ -148,21 +149,23 @@ export async function convergeLinux(
       configureWorkstation(root, run, node)
     ))
   );
-  checks.push(
-    ...(await attempt('git:configuration', () =>
-      convergeGitIdentity(root, fleet.git, run)
-    ))
-  );
-  checks.push(
-    ...(await attempt('worker:account-password', async () => [
-      await convergeAccountPassword(
-        root,
-        userInfo().username,
-        secretVia(run),
-        run
-      ),
-    ]))
-  );
+  if (allowsWorkload(fleet, node, 'development')) {
+    checks.push(
+      ...(await attempt('git:configuration', () =>
+        convergeGitIdentity(root, fleet.git, run)
+      ))
+    );
+    checks.push(
+      ...(await attempt('worker:account-password', async () => [
+        await convergeAccountPassword(
+          root,
+          userInfo().username,
+          secretVia(run),
+          run
+        ),
+      ]))
+    );
+  }
   checks.push(
     ...(await attempt('worker:readiness', () => workerReadiness(run, node)))
   );
@@ -222,6 +225,7 @@ async function applyBaseline(
   const user = userInfo();
   const features = workerFeatures(fleet, node);
   const runners = hasWorkerRunners(fleet, node);
+  const development = allowsWorkload(fleet, node, 'development');
   const ubuntu = resolve(root, 'ansible/ubuntu');
   return ubuntuBaseline(
     run,
@@ -249,13 +253,14 @@ async function applyBaseline(
         // Whether an overdue reboot may end agent turns (tasks/updates.yml).
         fleet_reboot_while_busy: rebootsWhileBusy(fleet),
         actions_runners: runners,
+        worker_development: development,
       }),
     },
     {
       name: 'ubuntu-baseline',
       sources: [ubuntu, resolve(root, 'ansible/github')],
       force,
-      verify: () => baselineServicesActive(run, features, runners),
+      verify: () => baselineServicesActive(run, features, runners, development),
     }
   );
 }
@@ -264,7 +269,8 @@ async function applyBaseline(
 async function baselineServicesActive(
   run: Runner,
   features: WorkerFeatures,
-  runners: boolean
+  runners: boolean,
+  development: boolean
 ): Promise<boolean> {
   const helper = await run(['test', '-x', ubuntuPolicy.actionsRunner.helper]);
   const runner = await run([
@@ -299,15 +305,12 @@ async function baselineServicesActive(
     ]);
     if (!image.ok) return false;
   }
-  const user = await run([
-    'systemctl',
-    '--user',
-    'is-active',
-    '--quiet',
-    'personal-worker-auth.timer',
-    'personal-worker-github.timer',
-  ]);
-  return user.ok;
+  const timerActive = async (name: string) =>
+    (await run(['systemctl', '--user', 'is-active', '--quiet', name])).ok;
+  return (
+    (await timerActive('personal-worker-auth.timer')) &&
+    (await timerActive('personal-worker-github.timer')) === development
+  );
 }
 
 /** A worker that was never logged in joins under its declared ID when the

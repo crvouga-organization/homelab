@@ -1,0 +1,45 @@
+---
+- name: Identify homelab's GitHub sign-in units by their descriptions
+  ansible.builtin.slurp:
+    src: '{{ development_home }}/.config/systemd/user/personal-worker-github.{{ item.kind }}'
+  loop:
+    - kind: timer
+      marker: Description=Keep this worker signed in to GitHub with the stored credential
+    - kind: service
+      marker: Description=Sign this worker in to GitHub from its stored credential
+  register: github_units
+  failed_when: false
+  no_log: true
+
+- name: Stop and disable the managed sign-in timer and its service
+  become: true
+  become_user: '{{ development_user }}'
+  environment:
+    XDG_RUNTIME_DIR: '/run/user/{{ development_uid }}'
+  ansible.builtin.systemd_service:
+    scope: user
+    name: 'personal-worker-github.{{ item.item.kind }}'
+    enabled: "{{ false if item.item.kind == 'timer' else omit }}"
+    state: stopped
+  loop: '{{ github_units.results }}'
+  when: item.item.marker in (item.content | default('') | b64decode)
+  no_log: true
+
+- name: Remove only managed GitHub sign-in units
+  ansible.builtin.file:
+    path: '{{ development_home }}/.config/systemd/user/personal-worker-github.{{ item.item.kind }}'
+    state: absent
+  loop: '{{ github_units.results }}'
+  when: item.item.marker in (item.content | default('') | b64decode)
+  no_log: true
+  register: github_units_removed
+
+- name: Reload user units after retiring GitHub sign-in
+  become: true
+  become_user: '{{ development_user }}'
+  environment:
+    XDG_RUNTIME_DIR: '/run/user/{{ development_uid }}'
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+  when: github_units_removed.changed

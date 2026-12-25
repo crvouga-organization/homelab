@@ -355,7 +355,7 @@ const found = (world: GithubWorld, id: string): Check => {
 };
 
 Then(
-  /^the check "([^"]+)" (passes|fails|warns|is skipped)$/,
+  /^the check "([^"]+)" (passes|fails|warns|is skipped|is not applicable)$/,
   (world, id: string, verdict: string) => {
     expect(found(world, id).status).toBe(
       (
@@ -364,6 +364,7 @@ Then(
           fails: 'fail',
           warns: 'warn',
           'is skipped': 'skip',
+          'is not applicable': 'not-applicable',
         } as const
       )[verdict as 'passes']
     );

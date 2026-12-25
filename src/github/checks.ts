@@ -1,3 +1,4 @@
+import { allowsWorkload } from '../../bootstrap/worker-workloads';
 import type { FleetDefinition } from '../definition';
 import type { SecretsProvider } from '../secrets';
 import type { Check, Runner } from '../types';
@@ -30,6 +31,14 @@ export async function githubChecks(
   input: GithubCheckInput
 ): Promise<Check[]> {
   const target = githubNode(input.definition, input.node);
+  if (!allowsWorkload(input.definition, target.node, 'development'))
+    return [
+      {
+        id: 'auth:github',
+        status: 'not-applicable',
+        summary: 'GitHub sign-in requires the development workload.',
+      },
+    ];
   const policy = githubPolicy(input.definition);
   const status = await run(['gh', 'auth', 'status', '--active'], {
     timeoutMs: 15_000,

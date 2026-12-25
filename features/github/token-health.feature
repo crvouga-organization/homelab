@@ -12,6 +12,21 @@ Feature: What a node's GitHub token can do, and for how long
     And the store holds "TOKEN_A_PRIVATE_0001" as "github-token"
     And it is "2026-11-11T12:00:00Z"
 
+  Rule: Only development workers need the fleet login
+
+    Scenario Outline: A renamed worker with only <workload> permission never contacts GitHub
+      Given the only workload of "worker-one" is "<workload>"
+      And the worker "worker-one" was renamed "worker-new"
+      When the GitHub checks run on "worker-one"
+      Then the check "auth:github" is not applicable
+      And 0 commands ran
+
+      Examples:
+        | workload       |
+        | inference      |
+        | ci             |
+        | infrastructure |
+
   Rule: The token holds the permissions the fleet declares
 
     Scenario: A token without the workflow scope fails, naming it
