@@ -20,6 +20,7 @@ Feature: The hub runs on the manager, and only there
         | curl … https://manager-mac-1.tail0a1b2c.ts.net:8443/api/health                                  | succeeds                         |
         | /bin/test -s /Users/dev/Library/Application Support/personal-beszel-tunnel/token                 | fails                            |
         | docker ps … --format {{.Names}}                                                                  | prints personal-beszel-cloudflared-1\n |
+        | docker inspect … personal-beszel-hub-1                                                         | prints AUTO_LOGIN=public-viewer@example.com\n |
         | curl … https://beszel.example.com/api/health                                                     | prints 200                       |
       And the playbook "hub-darwin.yml" succeeds
       And the playbook "hub-route-darwin.yml" succeeds
@@ -103,6 +104,13 @@ Feature: The hub runs on the manager, and only there
       And the second check passes
       And the summary of the second check contains "connector runs"
       And the first playbook run, "hub-darwin.yml", was not given the variable "beszel_tunnel_token"
+
+    Scenario: A hub running without AUTO_LOGIN fails, although it answers
+      A healthy hub that asks visitors to sign in is not converged: the
+      dashboard is public, so the running container must carry the value.
+      Given the command "docker inspect … personal-beszel-hub-1" prints "AUTO_LOGIN=\n"
+      When the hub is converged on the manager
+      Then the summary of the check is "BESZEL_AUTO_LOGIN_NOT_SET"
 
     Scenario: A scheduled run fails when no token can be read and none is kept
       Nobody is there to read a warning: the manager's schedule reports the

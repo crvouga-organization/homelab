@@ -57,7 +57,7 @@ export async function convergeAnchorHub(
       input: JSON.stringify({
         beszel_hub_url: hub,
         beszel_public_url: publicHubUrl(),
-        beszel_auto_login: autoLogin(definition),
+        beszel_auto_login: autoLogin(),
         ...(tunnel ? { beszel_tunnel_token: tunnel } : {}),
         ...(account
           ? {

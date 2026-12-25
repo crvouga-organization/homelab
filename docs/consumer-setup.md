@@ -179,7 +179,6 @@ Then replace every placeholder. Each field, from
 | `workers[].network.user`              | The worker account (`ssh WORKER_ALIAS id -un`).                                                                                     |
 | `workers[].network.t3Port`            | `3773`                                                                                                                              |
 | `anchor`                              | Optional: the id of the always-on worker that hosts the singleton services (the monitoring hub). Without it the manager hosts them. |
-| `services.monitoring.autoLogin`       | Optional, `true` by default: visitors are signed in as the viewer account. `false` keeps the login page.                            |
 | `services.monitoring.hubPort`         | `8443`                                                                                                                              |
 | `services.monitoring.publicUrl`       | The public HTTPS origin of the monitoring dashboard.                                                                                |
 | `services.monitoring.managerAccount`  | The email of the monitoring account the manager enrolls machines with.                                                              |

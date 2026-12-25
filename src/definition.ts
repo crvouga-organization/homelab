@@ -183,9 +183,6 @@ export interface FleetDefinition {
       managerAccount: string;
       /** Read-only Beszel account visitors are signed in as. */
       viewerAccount: string;
-      /** Whether visitors are signed in as the viewer without a login.
-       * Absent, they are; false shows them the login page. */
-      autoLogin?: boolean;
       /** Scheduled off-machine backups converge sets on the hub. */
       backups?: HubBackups;
     };
@@ -1259,7 +1256,6 @@ function monitoringService(
       'publicUrl',
       'managerAccount',
       'viewerAccount',
-      'autoLogin',
       'backups',
     ],
     path
@@ -1268,9 +1264,6 @@ function monitoringService(
   const enabled = fields['enabled'];
   if (enabled !== undefined && typeof enabled !== 'boolean')
     return fail(`${path}.enabled`, 'a boolean', enabled);
-  const autoLogin = fields['autoLogin'];
-  if (autoLogin !== undefined && typeof autoLogin !== 'boolean')
-    return fail(`${path}.autoLogin`, 'a boolean', autoLogin);
   return {
     ...(enabled === undefined ? {} : { enabled }),
     hubPort: 8443,
@@ -1292,7 +1285,6 @@ function monitoringService(
       `${path}.viewerAccount`,
       'an email address'
     ),
-    ...(autoLogin === undefined ? {} : { autoLogin }),
     ...(fields['backups'] === undefined
       ? {}
       : { backups: hubBackups(fields['backups'], `${path}.backups`) }),

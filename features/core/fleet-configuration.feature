@@ -74,7 +74,7 @@ Feature: The fleet configuration
         | the canary is a declared worker    | canary                    | "worker-nine" | DEFINITION_INVALID | $.canary                     |
         | the anchor is a declared worker    | anchor                    | "worker-nine" | DEFINITION_INVALID | $.anchor                     |
         | the manager is never the anchor    | anchor                    | "manager-mac" | DEFINITION_INVALID | $.anchor                     |
-        | the dashboard signs in, or not     | services.monitoring.autoLogin | "no"      | DEFINITION_INVALID | $.services.monitoring.autoLogin |
+        | a retired setting is not a field  | services.monitoring.autoLogin | false     | DEFINITION_UNKNOWN | $.services.monitoring.autoLogin |
         | the GitHub login is a login        | worker.githubLogin        | "has space"   | DEFINITION_INVALID | $.worker.githubLogin         |
         | persistent T3 is no longer a field | worker.persistentT3       | true          | DEFINITION_UNKNOWN | $.worker.persistentT3        |
 
@@ -142,7 +142,6 @@ Feature: The fleet configuration
         | nothing is changed                | accept  | version | 3                                                |
         | a canary is named                 | accept  | canary  | "worker-two"                                     |
         | an anchor is named                | accept  | anchor  | "worker-two"                                     |
-        | the dashboard signs nobody in     | accept  | services.monitoring.autoLogin | false |
         | a worker had another id before    | accept  | workers.1.renamedFrom | "worker-old"                       |
         | there are no workers              | accept  | workers | []                                               |
         | the bucket is a directory         | accept  | state   | {"directory":"/mnt/fleet"}                       |
@@ -179,7 +178,6 @@ Feature: The fleet configuration
         | there is an unknown block        | refuse  | extra                       | {}                                                             |
         | a canary id is malformed         | refuse  | canary                      | "Not An Id"                                                    |
         | an anchor id is malformed        | refuse  | anchor                      | "Not An Id"                                                    |
-        | auto login is not yes or no      | refuse  | services.monitoring.autoLogin | "no"                                                         |
         | commits are signed with GPG      | refuse  | git                         | {"name":"Example User","email":"example-user@users.noreply.github.com","signing":"gpg"} |
         | a Headscale server has no user   | refuse  | tailnet                     | {"api":"headscale","url":"https://hs.example.org","tag":"tag:w"} |
         | the tailnet tag is not a tag     | refuse  | tailnet                     | {"api":"tailscale","tag":"fleet-worker"}                       |

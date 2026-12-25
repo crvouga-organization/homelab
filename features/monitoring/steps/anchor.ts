@@ -46,10 +46,6 @@ Given('the fleet names no anchor', (world) => {
   change(world, ({ anchor: _, ...definition }) => definition);
 });
 
-Given('the fleet declares that the dashboard signs nobody in', (world) => {
-  monitoringService(world, (service) => ({ ...service, autoLogin: false }));
-});
-
 Given('the fleet declares no hub backups', (world) => {
   monitoringService(world, ({ backups: _, ...service }) => service);
 });

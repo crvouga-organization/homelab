@@ -922,10 +922,6 @@
               "format": "email",
               "description": "Read-only Beszel account visitors are signed in as."
             },
-            "autoLogin": {
-              "type": "boolean",
-              "description": "Whether visitors of the dashboard are signed in as the viewer account without a login. Defaults to true; false shows them the login page."
-            },
             "backups": {
               "type": "object",
               "additionalProperties": false,

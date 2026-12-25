@@ -98,7 +98,7 @@ export async function convergeManagerHub(
       cwd: monitoring,
       input: JSON.stringify({
         ...hubVariables(hub, paths, tunnel, account),
-        beszel_auto_login: autoLogin(definition),
+        beszel_auto_login: autoLogin(),
         ...backups,
       }),
       timeoutMs: 300_000,
@@ -106,19 +106,9 @@ export async function convergeManagerHub(
     {
       name: 'beszel-hub',
       sources: [monitoring, resolve(monitoring, '../macos/policy.json')],
-      // Health is verified independently below on every run.
-      verify: async () =>
-        (
-          await run([
-            'curl',
-            '-fsS',
-            '--max-time',
-            '5',
-            '-o',
-            '/dev/null',
-            `${LOCAL_HUB}/api/health`,
-          ])
-        ).ok,
+      // Health and the public sign-in value are verified independently
+      // below on every run.
+      verify: async () => (await verifyHealth(hub, run)) === null,
       ...(options.receipts ? { directory: options.receipts } : {}),
     }
   );
@@ -199,16 +189,12 @@ export async function credentialChecks(
     ),
     ...(fault && account === null
       ? [
-          ...(signsVisitorsIn(definition)
-            ? [
-                blockedBySecretsLogin(
-                  'beszel:public-viewer',
-                  'warn',
-                  fault,
-                  options.loginOwner
-                ),
-              ]
-            : []),
+          blockedBySecretsLogin(
+            'beszel:public-viewer',
+            'warn',
+            fault,
+            options.loginOwner
+          ),
           blockedBySecretsLogin(
             'beszel:backup',
             'skip',
@@ -217,9 +203,7 @@ export async function credentialChecks(
           ),
         ]
       : [
-          ...(signsVisitorsIn(definition)
-            ? [await (options.viewer ?? ensurePublicViewer)(account)]
-            : []),
+          await (options.viewer ?? ensurePublicViewer)(account),
           await backups(account),
         ]),
   ];
@@ -285,14 +269,9 @@ export async function backupVariables(
   };
 }
 
-/** Visitors are signed in as the read-only viewer unless the fleet
- * configuration turns it off. */
-const signsVisitorsIn = (definition: FleetDefinition): boolean =>
-  definition.services.monitoring.autoLogin !== false;
-
-/** The account visitors are signed in as; empty shows them the login page. */
-export const autoLogin = (definition: FleetDefinition): string =>
-  signsVisitorsIn(definition) ? publicViewerIdentity() : '';
+/** The read-only account every visitor is signed in as, without a login:
+ * the dashboard is public by declaration, never gated by a setting. */
+export const autoLogin = (): string => publicViewerIdentity();
 
 /** Runs only on the manager, and only with Docker Desktop's engine up. */
 async function preconditions(
@@ -385,6 +364,28 @@ export async function verifyHealth(
     return failure(
       'BESZEL_HUB_UNREACHABLE',
       `The hub is healthy locally but not at ${hub}. Inspect Tailscale on the machine that hosts it and its Serve route.`
+    );
+  // A healthy hub that asks visitors to sign in is not converged: the
+  // dashboard is public, so the running container must carry AUTO_LOGIN
+  // for the read-only viewer. A container started before the value was
+  // set (or with it empty) answers /api/health either way.
+  const inspected = await run(
+    [
+      'docker',
+      'inspect',
+      '--format',
+      '{{range .Config.Env}}{{println .}}{{end}}',
+      'personal-beszel-hub-1',
+    ],
+    { timeoutMs: 20_000 }
+  );
+  if (
+    !inspected.ok ||
+    !inspected.stdout.split('\n').includes(`AUTO_LOGIN=${autoLogin()}`)
+  )
+    return failure(
+      'BESZEL_AUTO_LOGIN_NOT_SET',
+      'The running hub container does not sign visitors in as the read-only viewer, so the dashboard asks for a login. Run converge again: the hub container is recreated with AUTO_LOGIN set; its data is preserved.'
     );
   return null;
 }
