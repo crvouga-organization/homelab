@@ -79,15 +79,17 @@ class Router:
             key = name, model
             stats = self.metrics[key]
             slots = self.slots(key) if key in self.routes else 0
-            health = "unavailable"
             if draining:
                 health = "draining"
             elif stats["probing"] or stats["backoff"] or state.get("startFailed"):
                 health = "recovering"
-            elif self.ready(key, targeted=True):
-                health = "degraded" if state.get("degraded") else "healthy"
-                if stats["active"] >= slots:
-                    health = "busy"
+            else:
+                health = self.capacity(key, targeted=True)
+                if health == "healthy":
+                    if stats["active"] >= slots:
+                        health = "busy"
+                    elif state.get("degraded"):
+                        health = "degraded"
             models[model] = dict(state, health=health, effectiveSlots=slots,
                                  **{k: v for k, v in stats.items()
                                     if k not in ("last", "retry", "backoff", "probing")})
@@ -166,11 +168,15 @@ class Router:
                 self.lock.notify_all()
 
     def ready(self, key, *, targeted=False, probe=False):
+        return self.capacity(key, targeted=targeted, probe=probe) == "healthy"
+
+    def capacity(self, key, *, targeted=False, probe=False):
+        """Keep a cached model visible during contention. Only healthy capacity admits a call."""
         name, model = key
         session = self.sessions[name]
         s = self.routes.get(key)
         if s is None:
-            return False  # Removed while a request waited for it.
+            return "unavailable"  # Removed while a request waited for it.
         now = time.monotonic()
         status = session.status
         state = status.get("models", {}).get(model, {})
@@ -183,12 +189,14 @@ class Router:
                 or now - session.sampled >= STALE or (hw.get("gpuTemperatureC") or 0) >= HOT_C
                 or min(free, headroom) < max(1, session.node["reserveMiB"])
                 or (s["device"] != "cpu" and s["device"] not in hw.get("devices", []))):
-            return False
+            return "unavailable"
         # A stuck engine can still report a full internal queue after every
         # client has left. Only the idle restart may bypass that signal.
-        if not probe and (state.get("startFailed") or stats["backoff"] or stats["probing"] or stats["retry"] > now
-                          or native.get("kvCacheUtilization", 0) >= KV_LIMIT or native.get("requestsWaiting", 0)):
-            return False
+        if not probe and (state.get("startFailed") or stats["backoff"] or stats["probing"] or stats["retry"] > now):
+            return "unavailable"
+        if status.get("starting") or (not probe and (
+                native.get("kvCacheUtilization", 0) >= KV_LIMIT or native.get("requestsWaiting", 0))):
+            return "busy"
         # Two different cold models can be requested between samples. Reserve
         # their budgets as soon as a request is assigned, even during startup.
         others = [other for other in session.node["models"] if other["model"] != model]
@@ -202,8 +210,10 @@ class Router:
             return usage["active"] or usage["probing"]
 
         reserved = sum(other["memoryMiB"] for other in others if occupied(other))
+        if available < 0:
+            return "unavailable"
         if reserved > available:
-            return False
+            return "busy"
         cold = not state.get("loaded")
         reclaimable = 0
         if cold:
@@ -212,19 +222,20 @@ class Router:
             used = reserved + sum(other["memoryMiB"] for other in idle)
             if used > available:
                 if not targeted:
-                    return False
+                    return "unavailable"
                 # Only an explicit target may displace warm replicas. The node
                 # remeasures actual RAM and device headroom after eviction.
                 reclaimable = sum(other["memoryMiB"] for other in idle
                                   if not status["models"][other["model"]].get("active"))
                 if used - reclaimable > available:
-                    return False
+                    return "busy"
             device_free = hw.get("deviceFreeMiB", {}).get(s["device"], 0)
             if s["device"] != "cpu" and device_free + reclaimable < s["memoryMiB"]:
-                return False
+                return "unavailable"
         required = session.node["reserveMiB"] + (s["memoryMiB"] if cold else 0)
-        return (free + reclaimable >= required
-                and (not cold or headroom + reclaimable >= s["memoryMiB"]))
+        if free + reclaimable < required or (cold and headroom + reclaimable < s["memoryMiB"]):
+            return "unavailable"
+        return "healthy"
 
     def models(self, target=None):
         with self.lock:

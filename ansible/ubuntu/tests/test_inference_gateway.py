@@ -35,6 +35,33 @@ class Nodes(unittest.TestCase):
         self.enterContext(patch.object(node, "admission_memory", side_effect=lambda: self.memory()[1]))
         self.node.paths = {"small": {"llama.cpp": "a"}, "large": {"llama.cpp": "b"}}
 
+    def test_cold_start_reports_fresh_hardware_without_waiting_for_the_engine(self):
+        entered, release = threading.Event(), threading.Event()
+        self.engine.start.side_effect = lambda: (entered.set(), release.wait(5))
+        self.engine.stats.return_value = {}
+        with ThreadPoolExecutor(2) as pool:
+            load = pool.submit(list, self.node.run("load", "small", None))
+            try:
+                self.assertTrue(entered.wait(2))
+                self.hardware.return_value = {"availableMiB": 3000}
+                sample = pool.submit(self.node.status).result(timeout=2)
+                self.assertTrue(sample["starting"])
+                self.assertEqual(sample["hardware"]["availableMiB"], 3000)
+                self.assertTrue(sample["models"]["small"]["cached"])
+                self.assertFalse(sample["models"]["small"]["loaded"])
+            finally:
+                release.set()
+            load.result()
+        self.assertNotIn("starting", self.node.status())
+        self.assertTrue(self.node.status()["models"]["small"]["loaded"])
+
+    def test_failed_launch_clears_the_starting_inventory(self):
+        self.engine.start.side_effect = RuntimeError("failed")
+        with self.assertRaises(RuntimeError):
+            self.node.acquire("small")
+        self.assertIsNone(self.node.starting)
+        self.assertTrue(self.node.status()["models"]["small"]["startFailed"])
+
     def test_cold_load_rejects_low_memory_and_wrong_device(self):
         self.memory.return_value = (8192, 2047)
         with self.assertRaises(node.Busy):
@@ -303,6 +330,24 @@ class Routing(unittest.TestCase):
                 self.assertEqual(degraded[0], "second")
                 self.assertEqual(self.router.snapshot()["nodes"]["second"]["health"], "busy")
 
+    def test_busy_capacity_is_visible_but_never_dispatched(self):
+        session = self.router.sessions["first"]
+        state = session.status["models"]["small"]
+        for sample, stats in ((dict(starting=True), {}), ({}, dict(requestsWaiting=1)),
+                              ({}, dict(kvCacheUtilization=.99))):
+            with self.subTest(sample=sample, stats=stats), patch.dict(session.status, sample), \
+                    patch.dict(state, stats=dict(vllm=stats)):
+                summary = self.router.snapshot()["nodes"]["first"]
+                self.assertEqual(summary["health"], "busy")
+                self.assertEqual(summary["models"]["small"]["health"], "busy")
+                with self.assertRaises(gateway.Failure):
+                    with self.router.reserve("small", "first", {}):
+                        self.fail("busy placement admitted")
+                with patch.dict(session.status["hardware"], gpuTemperatureC=85):
+                    self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "unavailable")
+                with patch.dict(state, cached=False):
+                    self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "unavailable")
+
     def test_hot_pressured_stale_and_failed_models_are_never_forced_by_targeting(self):
         session = self.router.sessions["first"]
         state = session.status["models"]["small"]
@@ -438,6 +483,8 @@ class Routing(unittest.TestCase):
         self.assertTrue(self.router.ready(key, targeted=True))
         with self.router.reserve("large", "first", {}):
             self.assertFalse(self.router.ready(key, targeted=True))
+            self.assertEqual(self.router.node_snapshot("first")["models"]["small"]["health"], "busy")
+        self.assertEqual(self.router.node_snapshot("first")["models"]["small"]["health"], "healthy")
 
     def test_a_cold_start_is_measured_before_its_reply_ends(self):
         # Without it the next request for another model was offered the room
@@ -780,6 +827,10 @@ class Routing(unittest.TestCase):
                         self.assertEqual((drained["hourlyRate"], drained["currency"]), (.5, "USD"))
                         self.assertEqual(request("POST", route, reclaim=True)[:2], (503, "rejected"))
                     state = self.router.sessions["first"].status["models"]["small"]
+                    with patch.dict(state, stats=dict(vllm=dict(requestsWaiting=1))):
+                        waiting = request("GET", "/status")[2]["models"]
+                        self.assertEqual([(m["id"], m["health"]) for m in waiting], [("small", "busy")])
+                        self.assertEqual(request("POST", route, reclaim=True)[:2], (503, "rejected"))
                     with patch.dict(state, degraded=True), patch.dict(self.router.routes["first", "small"], slots=4):
                         degraded = request("GET", "/status")[2]["models"][0]
                         self.assertEqual((degraded["health"], degraded["slots"]), ("degraded", 2))

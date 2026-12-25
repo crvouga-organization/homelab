@@ -188,6 +188,11 @@ A single draining replica leaves no destination for new requests.
 | Recovering       | Wait for an idle restart and a successful chat probe. |
 | Unavailable      | Withhold the replica until it is ready.               |
 
+While a model starts, the worker continues sampling hardware and marks
+its cached serving models busy. A full queue, KV cache pressure or a
+reservation on the same GPU can also make a model busy. The public model
+list keeps these entries visible while the gateway waits for room.
+
 The gateway excludes stale samples, GPUs at or above 85°C, missing
 devices and exhausted memory. It checks queue and KV cache pressure when
 vLLM reports them. A failed generation can trigger recovery after cooldown.
