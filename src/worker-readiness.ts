@@ -1,3 +1,4 @@
+import { allowsWorkload } from '../bootstrap/worker-workloads';
 import { agentOomCheck } from './platform/agent-oom-check';
 import {
   pressureEvents,
@@ -40,7 +41,9 @@ export async function workerReadiness(
     ),
     workerAccessChecks(run, nodeId),
     exposureCheck(exposure, run),
-    gitChecks(fleet.git, run),
+    allowsWorkload(fleet, nodeId, 'development')
+      ? gitChecks(fleet.git, run)
+      : [],
     pressureEvents(run),
     unbudgetedUnits(run),
     agentOomCheck(run, userInfo().homedir),

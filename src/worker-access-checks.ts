@@ -1,3 +1,4 @@
+import { allowsWorkload } from '../bootstrap/worker-workloads';
 import type { Check, Runner } from './types';
 import { fleet } from './fleet-config';
 import { secretsProvider, vaultStatus, vaultTokenLookup } from './secrets';
@@ -15,7 +16,9 @@ export async function workerAccessChecks(
   nodeId?: string
 ): Promise<Check[]> {
   return [
-    await githubSync(run, nodeId),
+    ...(allowsWorkload(fleet, nodeId ?? hostId(hostname()), 'development')
+      ? [await githubSync(run, nodeId)]
+      : []),
     ...(usesVault() ? [await vaultRenewalCheck(run)] : []),
   ];
 }

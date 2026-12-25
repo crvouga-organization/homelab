@@ -62,12 +62,12 @@ workstation permit development and model serving.
 }
 ```
 
-| Permission       | Effect                                                                                                                |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `development`    | Enables development profiles, extra tools, the web profile's browser and eligibility for `homelab check --placement`. |
-| `ci`             | Allows the configured GitHub Actions runners. The runner group requires exact workflow refs.                          |
-| `inference`      | Allows membership in the inference pool. A node budget and model declaration still control what can run.              |
-| `infrastructure` | Allows the worker to be the anchor. The anchor also needs networking and containers.                                  |
+| Permission       | Effect                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `development`    | Enables Git and GitHub sign-in, the account password, development tools, the web browser and `homelab check --placement` eligibility. |
+| `ci`             | Allows the configured GitHub Actions runners. The runner group requires exact workflow refs.                                          |
+| `inference`      | Allows membership in the inference pool. A node budget and model declaration still control what can run.                              |
+| `infrastructure` | Allows the worker to be the anchor. The anchor also needs networking and containers.                                                  |
 
 Omitting the list preserves all four permissions on ordinary workers.
 An empty list keeps the management baseline. Rented workers marked
@@ -77,11 +77,18 @@ also controls secret isolation. Billing information supplies a price and
 never grants access.
 
 A worker dedicated to inference skips inherited Docker, development profiles
-and CI. An explicit per-worker container feature still applies. Every worker
+and CI. Workers without development permission skip developer Git credentials
+and shared password setup. Convergence removes the managed GitHub sign-in
+timer. Revoke any previously issued GitHub token when repurposing a worker.
+An explicit per-worker container feature still applies. Every worker
 retains the common management tools and the configured secrets reader.
 Preview changes with `homelab converge --dry-run`. The plan lists removals
 of managed browser builds, runners and container features. Unmarked browser
 installations and shared caches are left alone.
+
+On minimal Ubuntu images missing zram, convergence installs the extra
+modules built for the running kernel. The exact version comes from its
+installed `linux-modules` package. Existing disk swap stays available.
 
 CI jobs on a worker share one systemd slice. CPU and I/O weights of 10
 yield to interactive work under contention. The slice starts reclaiming
