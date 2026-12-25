@@ -66,6 +66,9 @@ const huggingface = z.strictObject({
   repo: hfRepo,
   revision: hfRevision,
   quantization: z.enum(['NVFP4', 'FP8', 'BF16']),
+  // The engine's quantisation method when it is not auto-detected from the
+  // checkpoint's own config, e.g. "modelopt" for a ModelOpt NVFP4 export.
+  quantizationMethod: z.string().min(1).max(64).optional(),
   license: z.string().min(1).max(128).optional(),
   weightsBytes: size.min(1),
   assistant: hfAssistant.optional(),

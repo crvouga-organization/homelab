@@ -37,6 +37,30 @@ BASE_SPEC = {
     "toolCallParser": "muse_glimmer",
 }
 
+# Abliterated NVFP4 export: no DFlash-2 assistant is published for it, and
+# vLLM only loads it with the ModelOpt quantisation method named explicitly.
+ABLITERATED_CHECKPOINT = {
+    "repo": "Xylolabs/Muse-Glimmer-1.5-30B-Uncensored-NVFP4",
+    "revision": "2f6e1dd02e6a95d0fb15f152bfd73e93a04710be",
+    "quantization": "NVFP4",
+    "quantizationMethod": "modelopt",
+    "license": "Apache-2.0",
+    "weightsBytes": 21_447_737_597,
+}
+
+ABLITERATED_SPEC = {
+    "model": "Muse-Glimmer-1.5-30B-Abliterated",
+    "device": "CUDA0",
+    "context": 524288,
+    "slots": 4,
+    "tools": True,
+    "kvCacheDtype": "fp8",
+    "gpuMemoryUtilization": 0.92,
+    "prefixCaching": True,
+    "reasoningParser": "muse_glimmer",
+    "toolCallParser": "muse_glimmer",
+}
+
 
 class CudaEngineTests(unittest.TestCase):
     def test_vllm_args_enforce_single_gpu_and_zero_offload(self):
@@ -52,6 +76,26 @@ class CudaEngineTests(unittest.TestCase):
         self.assertIn("--speculative-config", args)
         self.assertEqual(args[args.index("--reasoning-parser") + 1], "muse_glimmer")
         self.assertEqual(args[args.index("--tool-call-parser") + 1], "muse_glimmer")
+
+    def test_abliterated_vllm_args_name_modelopt_and_skip_drafter(self):
+        args = cuda_engine.build_args("vllm", ABLITERATED_SPEC, ABLITERATED_CHECKPOINT, port=18000)
+        self.assertEqual(cuda_engine.verify_command_residency(args), [])
+        self.assertEqual(args[args.index("--quantization") + 1], "modelopt")
+        self.assertEqual(args[args.index("--revision") + 1], ABLITERATED_CHECKPOINT["revision"])
+        self.assertEqual(args[args.index("--served-model-name") + 1], "Muse-Glimmer-1.5-30B-Abliterated")
+        self.assertEqual(args[args.index("--max-model-len") + 1], "524288")
+        self.assertNotIn("--speculative-config", args)
+        self.assertEqual(args[args.index("--reasoning-parser") + 1], "muse_glimmer")
+        self.assertEqual(args[args.index("--tool-call-parser") + 1], "muse_glimmer")
+
+    def test_abliterated_sglang_args_pass_residency_checks(self):
+        args = cuda_engine.build_args("sglang", ABLITERATED_SPEC, ABLITERATED_CHECKPOINT, port=18001)
+        self.assertEqual(cuda_engine.verify_command_residency(args), [])
+        self.assertIn("--fp4-gemm-backend", args)
+
+    def test_checkpoint_validation_rejects_bad_quantization_method(self):
+        with self.assertRaises(ValueError):
+            cuda_engine.validate_checkpoint({**ABLITERATED_CHECKPOINT, "quantizationMethod": ""})
 
     def test_sglang_and_tensorrt_llm_args_pass_residency_checks(self):
         for engine in ("sglang", "tensorrt-llm"):

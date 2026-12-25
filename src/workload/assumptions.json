@@ -168,6 +168,51 @@
       "note": "Dense. 39 of 52 layers keep a window of 2,048 tokens."
     },
     {
+      "name": "Muse-Glimmer-1.5-30B-Abliterated",
+      "repository": "Xylolabs/Muse-Glimmer-1.5-30B-Uncensored-NVFP4",
+      "revision": "2f6e1dd02e6a95d0fb15f152bfd73e93a04710be",
+      "checked": "2026-12-25",
+      "attention": [
+        {
+          "layers": 13,
+          "window": null
+        },
+        {
+          "layers": 39,
+          "window": 2048
+        }
+      ],
+      "kvHeads": 2,
+      "headDim": 128,
+      "maxContext": 1048576,
+      "caches": [
+        {
+          "name": "NVFP4",
+          "bytesPerValue": 0.5625,
+          "windowBytesPerValue": 1
+        }
+      ],
+      "variants": [
+        {
+          "precision": "NVFP4",
+          "weightsBytes": 21447737597,
+          "basis": "published",
+          "repository": "Xylolabs/Muse-Glimmer-1.5-30B-Uncensored-NVFP4",
+          "revision": "2f6e1dd02e6a95d0fb15f152bfd73e93a04710be",
+          "note": "Total file size, vision encoder and embedding in BF16. The refusal behaviour was removed before quantization; no published speed or serving profile exists for this checkpoint, so stock Glimmer speeds do not apply. No DFlash-2 assistant is published for it."
+        },
+        {
+          "precision": "BF16",
+          "weightsBytes": 59553253376,
+          "basis": "estimated",
+          "repository": "Xylolabs/Muse-Glimmer-1.5-30B-Uncensored",
+          "revision": "faed2ceaaad1cab17ae724a84eb678fca21e033c",
+          "note": "29,776,626,688 parameters at 2 bytes each, the same tensor shapes as the NVFP4 file."
+        }
+      ],
+      "note": "Abliterated Glimmer 1.5: same architecture as Muse-Glimmer-1.5-30B, refusal behaviour removed. The BF16 checkpoint behind it refused 0 of 200 HarmBench prompts; mean KL 0.0592 against Meta's original. Quality on recorded tasks is unevaluated."
+    },
+    {
       "name": "Qwen4-35B-A3B",
       "repository": "Qwen/Qwen4-35B-A3B",
       "revision": "c93e56b88723044caa5fb44d752795e41f7a0cc8",
