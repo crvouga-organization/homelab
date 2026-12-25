@@ -98,6 +98,9 @@ def build_args(engine, spec, checkpoint, port=18000):
     slots = int(spec["slots"])
     if context < 1 or slots < 1:
         raise ValueError("context and slots must be positive")
+    compute_dtype = spec.get("computeDtype")
+    if compute_dtype is not None and (engine != "vllm" or compute_dtype not in ("float16", "bfloat16")):
+        raise ValueError("computeDtype requires vllm and float16 or bfloat16")
     kv_dtype = spec.get("kvCacheDtype", "auto")
     utilization = float(spec.get("gpuMemoryUtilization", 0.92))
     if not 0.1 <= utilization <= 0.98:
@@ -124,6 +127,8 @@ def build_args(engine, spec, checkpoint, port=18000):
             "--gpu-memory-utilization", f"{utilization:.2f}",
             "--kv-cache-dtype", kv_dtype,
         ]
+        if compute_dtype is not None:
+            args.extend(["--dtype", compute_dtype])
         if checkpoint.get("quantizationMethod"):
             args.extend(["--quantization", checkpoint["quantizationMethod"]])
         if prefix_caching:

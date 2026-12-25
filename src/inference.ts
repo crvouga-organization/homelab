@@ -117,6 +117,7 @@ const model = z.strictObject({
   batch: z.int().min(32).max(4096).optional(),
   // Speculative decoding with the extra layers the model brings itself.
   draft: z.literal('mtp').optional(),
+  computeDtype: z.enum(['float16', 'bfloat16']).optional(),
   kvCacheDtype: z
     .enum(['auto', 'nvfp4_swa_fp8', 'nvfp4', 'fp8', 'bf16'])
     .optional(),
@@ -305,24 +306,17 @@ function verifyCudaPlacement(
   backend: z.infer<typeof node>['backend'],
   pin: Inference['catalog'][string]
 ): void {
+  if (instance.computeDtype && instance.engine !== 'vllm')
+    throw new Error(`an explicit vllm engine for computeDtype on ${id}`);
   if (
     instance.engine &&
     CUDA_SERVING_ENGINES.has(instance.engine) &&
     (backend !== 'cuda' || !instance.device.startsWith('CUDA'))
   )
     throw new Error(`a CUDA device for ${instance.engine} on ${id}`);
-  if (
-    !('huggingface' in pin) ||
-    !pin.huggingface ||
-    !runsCudaCheckpoint(instance, backend) ||
-    instance.strictGpuResidency === false
-  )
-    return;
-  const weightsMiB = Math.ceil(
-    (pin.huggingface.weightsBytes +
-      (pin.huggingface.assistant?.weightsBytes ?? 0)) /
-      2 ** 20
-  );
+  const checkpoint = cudaDownload(instance, backend, pin);
+  if (!checkpoint || instance.strictGpuResidency === false) return;
+  const weightsMiB = Math.ceil(checkpoint[1] / 2 ** 20);
   if (instance.memoryMiB < weightsMiB)
     throw new Error(
       `strict GPU residency memoryMiB covering model weights on ${id}`
