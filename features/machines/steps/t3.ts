@@ -135,7 +135,7 @@ Then(
 // ── The desktop app ──────────────────────────────────────────────────────
 
 Given(
-  'the pinned T3 release is {string}, installed at {string}',
+  'the selected T3 release is {string}, installed at {string}',
   (world, version: string, path: string) => {
     world.artifact = { path, version };
   }

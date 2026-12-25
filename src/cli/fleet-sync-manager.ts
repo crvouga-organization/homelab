@@ -390,7 +390,11 @@ async function managerPolicyHolds(
   run: Runner,
   host: ManagerHost,
   uid: number,
-  { monitoring, watches }: { monitoring: boolean; watches: boolean }
+  {
+    monitoring,
+    watches,
+    t3,
+  }: { monitoring: boolean; watches: boolean; t3: boolean }
 ): Promise<boolean> {
   if (
     !monitoring &&
@@ -400,6 +404,7 @@ async function managerPolicyHolds(
   if ((await host.powerDrift(run)).drifted.length !== 0) return false;
   if ((await launcherCheck(run)).status !== 'pass') return false;
   if ((await watchLoaded(run, uid)) !== watches) return false;
+  if ((await jobLoaded(run, uid, 'dev.homelab.t3-update')) !== t3) return false;
   if (!(await jobLoaded(run, uid, macos.diskGc.label))) return false;
   if (!(await jobLoaded(run, uid, macos.worktreeReaper.label))) return false;
   if (!(await jobLoaded(run, uid, macos.buildPressure.label))) return false;
@@ -545,6 +550,7 @@ export async function convergeManagerPolicy(
       verify: async () =>
         (await managerPolicyHolds(run, host, uid, {
           monitoring: hostsHub(definition, definition.manager.id),
+          t3: idesOf(definition).includes('t3'),
           watches,
         })) && (await inferenceHolds(run, definition, uid, home ?? homedir())),
       ...(receipts ? { directory: receipts } : {}),

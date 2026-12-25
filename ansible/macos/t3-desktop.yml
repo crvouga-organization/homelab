@@ -29,7 +29,7 @@
     - name: Verify the desktop before publishing it
       when: not ansible_check_mode
       block:
-        - name: Download the pinned macOS desktop archive
+        - name: Download the nightly macOS desktop archive
           ansible.builtin.get_url:
             url: 'https://github.com/pingdotgg/t3code/releases/download/v{{ t3_version }}/T3-Code-{{ t3_version }}-arm64.zip'
             dest: '{{ t3_stage.path }}/desktop.zip'

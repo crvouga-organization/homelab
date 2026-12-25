@@ -1,3 +1,4 @@
+import { latestT3 } from '../../../bootstrap/t3-release';
 import { expect } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -11,7 +12,6 @@ import { monitoring, type MonitoringWorld } from './world';
 
 const { Given, When, Then } = monitoring;
 
-import { latestT3 } from '../../../bootstrap/t3-release';
 const FLEET = '/fleet';
 const SUPPORT = `${FLEET}/features/monitoring/support/session-box`;
 const UBUNTU = `${FLEET}/ansible/ubuntu`;
@@ -275,7 +275,7 @@ async function status(world: MonitoringWorld): Promise<string | undefined> {
 }
 
 Given(
-  'the pinned T3 Code server runs there in the user manager of {string}',
+  'the verified T3 Code server runs there in the user manager of {string}',
   async (world, user: string) => {
     expect(user).toBe(USER);
     const box = await agentBox();

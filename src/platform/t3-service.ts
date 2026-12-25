@@ -155,7 +155,7 @@ export async function runningVersionCheck(
       summary: 'T3_RUNNING_VERSION_UNKNOWN',
       remedy: {
         action:
-          'The running server or the installed release could not be read. Check worker:t3-health, then rerun converge to reinstall the pinned T3.',
+          'The running server or the installed release could not be read. Check worker:t3-health, then rerun converge to reinstall the verified T3 nightly.',
       },
     };
   const deferral = await restartDeferral(run, uid, now);

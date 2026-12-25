@@ -434,7 +434,25 @@ export async function installT3Headless(
       verify: async () =>
         (await run(['systemctl', '--user', 'is-enabled', '--quiet', unit]))
           .ok &&
-        (await run(['systemctl', '--user', 'is-active', '--quiet', unit])).ok,
+        (await run(['systemctl', '--user', 'is-active', '--quiet', unit])).ok &&
+        (
+          await run([
+            'systemctl',
+            '--user',
+            'is-enabled',
+            '--quiet',
+            'homelab-t3-update.timer',
+          ])
+        ).ok &&
+        (
+          await run([
+            'systemctl',
+            '--user',
+            'is-active',
+            '--quiet',
+            'homelab-t3-update.timer',
+          ])
+        ).ok,
     }
   );
   return result.ok;

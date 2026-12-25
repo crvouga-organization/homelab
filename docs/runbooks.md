@@ -379,7 +379,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `T3_CACHE_DRIFT`: t3 cache drift.
 - `T3_CHECKSUM_MISMATCH`: t3 checksum mismatch.
 - `T3_RECOVERY_IN_PROGRESS`: another recovery holds the lock. The next timer tick remeasures the service.
-- `T3_DOWNLOAD_UNAVAILABLE`: t3 download unavailable.
+- `T3_DOWNLOAD_UNAVAILABLE`: the nightly feed, complete release digests or download are unavailable. Check access to GitHub and retry after publication finishes.
 - `T3_ENVIRONMENT_IDENTITY_CHANGED`: t3 environment identity changed.
 - `T3_EXECUTABLE_FAILED`: t3 executable failed.
 - `T3_EXECUTABLE_OWNER_CONFLICT`: t3 executable owner conflict. **Needs a person.**
@@ -399,12 +399,12 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `T3_PRIVATE_ROUTE_REQUIRED`: t3 private route required.
 - `T3_PRIVATE_ROUTE_UNVERIFIED`: t3 private route unverified.
 - `T3_BACKGROUND_ACTIVITY_DRIFT`: the T3 on this machine runs another background activity profile than `t3.backgroundActivity` (or the worker's own `backgroundActivity`) declares in fleet.json: a person changed it, an upgrade of T3 reset it, or the machine was enrolled after the profile was set elsewhere. `homelab check --workers` and `converge --dry-run` only report it. Run `homelab converge`: it sets the profile through T3's own settings and touches no other preference or running thread.
-- `T3_BACKGROUND_ACTIVITY_UNSUPPORTED`: the T3 server on this machine reports no background activity setting, so it predates the profile. Update the T3 pin (`mise.toml`) and converge, or remove the declaration for this machine from fleet.json.
+- `T3_BACKGROUND_ACTIVITY_UNSUPPORTED`: the T3 server on this machine reports no background activity setting, so it predates the profile. Check for a newer T3 nightly and converge, or remove the declaration for this machine from fleet.json.
 - `T3_BACKGROUND_ACTIVITY_UNREADABLE`: the T3 server on this machine did not answer its settings, so the profile could not be measured. Check `t3:service` and `t3:version` on it, then rerun converge or check.
 - `T3_BACKGROUND_ACTIVITY_NOT_APPLIED`: converge asked T3 for the declared profile and T3 still reports another. Check the T3 version (`t3:version`) and rerun converge; report it as a homelab issue if it persists.
 - `T3_CLIENT_SETTINGS_UNVERIFIED`: check the manager’s T3 client-settings.json, fleet state availability and the worker desktop service, then rerun converge. A pending desktop restart is retried.
 - `T3_DESKTOP_ACTIVATION_FAILED`: open the verified manager bundle named in the remedy and rerun converge.
-- `T3_DESKTOP_ACTIVATION_SCHEDULED`: the detached Ansible job waits for converge to exit, then restarts T3 and verifies the pinned release. The remedy names its result file. If the job failed, check the result and rerun converge.
+- `T3_DESKTOP_ACTIVATION_SCHEDULED`: launchd waits for converge and active turns to finish, then restarts T3 and verifies the selected nightly. Inspect `~/.local/share/personal/fleet/manager/t3-activation/result.json` if activation stalls.
 - `T3_CUSTOMIZATIONS_CONFLICT`: inspect the ownership marker in the manager’s T3 userdata directory. Move an unrelated marker aside before recovering the saved snapshot.
 - `T3_CUSTOMIZATIONS_INVALID`: check that keybindings are a JSON array, theme files are regular files listed by the verified T3 CLI, and the encoded customization snapshot fits the 1 MiB fleet state document limit.
 - `T3_CLIENT_SETTINGS_INVALID`: repair the manager’s client-settings.json so its settings are a JSON object.
@@ -415,7 +415,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `T3_SERVER_INSTALL_FAILED`: t3 server install failed: the verified server of a headless worker is missing from the toolchain, or `t3-headless.yml` did not apply.
 - `T3_SERVER_STOPPED`: t3 server stopped: the lingering `t3code-headless.service` of a headless worker is not running.
 - `T3_VERSION_UNKNOWN`: a warning of `t3:version`: T3 on the machine the check names has not recorded the version it runs, so it cannot be compared with the verified nightly. Start T3 there once, then run `homelab converge`.
-- `T3_VERSION_SKEW` warns when a running version differs from the selected nightly. Allow time for active turns to finish. Inspect `journalctl --user -u homelab-t3-update.service` on workers or `launchctl print gui/$(id -u)/dev.homelab.t3-update` on the manager. Run `homelab converge` to repair the installation. See `T3_DESKTOP_ACTIVATION_SCHEDULED`.
+- `T3_VERSION_SKEW`: a warning when a running version differs from the selected nightly. Allow time for active turns to finish. Inspect `journalctl --user -u homelab-t3-update.service` on workers or `launchctl print gui/$(id -u)/dev.homelab.t3-update` on the manager. Run `homelab converge` to repair the installation. See `T3_DESKTOP_ACTIVATION_SCHEDULED`.
 - `T3_UPDATES_UNMANAGED`: a failure of `t3:updates`: the administrator policy of T3 on the manager does not turn its own updater off, so T3 may update itself outside the fleet updater. Stage the fleet's policy once, as an administrator, with the command the remedy prints. **Needs a person.**
 - `T3_RUNNING_VERSION_UNKNOWN`: `t3:running-version` could not read the version of the running server from its local API, or the release installed on the worker. Read `worker:t3-health`, then run `homelab converge`, which reinstalls the verified T3.
 - `T3_RUNNING_VERSION_MISMATCH`: logged by `personal-worker-recovery` on the worker: T3 was restarted once for the installed release and still reports another version. It is not restarted again for that release and the run fails (`WORKER_RECOVERY_LAST_RUN_FAILED`). Run `homelab converge`, which reinstalls the verified T3.

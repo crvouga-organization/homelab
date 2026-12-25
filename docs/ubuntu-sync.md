@@ -441,7 +441,7 @@ one on the machine it runs on, and homelab pins no agent CLI.
 
 **Ansible applies, TypeScript measures.** On a worker the T3 lifecycle is
 declared in playbooks: `t3-policy.yml` stages the managed policy and restarts
-a running T3 that has not loaded it, `t3-headless.yml` installs the pinned
+a running T3 that has not loaded it, `t3-headless.yml` installs the verified
 server, retires the desktop app a worker ran before and starts the server, and `t3-route.yml` publishes the
 private tailnet route when port 443 has no owner. Tailscale keeps a route
 under the name the machine had when it was published, so after a tailnet name

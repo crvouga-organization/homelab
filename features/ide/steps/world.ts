@@ -1,3 +1,4 @@
+import { installedT3 } from '../../../bootstrap/t3-release';
 import { expect } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,6 @@ import type { Check, Status } from '../../../src/types';
 
 export const ROOT = resolve(import.meta.dir, '../../..');
 
-import { installedT3 } from '../../../bootstrap/t3-release';
 export const withNightly = (text: string): string =>
   text.replaceAll('<nightly>', installedT3()!.version);
 

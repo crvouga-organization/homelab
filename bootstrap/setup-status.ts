@@ -11,14 +11,18 @@ export type SetupPhase =
   | 'dependencies';
 export function setupFailureCode(error: unknown): string | undefined {
   const known: Record<string, string> = {
-    'Pinned T3 artifact unavailable.': 'T3_DOWNLOAD_UNAVAILABLE',
+    'Verified T3 artifact unavailable.': 'T3_DOWNLOAD_UNAVAILABLE',
+    'T3 release lookup failed.': 'T3_DOWNLOAD_UNAVAILABLE',
+    'No T3 nightly found.': 'T3_DOWNLOAD_UNAVAILABLE',
+    'Incomplete T3 nightly.': 'T3_DOWNLOAD_UNAVAILABLE',
+    'Unexpected T3 release.': 'T3_DOWNLOAD_UNAVAILABLE',
     'T3 artifact checksum mismatch.': 'T3_CHECKSUM_MISMATCH',
     'T3 cached artifact drift; preserve running service and review maintenance recovery.':
       'T3_CACHE_DRIFT',
     'T3 extraction failed.': 'T3_EXTRACTION_FAILED',
-    'Managed T3 files differ from the pinned artifact; maintenance is required.':
+    'Managed T3 files differ from the verified artifact; maintenance is required.':
       'T3_INSTALLATION_DRIFT',
-    'Pinned T3 executable verification failed.': 'T3_EXECUTABLE_FAILED',
+    'T3 executable verification failed.': 'T3_EXECUTABLE_FAILED',
   };
   return error instanceof Error && Object.hasOwn(known, error.message)
     ? known[error.message]

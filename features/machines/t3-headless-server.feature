@@ -1,6 +1,6 @@
 Feature: Every worker runs the nightly T3 server, with no display
   A worker has no display manager, no desktop session, no GPU and nobody to
-  log in. It runs the pinned T3 server: the native archive the release ships,
+  log in. It runs the verified T3 server: the native archive the release ships,
   which the toolchain installs on every worker. `t3 serve` runs with no
   browser. It is a lingering user service, so it starts at boot with nobody
   logged in, and it listens on 127.0.0.1:3773. A worker that ran the desktop
@@ -8,7 +8,7 @@ Feature: Every worker runs the nightly T3 server, with no display
   and this only measures the result.
 
   Background:
-    Given the pinned T3 release is "0.1.8", installed at "/managed/t3"
+    Given the selected T3 release is "0.1.8", installed at "/managed/t3"
 
   Scenario: A running server is checked without a restart or pairing
     Given these commands answer:

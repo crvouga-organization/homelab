@@ -1,3 +1,5 @@
+import { updateT3Worker } from '../../../src/t3/update';
+import { installedT3, latestT3 } from '../../../bootstrap/t3-release';
 import { runCommand } from '../../../src/runner';
 import type { Runner } from '../../../src/types';
 import { managerDesktop } from '../../../src/t3/manager-desktop';
@@ -31,7 +33,6 @@ const of = (world: IdeWorld): Manager => {
   return value;
 };
 
-import { installedT3, latestT3 } from '../../../bootstrap/t3-release';
 When(
   /^the nightly T3 archive for (\w+) (\w+) is resolved$/,
   (world, platform: string, architecture: string) => {
@@ -445,3 +446,41 @@ Then(
     else expect(world.result).toBe(result);
   }
 );
+
+Given('the worker unit uses T3 {string}', (world, version: string) => {
+  const running = withNightly(version);
+  world.commands.answer(
+    'systemctl --user show --property=ExecStart',
+    succeeded(`/managed/t3-${running}-linux-x64/t3 serve`)
+  );
+  world.commands.answer('t3 --version', succeeded('t3 v' + running));
+  world.commands.answer('systemctl --user is-active', succeeded());
+  world.commands.answer('systemctl --user is-enabled', succeeded());
+  world.commands.answer('ansible/ubuntu/t3-headless.yml', (command) => {
+    world.result = JSON.parse(readFileSync(command.at(-1)!.slice(1), 'utf8'));
+    return succeeded();
+  });
+});
+When('the scheduled worker update runs', async (world) => {
+  await updateT3Worker(
+    world.run,
+    {
+      version: installedT3()!.version,
+      path: withNightly('/managed/t3-<nightly>-linux-x64/t3'),
+    },
+    ROOT
+  );
+});
+Then(
+  'the headless installer receives the verified nightly with busy restarts disabled',
+  (world) => {
+    expect(world.result).toMatchObject({
+      t3_server_path: withNightly('/managed/t3-<nightly>-linux-x64/t3'),
+      t3_restart_busy: false,
+    });
+  }
+);
+Then('only the installed worker release was read', (world) => {
+  expect(world.commands.calls).toHaveLength(1);
+  expect(world.commands.calls[0]!.command).toContain('--property=ExecStart');
+});

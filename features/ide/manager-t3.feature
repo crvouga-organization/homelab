@@ -144,3 +144,13 @@ Feature: The manager runs the T3 release the workers run
         | v0.1.10-nightly.20261111.4544                                         | complete   | 0.1.10-nightly.20261111.4544 | 0        |
         | v0.1.10-nightly.20261111.999                                          | complete   | 0.1.10-nightly.20261111.4544 | 0        |
         | v0.2.0                                                                | complete   | refused                      | 0        |
+
+    Scenario: The scheduled update stages a new server without forcing busy turns to stop
+      Given the worker unit uses T3 "0.1.9-nightly.20261111.4501"
+      When the scheduled worker update runs
+      Then the headless installer receives the verified nightly with busy restarts disabled
+
+    Scenario: The scheduled update leaves an up-to-date worker alone
+      Given the worker unit uses T3 "<nightly>"
+      When the scheduled worker update runs
+      Then only the installed worker release was read
