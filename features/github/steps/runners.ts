@@ -83,7 +83,7 @@ function declareRunners(world: GithubWorld, count: number) {
         labels: ['homelab'],
         group: 'homelab',
         count,
-        repositories: ['example-org/homelab'],
+        workflows: ['example-org/homelab/.github/workflows/runners.yml@refs/heads/main'],
         app: { clientId: 'Iv1.example', installationId: 1 },
       },
     },

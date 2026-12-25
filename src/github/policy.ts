@@ -45,8 +45,8 @@ export interface GithubRunners {
   labels: string[];
   group: string;
   count: number;
-  /** Repositories the runner group may serve. Never every repository. */
-  repositories: string[];
+  /** Exact workflow refs. Their repositories are the group’s entire allowlist. */
+  workflows: string[];
   app: { clientId: string; installationId: number };
 }
 
@@ -60,6 +60,8 @@ export const DEFAULT_GITHUB: GithubPolicy = {
 
 const LOGIN = /^[a-zA-Z0-9-]{1,39}$/;
 const REPOSITORY = /^[a-zA-Z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const WORKFLOW =
+  /^[a-zA-Z0-9-]{1,39}\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}\/\.github\/workflows\/[A-Za-z0-9_-][A-Za-z0-9._-]*\.ya?ml@(?:[a-f0-9]{40}|refs\/(?:heads|tags)\/(?!.*(?:\.\.|\/\/|\/\.|\.lock(?:\/|$)))[A-Za-z0-9_-][A-Za-z0-9._\/-]*(?<![.\/]))$/;
 const SCOPE = /^[a-z:_]{1,40}$/;
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** A name part. `--` is the separator between parts, so a part cannot contain it. */
@@ -101,18 +103,22 @@ const GithubPolicySchema = z.strictObject({
         .max(16)
         .refine(unique)
         .optional(),
-      group: z.string().regex(GROUP).optional(),
+      group: z.string().regex(GROUP).refine((value) => value.trim() === value).optional(),
       count: z.number().int().min(1).max(64).default(1),
-      repositories: z
-        .array(z.string().regex(REPOSITORY))
+      workflows: z
+        .array(z.string().max(512).regex(WORKFLOW))
         .min(1)
-        .max(64)
+        .max(50)
         .refine(unique),
       app: z.strictObject({
         clientId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/),
         installationId: z.number().int().positive().max(2_147_483_647),
       }),
     })
+    .refine(({ group, name }) => (group ?? name).toLowerCase() !== 'default')
+    .refine(({ organization, workflows }) =>
+      workflows.every((workflow) => workflow.startsWith(organization + '/'))
+    )
     .optional(),
 });
 
@@ -120,7 +126,7 @@ export function parseGithubPolicy(value: unknown): GithubPolicy {
   const parsed = GithubPolicySchema.safeParse(value);
   if (!parsed.success)
     throw new FleetUsageError(
-      'Invalid github block in fleet.json. "manager" is "fleet" or {"login": ...}, "credential" is "shared" or "per-node", "scopes", "repositories" (owner/name) and "organizations" are lists, "sandbox" is owner/name. "runners", when set, names an organisation, a global namespace, a namespace, and the GitHub App that registers its runners.'
+      'Invalid github block in fleet.json. "manager" is "fleet" or {"login": ...}, "credential" is "shared" or "per-node", "scopes", "repositories" (owner/name) and "organizations" are lists, "sandbox" is owner/name. "runners", when set, names an organisation, a global namespace, a namespace, a dedicated group other than Default, exact workflows (owner/repo/.github/workflows/file.yml@refs/heads/main or a tag or SHA) and the GitHub App that registers its runners.'
     );
   const { sandbox, runners, ...rest } = parsed.data;
   return {
