@@ -25,8 +25,9 @@ Each worker with a placement installs its origin itself, on every pull: two
 independently supervised systemd services, one for the origin and one for its
 tunnel (`ansible/inference/edge/origins.yml`). No manager takes part, and a
 release or a changed placement reaches every origin with the worker's own
-update. Runtime and model changes restart the origin and interrupt active
-generations. Drain and price changes alone reload in place. Its
+update. On a runtime or model change the origin closes its listener to new
+requests. Systemd gives existing streams up to ten minutes to finish before
+stopping the engines. Drain and price changes alone reload in place. Its
 runtime and artifacts use a directory of their own, so plan disk space for
 both caches while an earlier SSH deployment still has one. A worker that loses
 its placement stops both services and keeps its models.
@@ -139,11 +140,6 @@ can still serve concurrent requests up to its slot limit. Low memory, engine
 failure, explicit unload and service shutdown can still release the model.
 The setting does not affect rental expiration or billing.
 
-When systemd replaces an updated origin it closes the listener to new
-requests and allows up to ten minutes for existing streams to finish.
-Drain before planned maintenance, especially for long cold starts or
-when there is only one replica.
-
 ## Change models without a converge
 
 A worker with an inference origin loads a model on its first request and
@@ -254,8 +250,9 @@ Identical digests count once. Explicitly retire old files to reclaim space. Neve
 
 Commit the configuration. Preview with `homelab converge --dry-run`, then
 run `homelab converge --no-restart-busy` on the manager. Changes to the
-gateway runtime or model placements restart the gateway and interrupt active
-generations. [Drain first](worker-workloads.md#drain-move-and-recover) and
+gateway runtime or model placements can interrupt long generations, even
+with the worker origin's shutdown grace period.
+[Drain first](worker-workloads.md#drain-move-and-recover) and
 wait for active requests to finish. The manager playbook installs engines in
 parallel. The gateway verifies and downloads models asynchronously. Check
 `homelab check --dashboard --json` before sending traffic. A parked worker
