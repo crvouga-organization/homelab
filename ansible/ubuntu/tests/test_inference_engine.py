@@ -329,6 +329,18 @@ class InferenceEngine(unittest.TestCase):
         (root / "memory.high").write_text("max")
         self.assertEqual(engine.scope_headroom(root), 3000)
 
+    def test_unmapped_checkpoint_cache_does_not_prevent_another_load(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for file, value in {"high": 40148, "max": 42658, "current": 32093}.items():
+            (root / ("memory." + file)).write_text(str(value * engine.MIB))
+        def sample(**stats):
+            (root / "memory.stat").write_text("".join(f"{k} {v * engine.MIB}\n" for k, v in stats.items()))
+            return engine.scope_headroom(root)
+        cache = dict(inactive_file=19100, active_file=12025)
+        self.assertEqual(sample(**cache), 27155)
+        self.assertEqual(sample(**cache, file_mapped=1000, file_dirty=300, file_writeback=100), 37780)
+        self.assertEqual(sample(**cache, file_mapped=14000, file_dirty=0, file_writeback=0), 27155)
+
     def test_hardware(self):
         def read(*cmd):
             if "--list-devices" in cmd:

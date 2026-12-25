@@ -51,13 +51,20 @@ def _can_isolate():
 
 
 def scope_headroom(path):
-    """Count only readily reclaimable file cache against a shared slice's usage."""
+    """A recently unloaded checkpoint can still be on the active file LRU."""
     try:
         caps = [(path / name).read_text().strip() for name in ("memory.high", "memory.max")]
         maximum = min(int(n) for n in caps if n != "max")
         current = int((path / "memory.current").read_text())
         values = dict(row.split() for row in (path / "memory.stat").read_text().splitlines())
-        return max(0, maximum - current + int(values.get("inactive_file", 0))) // MIB
+        reclaimable = int(values.get("inactive_file", 0))
+        # Do not rely on evicting mapped weights or writing dirty pages.
+        # Without the breakdown, keep the conservative inactive-only estimate.
+        fields = ("file_mapped", "file_dirty", "file_writeback")
+        if "active_file" in values and all(k in values for k in fields):
+            protected = sum(int(values[k]) for k in fields)
+            reclaimable += max(0, int(values["active_file"]) - protected)
+        return max(0, maximum - current + min(current, reclaimable)) // MIB
     except (OSError, ValueError):
         return None
 

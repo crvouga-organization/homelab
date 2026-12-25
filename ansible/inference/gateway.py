@@ -276,7 +276,7 @@ class Router:
             return dict(object="list", data=data)
 
     @contextmanager
-    def reserve(self, model, target, body):
+    def reserve(self, model, target, body, *, waiting=None):
         limit = body.get("max_completion_tokens", body.get("max_tokens", 1))
         if type(limit) is not int or limit < 1 or ("max_tokens" in body and "max_completion_tokens" in body):
             raise Failure(400)
@@ -296,10 +296,11 @@ class Router:
                     not state.get("loaded"), m["active"] / self.slots(key), -speed, m["last"])
 
         with self.lock:
-            until = time.monotonic() + 3
+            until = time.monotonic() + (VLLM_START_SECONDS if waiting else 3)
             while True:
                 ready = [k for k in candidates if self.ready(k, targeted=target is not None)]
-                if not ready:
+                if not ready and not (waiting and any(
+                        self.capacity(k, targeted=target is not None) == "busy" for k in candidates)):
                     self.rejected += 1
                     raise Failure(503)
                 free = [k for k in ready if self.metrics[k]["active"] < self.slots(k)]
@@ -322,7 +323,15 @@ class Router:
                     raise Failure(429)
                 self.queue += 1
                 try:
-                    self.lock.wait(remaining)
+                    self.lock.wait(min(remaining, LOOK) if waiting else remaining)
+                    if waiting:
+                        # A slow or disconnected client must not hold up other
+                        # admissions, status requests or generation completions.
+                        self.lock.release()
+                        try:
+                            waiting()
+                        finally:
+                            self.lock.acquire()
                 finally:
                     self.queue -= 1
             stats["active"] += 1
@@ -398,6 +407,16 @@ class Handler(BaseHTTPRequestHandler):
             raise Failure(400)
         return self.headers.get("X-Homelab-Node")
 
+    def start_stream(self, name):
+        self.send_response(200)
+        self.send_header("X-Homelab-Node", name)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.started = self.streaming = True
+
+    def queue_node(self):
+        return None
+
     def route(self):
         admin = self.authorize()
         router = self.server.router
@@ -439,7 +458,21 @@ class Handler(BaseHTTPRequestHandler):
         stream = body.get("stream", False)
         if type(stream) is not bool:
             raise Failure(400)
-        with router.reserve(model, target, body) as ((name, _), stats):
+        last_beat = None
+
+        def waiting():
+            nonlocal last_beat
+            if self.left():
+                raise BrokenPipeError
+            now = time.monotonic()
+            if last_beat is None or now - last_beat >= BEAT:
+                if not self.started:
+                    self.start_stream(queue_node)
+                self.wfile.write(b": waiting\n\n")
+                last_beat = now
+
+        queue_node = self.queue_node() if stream else None
+        with router.reserve(model, target, body, waiting=waiting if queue_node else None) as ((name, _), stats):
             if "max_tokens" not in body and "max_completion_tokens" not in body:
                 context = router.routes[name, model]["context"]
                 native = router.catalog.get(model, {}).get("variants")
@@ -484,12 +517,13 @@ class Handler(BaseHTTPRequestHandler):
                             session.refresh()
                         except Failure:
                             pass  # The monitor samples again.
-                    if not self.started:
+                    if stream and not self.started:
+                        self.start_stream(name)
+                    elif not self.started:
                         self.send_response(200)
                         self.send_header("X-Homelab-Node", name)
-                        self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
-                        if not stream:
-                            self.send_header("Content-Length", str(len(chunk)))
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(chunk)))
                         self.end_headers()
                         self.started = True
                     self.streaming = stream and (not sample or sample.endswith(b"\n\n"))

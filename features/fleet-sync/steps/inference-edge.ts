@@ -10,6 +10,7 @@ interface Edge {
   unavailableUntil?: number;
   cancelDuringWait?: boolean;
   reclaims: string[];
+  queued: string[];
   options: Record<string, string>;
   fetchOrigin: typeof fetch;
   failures: Map<string, { status: number; admission: string }>;
@@ -100,6 +101,8 @@ Given(
       }
       expect(url.pathname).toBe('/v1/chat/completions');
       attempts.push(worker);
+      if (new Headers(init?.headers).get('X-Homelab-Wait') === 'true')
+        edges.get(world)!.queued.push(worker);
       if (new Headers(init?.headers).get('X-Homelab-Reclaim') === 'true')
         reclaims.push(worker);
       if (edges.get(world)!.leavesAt === worker) client.abort();
@@ -119,6 +122,7 @@ Given(
     edges.set(world, {
       attempts,
       waits: 0,
+      queued: [],
       reclaims,
       failures,
       broken,
@@ -206,16 +210,26 @@ async function send(world: FleetSyncWorld, request: Request) {
     .fetch(request, edge.options);
 }
 
-const chat = (world: FleetSyncWorld, model: string, worker?: string) =>
+const chat = (
+  world: FleetSyncWorld,
+  model: string,
+  worker?: string,
+  stream = true
+) =>
   send(
     world,
     new Request('https://gateway.example.org/v1/chat/completions', {
       method: 'POST',
       headers: worker ? { 'X-Homelab-Node': worker } : {},
-      body: JSON.stringify({ model, stream: true }),
+      body: JSON.stringify({ model, stream }),
       signal: edges.get(world)!.client.signal,
     })
   );
+
+When(
+  'the Cloudflare gateway receives a non-streaming chat request for {string}',
+  (world, model: string) => chat(world, model, undefined, false)
+);
 
 When(
   'the Cloudflare gateway receives a streaming chat request for {string}',
@@ -250,6 +264,13 @@ Then(
     expect(edges.get(world)!.attempts).toEqual(
       workers ? workers.split(',') : []
     );
+  }
+);
+
+Then(
+  'the gateway asked only {string} to queue the stream',
+  (world, worker: string) => {
+    expect(edges.get(world)!.queued).toEqual([worker]);
   }
 );
 

@@ -29,6 +29,9 @@ class OriginHandler(Handler):
         # unload idle models here to make room, as an explicit target does.
         return self.server.node if self.headers.get("X-Homelab-Reclaim") == "true" else None
 
+    def queue_node(self):
+        return self.server.node if self.headers.get("X-Homelab-Wait") == "true" else None
+
     def route(self):
         if (self.command, self.path) == ("POST", "/v1/chat/completions"):
             if self.headers.get_all("X-Homelab-Node"):

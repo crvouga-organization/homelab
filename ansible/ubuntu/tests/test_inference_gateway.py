@@ -786,6 +786,61 @@ class Routing(unittest.TestCase):
                 finally:
                     server.shutdown()
 
+    def test_origin_keeps_a_queued_stream_alive_until_startup_finishes(self):
+        session = self.router.sessions["first"]
+        session.status["starting"] = True
+        with gateway.Server(("127.0.0.1", 0), origin.OriginHandler) as server:
+            server.node, server.token, server.admin = "first", b"Bearer origin", None
+            server.router = self.router
+            with ThreadPoolExecutor(1) as pool, patch.object(gateway, "LOOK", .01), \
+                    patch.object(session, "refresh"), patch.object(session, "rpc",
+                    return_value=replies(b"data: [DONE]\n\n")) as rpc:
+                pool.submit(server.serve_forever, 0.01)
+                conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                try:
+                    conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small", "stream": True}),
+                                 {"Authorization": "Bearer origin", "X-Homelab-Wait": "true",
+                                  "X-Homelab-Reclaim": "true"})
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.getheader("X-Homelab-Node"), "first")
+                        self.assertEqual(response.readline(), b": waiting\n")
+                        rpc.assert_not_called()
+                        with self.router.lock:
+                            session.status.pop("starting")
+                            self.router.lock.notify_all()
+                        self.assertEqual(response.read(), b"\ndata: [DONE]\n\n")
+                    rpc.assert_called_once()
+                    self.assertEqual(self.router.queue, 0)
+                finally:
+                    conn.close()
+                    server.shutdown()
+
+    def test_waiting_stream_respects_queue_size_and_deadline(self):
+        self.router.sessions["first"].status["starting"] = True
+        for count, deadline in ((8, 1800), (0, 0)):
+            self.router.queue = count
+            with patch.object(gateway, "VLLM_START_SECONDS", deadline), self.assertRaises(gateway.Failure) as rejection:
+                with self.router.reserve("small", "first", {}, waiting=self.fail):
+                    self.fail("admitted while busy")
+            self.assertEqual(rejection.exception.status, 429)
+            self.assertEqual(self.router.queue, count)
+
+    def test_waiting_client_releases_queue_on_disconnect_or_drain(self):
+        session = self.router.sessions["first"]
+        session.status["starting"] = True
+        def disconnect():
+            raise BrokenPipeError()
+        def drain():
+            session.node["draining"] = True
+        with patch.object(gateway, "LOOK", .01):
+            for callback, error in ((disconnect, BrokenPipeError), (drain, gateway.Failure)):
+                with self.assertRaises(error):
+                    with self.router.reserve("small", "first", {}, waiting=callback):
+                        self.fail("dispatched while starting")
+                self.assertEqual(self.router.queue, 0)
+                self.assertEqual(self.router.metrics["first", "small"]["requests"], 0)
+
     def test_edge_origin_requires_auth_and_only_marks_pre_dispatch_rejections(self):
         with gateway.Server(("127.0.0.1", 0), origin.OriginHandler) as server:
             server.node, server.token, server.admin = "first", b"Bearer origin", None

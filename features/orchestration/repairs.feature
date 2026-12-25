@@ -13,7 +13,6 @@ Feature: Every check that did not pass has a repair or an operator step
         | tool:node          | fail   | wrong version       |                      |                |
         | dependencies       | warn   | stale               |                      |                |
         | auth:github        | fail   | missing             |                      |                |
-        | tool:github-auth   | warn   | missing             |                      |                |
         | tool:docker-engine | fail   | not running         |                      |                |
         | workstation:path   | fail   | not linked          |                      |                |
         | t3:end-to-end      | skip   | unverified          |                      |                |
@@ -26,7 +25,7 @@ Feature: Every check that did not pass has a repair or an operator step
       When the repair plan is drawn up
       Then every check that did not pass belongs to exactly one step
       And the step "workspace" covers 2 checks
-      And the step "login:github" covers 2 checks
+      And the step "login:github" covers 1 check
       And only these steps are automatic, in order:
         | workspace   |
         | workstation |

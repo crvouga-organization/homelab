@@ -306,7 +306,6 @@ export function checkMachine(
   const config = Bun.TOML.parse(
     readFileSync(join(workspaceRoot, 'mise.toml'), 'utf8')
   ) as Config;
-  const auth = run(['gh', 'auth', 'status']);
   return [
     ...toolChecks(
       worker
@@ -325,13 +324,6 @@ export function checkMachine(
     worktreeTrustCheck(),
     globalConfigCheck(),
     ...harnessHandoffChecks(),
-    {
-      id: 'github-auth',
-      status: auth.ok ? 'pass' : 'warn',
-      detail: auth.ok
-        ? 'Authenticated'
-        : 'Run gh auth login, then gh auth setup-git.',
-    },
   ];
 }
 

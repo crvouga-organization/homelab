@@ -192,6 +192,12 @@ While a model starts, the worker continues sampling hardware and marks
 its cached serving models busy. A full queue, KV cache pressure or a
 reservation on the same GPU can also make a model busy. The public model
 list keeps these entries visible while the gateway waits for room.
+If all compatible replicas stay busy after the short retry window, the
+Cloudflare gateway can queue a streaming request at one busy origin. That
+origin holds at most eight waiting requests and sends a keepalive every
+ten seconds. It rechecks capacity before generation and releases the slot
+on disconnect, drain, loss of health or the 30-minute startup deadline.
+Non-streaming clients still receive a retry interval.
 
 The gateway excludes stale samples, GPUs at or above 85°C, missing
 devices and exhausted memory. It checks queue and KV cache pressure when
