@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 
+VLLM_START_SECONDS = 1800
 SERVER = Path(__file__).parent / "bin" / "llama-server"
 # Built by ikllama.py. This file also runs alone, so it imports no sibling.
 IK = "ik_llama.cpp"
@@ -432,9 +433,8 @@ class Engine:
                     offloaded.set()
 
     def start(self):
-        # vLLM compiles kernels on cold starts. Reserve a minute of the
-        # 600-second session deadline for the first generation and cleanup.
-        deadline = time.monotonic() + (540 if self.spec.get("engine") == "vllm" else 143)
+        # The first vLLM launch can download the checkpoint and compile CUDA graphs.
+        deadline = time.monotonic() + (VLLM_START_SECONDS if self.spec.get("engine") == "vllm" else 143)
         offloaded = threading.Event()
         with self._lock:
             if self._process:

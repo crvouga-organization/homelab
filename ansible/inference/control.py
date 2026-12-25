@@ -22,7 +22,7 @@ import urllib.request
 
 import artifacts
 import ikllama
-from session import Failure
+from session import Failure, VLLM_START_SECONDS
 
 ROOT = Path(__file__).resolve().parent
 SOCKET = ROOT / "control.sock"
@@ -450,7 +450,11 @@ def main():
     request = sys.stdin.buffer.read(LIMIT)
     try:
         with socket.socket(socket.AF_UNIX) as client:
-            client.settimeout(660)
+            try:
+                loading = json.loads(request).get("action") == "load"
+            except (ValueError, AttributeError):
+                loading = False
+            client.settimeout(660 + (VLLM_START_SECONDS if loading else 0))
             client.connect(str(SOCKET))
             client.sendall(request.replace(b"\n", b" ") + b"\n")
             with client.makefile("rb") as stream:

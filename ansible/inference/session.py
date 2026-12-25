@@ -10,6 +10,7 @@ import time
 import uuid
 
 import deploy
+from engine import VLLM_START_SECONDS
 
 
 class Failure(Exception):
@@ -84,8 +85,18 @@ class Session:
                 proc.kill()
                 proc.wait()
 
-    def rpc(self, action, model="", body=None, timeout=600, beat=None):
+    def request_timeout(self, action, model):
+        if action in ("load", "chat", "targeted-chat"):
+            state = self.status.get("models", {}).get(model, {})
+            if not state.get("loaded") and any(
+                    s["model"] == model and s.get("engine") == "vllm" for s in self.node["models"]):
+                return VLLM_START_SECONDS + 600
+        return 600
+
+    def rpc(self, action, model="", body=None, timeout=None, beat=None):
         """Yield the reply's chunks, and b"" for every `beat` seconds without one."""
+        if timeout is None:
+            timeout = self.request_timeout(action, model)
         key = uuid.uuid4().hex
         stream = queue.Queue(32)
         proc = None

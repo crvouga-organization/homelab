@@ -213,7 +213,12 @@ async function ask(
 ): Promise<Answer> {
   const result = await services.run(program(id, services), {
     input: JSON.stringify(body),
-    timeoutMs: body['action'] === 'list' ? LIST_TIMEOUT_MS : CHANGE_TIMEOUT_MS,
+    timeoutMs:
+      body['action'] === 'list'
+        ? LIST_TIMEOUT_MS
+        : body['action'] === 'load'
+          ? 42 * 60_000
+          : CHANGE_TIMEOUT_MS,
   });
   const answer = parse(result.stdout);
   if (result.ok && answer) return { ...answer, node: id };
