@@ -1,5 +1,6 @@
 """Private llama.cpp model management and OpenAI chat within each placement's budget."""
 import atexit
+import base64
 from functools import cache, partial
 import http.client
 import json
@@ -245,7 +246,7 @@ def _check_refs(value):
             _check_refs(child)
 
 
-def _payload(body, model):
+def _payload(body, model, *, images=False):
     if not isinstance(body, dict):
         raise ValueError("invalid chat request")
     messages = body.get("messages")
@@ -261,14 +262,14 @@ def _payload(body, model):
             isinstance(tool, dict) and tool.get("type") == "function" and
             isinstance(tool.get("function"), dict) for tool in tools):
         raise ValueError("only function tools are supported")
-    normalized = [_message(message) for message in messages]
+    normalized = [_message(message, images) for message in messages]
     _check_refs(body)
     return json.dumps({**body, "messages": normalized, "model": model}, allow_nan=False).encode()
 
 
 # OpenCode replays vLLM's "reasoning" alongside the assistant's reply.
 # Normalize it to the existing reasoning_content field before dispatch.
-def _message(message):
+def _message(message, images):
     if not isinstance(message, dict):
         raise ValueError("unsupported message")
     out = message.copy()
@@ -290,11 +291,43 @@ def _message(message):
     content = out.get("content")
     if isinstance(content, str) or (content is None and out.get("tool_calls")):
         return out
-    if not isinstance(content, list) or not all(
-            isinstance(p, dict) and p.keys() == {"type", "text"} and
-            p["type"] == "text" and isinstance(p["text"], str) for p in content):
-        raise ValueError("only text content is supported")
+    if not isinstance(content, list):
+        raise ValueError("unsupported content")
+    parts = []
+    for part in content:
+        if (isinstance(part, dict) and part.keys() == {"type", "text"}
+                and part["type"] == "text" and isinstance(part["text"], str)):
+            parts.append(part)
+        elif out.get("role") in ("user", "tool") and _inline_image(part):
+            parts.append(part if images else {"type": "text", "text": (
+                "[Image unavailable. Use text evidence or another tool. Do not assume what it shows.]"
+            )})
+        else:
+            raise ValueError("unsupported content part")
+    out["content"] = parts
+    if not images and parts != content:
+        out["content"] = "\n".join(part["text"] for part in parts)
     return out
+
+
+def _inline_image(part):
+    # Never let a client direct the engine to a URL or local path.
+    if not isinstance(part, dict) or part.keys() != {"type", "image_url"} or part["type"] != "image_url":
+        return False
+    image = part["image_url"]
+    if (not isinstance(image, dict) or image.keys() - {"url", "detail"}
+            or image.get("detail", "auto") not in ("auto", "low", "high")):
+        return False
+    url = image.get("url")
+    if not isinstance(url, str):
+        return False
+    header, _, data = url.partition(",")
+    return (header in ("data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64")
+            and bool(data) and bool(base64.b64decode(data, validate=True)))
+
+
+class ChatRejected(ValueError):
+    """The backend refused the input before returning any answer."""
 
 
 class Engine:
@@ -554,7 +587,21 @@ class Engine:
 
     def chat(self, body, started=lambda abort: None):
         """Stream one reply. `started` receives a function that ends it early."""
-        payload = _payload(body, self.spec["model"])
+        images = self.spec.get("engine") == "vllm"
+        payload = _payload(body, self.spec["model"], images=images)
+        try:
+            yield from self._generate(payload, started)
+        except ChatRejected:
+            # A text-only vLLM deployment or an image limit must not strand
+            # every subsequent turn that replays the same tool result.
+            if not images:
+                raise
+            fallback = _payload(body, self.spec["model"])
+            if fallback == payload:
+                raise
+            yield from self._generate(fallback, started)
+
+    def _generate(self, payload, started):
         with self._lock:
             if not self._process or self._process.poll() is not None:
                 raise RuntimeError("engine unavailable")
@@ -566,6 +613,8 @@ class Engine:
             # outlives http.client's own reference to it during the reply.
             started(partial(_hang_up, conn.sock))
             with conn.getresponse() as response:
+                if response.status in (400, 422):
+                    raise ChatRejected("chat rejected")
                 if 400 <= response.status < 500:
                     raise ValueError("chat rejected")
                 if response.status != 200:

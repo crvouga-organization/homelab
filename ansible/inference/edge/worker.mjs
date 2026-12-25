@@ -1,4 +1,4 @@
-/* global AbortSignal, Response, TextDecoder, URL, fetch */
+/* global AbortSignal, Response, TextDecoder, URL, fetch, setTimeout, clearTimeout */
 const MAX_BODY = 1024 * 1024;
 const NODE_ID = /^[a-z][a-z0-9-]{0,62}$/;
 const responseHeaders = { 'Cache-Control': 'no-store, no-transform' };
@@ -8,7 +8,9 @@ function json(data, status = 200) {
 }
 
 function error(status, message) {
-  return json({ error: { message, code: status } }, status);
+  const reply = json({ error: { message, code: status } }, status);
+  if (status === 429 || status >= 500) reply.headers.set('Retry-After', '5');
+  return reply;
 }
 
 async function readRequest(request) {
@@ -129,15 +131,17 @@ function discoveryReply(models) {
   });
 }
 
-async function chat(request, models, { body, limit }) {
-  const compatible = models.filter(
+function compatibleModels(models, { body, limit }) {
+  return models.filter(
     (model) =>
       model.id === body.model &&
       (!body.tools?.length || model.tools) &&
       limit < model.context
   );
-  if (!compatible.length) return error(503, 'No ready placement');
-  const candidates = compatible
+}
+
+function candidatesFor(compatible) {
+  return compatible
     .filter((model) => model.active < model.slots)
     .map((model) => ({ ...model, tie: Math.random() }))
     .sort(
@@ -148,23 +152,54 @@ async function chat(request, models, { body, limit }) {
         b.tokensPerSecond - a.tokensPerSecond ||
         a.tie - b.tie
     );
-  // A worker that restarts, or whose engine does not start, fails a request the
-  // client has seen nothing of. One other worker gets it then, and no more: a
-  // prompt that breaks its engine must not reach every worker.
+}
+
+function backoff(ms, signal) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done, { once: true });
+    if (signal?.aborted) done();
+  });
+}
+
+async function chat(request, available, input, pause) {
+  // Recheck capacity across the origin's 15-second failure cooldown. Keep
+  // individual HTTP requests within proxy limits and let callers renew them.
   let failure;
-  for (const { origin, reclaim } of candidates) {
-    const { reply, outcome } = await dispatch(
-      request,
-      origin,
-      body,
-      reclaim === true
-    );
-    if (outcome === 'refused') continue;
-    if (outcome === 'answered' || failure || request.signal?.aborted)
-      return reply;
-    failure = reply;
+  let busy = false;
+  for (const delay of [0, 500, 1000, 2000, 4000, 8000, 8000]) {
+    if (delay) await pause(delay * (1 + Math.random() / 4), request.signal);
+    request.signal.throwIfAborted();
+    const models = (await Promise.all(available.map(status))).flat();
+    const compatible = compatibleModels(models, input);
+    busy = compatible.length > 0;
+    for (const { origin, reclaim } of candidatesFor(compatible)) {
+      request.signal.throwIfAborted();
+      const { reply, outcome } = await dispatch(
+        request,
+        origin,
+        input.body,
+        reclaim === true
+      );
+      if (request.signal.aborted || outcome === 'answered') return reply;
+      if (outcome === 'refused') continue;
+      // Limit actual failed generations to two, even across readiness
+      // refreshes. A single-node fleet gets a second chance as well.
+      if (failure) return reply;
+      failure = reply;
+    }
   }
-  return failure ?? error(429, 'All eligible placements are busy');
+  return (
+    failure ??
+    (busy
+      ? error(429, 'All eligible placements are busy')
+      : error(503, 'No ready placement'))
+  );
 }
 
 // What a refusal means for the next worker. Any 5xx may come from the worker or
@@ -206,7 +241,12 @@ async function dispatch(request, origin, body, reclaim) {
       outcome: outcomeOf(reply),
       reply: error(
         [400, 413, 429, 503].includes(reply.status) ? reply.status : 502,
-        'Origin rejected the request'
+        {
+          400: 'Invalid chat input or model context exceeded',
+          413: 'Chat exceeds the origin request limit',
+          429: 'Origin is busy',
+          503: 'Origin is unavailable',
+        }[reply.status] ?? 'Origin failed before answering'
       ),
     };
   }
@@ -229,7 +269,7 @@ async function dispatch(request, origin, body, reclaim) {
   };
 }
 
-async function route(request, env, fetchOrigin) {
+async function route(request, env, fetchOrigin, pause) {
   const path = new URL(request.url).pathname;
   const operation = request.method + ' ' + path;
   const discovery = operation === 'GET /v1/models';
@@ -250,17 +290,18 @@ async function route(request, env, fetchOrigin) {
     if (!available.length) return error(404, 'Unknown node');
   }
 
-  const input = discovery ? null : await parseChat(request);
+  if (discovery)
+    return discoveryReply((await Promise.all(available.map(status))).flat());
+  const input = await parseChat(request);
   if (input instanceof Response) return input;
-  const models = (await Promise.all(available.map(status))).flat();
-  return discovery ? discoveryReply(models) : chat(request, models, input);
+  return chat(request, available, input, pause);
 }
 
-export function createGateway(fetchOrigin = fetch) {
+export function createGateway(fetchOrigin = fetch, pause = backoff) {
   return {
     async fetch(request, env) {
       try {
-        return await route(request, env, fetchOrigin);
+        return await route(request, env, fetchOrigin, pause);
       } catch {
         return error(503, 'Gateway unavailable');
       }
