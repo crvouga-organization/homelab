@@ -3,8 +3,7 @@ import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import macos from '../ansible/macos/policy.json';
 import { fleet } from './fleet-config';
-import { githubPolicy, hasWorkerRunners } from './github/policy';
-import { managerRunnerGroupCheck } from './github/runners';
+import { githubPolicy } from './github/policy';
 import { launcherCheck } from './workstation-checks';
 import { diskGcReportCheck, readDiskGcReport } from './disk-gc-report';
 import type { Check, Runner } from './types';
@@ -38,9 +37,6 @@ export async function managerHealth(
     managerResourceCoverage(),
     await managerLegacyAgents(run, home, uid),
     ...(runners ? [await managerRunners(run, uid)] : []),
-    ...(runners && fleet.workers.some(({ id }) => hasWorkerRunners(fleet, id))
-      ? [await managerRunnerGroupCheck(runners)]
-      : []),
   ];
 }
 

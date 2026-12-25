@@ -27,6 +27,7 @@ Feature: Each CI worker runs a fixed number of Actions runners
     And no runner is assigned to "worker-two"
     And the App key was not read
     And the runner helper was not called
+    And the manager requested no registration token
 
   Scenario: Health does not require a runner on a worker excluded from CI
     Given the fleet declares 1 static runner under "example" named "homelab"
@@ -96,3 +97,103 @@ Feature: Each CI worker runs a fixed number of Actions runners
     And the shared CI slice declares "MemoryHigh=35%"
     And the shared CI slice declares "MemoryMax=45%"
     And the shared CI slice declares "MemorySwapMax=0"
+
+  Scenario: A public repository gets a dedicated group restricted from its first moment
+    Given the fleet declares 1 static runner under "example" named "homelab"
+    And the runner repository is public
+    And GitHub reports the runner group as "missing"
+    When the static runners are already running
+    Then the manager created the group for only "example-org/homelab/.github/workflows/runners.yml@refs/heads/main" in public repository 99
+    And the manager requested "write" access to runners
+    And the helper ran
+
+  Scenario: A group that already matches needs no edits
+    Given the fleet declares 1 static runner under "example" named "homelab"
+    When the static runners are already running
+    Then the manager made no group changes
+    And the manager requested no registration token
+    And the helper ran
+
+  Scenario Outline: A manager check detects widened access without editing the group
+    Given the fleet declares 1 static runner under "example" named "homelab"
+    And GitHub reports the runner group as "<state>"
+    When the manager checks runner group access
+    Then runner group access fails with "<code>"
+    And the manager requested "read" access to runners
+    And the manager made no group changes
+
+    Examples:
+      | state                    | code                       |
+      | all workflows            | RUNNERS_GROUP_WIDE         |
+      | another branch           | RUNNERS_GROUP_WIDE         |
+      | extra workflow           | RUNNERS_GROUP_WIDE         |
+      | accepts public jobs      | RUNNERS_GROUP_WIDE         |
+      | extra repository         | RUNNERS_GROUP_REPOSITORIES |
+      | registered elsewhere     | RUNNERS_GROUP_MEMBERSHIP   |
+
+  Scenario: A widened group is restricted before the repository selection is applied
+    Given the fleet declares 1 static runner under "example" named "homelab"
+    And GitHub reports the runner group as "all repositories"
+    When the static runners are already running
+    Then the manager restricted the group to "example-org/homelab/.github/workflows/runners.yml@refs/heads/main" before selecting private repository 99
+    And the helper ran
+
+  Scenario Outline: Uncertain access prevents changes and runner startup
+    Given the fleet declares 1 static runner under "example" named "homelab"
+    And GitHub reports the runner group as "<state>"
+    When the static runners are already running
+    Then registration fails with "RUNNERS_GROUP_UNREADABLE"
+    And the manager made no group changes
+    And the runner helper was not called
+    And the manager requested no registration token
+
+    Examples:
+      | state                    |
+      | forbidden                |
+      | partial list             |
+      | ambiguous                |
+      | inherited                |
+      | default                  |
+      | read only                |
+      | unknown repository       |
+      | renamed repository       |
+      | unavailable selection    |
+
+  Scenario: A write that succeeds but leaves access too broad cannot start runners
+    Given the fleet declares 1 static runner under "example" named "homelab"
+    And GitHub reports the runner group as "ignored update"
+    When the static runners are already running
+    Then registration fails with "RUNNERS_GROUP_WIDE"
+    And the runner helper was not called
+    And the manager requested no registration token
+
+  Scenario: Even an existing runner needs verified group access before startup
+    Given the fleet declares 1 static runner under "example" named "homelab"
+    And the manager has no runner App key
+    When the static runners are already running
+    Then registration fails with "GITHUB_RUNNERS_KEY_MISSING"
+    And the runner helper was not called
+    And the manager requested no registration token
+
+  Scenario: Restore an idle runner moved out of the dedicated group without replacing its peers
+    Given the fleet declares 1 static runner under "example" named "homelab"
+    And GitHub reports the runner group as "registered elsewhere"
+    When the static runners are already running
+    Then only registration 21 moved to group 7
+    And the helper ran
+
+  Scenario: A job in progress blocks an automatic group move
+    Given the fleet declares 1 static runner under "example" named "homelab"
+    And GitHub reports the runner group as "busy elsewhere"
+    When the static runners are already running
+    Then registration fails with "RUNNERS_GROUP_MEMBERSHIP"
+    And the manager made no group changes
+    And the runner helper was not called
+
+  Scenario: A group that stayed unrestricted cannot be given new repositories
+    Given the fleet declares 1 static runner under "example" named "homelab"
+    And GitHub reports the runner group as "ignored restrictions"
+    When the static runners are already running
+    Then registration fails with "RUNNERS_GROUP_ACCESS"
+    And the repository selection was left alone
+    And the runner helper was not called

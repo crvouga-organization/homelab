@@ -282,7 +282,9 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
                   labels: ['homelab'],
                   group: 'homelab',
                   count: 1,
-                  repositories: ['example-org/homelab'],
+                  workflows: [
+                    'example-org/homelab/.github/workflows/runners.yml@refs/heads/main',
+                  ],
                   app: { clientId: 'Iv1.example', installationId: 1 },
                 },
               },

@@ -256,7 +256,7 @@ export const CHECK_OWNERS: CheckOwner[] = [
   {
     pattern: 'runners:group-access',
     manual:
-      'Run homelab converge on the manager. It creates the declared runner group and limits it to github.runners.repositories.',
+      'Run homelab converge on the manager. It restricts the dedicated group to github.runners.workflows and moves any misplaced idle CI registrations into it.',
   },
   {
     pattern: 'github:runners',

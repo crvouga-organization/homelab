@@ -107,8 +107,8 @@ Feature: Every pull request is checked the way machines run
 
   Scenario: The self-hosted runner pool is tested every night, never for a pull request
     Pull requests and releases stay on GitHub's runners. Only this workflow
-    and one-off builds use the pool, and its job runs on a worker as the
-    unprivileged job user.
+    on the default branch uses the pool. Its job runs as the unprivileged
+    job user.
     Then the "Runners" workflow runs on "schedule"
     And the "Runners" workflow runs on "workflow_dispatch"
     And the "Runners" workflow does not run on "pull_request"

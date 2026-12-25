@@ -152,7 +152,7 @@ A `converge` fails with `github:sync` when the node cannot be signed in.
 | `worker:github-sync`    | Why a worker is not signed in: `GITHUB_TOKEN_MISSING`, `GITHUB_TOKEN_REJECTED`, `GITHUB_LOGIN_MISMATCH`, `GITHUB_UNREACHABLE`.                                          |
 | `github:workflow`       | From `check-github`: the first step of clone, branch, commit, push, pull request, checks and comment that failed.                                                       |
 | `github:runners`        | Each CI worker runs the declared number of static runners in the shared CI slice, and the manager has unloaded the old listener.                                        |
-| `runners:group-access`  | The runner group is limited to the declared repositories.                                                                                                               |
+| `runners:group-access`  | The dedicated runner group serves only the declared workflows and holds the fleet’s existing CI registrations.                                                          |
 
 ## Verifying the whole workflow
 
@@ -183,7 +183,10 @@ defaults to 1. `ubuntu-latest` stays on GitHub-hosted runners.
     "globalNamespace": "example",
     "name": "homelab",
     "count": 1,
-    "repositories": ["example-org/homelab"],
+    "group": "example-ci",
+    "workflows": [
+      "example-org/homelab/.github/workflows/runners.yml@refs/heads/main"
+    ],
     "app": { "clientId": "Iv1.example", "installationId": 1 }
   }
 }
@@ -209,15 +212,37 @@ cores. The kernel starts reclaiming memory from CI at 35% of host RAM
 and limits all runners together to 45%, with no swap. A job can be
 terminated if that budget is exhausted.
 
-The runner group is never Default. Converge creates the declared group if
-needed and limits it to `github.runners.repositories`. If someone widened it
-by hand, `runners:group-access` fails and the next converge narrows it back.
-Use the pool only for a one-off build that GitHub's runners cannot do, such
-as one that needs a licence held on a worker. This repository's pull request,
-release and night stay on GitHub's runners. The `Runners` workflow runs one
-job on the pool every night and by hand: it must run as `homelab-runner`,
-without sudo, and a failure, or no runner taking the job in five minutes,
-queues an issue.
+### Restrict access to trusted workflows
+
+Set `github.runners.workflows` to the exact workflows that may run on
+these machines. Each entry names a repository in the declared organisation,
+a workflow file and a full branch ref, tag ref or 40-character commit SHA.
+Use the repository’s canonical spelling. The example allows only the
+`Runners` workflow from `main`. Protect that branch and review changes to
+the workflow and any code it runs. A trusted workflow that checks out
+untrusted code can still give that code access to a worker.
+
+The manager derives the repository selection from these refs. It enables
+public repository access only when a named repository is public. The
+separate `github.repositories` list checks the fleet login’s push access
+and grants no runner access.
+
+Choose a dedicated organisation group. Its name defaults to the namespace.
+The manager refuses Default, inherited groups, read-only groups and ambiguous
+matches. It creates a missing group with both restrictions in the same
+request. On an existing group it verifies the workflow restriction before
+adding repositories. It reads the result back before any runner starts.
+An unreadable group or an incomplete listing stops registration.
+
+`homelab check` reports drift under `runners:group-access`. An applying
+`homelab converge` or `homelab runners` repairs the restrictions and moves
+misplaced idle registrations by exact runner name. Busy runners must finish
+their jobs first. The manager never replaces the group’s entire roster.
+
+The `Runners` workflow runs a job on the pool every night and by hand.
+The job checks that it runs as `homelab-runner` without sudo. It queues
+an issue on failure or when no runner takes the job in five minutes.
+Pull request, release and nightly checks use GitHub-hosted runners.
 
 ## Not yet
 
