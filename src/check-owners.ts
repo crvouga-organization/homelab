@@ -100,7 +100,12 @@ export const CHECK_OWNERS: CheckOwner[] = [
   {
     pattern: 'worker:drive-health',
     manual:
-      'Wear is not undone: the operator moves what writes most, or replaces the drive.',
+      'Wear is not undone: the operator moves what writes most, improves cooling for hot drives, or replaces the drive.',
+  },
+  {
+    pattern: 'worker:hardware-health',
+    manual:
+      'Thermal stress, throttling and memory errors reflect cooling, airflow or hardware faults that require physical inspection or replacement.',
   },
   {
     pattern: 'worker:egress',
@@ -165,6 +170,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
     pattern: 'manager:docker',
     manual:
       'Docker Desktop is installed and updated by a person; no playbook installs it.',
+  },
+  {
+    pattern: 'manager:battery-health',
+    manual:
+      'Battery wear and temperature reflect physical condition and continuous charging; inspect cooling, limit charge while plugged in, or service the battery.',
   },
   { pattern: 'macos:*', manual: HARDWARE },
   { pattern: 'ubuntu:release', manual: HARDWARE },

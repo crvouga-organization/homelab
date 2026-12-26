@@ -88,7 +88,34 @@ export function revisionChange(
   ];
 }
 
-/** Required failures and early disk warnings reach the configured targets. */
+const LONGEVITY_WARNING_CHECKS = new Set([
+  'worker:drive-health',
+  'worker:hardware-health',
+  'manager:battery-health',
+]);
+
+const ACTIONABLE_LONGEVITY_CODES = [
+  'DRIVE_HOT',
+  'DRIVE_WEARING_FAST',
+  'DRIVE_WORN',
+  'HARDWARE_RUNNING_HOT',
+  'HARDWARE_THERMAL_THROTTLED',
+  'HARDWARE_MEMORY_ECC_CORRECTED',
+  'MANAGER_BATTERY_HOT',
+  'MANAGER_BATTERY_DEGRADED',
+] as const;
+
+function actionableWarning(check: Check): boolean {
+  if (check.status !== 'warn') return false;
+  if (check.id === 'worker:capacity:disk') return true;
+  return (
+    LONGEVITY_WARNING_CHECKS.has(check.id) &&
+    ACTIONABLE_LONGEVITY_CODES.some((code) => check.summary.includes(code))
+  );
+}
+
+/** Required failures, early disk warnings, and actionable hardware longevity
+ * warnings reach the configured targets. */
 export function observe(nodes: NodeReport[]): Observation[] {
   return nodes.map((node) => ({
     node: node.node,
@@ -96,7 +123,7 @@ export function observe(nodes: NodeReport[]): Observation[] {
       .filter(
         (check) =>
           (check.status === 'fail' && check.required !== false) ||
-          (check.status === 'warn' && check.id === 'worker:capacity:disk')
+          actionableWarning(check)
       )
       .map((check) => check.id),
   }));

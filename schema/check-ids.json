@@ -652,6 +652,14 @@
       }
     },
     {
+      "id": "manager:battery-health",
+      "meaning": "The manager battery (when present) reports no permanent failure, overheating or degradation below the longevity threshold.",
+      "severity": "required",
+      "repair": {
+        "manual": "Battery wear and temperature reflect physical condition and continuous charging; inspect cooling, limit charge while plugged in, or service the battery."
+      }
+    },
+    {
       "id": "manager:boot-recovery",
       "meaning": "The manager comes back by itself after a power cut or reboot.",
       "severity": "required",
@@ -1932,10 +1940,10 @@
     },
     {
       "id": "worker:drive-health",
-      "meaning": "The NVMe drives of a physical worker report no failure, and at their average wear so far their rated endurance lasts at least the year the policy asks for.",
+      "meaning": "The NVMe and SATA drives of a physical worker report no failure or overheating, and at their average wear so far NVMe endurance lasts at least the year the policy asks for.",
       "severity": "required",
       "repair": {
-        "manual": "Wear is not undone: the operator moves what writes most, or replaces the drive."
+        "manual": "Wear is not undone: the operator moves what writes most, improves cooling for hot drives, or replaces the drive."
       }
     },
     {
@@ -1995,6 +2003,14 @@
         "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
       },
       "requirement": true
+    },
+    {
+      "id": "worker:hardware-health",
+      "meaning": "CPU, GPU, DIMM and NVMe temperatures, CPU thermal throttle counters and EDAC memory error counters on a physical worker stay within longevity limits.",
+      "severity": "required",
+      "repair": {
+        "manual": "Thermal stress, throttling and memory errors reflect cooling, airflow or hardware faults that require physical inspection or replacement."
+      }
     },
     {
       "id": "worker:headless",
@@ -2222,7 +2238,7 @@
     },
     {
       "id": "worker:performance",
-      "meaning": "Kernel performance limits, TCP BBR, system and user open-file limits, daily SSD TRIM and tested hardware CPU policy (fans and power limits stay with firmware) are active.",
+      "meaning": "Kernel performance limits, TCP BBR, system and user open-file limits, daily SSD TRIM, scheduled SMART self-tests and physical CPU/GPU longevity policies (fans stay with firmware) are active.",
       "severity": "required",
       "repair": {
         "recipe": "power"

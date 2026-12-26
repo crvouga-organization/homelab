@@ -100,6 +100,56 @@
     name: dev-zram0.swap
     daemon_reload: '{{ zram_config.changed or zram_modules_installed.changed }}'
     state: started
+- name: Inspect active zram capacity
+  ansible.builtin.slurp:
+    src: /sys/block/zram0/disksize
+  register: zram_disksize
+  failed_when: false
+  changed_when: false
+- name: Inspect active swap usage before resizing zram
+  ansible.builtin.slurp:
+    src: /proc/swaps
+  register: zram_swaps
+  failed_when: false
+  changed_when: false
+- name: Compute active and target zram capacity
+  ansible.builtin.set_fact:
+    zram_target_mib: '{{ [ansible_facts.memtotal_mb | default(0) | int // resourceSafety.zram.memoryDivisor, resourceSafety.zram.maximumMiB] | min | int }}'
+    zram_actual_mib: "{{ ((zram_disksize.content | default('') | b64decode | trim | int) // 1048576) if zram_disksize.content is defined else 0 }}"
+    zram_used_kib: "{{ (zram_swaps.content | default('') | b64decode).splitlines() | select('match', '^/dev/zram0[ \\t]+') | map('regex_replace', '^/dev/zram0[ \\t]+[^ \\t]+[ \\t]+[^ \\t]+[ \\t]+([0-9]+).*$', '\\1') | first | default('-1') | int }}"
+- name: Restart unused zram swap to apply enlarged capacity
+  ansible.builtin.systemd_service:
+    name: dev-zram0.swap
+    daemon_reload: true
+    state: restarted
+  when:
+    - zram_actual_mib | int > 0
+    - zram_actual_mib | int < (zram_target_mib | int - 64)
+    - zram_used_kib | int == 0
+- name: Mark reboot required when active zram holds pages below target capacity
+  ansible.builtin.copy:
+    dest: /var/run/reboot-required
+    content: "*** System restart required ***\n"
+    force: false
+    owner: root
+    group: root
+    mode: '0644'
+  when:
+    - zram_actual_mib | int > 0
+    - zram_actual_mib | int < (zram_target_mib | int - 64)
+    - zram_used_kib | int > 0
+- name: Record zram resize package in reboot-required list
+  ansible.builtin.lineinfile:
+    path: /var/run/reboot-required.pkgs
+    line: systemd-zram-generator
+    create: true
+    owner: root
+    group: root
+    mode: '0644'
+  when:
+    - zram_actual_mib | int > 0
+    - zram_actual_mib | int < (zram_target_mib | int - 64)
+    - zram_used_kib | int > 0
 - name: Declare reclaim tuning for compressed swap
   ansible.builtin.copy:
     dest: /etc/sysctl.d/60-personal-fleet-zram.conf
@@ -596,6 +646,9 @@
       SystemMaxUse={{ resourceSafety.journalMaxUse }}
       SystemKeepFree={{ resourceSafety.journalKeepFree }}
       RuntimeMaxUse=256M
+      Compress=yes
+      SyncIntervalSec={{ resourceSafety.journalSyncInterval }}
+      ForwardToSyslog={{ 'yes' if resourceSafety.journalForwardToSyslog else 'no' }}
   register: journal_policy
 - name: Apply the journal cap
   ansible.builtin.systemd_service:

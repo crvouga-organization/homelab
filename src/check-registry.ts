@@ -278,6 +278,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
     "The worker's declared inference origin and its tunnel run, or a worker without a placement runs neither.",
   'inference:public':
     'The public inference hostname answers GET /v1/models with a model list.',
+  'manager:battery-health':
+    'The manager battery (when present) reports no permanent failure, overheating or degradation below the longevity threshold.',
   'manager:boot-recovery':
     'The manager comes back by itself after a power cut or reboot.',
   'manager:clock': 'The manager keeps its clock on network time.',
@@ -534,9 +536,11 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'worker:wifi-powersave':
     'NetworkManager disables Wi-Fi power saving and runtime power_save is off on active Wi-Fi interfaces.',
   'worker:performance':
-    'Kernel performance limits, TCP BBR, system and user open-file limits, daily SSD TRIM and tested hardware CPU policy (fans and power limits stay with firmware) are active.',
+    'Kernel performance limits, TCP BBR, system and user open-file limits, daily SSD TRIM, scheduled SMART self-tests and physical CPU/GPU longevity policies (fans stay with firmware) are active.',
   'worker:drive-health':
-    'The NVMe drives of a physical worker report no failure, and at their average wear so far their rated endurance lasts at least the year the policy asks for.',
+    'The NVMe and SATA drives of a physical worker report no failure or overheating, and at their average wear so far NVMe endurance lasts at least the year the policy asks for.',
+  'worker:hardware-health':
+    'CPU, GPU, DIMM and NVMe temperatures, CPU thermal throttle counters and EDAC memory error counters on a physical worker stay within longevity limits.',
   'worker:egress':
     'Outbound internet HTTPS and DNS resolution work over the worker’s active default route, and no dead lower-metric default route blackholes traffic.',
   'workload-store':
