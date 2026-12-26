@@ -95,7 +95,7 @@ Feature: The policy a worker's T3 has loaded is measured, never assumed
       And "ansible/ubuntu/tasks/t3-restart.yml" logs why T3 restarts
 
   Rule: A restart deferred while agent turns run is pending, and says how long it has waited
-    The recovery watchdog applies it at the first idle check, and 24 hours
+    The recovery watchdog applies it at the first idle check, and 4 hours
     after it was first deferred at the latest (t3RestartMaxDeferralHours in
     the policy), which ends the turns still running then.
 
@@ -110,16 +110,16 @@ Feature: The policy a worker's T3 has loaded is measured, never assumed
       Then the check warns
       And the summary of the check is "T3_POLICY_RESTART_PENDING"
       And the remedy of the check contains "The restart has waited 2h 0m for agent turns to end."
-      And the remedy of the check contains "at the latest in 22h 0m, 24 hours after it was first deferred: the turns still running then end."
+      And the remedy of the check contains "at the latest in 2h 0m, 4 hours after it was first deferred: the turns still running then end."
       And no command with the word "start" was run
 
     Scenario: A restart still pending after its deadline fails
       The watchdog applies it at the deadline; one that waits longer was not
       applied.
-      Given a restart of T3 has been deferred for 25 hours
+      Given a restart of T3 has been deferred for 5 hours
       When the policy loaded by the T3 at "/managed/t3" is measured after a play that left it running
       Then the check fails with "T3_POLICY_RESTART_PENDING"
-      And the remedy of the check contains "longer than the 24 hours a restart is deferred at most, and personal-worker-recovery has not applied it."
+      And the remedy of the check contains "longer than the 4 hours a restart is deferred at most, and personal-worker-recovery has not applied it."
 
   Rule: The staged policy keeps linked environments on
 

@@ -162,21 +162,21 @@ Feature: The watchdog keeps a worker's T3 up, responsive and on its installed re
       Given the T3 server is running
       And T3 answers its health check as release "0.1.9"
       And the installed release is "0.1.9"
-      And the recovery service defers a restart for 24 hours at most
+      And the recovery service defers a restart for 4 hours at most
       And T3 runs an agent turn
 
     Scenario: A restart pending for less than the deadline keeps the running turns
-      Given a restart for the staged policy has been pending for 23 hours
+      Given a restart for the staged policy has been pending for 3 hours
       When the watchdog runs
       Then it exits with 0
-      And it says "T3_RESTART_PENDING: agent turns are running; the staged policy has waited 23h 0m and loads at the first idle check, or 24 hours after it was first deferred."
+      And it says "T3_RESTART_PENDING: agent turns are running; the staged policy has waited 3h 0m and loads at the first idle check, or 4 hours after it was first deferred."
       And it has restarted nothing
       And the pending restart is kept
 
     Scenario: A restart pending for as long as the deadline is applied although a turn runs
-      Given a restart for the staged policy has been pending for 24 hours
+      Given a restart for the staged policy has been pending for 4 hours
       When the watchdog runs
-      Then it says "T3_RESTART_DEADLINE: the staged policy has waited 24h 0m, the 24 hours a restart is deferred at most; restarting T3 although agent turns are running. They end."
+      Then it says "T3_RESTART_DEADLINE: the staged policy has waited 4h 0m, the 4 hours a restart is deferred at most; restarting T3 although agent turns are running. They end."
       And it runs "systemctl --user reset-failed t3code-headless.service" before "systemctl --user restart t3code-headless.service"
       And the pending restart is cleared
 

@@ -307,7 +307,7 @@ Feature: What is measured on a worker
     server's unit runs. A release installed beside a running server is pending
     until it restarts into it, which waits for its agent turns to end. A
     worker that always runs a turn would wait for ever, so the recovery timer
-    applies the restart 24 hours after it was first deferred (the policy's
+    applies the restart 4 hours after it was first deferred (the policy's
     t3RestartMaxDeferralHours), and the turns still running then end. Until
     then the check says how long the restart has waited and when that
     deadline falls; past it, the recovery timer has not done its work.
@@ -331,26 +331,26 @@ Feature: What is measured on a worker
       Then the check "t3:running-version" warns
       And the summary of the check "t3:running-version" mentions "T3_RESTART_PENDING"
       And the remedy of the check "t3:running-version" mentions "The restart has waited 2h 0m for agent turns to end."
-      And the remedy of the check "t3:running-version" mentions "at the latest in 22h 0m, 24 hours after it was first deferred: the turns still running then end."
+      And the remedy of the check "t3:running-version" mentions "at the latest in 2h 0m, 4 hours after it was first deferred: the turns still running then end."
 
     Scenario: A restart deferred for another reason is pending although the release is the installed one
       A staged policy waits for the same restart: the worker has not
       converged until it happens.
-      Given a restart of T3 has been deferred for 5 hours
+      Given a restart of T3 has been deferred for 3 hours
       When the release of the running T3 is checked
       Then the check "t3:running-version" warns
       And the summary of the check "t3:running-version" mentions "T3_RESTART_PENDING"
-      And the remedy of the check "t3:running-version" mentions "The restart has waited 5h 0m for agent turns to end."
+      And the remedy of the check "t3:running-version" mentions "The restart has waited 3h 0m for agent turns to end."
 
     Scenario: A restart still pending after its deadline fails
       The recovery timer applies it at the deadline; one that waits longer
       was not applied.
       Given the command "systemctl --user show --property=ExecStart" prints "{ path=/home/dev/.t3/native/t3-0.1.10-nightly.20261112.4600-linux-x64/t3 ; argv[]=/home/dev/.t3/native/t3-0.1.10-nightly.20261112.4600-linux-x64/t3 serve }"
-      And a restart of T3 has been deferred for 25 hours
+      And a restart of T3 has been deferred for 5 hours
       When the release of the running T3 is checked
       Then the check "t3:running-version" fails
       And the summary of the check "t3:running-version" mentions "T3_RESTART_PENDING"
-      And the remedy of the check "t3:running-version" mentions "The restart has waited 25h 0m, longer than the 24 hours a restart is deferred at most, and personal-worker-recovery has not applied it."
+      And the remedy of the check "t3:running-version" mentions "The restart has waited 5h 0m, longer than the 4 hours a restart is deferred at most, and personal-worker-recovery has not applied it."
 
     Scenario: A server that does not say its version is not taken to run the installed one
       Given the command "curl" fails
