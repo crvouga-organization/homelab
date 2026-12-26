@@ -58,6 +58,9 @@ Feature: A worker's memory and disk guards are measured where they run
       | cat /proc/meminfo                                                | prints MemTotal: 8388608 kB |
       | cat /proc/swaps                                                  | prints Filename Type Size Used Priority\n/dev/zram0 partition 2097152 0 100\n/swap.img file 8388604 0 -2\n |
       | cat /proc/sys/vm/swappiness /proc/sys/vm/page-cluster | prints 180\n0 |
+      | cat /etc/systemd/zram-generator.conf | prints [zram0]\nzram-size = min(ram / 2, 16384)\ncompression-algorithm = zstd\nswap-priority = 100 |
+      | cat /etc/systemd/journald.conf.d/60-personal-fleet.conf | prints [Journal]\nSystemMaxUse=1G\nSystemKeepFree=4G\nRuntimeMaxUse=256M\nCompress=yes\nSyncIntervalSec=15m\nForwardToSyslog=no |
+      | cat /etc/systemd/system/personal-fleet-workload-evidence.timer | prints [Timer]\nOnBootSec=60\nOnUnitInactiveSec=60\nAccuracySec=1s |
       | df --output=avail,size -B1 /                                     | prints Avail Size\n107374182400 536870912000\n                         |
       | df --output=avail,size -B1 /home/fixture                         | prints Avail Size\n107374182400 536870912000\n                         |
       | sh -c …mktemp /tmp/personal-fleet-probe.XXXXXX…                  | succeeds                                                               |
@@ -283,6 +286,9 @@ Feature: A worker's memory and disk guards are measured where they run
       | Uncapped user memory       | systemctl show --property=MemoryMax -- user.slice     | prints MemoryMax=infinity\n               | MEMORY_RESERVE_MISSING  |
       | Disk swap without zram | cat /proc/swaps | prints Filename Type Size Used Priority\n/swap.img file 8388604 0 -2 | ZRAM_PRIORITY_MISMATCH |
       | Wrong reclaim tuning | cat /proc/sys/vm/swappiness /proc/sys/vm/page-cluster | prints 60\n3 | ZRAM_RECLAIM_MISMATCH |
+      | Old zram generator size | cat /etc/systemd/zram-generator.conf | prints [zram0]\nzram-size = min(ram / 4, 8192) | ZRAM_CONFIG_DRIFT |
+      | Drifted journald write settings | cat /etc/systemd/journald.conf.d/60-personal-fleet.conf | prints [Journal]\nSystemMaxUse=1G\nSystemKeepFree=4G\nForwardToSyslog=yes | JOURNAL_POLICY_DRIFT |
+      | Old workload sampling interval | cat /etc/systemd/system/personal-fleet-workload-evidence.timer | prints [Timer]\nOnBootSec=30\nOnUnitInactiveSec=30 | WORKLOAD_EVIDENCE_INTERVAL_DRIFT |
       | No swap                    | cat /proc/swaps                                       | prints Filename Type Size Used Priority\n | SWAP_MISSING            |
       | Free space under the floor | df --output=avail,size -B1 …                          | prints Avail Size\n2147483648 536870912000\n | DISK_FREE_BELOW_FLOOR |
       | An exhausted /tmp quota    | sh -c …mktemp /tmp/personal-fleet-probe.XXXXXX…       | fails                                     | TMP_QUOTA_EXHAUSTED     |

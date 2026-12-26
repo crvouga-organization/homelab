@@ -321,3 +321,10 @@ Given(
     ];
   }
 );
+
+Given(
+  'check warns about {string} on {string} saying {string}',
+  (world, id: string, node: string, summary: string) => {
+    watch(world).nodes = [{ node, checks: [{ id, status: 'warn', summary }] }];
+  }
+);

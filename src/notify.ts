@@ -88,7 +88,23 @@ export function revisionChange(
   ];
 }
 
-/** Required failures and early disk warnings reach the configured targets. */
+const LONGEVITY_WARNING_CHECKS = new Set([
+  'worker:drive-health',
+  'worker:hardware-health',
+  'manager:battery-health',
+]);
+
+function actionableWarning(check: Check): boolean {
+  if (check.status !== 'warn') return false;
+  if (check.id === 'worker:capacity:disk') return true;
+  return (
+    LONGEVITY_WARNING_CHECKS.has(check.id) &&
+    !check.summary.includes('_UNMEASURED')
+  );
+}
+
+/** Required failures, early disk warnings, and actionable hardware longevity
+ * warnings reach the configured targets. */
 export function observe(nodes: NodeReport[]): Observation[] {
   return nodes.map((node) => ({
     node: node.node,
@@ -96,7 +112,7 @@ export function observe(nodes: NodeReport[]): Observation[] {
       .filter(
         (check) =>
           (check.status === 'fail' && check.required !== false) ||
-          (check.status === 'warn' && check.id === 'worker:capacity:disk')
+          actionableWarning(check)
       )
       .map((check) => check.id),
   }));

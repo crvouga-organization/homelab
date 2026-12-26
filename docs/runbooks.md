@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 592 codes; 124 need a person.
+There are 607 codes; 135 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -37,11 +37,19 @@ There are 592 codes; 124 need a person.
 - `WIFI_POWERSAVE_UNCONFIGURED`: an active NetworkManager Wi-Fi interface is connected, and `/etc/NetworkManager/conf.d/zz-personal-fleet-wifi-powersave.conf` is absent or does not set `wifi.powersave = 2`. Run `homelab converge` (or `homelab repair`) to write the drop-in and reload NetworkManager.
 - `WIFI_POWERSAVE_ENABLED`: an active NetworkManager Wi-Fi interface still reports `Power save: on` at runtime. Run `homelab converge` (or `homelab repair`) to disable runtime Wi-Fi power saving and reload NetworkManager.
 - `WIFI_POWERSAVE_UNVERIFIED`: a warning: the NetworkManager drop-in disables Wi-Fi power saving, but `/usr/sbin/iw dev <interface> get power_save` could not be read on an active Wi-Fi interface.
-- `WORKER_PERFORMANCE_DRIFT`: one or more declared worker performance, cooling or SSD longevity settings (`sysctl-*`, `tcp-bbr`, `nofile-system`, `nofile-user`, `fstrim-timer`, `amd-*`, `apple-*`) differ from `ansible/ubuntu/policy.json`. Run `homelab converge` (or `homelab repair`) and inspect higher-priority `/etc/sysctl.d/` overrides if a sysctl remains below policy. Confirm the driver supports `power_save` reporting or reconnect the interface.
+- `WORKER_PERFORMANCE_DRIFT`: one or more declared worker performance, cooling or SSD longevity settings (`sysctl-*`, `tcp-bbr`, `nofile-system`, `nofile-user`, `fstrim-timer`, `smartd-*`, `amd-*`, `intel-*`, `apple-*`, `gpu-power-*`) differ from `ansible/ubuntu/policy.json`. Run `homelab converge` (or `homelab repair`) and inspect higher-priority `/etc/sysctl.d/` overrides if a sysctl remains below policy. Confirm the driver supports `power_save` reporting or reconnect the interface.
 - `DRIVE_WEARING_FAST`: a warning: at its average wear so far, an NVMe drive reaches its rated endurance in fewer powered-on days than `driveHealth.warnDaysLeft` in `ansible/ubuntu/policy.json`. Compare `wbytes` in `io.stat` under `/sys/fs/cgroup` to find what writes, and move it to another worker or to the RAM-backed `/tmp`. **Needs a person.**
+- `DRIVE_HOT`: a warning: an NVMe or SATA drive reached `longevity.thermal.driveWarnC` or accumulated NVMe warning temperature time. Improve chassis airflow or heatsink contact and check what writes heavily to the drive. **Needs a person.**
 - `DRIVE_WORN`: a warning: an NVMe drive has used `driveHealth.warnUsedPercent` of its rated endurance. Order a replacement. **Needs a person.**
-- `DRIVE_FAILING`: an NVMe drive reports a critical warning, media errors, no spare left or its whole rated endurance used. Push the work it holds and replace it. **Needs a person.**
+- `DRIVE_FAILING`: an NVMe or SATA drive reports a critical warning, failed SMART status, media or sector errors, no spare left, critical temperature time, temperature at or above `longevity.thermal.driveFailC`, or its whole rated endurance used. Push the work it holds and replace it. **Needs a person.**
 - `DRIVE_HEALTH_UNMEASURED`: a warning: `sudo -n smartctl` could not read a drive. Confirm `worker:sudo` and `worker:package:smartmontools`, then rerun `homelab check --workers`.
+- `HARDWARE_HEALTH_UNMEASURED`: a warning: `/usr/local/lib/homelab-hardware-health.py` could not run or returned unreadable telemetry. Run `homelab converge` to install it, then rerun `homelab check --workers`.
+- `HARDWARE_RUNNING_HOT`: a warning: a physical worker's CPU, GPU, DIMM or NVMe composite temperature reached the `longevity.thermal` warning threshold. Inspect airflow, dust, fans and rack exhaust. **Needs a person.**
+- `HARDWARE_OVERHEATING`: a physical worker's CPU, GPU, DIMM or NVMe composite temperature reached the `longevity.thermal` failure threshold. Move active work off the worker and inspect cooling, heatsinks and thermal paste immediately. **Needs a person.**
+- `HARDWARE_THERMAL_THROTTLED`: a warning: the kernel recorded CPU thermal throttle events on a physical worker. Inspect cooling, airflow and dust buildup, and review the worker's longevity power/frequency settings (`docs/quiet-operation.md`). **Needs a person.**
+- `HARDWARE_MEMORY_ECC_CORRECTED`: a warning: EDAC recorded correctable memory errors. Monitor trends and schedule a maintenance window to inspect or replace the affected DIMM. **Needs a person.**
+- `HARDWARE_MEMORY_ERRORS`: EDAC recorded uncorrectable memory errors on a physical worker. Drain workloads and replace the failing memory module. **Needs a person.**
+- `SMARTD_UNMANAGED_CONFIG_CONFLICT`: `/etc/smartd.conf` contains custom unmanaged directives that differ from the distribution default. Review and reconcile `/etc/smartd.conf` before letting `homelab converge` schedule periodic SMART self-tests. **Needs a person.**
 - `WORKER_DEFAULT_ROUTE_MISSING`: the worker has no IPv4 default route, so outbound internet traffic, T3 Connect tunnels and provider APIs cannot leave the host. Restore the worker's network configuration and rerun `homelab check --workers`. **Needs a person.**
 - `WORKER_DEFAULT_ROUTE_BLACKHOLED`: on a multi-homed worker, the highest-priority (lowest-metric) default route cannot reach the internet while an alternate default-route interface can. Direct LAN Tailscale and SSH may still work while T3 Connect and provider turns time out. Raise the offending interface's route metric or disable the dead interface, then rerun `homelab check --workers`. **Needs a person.**
 - `WORKER_DNS_FAILED`: outbound IP reachability works on the worker, but DNS resolution failed over the active default route. Inspect `resolvectl status` on the named interface and restore working DNS servers, then rerun `homelab check --workers`. **Needs a person.**
@@ -132,6 +140,9 @@ There are 592 codes; 124 need a person.
 - `SWAP_CAPACITY_REQUIRED`: swap capacity required.
 - `ZRAM_PRIORITY_MISMATCH`: verify dev-zram0.swap is active with priority above disk swap and reapply converge.
 - `ZRAM_RECLAIM_MISMATCH`: reapply converge to restore the VM reclaim settings.
+- `ZRAM_CONFIG_DRIFT`: `/etc/systemd/zram-generator.conf` does not match the declared `resourceSafety.zram` size formula. Run `homelab converge` to update it (if active zram already holds pages below target size, `converge` marks a reboot required).
+- `JOURNAL_POLICY_DRIFT`: `/etc/systemd/journald.conf.d/60-personal-fleet.conf` differs from the declared journal cap, compression, sync interval or syslog forwarding settings. Run `homelab converge` to restore it.
+- `WORKLOAD_EVIDENCE_INTERVAL_DRIFT`: `personal-fleet-workload-evidence.timer` does not match `resourceSafety.t3Workloads.sampleIntervalSeconds`. Run `homelab converge` to update the timer.
 - `SWAP_MISSING`: swap missing.
 - `TMP_QUOTA_EXHAUSTED`: tmp quota exhausted.
 - `UBUNTU_BASELINE_TIMEOUT`: the Ubuntu baseline reached its thirty-minute installation deadline. Inspect snapshot connectivity and package-manager activity before retrying converge. The earlier fifteen-minute budget could expire during cold snapshot downloads.
@@ -787,6 +798,10 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `MANAGER_DISK_GC_NOT_LOADED`: the launchd job that runs the manager's disk GC (`dev.homelab.disk-gc`) is not loaded, so nothing removes idle worktrees, unused tool versions or old homelab checkouts on the manager. Run `homelab converge` on the manager, which installs and loads it with `ansible/macos/manager.yml`.
 - `MANAGER_DISK_GC_FAILING`: the last run of the manager's disk GC failed; the check names its exit code. Read `~/.local/share/personal/fleet/manager/logs/dev.homelab.disk-gc.err.log`, and start it by hand with `launchctl kickstart gui/$(id -u)/dev.homelab.disk-gc` to see the same failure.
 - `MANAGER_DISK_GC_STALE`: the manager's disk GC is loaded but its last report (`~/Library/Caches/homelab/disk-gc.json`) is more than three hours old: launchd does not start it while the manager sleeps, or a run hangs. Read its error log and `manager:power`.
+- `MANAGER_BATTERY_HOT`: a warning: the manager's internal battery reached `battery.warnTempC` in `ansible/macos/policy.json`. Improve ventilation around the Mac and keep it out of enclosed spaces while plugged in. **Needs a person.**
+- `MANAGER_BATTERY_OVERHEATING`: the manager's internal battery reached `battery.failTempC` in `ansible/macos/policy.json`. Reduce sustained load, improve cooling immediately and inspect the battery for swelling. **Needs a person.**
+- `MANAGER_BATTERY_DEGRADED`: a warning: the manager's internal battery capacity dropped below `battery.warnHealthPercent` of design capacity. Consider charge limiting when continuously plugged in and plan a battery replacement. **Needs a person.**
+- `MANAGER_BATTERY_FAILED`: the manager's internal battery reports a permanent hardware failure. Stop relying on it for UPS-like buffering and schedule service before swelling occurs. **Needs a person.**
 
 ## Notifications (notify)
 

@@ -21,9 +21,11 @@ const SYSCTL_STANDARD_ENTRIES = Object.entries(
   policy.performance.sysctl
 ).filter(([key]) => key !== 'kernel.sched_autogroup_enabled');
 
+const SMARTD_MARKER = '# Managed by homelab: periodic SMART self-tests';
+
 const REMEDY = {
   action:
-    'Run homelab converge to apply worker performance, cooling and longevity tuning (kernel sysctl, TCP BBR, open-file limits, daily SSD TRIM and hardware CPU policy), then rerun homelab check --workers. Inspect higher-priority /etc/sysctl.d/ overrides if a sysctl stays below policy.',
+    'Run homelab converge to apply worker performance, cooling and longevity tuning (kernel sysctl, TCP BBR, open-file limits, daily SSD TRIM, scheduled SMART self-tests and hardware CPU/GPU longevity policy), then rerun homelab check --workers. Inspect higher-priority /etc/sysctl.d/ overrides if a sysctl stays below policy.',
   command: 'homelab converge --node <worker>',
 };
 
@@ -148,7 +150,7 @@ async function missingFstrim(run: Runner): Promise<string[]> {
 
 async function inspectCpuAdapter(
   run: Runner,
-  profile: 'amd' | 'apple'
+  profile: 'amd' | 'amd-generic' | 'intel' | 'apple'
 ): Promise<boolean> {
   const inspect = await run([
     '/usr/bin/python3',
@@ -162,14 +164,14 @@ async function inspectCpuAdapter(
 }
 
 async function amdHardwareTuning(
-  run: Runner
-): Promise<{ missing: string[]; label?: string }> {
-  const cpuinfo = await run(['cat', '/proc/cpuinfo']);
-  if (!cpuinfo.ok || !cpuinfo.stdout.includes('9955HX')) return { missing: [] };
+  run: Runner,
+  unit: string,
+  profile: 'amd' | 'amd-generic'
+): Promise<{ missing: string[]; label: string }> {
   const [unitOk, ppd, policyOk] = await Promise.all([
-    unitActiveAndEnabled(run, 'homelab-quiet-amd.service'),
+    unitActiveAndEnabled(run, unit),
     run(['systemctl', 'is-active', 'power-profiles-daemon.service']),
-    inspectCpuAdapter(run, 'amd'),
+    inspectCpuAdapter(run, profile),
   ]);
   const missing = [
     ...(unitOk ? [] : ['amd-cpu-unit']),
@@ -177,6 +179,27 @@ async function amdHardwareTuning(
     ...(policyOk ? [] : ['amd-cpu-policy']),
   ];
   return { missing, label: 'AMD long-life CPU policy' };
+}
+
+async function intelHardwareTuning(
+  run: Runner
+): Promise<{ missing: string[]; label?: string }> {
+  const status = await run([
+    'cat',
+    '/sys/devices/system/cpu/intel_pstate/status',
+  ]);
+  if (!status.ok || status.stdout.trim() !== 'active') return { missing: [] };
+  const [unitOk, ppd, policyOk] = await Promise.all([
+    unitActiveAndEnabled(run, 'homelab-quiet-intel.service'),
+    run(['systemctl', 'is-active', 'power-profiles-daemon.service']),
+    inspectCpuAdapter(run, 'intel'),
+  ]);
+  const missing = [
+    ...(unitOk ? [] : ['intel-cpu-unit']),
+    ...(ppd.ok && ppd.stdout.trim() === 'active' ? ['intel-ppd-active'] : []),
+    ...(policyOk ? [] : ['intel-cpu-policy']),
+  ];
+  return { missing, label: 'Intel long-life CPU policy' };
 }
 
 async function appleHardwareTuning(
@@ -205,16 +228,98 @@ async function hardwareTuning(
   ]);
   const product = productRes.ok ? productRes.stdout.trim() : '';
   const driver = driverRes.ok ? driverRes.stdout.trim() : '';
-  if (product === 'MS-A2' && driver === 'amd-pstate-epp')
-    return amdHardwareTuning(run);
-  if (product === 'Mac14,13' && driver === 'apple-cpufreq')
-    return appleHardwareTuning(run);
+  if (driver === 'amd-pstate-epp') {
+    if (product === 'MS-A2') {
+      const cpuinfo = await run(['cat', '/proc/cpuinfo']);
+      if (cpuinfo.ok && cpuinfo.stdout.includes('9955HX'))
+        return amdHardwareTuning(run, 'homelab-quiet-amd.service', 'amd');
+    }
+    return amdHardwareTuning(
+      run,
+      'homelab-quiet-amd-generic.service',
+      'amd-generic'
+    );
+  }
+  if (driver === 'intel_pstate') return intelHardwareTuning(run);
+  if (driver === 'apple-cpufreq') return appleHardwareTuning(run);
   return { missing: [] };
+}
+
+async function gpuPowerTuning(
+  run: Runner
+): Promise<{ missing: string[]; label?: string }> {
+  const inspect = await run([
+    '/usr/bin/python3',
+    '-I',
+    '-B',
+    '/usr/local/lib/homelab-longevity-gpu.py',
+    '--inspect',
+  ]);
+  const state = inspect.ok ? inspect.stdout.trim() : '';
+  if (!inspect.ok || state === 'not-applicable') return { missing: [] };
+  const unitOk = await unitActiveAndEnabled(
+    run,
+    'homelab-longevity-gpu.service'
+  );
+  const missing = [
+    ...(unitOk ? [] : ['gpu-power-unit']),
+    ...(state === 'converged' ? [] : ['gpu-power-policy']),
+  ];
+  return { missing, label: 'GPU power limit' };
+}
+
+async function hasSmartCapableDrive(run: Runner): Promise<boolean> {
+  const scan = await run([
+    'sudo',
+    '-n',
+    '/usr/sbin/smartctl',
+    '--json=c',
+    '--scan-open',
+  ]);
+  if (!scan.ok) return false;
+  try {
+    const parsed = JSON.parse(scan.stdout) as {
+      devices?: { name?: unknown; protocol?: unknown }[];
+    };
+    return (parsed.devices ?? []).some(
+      ({ name, protocol }) =>
+        typeof name === 'string' &&
+        ((protocol === 'NVMe' && /^\/dev\/nvme\d+$/.test(name)) ||
+          ((protocol === 'ATA' || protocol === 'SAT') &&
+            /^\/dev\/sd[a-z]+$/.test(name)))
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function smartdLongevity(
+  run: Runner
+): Promise<{ missing: string[]; label?: string }> {
+  const binary = await run(['test', '-x', '/usr/sbin/smartd']);
+  if (!binary.ok) return { missing: [] };
+  const [conf, hasDrive] = await Promise.all([
+    run(['cat', '/etc/smartd.conf']),
+    hasSmartCapableDrive(run),
+  ]);
+  const managed = conf.ok && conf.stdout.includes(SMARTD_MARKER);
+  if (!managed && !hasDrive) return { missing: [] };
+  const confOk =
+    managed &&
+    conf.stdout.includes(`-s ${policy.longevity.smartd.schedule}`) &&
+    conf.stdout.includes('-n standby');
+  const unitOk = await unitActiveAndEnabled(run, 'smartmontools.service');
+  const missing = [
+    ...(confOk ? [] : ['smartd-config']),
+    ...(unitOk ? [] : ['smartd-service']),
+  ];
+  return { missing, label: 'scheduled SMART self-tests' };
 }
 
 /** Measure live worker performance, cooling and SSD longevity settings:
  * kernel sysctls, TCP BBR congestion control, systemd open-file limits,
- * daily SSD TRIM, and tested hardware CPU policy (fans stay with firmware). */
+ * daily SSD TRIM, scheduled SMART self-tests, and physical CPU/GPU longevity
+ * policies (fans stay with firmware). */
 export async function workerPerformanceCheck(
   run: Runner,
   machine: MachineClass = 'physical'
@@ -226,19 +331,25 @@ export async function workerPerformanceCheck(
       'kernel, CPU and fan tuning do not apply inside a container'
     );
 
-  const [sysctls, bbr, nofile, fstrim, hardware] = await Promise.all([
-    missingSysctls(run),
-    missingTcpBbr(run),
-    missingNofileLimits(run),
-    missingFstrim(run),
-    hardwareTuning(run),
-  ]);
+  const none: { missing: string[]; label?: string } = { missing: [] };
+  const [sysctls, bbr, nofile, fstrim, hardware, gpu, smartd] =
+    await Promise.all([
+      missingSysctls(run),
+      missingTcpBbr(run),
+      missingNofileLimits(run),
+      missingFstrim(run),
+      machine === 'physical' ? hardwareTuning(run) : none,
+      machine === 'physical' ? gpuPowerTuning(run) : none,
+      machine === 'physical' ? smartdLongevity(run) : none,
+    ]);
   const missing = [
     ...sysctls,
     ...bbr,
     ...nofile,
     ...fstrim,
     ...hardware.missing,
+    ...gpu.missing,
+    ...smartd.missing,
   ];
 
   if (missing.length > 0)
@@ -249,9 +360,12 @@ export async function workerPerformanceCheck(
       remedy: REMEDY,
     };
 
+  const labels = [hardware.label, gpu.label, smartd.label].filter(
+    (label): label is string => label !== undefined
+  );
   return {
     id,
     status: 'pass',
-    summary: `Kernel performance limits, TCP BBR, system and user open-file limits and daily SSD TRIM are active${hardware.label ? `, with ${hardware.label}` : ''}.`,
+    summary: `Kernel performance limits, TCP BBR, system and user open-file limits and daily SSD TRIM are active${labels.length > 0 ? `, with ${labels.join(' and ')}` : ''}.`,
   };
 }

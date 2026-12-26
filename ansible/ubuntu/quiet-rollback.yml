@@ -1,5 +1,5 @@
 ---
-- name: Restore the pre-quiet frequency policy
+- name: Restore the pre-quiet frequency and GPU power policies
   hosts: all
   become: true
   gather_facts: false
@@ -8,6 +8,12 @@
       ansible.builtin.slurp:
         src: /sys/devices/system/cpu/cpufreq/policy0/scaling_driver
       register: quiet_driver
+      failed_when: false
+    - name: Inspect the Intel pstate status
+      ansible.builtin.slurp:
+        src: /sys/devices/system/cpu/intel_pstate/status
+      register: quiet_intel_status
+      failed_when: false
     - name: Inspect the hardware product
       ansible.builtin.slurp:
         src: /sys/class/dmi/id/product_name
@@ -17,8 +23,11 @@
       ansible.builtin.slurp:
         src: /proc/cpuinfo
       register: quiet_cpu_model
-    - name: Restore AMD policy ownership
+    - name: Inspect existing service owners
+      ansible.builtin.service_facts:
+    - name: Restore MS-A2 policy ownership
       when:
+        - quiet_driver.content is defined
         - (quiet_driver.content | b64decode | trim) == 'amd-pstate-epp'
         - quiet_product.content is defined
         - (quiet_product.content | b64decode | trim) == 'MS-A2'
@@ -45,10 +54,16 @@
             enabled: true
             state: started
             daemon_reload: true
+          when: "'power-profiles-daemon.service' in ansible_facts.services"
         - name: Restore AMD balanced profile
           ansible.builtin.command:
             argv: [powerprofilesctl, set, balanced]
           changed_when: true
+          when: "'power-profiles-daemon.service' in ansible_facts.services"
+        - name: Reload systemd after removing quiet AMD policy
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+          when: quiet_amd_installed.stat.exists
         - name: Lift the quiet frequency ceiling to the hardware maximum
           ansible.builtin.command:
             argv:
@@ -60,11 +75,106 @@
                 for p in Path('/sys/devices/system/cpu/cpufreq').glob('policy*'):
                     (p / 'scaling_max_freq').write_text((p / 'cpuinfo_max_freq').read_text())
           changed_when: true
+    - name: Restore generic AMD policy ownership
+      when:
+        - quiet_driver.content is defined
+        - (quiet_driver.content | b64decode | trim) == 'amd-pstate-epp'
+        - not ((quiet_product.content is defined and (quiet_product.content | b64decode | trim) == 'MS-A2') and ('9955HX' in (quiet_cpu_model.content | b64decode)))
+      block:
+        - name: Inspect the generic quiet AMD unit
+          ansible.builtin.stat:
+            path: /etc/systemd/system/homelab-quiet-amd-generic.service
+          register: quiet_amd_generic_installed
+        - name: Disable generic quiet AMD policy
+          ansible.builtin.systemd_service:
+            name: homelab-quiet-amd-generic.service
+            enabled: false
+            state: stopped
+          when: quiet_amd_generic_installed.stat.exists
+        - name: Remove generic quiet AMD policy
+          ansible.builtin.file:
+            path: /etc/systemd/system/homelab-quiet-amd-generic.service
+            state: absent
+        - name: Restore the original generic AMD power profile owner
+          ansible.builtin.systemd_service:
+            name: power-profiles-daemon.service
+            masked: false
+            enabled: true
+            state: started
+            daemon_reload: true
+          when: "'power-profiles-daemon.service' in ansible_facts.services"
+        - name: Restore generic AMD balanced profile
+          ansible.builtin.command:
+            argv: [powerprofilesctl, set, balanced]
+          changed_when: true
+          when: "'power-profiles-daemon.service' in ansible_facts.services"
+        - name: Reload systemd after removing generic quiet AMD policy
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+          when: quiet_amd_generic_installed.stat.exists
+        - name: Lift the generic AMD frequency ceiling to the hardware maximum
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - -I
+              - -c
+              - |
+                from pathlib import Path
+                for p in Path('/sys/devices/system/cpu/cpufreq').glob('policy*'):
+                    (p / 'scaling_max_freq').write_text((p / 'cpuinfo_max_freq').read_text())
+          changed_when: true
+    - name: Restore Intel policy ownership
+      when:
+        - quiet_driver.content is defined
+        - (quiet_driver.content | b64decode | trim) == 'intel_pstate'
+        - quiet_intel_status.content is defined
+        - (quiet_intel_status.content | b64decode | trim) == 'active'
+      block:
+        - name: Inspect the quiet Intel unit
+          ansible.builtin.stat:
+            path: /etc/systemd/system/homelab-quiet-intel.service
+          register: quiet_intel_installed
+        - name: Disable quiet Intel policy
+          ansible.builtin.systemd_service:
+            name: homelab-quiet-intel.service
+            enabled: false
+            state: stopped
+          when: quiet_intel_installed.stat.exists
+        - name: Remove quiet Intel policy
+          ansible.builtin.file:
+            path: /etc/systemd/system/homelab-quiet-intel.service
+            state: absent
+        - name: Restore the original Intel power profile owner
+          ansible.builtin.systemd_service:
+            name: power-profiles-daemon.service
+            masked: false
+            enabled: true
+            state: started
+            daemon_reload: true
+          when: "'power-profiles-daemon.service' in ansible_facts.services"
+        - name: Restore Intel balanced profile
+          ansible.builtin.command:
+            argv: [powerprofilesctl, set, balanced]
+          changed_when: true
+          when: "'power-profiles-daemon.service' in ansible_facts.services"
+        - name: Reload systemd after removing quiet Intel policy
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+          when: quiet_intel_installed.stat.exists
+        - name: Lift Intel maximum performance percentage to 100
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - -I
+              - -c
+              - |
+                from pathlib import Path
+                Path('/sys/devices/system/cpu/intel_pstate/max_perf_pct').write_text('100')
+          changed_when: true
     - name: Restore Apple frequency policy
       when:
+        - quiet_driver.content is defined
         - (quiet_driver.content | b64decode | trim) == 'apple-cpufreq'
-        - quiet_product.content is defined
-        - (quiet_product.content | b64decode | trim) == 'Mac14,13'
       block:
         - name: Inspect the quiet Apple unit
           ansible.builtin.stat:
@@ -114,3 +224,37 @@
         - name: Reload systemd after removing quiet policy
           ansible.builtin.systemd_service:
             daemon_reload: true
+    - name: Inspect the GPU longevity unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/homelab-longevity-gpu.service
+      register: longevity_gpu_installed
+    - name: Disable GPU longevity policy
+      ansible.builtin.systemd_service:
+        name: homelab-longevity-gpu.service
+        enabled: false
+        state: stopped
+      when: longevity_gpu_installed.stat.exists
+    - name: Remove GPU longevity policy
+      ansible.builtin.file:
+        path: /etc/systemd/system/homelab-longevity-gpu.service
+        state: absent
+    - name: Inspect the installed GPU longevity adapter
+      ansible.builtin.stat:
+        path: /usr/local/lib/homelab-longevity-gpu.py
+      register: longevity_gpu_adapter_present
+    - name: Restore default GPU power limits
+      ansible.builtin.command:
+        argv:
+          [
+            /usr/bin/python3,
+            -I,
+            -B,
+            /usr/local/lib/homelab-longevity-gpu.py,
+            --rollback,
+          ]
+      when: longevity_gpu_adapter_present.stat.exists
+      changed_when: true
+    - name: Reload systemd after removing GPU longevity policy
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: longevity_gpu_installed.stat.exists

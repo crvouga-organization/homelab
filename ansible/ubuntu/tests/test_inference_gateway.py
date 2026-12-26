@@ -360,7 +360,7 @@ class Routing(unittest.TestCase):
                 with self.assertRaises(gateway.Failure):
                     with self.router.reserve("small", "first", {}):
                         self.fail("busy placement admitted")
-                with patch.dict(session.status["hardware"], gpuTemperatureC=85):
+                with patch.dict(session.status["hardware"], gpuTemperatureC=gateway.HOT_C):
                     self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "unavailable")
                 with patch.dict(state, cached=False):
                     self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "unavailable")
@@ -369,7 +369,7 @@ class Routing(unittest.TestCase):
         session = self.router.sessions["first"]
         state = session.status["models"]["small"]
         state["loaded"] = True
-        for field, value in (("gpuTemperatureC", 85), ("availableMiB", 511), ("admissionMiB", 0)):
+        for field, value in (("gpuTemperatureC", gateway.HOT_C), ("availableMiB", 511), ("admissionMiB", 0)):
             with self.subTest(field=field), patch.dict(session.status["hardware"], {field: value}):
                 self.assertEqual(self.router.models("first"), [])
                 self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "unavailable")

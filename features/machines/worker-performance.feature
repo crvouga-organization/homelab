@@ -31,6 +31,8 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
         | systemctl is-active fstrim.timer                                       | prints active                                                                                                                    |
         | cat /sys/class/dmi/id/product_name                                     | prints Standard PC                                                                                                               |
         | cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver             | fails                                                                                                                            |
+        | /usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --inspect | prints not-applicable                                                                                                          |
+        | test -x /usr/sbin/smartd                                               | fails                                                                                                                          |
 
     Scenario: A generic worker with all declared performance and longevity tuning passes
       When the performance of the worker is checked
@@ -126,3 +128,112 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
         | Ordering cycle inactive | systemctl is-active homelab-quiet-apple.service                            | fails printing inactive | apple-cpu-unit        |
         | Fan override left over  | test -e /etc/modprobe.d/60-homelab-macsmc-fan.conf                         | succeeds                | apple-fan-override    |
         | Governor drift          | /usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py apple --inspect | prints drift            | apple-cpu-policy      |
+
+    Scenario: Generic AMD hardware passes when its unit, PPD mask and CPU adapter are converged
+      Given these commands answer:
+        | command                                                                          | answer           |
+        | cat /sys/class/dmi/id/product_name                                               | prints OtherBox  |
+        | cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver                       | prints amd-pstate-epp |
+        | systemctl is-active homelab-quiet-amd-generic.service                            | prints active    |
+        | systemctl is-enabled homelab-quiet-amd-generic.service                           | prints enabled   |
+        | systemctl is-active power-profiles-daemon.service                                | fails printing inactive |
+        | /usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py amd-generic --inspect | prints converged |
+      When the performance of the worker is checked
+      Then the check passes
+
+    Scenario: Active Intel pstate hardware passes when its unit, PPD mask and CPU adapter are converged
+      Given these commands answer:
+        | command                                                                    | answer           |
+        | cat /sys/class/dmi/id/product_name                                         | prints OtherBox  |
+        | cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver                 | prints intel_pstate |
+        | cat /sys/devices/system/cpu/intel_pstate/status                            | prints active    |
+        | systemctl is-active homelab-quiet-intel.service                            | prints active    |
+        | systemctl is-enabled homelab-quiet-intel.service                           | prints enabled   |
+        | systemctl is-active power-profiles-daemon.service                          | fails printing inactive |
+        | /usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py intel --inspect | prints converged |
+      When the performance of the worker is checked
+      Then the check passes
+
+    Scenario Outline: Active Intel pstate hardware with <fault> fails naming <finding>
+      Given these commands answer:
+        | command                                                                    | answer           |
+        | cat /sys/class/dmi/id/product_name                                         | prints OtherBox  |
+        | cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver                 | prints intel_pstate |
+        | cat /sys/devices/system/cpu/intel_pstate/status                            | prints active    |
+        | systemctl is-active homelab-quiet-intel.service                            | prints active    |
+        | systemctl is-enabled homelab-quiet-intel.service                           | prints enabled   |
+        | systemctl is-active power-profiles-daemon.service                          | fails printing inactive |
+        | /usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py intel --inspect | prints converged |
+      And the command "<command>" <answer>
+      When the performance of the worker is checked
+      Then the check fails
+      And the summary of the check contains "<finding>"
+
+      Examples:
+        | fault                 | command                                                                    | answer        | finding          |
+        | CPU policy drift      | /usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py intel --inspect | prints drift  | intel-cpu-policy |
+        | Competing PPD running | systemctl is-active power-profiles-daemon.service                          | prints active | intel-ppd-active |
+
+    Scenario: Controllable GPU power limits pass when unit and policy are converged
+      Given these commands answer:
+        | command                                                               | answer           |
+        | /usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --inspect | prints converged |
+        | systemctl is-active homelab-longevity-gpu.service                     | prints active    |
+        | systemctl is-enabled homelab-longevity-gpu.service                    | prints enabled   |
+      When the performance of the worker is checked
+      Then the check passes
+      And the summary of the check contains "GPU power limit"
+
+    Scenario Outline: Controllable GPU power limits with <fault> fail naming <finding>
+      Given these commands answer:
+        | command                                                               | answer           |
+        | /usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --inspect | prints converged |
+        | systemctl is-active homelab-longevity-gpu.service                     | prints active    |
+        | systemctl is-enabled homelab-longevity-gpu.service                    | prints enabled   |
+      And the command "<command>" <answer>
+      When the performance of the worker is checked
+      Then the check fails
+      And the summary of the check contains "<finding>"
+
+      Examples:
+        | fault             | command                                                               | answer                  | finding          |
+        | Missing GPU unit  | systemctl is-active homelab-longevity-gpu.service                     | fails printing inactive | gpu-power-unit   |
+        | Power limit drift | /usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --inspect | prints drift            | gpu-power-policy |
+
+    Scenario: Scheduled SMART self-tests pass when managed config and daemon are active
+      Given these commands answer:
+        | command                                         | answer                                                                                                                                                                     |
+        | test -x /usr/sbin/smartd                        | succeeds                                                                                                                                                                   |
+        | sudo -n /usr/sbin/smartctl --json=c --scan-open | prints {"devices":[{"name":"/dev/nvme0","protocol":"NVMe"}]}                                                                                                               |
+        | cat /etc/smartd.conf                            | prints # Managed by homelab: periodic SMART self-tests for hardware longevity.\nDEVICESCAN -d removable -n standby -s (S/../../7/02\|L/../01/./03) -m root -M exec /usr/share/smartmontools/smartd-runner |
+        | systemctl is-active smartmontools.service       | prints active                                                                                                                                                              |
+        | systemctl is-enabled smartmontools.service      | prints enabled                                                                                                                                                             |
+      When the performance of the worker is checked
+      Then the check passes
+      And the summary of the check contains "scheduled SMART self-tests"
+
+    Scenario Outline: Scheduled SMART self-tests with <fault> fail naming <finding>
+      Given these commands answer:
+        | command                                         | answer                                                                                                                                                                     |
+        | test -x /usr/sbin/smartd                        | succeeds                                                                                                                                                                   |
+        | sudo -n /usr/sbin/smartctl --json=c --scan-open | prints {"devices":[{"name":"/dev/nvme0","protocol":"NVMe"}]}                                                                                                               |
+        | cat /etc/smartd.conf                            | prints # Managed by homelab: periodic SMART self-tests for hardware longevity.\nDEVICESCAN -d removable -n standby -s (S/../../7/02\|L/../01/./03) -m root -M exec /usr/share/smartmontools/smartd-runner |
+        | systemctl is-active smartmontools.service       | prints active                                                                                                                                                              |
+        | systemctl is-enabled smartmontools.service      | prints enabled                                                                                                                                                             |
+      And the command "<command>" <answer>
+      When the performance of the worker is checked
+      Then the check fails
+      And the summary of the check contains "<finding>"
+
+      Examples:
+        | fault                   | command                                   | answer                                                                | finding        |
+        | Drifted smartd config   | cat /etc/smartd.conf                      | prints DEVICESCAN -d removable -n standby                             | smartd-config  |
+        | Inactive smartd service | systemctl is-active smartmontools.service | fails printing inactive                                               | smartd-service |
+
+    Scenario: A virtual worker verifies kernel limits without probing physical CPU or GPU controls
+      Given these commands answer:
+        | command                                                                  | answer        |
+        | cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver               | prints amd-pstate-epp |
+        | /usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --inspect | prints drift  |
+      When the performance of a virtual worker is checked
+      Then the check passes

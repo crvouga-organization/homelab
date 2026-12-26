@@ -23,7 +23,7 @@ Feature: Every enrolled machine has the declared alerts on the hub
       | LoadAvg15   | 12    | 15  |
       | Memory      | 90    | 10  |
       | Status      | 0     | 10  |
-      | Temperature | 85    | 2   |
+      | Temperature | 78    | 2   |
 
   Scenario: Converging again writes nothing
     Given the alerts of the machine "devbox" were converged
@@ -45,7 +45,7 @@ Feature: Every enrolled machine has the declared alerts on the hub
       | LoadAvg15   | 12    | 15  |
       | Memory      | 90    | 10  |
       | Status      | 0     | 10  |
-      | Temperature | 85    | 2   |
+      | Temperature | 78    | 2   |
     And 6 alerts were written to the hub in all
     And nothing was deleted from the hub
 
@@ -61,7 +61,7 @@ Feature: Every enrolled machine has the declared alerts on the hub
       | Disk        | 75    | 10  |
       | Memory      | 90    | 10  |
       | Status      | 0     | 10  |
-      | Temperature | 85    | 2   |
+      | Temperature | 78    | 2   |
 
   Scenario: An alert the hub accepts and does not keep is reported
     The hub answers success for a system the account may not access.

@@ -68,6 +68,29 @@ Feature: The fleet tells someone when a worker becomes unhealthy
         | event    | node     | checks               |
         | degraded | worker-a | worker:capacity:disk |
 
+    Scenario Outline: Actionable longevity warning on "<check>" warns the operator
+      Given check warns about "<check>" on "worker-a" saying "<summary>"
+      When the watcher runs
+      Then the webhook receiver got, in order:
+        | event    | node     | checks  |
+        | degraded | worker-a | <check> |
+
+      Examples:
+        | check                  | summary                  |
+        | worker:drive-health    | DRIVE_HOT                |
+        | worker:hardware-health | HARDWARE_RUNNING_HOT     |
+        | manager:battery-health | MANAGER_BATTERY_DEGRADED |
+
+    Scenario Outline: Unmeasured longevity warning on "<check>" does not notify
+      Given check warns about "<check>" on "worker-a" saying "<summary>"
+      When the watcher runs
+      Then the receiver got 0 notifications
+
+      Examples:
+        | check                  | summary                    |
+        | worker:drive-health    | DRIVE_HEALTH_UNMEASURED    |
+        | worker:hardware-health | HARDWARE_HEALTH_UNMEASURED |
+
   Rule: A notification no target took is sent again by the next run
     The watcher remembers a change only once somebody was told of it.
 

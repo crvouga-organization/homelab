@@ -6,6 +6,7 @@ import { fleet } from './fleet-config';
 import { githubPolicy } from './github/policy';
 import { launcherCheck } from './workstation-checks';
 import { diskGcReportCheck, readDiskGcReport } from './disk-gc-report';
+import { notApplicable } from './worker-features';
 import type { Check, Runner } from './types';
 
 /** Read-only measurements of the manager's operating system and disk, from
@@ -34,6 +35,7 @@ export async function managerHealth(
     await managerWorktreeReaper(run, uid),
     await managerBuildPressure(run, uid, home),
     await managerJobLogs(run, home, user, uid),
+    await managerBatteryHealth(run),
     managerResourceCoverage(),
     await managerLegacyAgents(run, home, uid),
     ...(runners ? [await managerRunners(run, uid)] : []),
@@ -669,6 +671,113 @@ export async function containerWatchdog(
     status: 'pass',
     summary: 'No container stayed unhealthy in the last hour.',
   };
+}
+
+function batteryIntField(stdout: string, name: string): number | undefined {
+  const raw = new RegExp(`^\\s*"${name}"\\s*=\\s*(-?\\d+)`, 'm').exec(
+    stdout
+  )?.[1];
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+interface BatteryReading {
+  healthPercent: number | undefined;
+  cycles: number | undefined;
+  tempC: number | undefined;
+  permanentFailure: number | undefined;
+}
+
+function parseBattery(stdout: string): BatteryReading {
+  const design = batteryIntField(stdout, 'DesignCapacity');
+  const maxCapacity =
+    batteryIntField(stdout, 'AppleRawMaxCapacity') ??
+    batteryIntField(stdout, 'NominalChargeCapacity');
+  const rawTemp = batteryIntField(stdout, 'Temperature');
+  return {
+    healthPercent:
+      design !== undefined && design > 0 && maxCapacity !== undefined
+        ? Math.round((maxCapacity / design) * 100)
+        : undefined,
+    cycles: batteryIntField(stdout, 'CycleCount'),
+    tempC:
+      rawTemp !== undefined && rawTemp >= 25000 && rawTemp <= 40000
+        ? Number((rawTemp / 100 - 273.15).toFixed(1))
+        : undefined,
+    permanentFailure: batteryIntField(stdout, 'PermanentFailureStatus'),
+  };
+}
+
+function batteryMeasured(reading: BatteryReading): string {
+  const details = [
+    ...(reading.healthPercent === undefined
+      ? []
+      : [`${reading.healthPercent}% capacity`]),
+    ...(reading.cycles === undefined ? [] : [`${reading.cycles} cycles`]),
+    ...(reading.tempC === undefined ? [] : [`${reading.tempC}°C`]),
+  ];
+  return details.length > 0 ? ` (${details.join(', ')})` : '';
+}
+
+function judgeBattery(id: string, reading: BatteryReading): Check {
+  const measured = batteryMeasured(reading);
+  const remedy = {
+    action:
+      'Keep the manager cool with clear vents and consider an 80% charge limit tool when plugged in continuously. Service or replace a degraded or failed battery before swelling occurs.',
+  };
+  if ((reading.permanentFailure ?? 0) > 0)
+    return {
+      id,
+      status: 'fail',
+      summary: `MANAGER_BATTERY_FAILED${measured}.`,
+      remedy,
+    };
+  if ((reading.tempC ?? -1) >= macos.battery.failTempC)
+    return {
+      id,
+      status: 'fail',
+      summary: `MANAGER_BATTERY_OVERHEATING${measured}.`,
+      remedy,
+    };
+  if ((reading.tempC ?? -1) >= macos.battery.warnTempC)
+    return {
+      id,
+      status: 'warn',
+      summary: `MANAGER_BATTERY_HOT${measured}.`,
+      remedy,
+    };
+  if (
+    reading.healthPercent !== undefined &&
+    reading.healthPercent < macos.battery.warnHealthPercent
+  )
+    return {
+      id,
+      status: 'warn',
+      summary: `MANAGER_BATTERY_DEGRADED${measured}.`,
+      remedy,
+    };
+  return {
+    id,
+    status: 'pass',
+    summary: `Battery health is within longevity limits${measured}.`,
+  };
+}
+
+/** Battery health and temperature on portable macOS managers. Desktop Macs
+ * without an internal battery report not-applicable. */
+export async function managerBatteryHealth(run: Runner): Promise<Check> {
+  const id = 'manager:battery-health';
+  const result = await run(['/usr/sbin/ioreg', '-rn', 'AppleSmartBattery'], {
+    timeoutMs: 10_000,
+  });
+  if (
+    !result.ok ||
+    !/AppleSmartBattery/.test(result.stdout) ||
+    /"BatteryInstalled"\s*=\s*No\b/.test(result.stdout)
+  )
+    return notApplicable(id, 'this Mac has no internal battery');
+  return judgeBattery(id, parseBattery(result.stdout));
 }
 
 /** macOS has no Linux cgroup admission or writer guard. Report that boundary

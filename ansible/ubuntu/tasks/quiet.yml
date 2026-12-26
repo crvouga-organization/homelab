@@ -1,155 +1,436 @@
 ---
-- name: Inspect the CPU frequency driver
-  ansible.builtin.slurp:
-    src: /sys/devices/system/cpu/cpufreq/policy0/scaling_driver
-  register: quiet_driver
-  failed_when: false
-  changed_when: false
-- name: Inspect the hardware product
-  ansible.builtin.slurp:
-    src: /sys/class/dmi/id/product_name
-  register: quiet_product
-  failed_when: false
-  changed_when: false
-- name: Inspect the CPU model
-  ansible.builtin.slurp:
-    src: /proc/cpuinfo
-  register: quiet_cpu_model
-  changed_when: false
-- name: Install the hardware CPU policy adapter
-  ansible.builtin.copy:
-    src: quiet-cpu.py
-    dest: /usr/local/lib/homelab-quiet-cpu.py
-    owner: root
-    group: root
-    mode: '0644'
-  register: quiet_cpu_adapter
-- name: Inspect the installed CPU policy adapter
-  ansible.builtin.stat:
-    path: /usr/local/lib/homelab-quiet-cpu.py
-  register: quiet_adapter_available
-- name: Inspect existing service owners
-  ansible.builtin.service_facts:
-- name: Select the tested MS-A2 energy preference
-  when:
-    - quiet_driver.content is defined
-    - (quiet_driver.content | b64decode | trim) == 'amd-pstate-epp'
-    - quiet_product.content is defined
-    - (quiet_product.content | b64decode | trim) == 'MS-A2'
-    - "'9955HX' in (quiet_cpu_model.content | b64decode)"
+- name: Apply hardware longevity policies outside containers
+  when: ansible_facts.virtualization_type | default('') not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
   block:
-    - name: Refuse competing CPU policy owners
-      ansible.builtin.assert:
-        that:
-          - ansible_facts.services[item].state | default('stopped') != 'running'
-        fail_msg: Stop and reconcile the existing CPU policy owner before applying quiet policy.
-      loop:
-        [
-          tuned.service,
-          tlp.service,
-          auto-cpufreq.service,
-          system76-power.service,
-        ]
-    - name: Validate AMD CPU controls and inspect drift
-      ansible.builtin.command:
-        argv:
-          [
-            /usr/bin/python3,
-            /usr/local/lib/homelab-quiet-cpu.py,
-            amd,
-            --inspect,
-          ]
-      register: quiet_amd_state
-      changed_when: false
-      check_mode: false
-      when: not ansible_check_mode or quiet_adapter_available.stat.exists
-    - name: Inspect the existing AMD quiet unit
-      ansible.builtin.stat:
-        path: /etc/systemd/system/homelab-quiet-amd.service
-      register: quiet_amd_existing
-    - name: Install the MS-A2 hardware CPU policy
+    - name: Install the hardware longevity policy
       ansible.builtin.copy:
-        dest: /etc/systemd/system/homelab-quiet-amd.service
+        dest: /usr/local/lib/homelab-longevity-policy.json
+        content: "{{ longevity | to_nice_json }}\n"
         owner: root
         group: root
         mode: '0644'
-        content: |
-          # Managed by homelab: single CPU policy owner; firmware retains fan and power-limit control.
-          [Unit]
-          Description=MS-A2 CPU policy for a long hardware life (efficient preference, frequency ceiling)
-          ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference
-          [Service]
-          Type=oneshot
-          ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py amd
-          RemainAfterExit=yes
-          [Install]
-          WantedBy=multi-user.target
-      register: quiet_amd_unit
-    - name: Remove the competing AMD CPU policy owner
-      ansible.builtin.systemd_service:
-        name: power-profiles-daemon.service
-        enabled: false
-        masked: true
-        state: stopped
-      when: "'power-profiles-daemon.service' in ansible_facts.services"
-    - name: Enable the MS-A2 CPU policy
-      ansible.builtin.systemd_service:
-        name: homelab-quiet-amd.service
-        daemon_reload: '{{ quiet_amd_unit is changed }}'
-        enabled: true
-        state: "{{ 'restarted' if quiet_amd_unit is changed or quiet_cpu_adapter is changed or quiet_amd_state.stdout | default('') == 'drift' else 'started' }}"
-      when: not ansible_check_mode or quiet_amd_existing.stat.exists
-- name: Select scheduler-driven frequency scaling on Apple Silicon
-  when:
-    - quiet_driver.content is defined
-    - (quiet_driver.content | b64decode | trim) == 'apple-cpufreq'
-    - quiet_product.content is defined
-    - (quiet_product.content | b64decode | trim) == 'Mac14,13'
-  block:
-    - name: Leave Apple fan speeds to the SMC firmware
-      ansible.builtin.file:
-        path: /etc/modprobe.d/60-homelab-macsmc-fan.conf
-        state: absent
-    - name: Validate Apple CPU controls and inspect drift
-      ansible.builtin.command:
-        argv:
-          [
-            /usr/bin/python3,
-            /usr/local/lib/homelab-quiet-cpu.py,
-            apple,
-            --inspect,
-          ]
-      register: quiet_apple_state
-      changed_when: false
-      check_mode: false
-      when: not ansible_check_mode or quiet_adapter_available.stat.exists
-    - name: Inspect the existing Apple quiet unit
-      ansible.builtin.stat:
-        path: /etc/systemd/system/homelab-quiet-apple.service
-      register: quiet_apple_existing
-    - name: Install Apple scheduler frequency policy
+      register: longevity_policy_file
+    - name: Install the hardware CPU policy adapter
       ansible.builtin.copy:
-        dest: /etc/systemd/system/homelab-quiet-apple.service
+        src: quiet-cpu.py
+        dest: /usr/local/lib/homelab-quiet-cpu.py
         owner: root
         group: root
         mode: '0644'
-        content: |
-          # Managed by homelab: Apple cpufreq at schedutil; boost and fans stay with the kernel and SMC.
-          [Unit]
-          Description=Scheduler-driven Apple CPU frequency; firmware keeps fan control
-          After=systemd-modules-load.service
-          ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/scaling_driver
-          [Service]
-          Type=oneshot
-          ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py apple
-          RemainAfterExit=yes
-          [Install]
-          WantedBy=multi-user.target
-      register: quiet_apple_unit
-    - name: Enable Apple scheduler frequency policy
-      ansible.builtin.systemd_service:
-        name: homelab-quiet-apple.service
-        daemon_reload: '{{ quiet_apple_unit is changed }}'
-        enabled: true
-        state: "{{ 'restarted' if quiet_apple_unit is changed or quiet_cpu_adapter is changed or quiet_apple_state.stdout | default('') == 'drift' else 'started' }}"
-      when: not ansible_check_mode or quiet_apple_existing.stat.exists
+      register: quiet_cpu_adapter
+    - name: Install the GPU longevity power-limit adapter
+      ansible.builtin.copy:
+        src: longevity-gpu.py
+        dest: /usr/local/lib/homelab-longevity-gpu.py
+        owner: root
+        group: root
+        mode: '0644'
+      register: longevity_gpu_adapter
+    - name: Install the hardware health telemetry reader
+      ansible.builtin.copy:
+        src: hardware-health.py
+        dest: /usr/local/lib/homelab-hardware-health.py
+        owner: root
+        group: root
+        mode: '0644'
+    - name: Inspect the installed CPU policy adapter
+      ansible.builtin.stat:
+        path: /usr/local/lib/homelab-quiet-cpu.py
+      register: quiet_adapter_available
+    - name: Inspect the installed GPU power-limit adapter
+      ansible.builtin.stat:
+        path: /usr/local/lib/homelab-longevity-gpu.py
+      register: longevity_gpu_adapter_available
+    - name: Apply CPU and GPU longevity controls on physical machines
+      when: ansible_facts.virtualization_role | default('NA') != 'guest'
+      block:
+        - name: Inspect the CPU frequency driver
+          ansible.builtin.slurp:
+            src: /sys/devices/system/cpu/cpufreq/policy0/scaling_driver
+          register: quiet_driver
+          failed_when: false
+          changed_when: false
+        - name: Inspect the Intel pstate status
+          ansible.builtin.slurp:
+            src: /sys/devices/system/cpu/intel_pstate/status
+          register: quiet_intel_status
+          failed_when: false
+          changed_when: false
+        - name: Inspect the hardware product
+          ansible.builtin.slurp:
+            src: /sys/class/dmi/id/product_name
+          register: quiet_product
+          failed_when: false
+          changed_when: false
+        - name: Inspect the CPU model
+          ansible.builtin.slurp:
+            src: /proc/cpuinfo
+          register: quiet_cpu_model
+          changed_when: false
+        - name: Inspect existing service owners
+          ansible.builtin.service_facts:
+        - name: Select the tested MS-A2 longevity policy
+          when:
+            - quiet_driver.content is defined
+            - (quiet_driver.content | b64decode | trim) == 'amd-pstate-epp'
+            - quiet_product.content is defined
+            - (quiet_product.content | b64decode | trim) == 'MS-A2'
+            - "'9955HX' in (quiet_cpu_model.content | b64decode)"
+          block:
+            - name: Refuse competing MS-A2 CPU policy owners
+              ansible.builtin.assert:
+                that:
+                  - ansible_facts.services[item].state | default('stopped') != 'running'
+                fail_msg: Stop and reconcile the existing CPU policy owner before applying quiet policy.
+              loop:
+                [
+                  tuned.service,
+                  tlp.service,
+                  auto-cpufreq.service,
+                  system76-power.service,
+                ]
+            - name: Validate MS-A2 CPU controls and inspect drift
+              ansible.builtin.command:
+                argv:
+                  [
+                    /usr/bin/python3,
+                    -I,
+                    -B,
+                    /usr/local/lib/homelab-quiet-cpu.py,
+                    amd,
+                    --inspect,
+                  ]
+              register: quiet_amd_state
+              changed_when: false
+              check_mode: false
+              when: not ansible_check_mode or quiet_adapter_available.stat.exists
+            - name: Inspect the existing AMD quiet unit
+              ansible.builtin.stat:
+                path: /etc/systemd/system/homelab-quiet-amd.service
+              register: quiet_amd_existing
+            - name: Install the MS-A2 hardware CPU policy
+              ansible.builtin.copy:
+                dest: /etc/systemd/system/homelab-quiet-amd.service
+                owner: root
+                group: root
+                mode: '0644'
+                content: |
+                  # Managed by homelab: single CPU policy owner; firmware retains fan and power-limit control.
+                  [Unit]
+                  Description=MS-A2 CPU policy for a long hardware life (power preference, frequency ceiling)
+                  ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference
+                  [Service]
+                  Type=oneshot
+                  ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py amd
+                  RemainAfterExit=yes
+                  [Install]
+                  WantedBy=multi-user.target
+              register: quiet_amd_unit
+            - name: Remove the competing AMD CPU policy owner
+              ansible.builtin.systemd_service:
+                name: power-profiles-daemon.service
+                enabled: false
+                masked: true
+                state: stopped
+              when: "'power-profiles-daemon.service' in ansible_facts.services"
+            - name: Enable the MS-A2 CPU policy
+              ansible.builtin.systemd_service:
+                name: homelab-quiet-amd.service
+                daemon_reload: '{{ quiet_amd_unit is changed }}'
+                enabled: true
+                state: "{{ 'restarted' if quiet_amd_unit is changed or quiet_cpu_adapter is changed or longevity_policy_file is changed or (quiet_amd_state.stdout | default('') | trim) == 'drift' else 'started' }}"
+              when: not ansible_check_mode or quiet_amd_existing.stat.exists
+        - name: Select the generic AMD longevity policy
+          when:
+            - quiet_driver.content is defined
+            - (quiet_driver.content | b64decode | trim) == 'amd-pstate-epp'
+            - not ((quiet_product.content is defined and (quiet_product.content | b64decode | trim) == 'MS-A2') and ('9955HX' in (quiet_cpu_model.content | b64decode)))
+          block:
+            - name: Refuse competing generic AMD CPU policy owners
+              ansible.builtin.assert:
+                that:
+                  - ansible_facts.services[item].state | default('stopped') != 'running'
+                fail_msg: Stop and reconcile the existing CPU policy owner before applying quiet policy.
+              loop:
+                [
+                  tuned.service,
+                  tlp.service,
+                  auto-cpufreq.service,
+                  system76-power.service,
+                ]
+            - name: Validate generic AMD CPU controls and inspect drift
+              ansible.builtin.command:
+                argv:
+                  [
+                    /usr/bin/python3,
+                    -I,
+                    -B,
+                    /usr/local/lib/homelab-quiet-cpu.py,
+                    amd-generic,
+                    --inspect,
+                  ]
+              register: quiet_amd_generic_state
+              changed_when: false
+              check_mode: false
+              when: not ansible_check_mode or quiet_adapter_available.stat.exists
+            - name: Inspect the existing generic AMD quiet unit
+              ansible.builtin.stat:
+                path: /etc/systemd/system/homelab-quiet-amd-generic.service
+              register: quiet_amd_generic_existing
+            - name: Install the generic AMD hardware CPU policy
+              ansible.builtin.copy:
+                dest: /etc/systemd/system/homelab-quiet-amd-generic.service
+                owner: root
+                group: root
+                mode: '0644'
+                content: |
+                  # Managed by homelab: single CPU policy owner; firmware retains fan and power-limit control.
+                  [Unit]
+                  Description=AMD CPU policy for a long hardware life (power preference, frequency ceiling)
+                  ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference
+                  [Service]
+                  Type=oneshot
+                  ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py amd-generic
+                  RemainAfterExit=yes
+                  [Install]
+                  WantedBy=multi-user.target
+              register: quiet_amd_generic_unit
+            - name: Remove the competing generic AMD CPU policy owner
+              ansible.builtin.systemd_service:
+                name: power-profiles-daemon.service
+                enabled: false
+                masked: true
+                state: stopped
+              when: "'power-profiles-daemon.service' in ansible_facts.services"
+            - name: Enable the generic AMD CPU policy
+              ansible.builtin.systemd_service:
+                name: homelab-quiet-amd-generic.service
+                daemon_reload: '{{ quiet_amd_generic_unit is changed }}'
+                enabled: true
+                state: "{{ 'restarted' if quiet_amd_generic_unit is changed or quiet_cpu_adapter is changed or longevity_policy_file is changed or (quiet_amd_generic_state.stdout | default('') | trim) == 'drift' else 'started' }}"
+              when: not ansible_check_mode or quiet_amd_generic_existing.stat.exists
+        - name: Select the Intel pstate longevity policy
+          when:
+            - quiet_driver.content is defined
+            - (quiet_driver.content | b64decode | trim) == 'intel_pstate'
+            - quiet_intel_status.content is defined
+            - (quiet_intel_status.content | b64decode | trim) == 'active'
+          block:
+            - name: Refuse competing Intel CPU policy owners
+              ansible.builtin.assert:
+                that:
+                  - ansible_facts.services[item].state | default('stopped') != 'running'
+                fail_msg: Stop and reconcile the existing CPU policy owner before applying quiet policy.
+              loop:
+                [
+                  tuned.service,
+                  tlp.service,
+                  auto-cpufreq.service,
+                  system76-power.service,
+                ]
+            - name: Validate Intel CPU controls and inspect drift
+              ansible.builtin.command:
+                argv:
+                  [
+                    /usr/bin/python3,
+                    -I,
+                    -B,
+                    /usr/local/lib/homelab-quiet-cpu.py,
+                    intel,
+                    --inspect,
+                  ]
+              register: quiet_intel_state
+              changed_when: false
+              check_mode: false
+              when: not ansible_check_mode or quiet_adapter_available.stat.exists
+            - name: Inspect the existing Intel quiet unit
+              ansible.builtin.stat:
+                path: /etc/systemd/system/homelab-quiet-intel.service
+              register: quiet_intel_existing
+            - name: Install the Intel hardware CPU policy
+              ansible.builtin.copy:
+                dest: /etc/systemd/system/homelab-quiet-intel.service
+                owner: root
+                group: root
+                mode: '0644'
+                content: |
+                  # Managed by homelab: single CPU policy owner; firmware retains fan and power-limit control.
+                  [Unit]
+                  Description=Intel CPU policy for a long hardware life (power preference, performance ceiling)
+                  ConditionPathExists=/sys/devices/system/cpu/intel_pstate/max_perf_pct
+                  [Service]
+                  Type=oneshot
+                  ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py intel
+                  RemainAfterExit=yes
+                  [Install]
+                  WantedBy=multi-user.target
+              register: quiet_intel_unit
+            - name: Remove the competing Intel CPU policy owner
+              ansible.builtin.systemd_service:
+                name: power-profiles-daemon.service
+                enabled: false
+                masked: true
+                state: stopped
+              when: "'power-profiles-daemon.service' in ansible_facts.services"
+            - name: Enable the Intel CPU policy
+              ansible.builtin.systemd_service:
+                name: homelab-quiet-intel.service
+                daemon_reload: '{{ quiet_intel_unit is changed }}'
+                enabled: true
+                state: "{{ 'restarted' if quiet_intel_unit is changed or quiet_cpu_adapter is changed or longevity_policy_file is changed or (quiet_intel_state.stdout | default('') | trim) == 'drift' else 'started' }}"
+              when: not ansible_check_mode or quiet_intel_existing.stat.exists
+        - name: Select scheduler-driven frequency scaling on Apple Silicon
+          when:
+            - quiet_driver.content is defined
+            - (quiet_driver.content | b64decode | trim) == 'apple-cpufreq'
+          block:
+            - name: Leave Apple fan speeds to the SMC firmware
+              ansible.builtin.file:
+                path: /etc/modprobe.d/60-homelab-macsmc-fan.conf
+                state: absent
+            - name: Validate Apple CPU controls and inspect drift
+              ansible.builtin.command:
+                argv:
+                  [
+                    /usr/bin/python3,
+                    -I,
+                    -B,
+                    /usr/local/lib/homelab-quiet-cpu.py,
+                    apple,
+                    --inspect,
+                  ]
+              register: quiet_apple_state
+              changed_when: false
+              check_mode: false
+              when: not ansible_check_mode or quiet_adapter_available.stat.exists
+            - name: Inspect the existing Apple quiet unit
+              ansible.builtin.stat:
+                path: /etc/systemd/system/homelab-quiet-apple.service
+              register: quiet_apple_existing
+            - name: Install Apple scheduler frequency policy
+              ansible.builtin.copy:
+                dest: /etc/systemd/system/homelab-quiet-apple.service
+                owner: root
+                group: root
+                mode: '0644'
+                content: |
+                  # Managed by homelab: Apple cpufreq at schedutil without boost; fans stay with the SMC.
+                  [Unit]
+                  Description=Scheduler-driven Apple CPU frequency; firmware keeps fan control
+                  After=systemd-modules-load.service
+                  ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/scaling_driver
+                  [Service]
+                  Type=oneshot
+                  ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py apple
+                  RemainAfterExit=yes
+                  [Install]
+                  WantedBy=multi-user.target
+              register: quiet_apple_unit
+            - name: Enable Apple scheduler frequency policy
+              ansible.builtin.systemd_service:
+                name: homelab-quiet-apple.service
+                daemon_reload: '{{ quiet_apple_unit is changed }}'
+                enabled: true
+                state: "{{ 'restarted' if quiet_apple_unit is changed or quiet_cpu_adapter is changed or longevity_policy_file is changed or (quiet_apple_state.stdout | default('') | trim) == 'drift' else 'started' }}"
+              when: not ansible_check_mode or quiet_apple_existing.stat.exists
+        - name: Inspect controllable GPU power limits
+          ansible.builtin.command:
+            argv:
+              [
+                /usr/bin/python3,
+                -I,
+                -B,
+                /usr/local/lib/homelab-longevity-gpu.py,
+                --inspect,
+              ]
+          register: longevity_gpu_state
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          when: not ansible_check_mode or longevity_gpu_adapter_available.stat.exists
+        - name: Manage GPU longevity power limits when controllable GPUs are present
+          when:
+            - longevity_gpu_state.rc | default(1) == 0
+            - "(longevity_gpu_state.stdout | default('') | trim) in ['drift', 'converged']"
+          block:
+            - name: Inspect the existing GPU longevity unit
+              ansible.builtin.stat:
+                path: /etc/systemd/system/homelab-longevity-gpu.service
+              register: longevity_gpu_existing
+            - name: Install the GPU longevity power-limit policy
+              ansible.builtin.copy:
+                dest: /etc/systemd/system/homelab-longevity-gpu.service
+                owner: root
+                group: root
+                mode: '0644'
+                content: |
+                  # Managed by homelab: cap controllable GPU power limits; fans stay with firmware.
+                  [Unit]
+                  Description=GPU power limit policy for a long hardware life
+                  After=systemd-modules-load.service
+                  [Service]
+                  Type=oneshot
+                  ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py
+                  RemainAfterExit=yes
+                  [Install]
+                  WantedBy=multi-user.target
+              register: longevity_gpu_unit
+            - name: Enable the GPU longevity power-limit policy
+              ansible.builtin.systemd_service:
+                name: homelab-longevity-gpu.service
+                daemon_reload: '{{ longevity_gpu_unit is changed }}'
+                enabled: true
+                state: "{{ 'restarted' if longevity_gpu_unit is changed or longevity_gpu_adapter is changed or longevity_policy_file is changed or (longevity_gpu_state.stdout | default('') | trim) == 'drift' else 'started' }}"
+              when: not ansible_check_mode or longevity_gpu_existing.stat.exists
+        - name: Inspect smartd binary for scheduled SMART self-tests
+          ansible.builtin.stat:
+            path: /usr/sbin/smartd
+          register: smartd_binary
+        - name: Scan physical drives for SMART self-test scheduling
+          ansible.builtin.command:
+            argv: [/usr/sbin/smartctl, --json=c, --scan-open]
+          register: smartd_scan
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          when: smartd_binary.stat.exists
+        - name: Manage periodic SMART self-tests on physical drives
+          when:
+            - smartd_binary.stat.exists
+            - smartd_scan.rc | default(1) == 0
+            - smartd_scan.stdout | default('') | trim != ''
+            - "((smartd_scan.stdout | from_json).devices | default([])) | selectattr('protocol', 'in', ['NVMe', 'ATA', 'SAT']) | list | length > 0"
+          block:
+            - name: Inspect existing smartd configuration
+              ansible.builtin.stat:
+                path: /etc/smartd.conf
+              register: smartd_conf_stat
+            - name: Read existing smartd configuration
+              ansible.builtin.slurp:
+                src: /etc/smartd.conf
+              register: smartd_conf_existing
+              when: smartd_conf_stat.stat.exists
+            - name: Refuse to overwrite unmanaged smartd configuration
+              ansible.builtin.assert:
+                that:
+                  - "not smartd_conf_stat.stat.exists or ('# Managed by homelab: periodic SMART self-tests' in smartd_text) or (smartd_active_lines | length == 0) or (smartd_active_lines == ['DEVICESCAN -d removable -n standby -m root -M exec /usr/share/smartmontools/smartd-runner'])"
+                fail_msg: SMARTD_UNMANAGED_CONFIG_CONFLICT; review custom /etc/smartd.conf directives before adoption.
+              vars:
+                smartd_text: "{{ smartd_conf_existing.content | default('') | b64decode }}"
+                smartd_active_lines: "{{ smartd_text.splitlines() | map('trim') | reject('equalto', '') | reject('match', '^#') | list }}"
+            - name: Schedule periodic short and long SMART self-tests
+              ansible.builtin.copy:
+                dest: /etc/smartd.conf
+                owner: root
+                group: root
+                mode: '0644'
+                backup: true
+                content: |
+                  # Managed by homelab: periodic SMART self-tests for hardware longevity.
+                  DEVICESCAN -d removable -n standby -s {{ longevity.smartd.schedule }} -m root -M exec /usr/share/smartmontools/smartd-runner
+              register: smartd_conf_written
+            - name: Enable scheduled SMART monitoring daemon
+              ansible.builtin.systemd_service:
+                name: smartmontools.service
+                enabled: true
+                state: "{{ 'restarted' if smartd_conf_written is changed else 'started' }}"

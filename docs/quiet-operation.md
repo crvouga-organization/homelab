@@ -1,46 +1,56 @@
-# Quiet worker operation
+# Quiet worker operation and hardware longevity mode
 
 The Ubuntu baseline imports `tasks/quiet.yml`. `ansible/ubuntu/quiet.yml`
-applies only this policy to existing workers. Unknown hardware keeps its policy.
-The adapter validates all required CPU interfaces before any writes.
+applies only this policy to existing workers. Containers are skipped and
+physical-only CPU/GPU controls are skipped inside virtual machines. Each
+adapter reads its targets from `/usr/local/lib/homelab-longevity-policy.json`
+(rendered from `longevity` in `ansible/ubuntu/policy.json`) and validates all
+required kernel or GPU interfaces before making any writes.
 
-| Tested hardware                       | Policy                                                                             | Owner                       |
-| ------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------- |
-| MS-A2, Ryzen 9 9955HX, amd-pstate-epp | powersave governor, balance_power EPP, hardware minimum, boost on, 3.0 GHz ceiling | homelab-quiet-amd.service   |
-| Mac14,13, M2 Max, apple-cpufreq       | schedutil governor; boost and fans left to the kernel and SMC firmware             | homelab-quiet-apple.service |
+| Physical hardware                       | Policy                                                                                                    | Owner                               |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| MS-A2, Ryzen 9 9955HX, `amd-pstate-epp` | `powersave` governor, `power` EPP, hardware minimum, boost on, 2.6 GHz ceiling                            | `homelab-quiet-amd.service`         |
+| Other `amd-pstate-epp` CPUs             | `powersave` governor, `power` EPP (or `balance_power`), 70% ceiling clamped above `lowest_nonlinear`      | `homelab-quiet-amd-generic.service` |
+| Active `intel_pstate` CPUs              | `powersave` governor, `power` EPP (or `balance_power`), `max_perf_pct` capped at 75% (above min)          | `homelab-quiet-intel.service`       |
+| Apple Silicon (`apple-cpufreq`)         | `schedutil` governor, boost disabled when writable; fans left to SMC firmware                             | `homelab-quiet-apple.service`       |
+| Controllable NVIDIA & discrete AMD GPUs | Persistence mode (NVIDIA), power limit capped at 75% of default (clamped to min); fans stay with firmware | `homelab-longevity-gpu.service`     |
 
 These are boot-time oneshot services without polling. Hardware and the kernel
 respond to work and return to idle automatically. Repeat provisioning repairs
-runtime drift. AMD power-profiles-daemon is stopped, disabled and masked to
-ensure a single owner; this also removes its desktop power-profile selector.
-Existing TuneD, TLP, auto-cpufreq or system76-power ownership is refused. Apple
-power-profiles-daemon has a placeholder driver on the tested hardware and does
-not manage its frequency domains; `homelab-quiet-apple.service` orders
-`After=systemd-modules-load.service` rather than `power-profiles-daemon.service`
+runtime drift. AMD and Intel `power-profiles-daemon` are stopped, disabled and
+masked to ensure a single owner; this also removes its desktop power-profile
+selector. Existing TuneD, TLP, auto-cpufreq or system76-power ownership is
+refused. Apple `power-profiles-daemon` has a placeholder driver on the tested
+hardware and does not manage its frequency domains; `homelab-quiet-apple.service`
+orders `After=systemd-modules-load.service` rather than `power-profiles-daemon.service`
 (which itself orders `After=multi-user.target` and otherwise created a systemd
 ordering cycle that dropped the service at boot).
 
 The policy is chosen for a long hardware life, not peak speed: a worker that
 runs agents around the clock should hold steady temperatures well below the
-CPU's thermal limit. On the MS-A2 the `scaling_max_freq` ceiling (3.0 GHz,
-`AMD_MAX_KHZ` in `quiet-cpu.py`) is what does it; boost stays on below the
-ceiling. Without it a short build burst reaches 94–95°C Tctl and sustained
-all-core work settles at the chip's own limit around 88°C. Idle states, PCIe
-policy, networking and GPU control are unchanged. On the Studio,
-`quiet-cpu.py` sets only `schedutil`: boost and fan speeds stay with the kernel
-and the SMC, and `tasks/quiet.yml` removes any
+CPU's thermal limit. On the MS-A2 the `scaling_max_freq` ceiling (2.6 GHz,
+`longevity.cpu.msA2.maxFreqKHz` and `AMD_MAX_KHZ` in `quiet-cpu.py`) combined
+with `power` EPP keeps sustained temperatures under 78°C and package power
+near 44 W under heavy concurrent agent load (down from 80–82.5°C / 54–57 W at
+3.0 GHz and 88.8–89.8°C / 69–76 W at 3.6 GHz). Boost stays on below the
+ceiling. Idle states, PCIe ASPM, NVMe APST and networking policy are unchanged
+so stability is preserved (see below). On Apple Silicon workers, `quiet-cpu.py`
+sets `schedutil` and disables writable boost frequencies while leaving fans to
+the SMC firmware, and `tasks/quiet.yml` removes any
 `/etc/modprobe.d/60-homelab-macsmc-fan.conf` an earlier release left. Holding
 fans at their maximum around the clock wore the bearings for no gain: the
 Studio idles near 28°C at 1000 RPM. The MS-A2s have no OS fan interface; their
-fan mode stays in firmware. No packages, firmware tools, PPT overrides or
-undervolts are introduced: a power limit is a BIOS setting (below).
+fan mode stays in firmware. Discrete GPUs expose no fan override here; only
+writable power limits with defaults (NVIDIA `nvidia-smi -pl`, discrete AMD
+`power1_cap`) are capped at 75% to cut VRM heat and connector load.
 
 ## Worker-wide performance, cooling and longevity policy
 
-`ansible/ubuntu/policy.json` (`performance` and `resourceSafety.zram`),
-`ansible/ubuntu/tasks/power.yml`, `ansible/ubuntu/tasks/resources.yml` and
-`src/worker-performance.ts` (`worker:performance`) apply and measure the same
-baseline across every non-container Ubuntu worker:
+`ansible/ubuntu/policy.json` (`longevity`, `performance` and `resourceSafety`),
+`ansible/ubuntu/tasks/power.yml`, `ansible/ubuntu/tasks/resources.yml`,
+`src/worker-performance.ts` (`worker:performance`), `src/drive-health.ts`
+(`worker:drive-health`) and `src/hardware-health.ts` (`worker:hardware-health`)
+apply and measure the same baseline across every non-container Ubuntu worker:
 
 - **Kernel, VM and I/O sysctl (`/etc/sysctl.d/60-personal-fleet-perf.conf`):**
   raised watcher, file-handle and memory-map headroom (`fs.inotify.*`,
@@ -60,7 +70,20 @@ baseline across every non-container Ubuntu worker:
 = fq` and `net.ipv4.tcp_congestion_control = bbr` wherever the kernel provides
   `tcp_bbr` and `sch_fq`.
 - **Compressed swap (`/etc/systemd/zram-generator.conf`):** sets
-  `compression-algorithm = zstd` for higher compression efficiency on `zram0`.
+  `zram-size = min(ram / 2, 16384)` with `compression-algorithm = zstd` so more
+  swap stays in compressed RAM before spilling to SSD swap. When an existing
+  worker's active `dev-zram0.swap` is smaller than target, `converge` restarts
+  it immediately if unused, or marks `/var/run/reboot-required` (with
+  `systemd-zram-generator` recorded in `/var/run/reboot-required.pkgs`) when it
+  holds swapped pages so the next idle reboot resizes it safely.
+  `ubuntu:resource-safety` verifies the declared zram formula, `journald`
+  write-reduction drop-in, and 60-second workload evidence timer interval.
+- **Reduced SSD write amplification:** `journald` sets `Compress=yes`,
+  `SyncIntervalSec=15m` and `ForwardToSyslog=no` (eliminating duplicate rsyslog
+  writes; emergency through error messages still flush immediately), and
+  `personal-fleet-workload-evidence.timer` samples every 60 seconds (halving
+  disk churn while retaining 4 hours of history). `noatime` is intentionally not
+  enabled because `disk-gc.py` and `maintenance.py` rely on `st_atime`.
 - **Open-file limits:** declares `DefaultLimitNOFILE=1048576` in both
   `/etc/systemd/system.conf.d/61-personal-fleet-nofile.conf` and
   `/etc/systemd/user.conf.d/61-personal-fleet-nofile.conf` so user-scoped
@@ -68,16 +91,44 @@ baseline across every non-container Ubuntu worker:
 - **Daily SSD TRIM (`/etc/systemd/system/fstrim.timer.d/60-personal-fleet.conf`):**
   runs `fstrim.timer` daily with randomized delay for SSD wear-leveling and
   sustained write performance.
-- **Drive wear (`worker:drive-health`):** reads each NVMe drive's own counters
-  with the pinned `smartmontools` and holds them to `driveHealth` in the
-  policy. It warns when the drive's average wear so far would use up its rated
-  endurance within `warnDaysLeft` powered-on days, and fails on a critical
-  warning, media errors, no spare or a worn-out drive. It is a check only: the
-  writers are the agents' own builds.
+- **Scheduled SMART self-tests (`/etc/smartd.conf`):** on physical workers with
+  NVMe, ATA or SAT drives, `tasks/quiet.yml` refuses unmanaged custom configs,
+  writes `DEVICESCAN -d removable -n standby -s (S/../../7/02|L/../01/./03)`
+  (weekly short, monthly long self-test) and enables `smartmontools.service`.
+  `worker:performance` verifies the managed config and running daemon.
+- **Drive wear and temperature (`worker:drive-health`):** reads each NVMe and
+  SATA/ATA drive's own counters with the pinned `smartmontools` and holds them
+  to `driveHealth` and `longevity.thermal` in the policy. It surfaces non-zero
+  NVMe unsafe shutdown counts, warns on fast projected NVMe wear
+  (`warnDaysLeft`), high wear (`warnUsedPercent`), drive temperature at or above
+  65°C, or NVMe warning temperature time, and fails on critical warnings, failed
+  SMART status, media or sector errors, exhausted spare, critical temperature
+  time, temperature at or above 75°C, or worn-out drives.
+- **Hardware thermal, throttle and memory health (`worker:hardware-health`):**
+  runs `/usr/local/lib/homelab-hardware-health.py` to read CPU, GPU, DIMM
+  (`spd5118`/`jc42`), and NVMe composite (`temp1_input`) temperatures,
+  Apple Silicon `macsmc_hwmon`/`macsmc-hwmon` temperatures mapped strictly by
+  `temp*_label` (so NAND is never misclassified as CPU), deduplicated CPU
+  thermal throttle counters (by `physical_package_id` / `core_id`), and EDAC
+  memory error counters. Warns at CPU 82°C, GPU 80°C, DIMM 70°C, NVMe 65°C,
+  thermal throttling, or correctable ECC errors (calibrated above steady 2.6 GHz
+  build peaks so alerts do not flap); fails at CPU 90°C, GPU 88°C, DIMM 80°C,
+  NVMe 75°C, or uncorrectable ECC errors.
+- **Fleet-wide 78°C sustained steering guardrails:** Beszel temperature alerts
+  (`ansible/monitoring/policy.json`), macOS placement defaults (`placementDefaults.hotC`
+  in `ansible/macos/policy.json`), and the inference gateway (`HOT_C` in
+  `ansible/inference/gateway.py`) all trigger at 78°C.
+- **Early longevity notifications (`homelab notify`):** actionable warnings from
+  `worker:drive-health`, `worker:hardware-health` and `manager:battery-health`
+  (excluding `*_UNMEASURED`) notify configured targets before checks hit fail.
+- **macOS manager longevity:** `pmset` enables `lowpowermode 1` on AC power
+  where supported, and `manager:battery-health` reads `AppleSmartBattery` to
+  warn below 80% design capacity or at 38°C and fail at 45°C or permanent
+  battery failure (desktop Macs report not applicable).
 
 `homelab check --workers` measures live kernel sysctls, TCP BBR, system and
-user open-file drop-ins, `fstrim.timer`, and tested AMD/Apple CPU policy and
-cooling state under the required `worker:performance` check (repaired by
+user open-file drop-ins, `fstrim.timer`, and physical CPU/GPU longevity policies
+and cooling state under the required `worker:performance` check (repaired by
 `power`, which applies both `tasks/power.yml` and `tasks/quiet.yml`).
 
 ## Measurements and limits
@@ -161,15 +212,15 @@ moves (load average 24–56) and heat carries over between steps.
 | ----------- | ---------------- | --------------- | ---------------- | --------------- |
 | 3.6 GHz     | 88.8–89.8°C      | 69–76 W         | 79.7°C           | 45 W            |
 | 3.2 GHz     | 82.4–84.5°C      | 56–62 W         | 76.3°C           | 39 W            |
-| **3.0 GHz** | **80.0–82.5°C**  | **54–57 W**     | **78.4°C**       | **40 W**        |
-| 2.6 GHz     | 78.0°C           | 44 W            | 76.2°C           | 35 W            |
+| 3.0 GHz     | 80.0–82.5°C      | 54–57 W         | 78.4°C           | 40 W            |
+| **2.6 GHz** | **78.0°C**       | **44 W**        | **76.2°C**       | **35 W**        |
 
 A busy worker therefore ran at the chip's thermal limit under the 3.6 GHz
-ceiling. 3.0 GHz takes 7–9°C and 15–22 W off MS-A2 B. MS-A2 A was cooler and
+ceiling. 3.0 GHz took 7–9°C and 15–22 W off MS-A2 B. MS-A2 A was cooler and
 its differences are within the noise of its background load. The cost on
-MS-A2 B was 15–25% less `stress-ng` work per CPU-second; the ratio of the
-ceilings is 17%, and the rest moves with the background load. 2.6 GHz gives up another
-13% for about 2–4°C.
+MS-A2 B at 3.0 GHz was 15–25% less `stress-ng` work per CPU-second; the ratio of
+the ceilings is 17%, and the rest moves with the background load. The deployed
+2.6 GHz longevity ceiling gives up another 13% for about 2–4°C more headroom.
 
 MS-A2 A reached the same temperature at about 40 W that MS-A2 B reached at
 54 W: its cooler moves less heat. Clean it, check its airflow and fan mode, and
@@ -198,18 +249,26 @@ record the previous settings:
 2. Advanced → AMD CBS → CPU Common Options: keep Global C-state Control and
    Core Performance Boost on **Auto**.
 3. Power limit: if the board offers a power mode or cTDP (or AMD CBS → NBIO /
-   SMU Common Options → PPT, TDC, EDC), set the package power to about 55 W,
-   which is what the 3.0 GHz ceiling draws under sustained load. A firmware
+   SMU Common Options → PPT, TDC, EDC), set the package power to about 45 W,
+   which is what the 2.6 GHz ceiling draws under sustained load. A firmware
    limit also covers work the OS ceiling does not, such as the integrated GPU.
 4. Optional: AMD CBS → SMU Common Options → **TjMAX** 85°C as a hard backstop.
    Measure build time and temperature before and after, one setting at a time.
+5. **UPS / power protection:** put workers and the manager behind a pure sine-wave
+   UPS to eliminate unsafe NVMe shutdowns, power-cut brownouts and surge damage.
+6. **MacBook charge limiting:** on continuously plugged-in portable Macs, pair
+   `manager:battery-health` with a charge-limiting utility targeting ~80% SoC to
+   reduce lithium-ion degradation.
+7. **Physical cooling & maintenance:** keep rack intake/exhaust clear, prevent
+   recirculation, clean dust filters quarterly, verify heatsinks on NVMe SSDs and
+   airflow across DDR5 DIMMs (which warn at 70°C), and repaste hotter units if
+   temperatures remain elevated under the 2.6 GHz ceiling.
 
-These labels are documented for BIOS 1.02 in the
+The BIOS labels above are documented for BIOS 1.02 in the
 [MS-A2 menu reference](https://thedxt.ca/2025/07/minisforum-ms-a2-bios-options/).
 The audited machines run 1.03: confirm labels locally. Fan hysteresis is not
 exposed through the observed OS ABI or that reference; do not invent register
-settings. Keep rack intake/exhaust clear, prevent recirculation,
-inspect dust and check fan/heatsink cooling on hotter machines.
+settings.
 
 ## Apply and rollback
 
@@ -221,15 +280,16 @@ ansible-playbook -i INVENTORY ansible/ubuntu/quiet.yml
 ansible-playbook -i INVENTORY ansible/ubuntu/quiet-rollback.yml
 ```
 
-Rollback removes enabled quiet units, restores AMD power-profiles-daemon with
-its balanced profile, and on Apple hardware removes
-`/etc/modprobe.d/60-homelab-macsmc-fan.conf`, restores the `ondemand` governor,
-sets `boost` back to `0` on boost-capable domains, and returns writable fans to
-automatic SMC control. No reboot is required. Also revert the baseline
-quiet-policy import to retain rollback through future convergence. Select the
-released revision through the fleet's normal package/pin workflow for new
-provisioning. Enabled units declare boot persistence; a live reboot test must
-wait for active development to finish.
+Rollback removes enabled quiet and GPU longevity units, restores AMD and Intel
+`power-profiles-daemon` with its balanced profile when installed, restores
+default GPU power limits via `homelab-longevity-gpu.py --rollback`, and on Apple
+hardware removes `/etc/modprobe.d/60-homelab-macsmc-fan.conf`, restores the
+`ondemand` governor, sets `boost` back to `0` on boost-capable domains, and
+returns writable fans to automatic SMC control. No reboot is required. Also
+revert the baseline quiet-policy import to retain rollback through future
+convergence. Select the released revision through the fleet's normal package/pin
+workflow for new provisioning. Enabled units declare boot persistence; a live
+reboot test must wait for active development to finish.
 
 See the [kernel AMD EPP reference](https://docs.kernel.org/admin-guide/pm/amd-pstate.html)
 for the supported hardware preference mechanism.
