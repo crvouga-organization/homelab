@@ -52,9 +52,20 @@ export async function latestT3(
   const feed = await (
     await get(`https://github.com/${repository}/releases.atom`)
   ).text();
+  // The feed lists releases newest first, but a re-published release moves
+  // to the top: take the newest nightly named, not the first one listed,
+  // or a worker can stall on an older nightly while a newer one exists.
   const version = [...feed.matchAll(/releases\/tag\/v([^"]+)"/g)]
     .map((match) => match[1]!)
-    .find((tag) => nightly.test(tag));
+    .filter((tag) => nightly.test(tag))
+    .reduce<string | undefined>(
+      (newest, tag) =>
+        newest === undefined ||
+        tag.localeCompare(newest, 'en', { numeric: true }) > 0
+          ? tag
+          : newest,
+      undefined
+    );
   if (!version) throw new Error('No T3 nightly found.');
   if (
     current &&
