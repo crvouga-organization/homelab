@@ -2,7 +2,12 @@
 - name: Apply hardware-supported quiet worker policy
   hosts: all
   become: true
-  gather_facts: false
+  gather_facts: true
+  gather_subset:
+    - '!all'
+    - virtual
+  vars_files:
+    - policy.json
   tasks:
     - name: Apply quiet policy
       ansible.builtin.import_tasks: tasks/quiet.yml

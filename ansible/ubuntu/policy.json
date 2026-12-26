@@ -293,8 +293,8 @@
     ],
     "agentSwapMax": "2G",
     "zram": {
-      "memoryDivisor": 4,
-      "maximumMiB": 8192,
+      "memoryDivisor": 2,
+      "maximumMiB": 16384,
       "compressionAlgorithm": "zstd",
       "priority": 100,
       "swappiness": 180,
@@ -315,12 +315,14 @@
       "applicationMemoryMax": "85%",
       "readBandwidth": "350M",
       "readIOPS": 8000,
-      "sampleIntervalSeconds": 30,
+      "sampleIntervalSeconds": 60,
       "sampleTimeoutSeconds": 10,
       "samplesKept": 240
     },
     "journalMaxUse": "1G",
     "journalKeepFree": "4G",
+    "journalSyncInterval": "15m",
+    "journalForwardToSyslog": false,
     "tmpMaxSize": "25%",
     "tmpAge": "2d",
     "varTmpAge": "14d",
@@ -568,6 +570,46 @@
     "bbr": {
       "qdisc": "fq",
       "congestionControl": "bbr"
+    }
+  },
+  "longevity": {
+    "cpu": {
+      "msA2": {
+        "governor": "powersave",
+        "epp": "power",
+        "maxFreqKHz": 2600000
+      },
+      "amdEpp": {
+        "governor": "powersave",
+        "epp": "power",
+        "maxFreqPercent": 70
+      },
+      "intelPstate": {
+        "governor": "powersave",
+        "epp": "power",
+        "maxPerfPercent": 75
+      },
+      "apple": {
+        "governor": "schedutil",
+        "boost": 0
+      }
+    },
+    "gpu": {
+      "nvidiaPowerLimitPercent": 75,
+      "amdPowerCapPercent": 75
+    },
+    "smartd": {
+      "schedule": "(S/../../7/02|L/../01/./03)"
+    },
+    "thermal": {
+      "cpuWarnC": 82,
+      "cpuFailC": 90,
+      "gpuWarnC": 80,
+      "gpuFailC": 88,
+      "driveWarnC": 65,
+      "driveFailC": 75,
+      "dimmWarnC": 70,
+      "dimmFailC": 80
     }
   },
   "actionsRunner": {

@@ -2,6 +2,7 @@ import policy from '../../ansible/ubuntu/policy.json';
 import { userInfo } from 'node:os';
 import { agentMemoryHighPercent, threshold } from '../worker-sizing';
 import { diskGcReportCheck, readDiskGcReport } from '../disk-gc-report';
+import { hasIniSetting } from '../unattended-recovery';
 import type { Check, Runner } from '../types';
 
 const AGENT_DROP_IN =
@@ -720,6 +721,66 @@ export async function diskGcReported(run: Runner, now: number): Promise<Check> {
       };
 }
 
+const zramConfigActive: Probe = async (run) => {
+  const zram = policy.resourceSafety.zram;
+  const conf = await run(['cat', '/etc/systemd/zram-generator.conf']);
+  if (
+    !conf.ok ||
+    !hasIniSetting(
+      conf.stdout,
+      'zram-size',
+      `min(ram / ${zram.memoryDivisor}, ${zram.maximumMiB})`
+    )
+  )
+    return [
+      'ZRAM_CONFIG_DRIFT',
+      'Run converge to update /etc/systemd/zram-generator.conf to the declared compressed swap size.',
+    ];
+  return undefined;
+};
+
+const journalPolicyActive: Probe = async (run) => {
+  const safety = policy.resourceSafety;
+  const conf = await run([
+    'cat',
+    '/etc/systemd/journald.conf.d/60-personal-fleet.conf',
+  ]);
+  const forward = safety.journalForwardToSyslog ? 'yes' : 'no';
+  if (
+    !conf.ok ||
+    !hasIniSetting(conf.stdout, 'SystemMaxUse', safety.journalMaxUse) ||
+    !hasIniSetting(conf.stdout, 'SystemKeepFree', safety.journalKeepFree) ||
+    !hasIniSetting(conf.stdout, 'Compress', 'yes') ||
+    !hasIniSetting(
+      conf.stdout,
+      'SyncIntervalSec',
+      safety.journalSyncInterval
+    ) ||
+    !hasIniSetting(conf.stdout, 'ForwardToSyslog', forward)
+  )
+    return [
+      'JOURNAL_POLICY_DRIFT',
+      'Run converge to apply journald compression, sync interval and syslog forwarding limits.',
+    ];
+  return undefined;
+};
+
+const workloadEvidenceBounded: Probe = async (run) => {
+  const timer = await run([
+    'cat',
+    '/etc/systemd/system/personal-fleet-workload-evidence.timer',
+  ]);
+  const interval = String(
+    policy.resourceSafety.t3Workloads.sampleIntervalSeconds
+  );
+  if (!timer.ok || !hasIniSetting(timer.stdout, 'OnUnitInactiveSec', interval))
+    return [
+      'WORKLOAD_EVIDENCE_INTERVAL_DRIFT',
+      'Run converge to update personal-fleet-workload-evidence.timer to the declared sampling interval.',
+    ];
+  return undefined;
+};
+
 async function resourceSafety(home: string, run: Runner): Promise<Check> {
   const probes = [
     guardsRunning,
@@ -727,6 +788,9 @@ async function resourceSafety(home: string, run: Runner): Promise<Check> {
     agentsBounded,
     agentSliceBounded,
     swapActive,
+    zramConfigActive,
+    journalPolicyActive,
+    workloadEvidenceBounded,
     diskAboveFloor('/'),
     diskAboveFloor(home),
     tmpWritable,

@@ -30,7 +30,7 @@ Feature: New T3 work can choose a worker with spare capacity
       | all        | platform=Linux/aarch64| prefer:worker-one |
       | all        | platform=Linux/x86_64 | prefer:worker-b   |
       | all        | platform=Darwin/arm64 | prefer:worker-b   |
-      | all        | temperature=88        | prefer:worker-b   |
+      | all        | temperature=78        | prefer:worker-b   |
       | all        | cpupressure=35        | prefer:worker-b   |
       | all        | iopressure=35         | prefer:worker-b   |
       | all        | availablemb=8191      | prefer:worker-b   |

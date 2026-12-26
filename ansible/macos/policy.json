@@ -3,7 +3,7 @@
   "placementDefaults": {
     "memoryGiB": 8,
     "diskGiB": 20,
-    "hotC": 88,
+    "hotC": 78,
     "pressurePercent": 20
   },
   "minimumMajorVersion": 14,
@@ -11,7 +11,13 @@
   "pmset": {
     "sleep": "0",
     "womp": "1",
-    "autorestart": "1"
+    "autorestart": "1",
+    "lowpowermode": "1"
+  },
+  "battery": {
+    "warnHealthPercent": 80,
+    "warnTempC": 38,
+    "failTempC": 45
   },
   "beszelDaemon": "dev.homelab.beszel-agent",
   "disk": {

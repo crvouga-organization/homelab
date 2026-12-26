@@ -282,6 +282,7 @@ Feature: The health of a machine itself
         | /usr/sbin/sysctl -n hw.ncpu | 10 |
         | /usr/bin/defaults read com.apple.dt.Xcode IDEBuildOperationMaxNumberOfConcurrentCompileTasks | 7 |
         | cat /etc/newsyslog.d/homelab-dev.conf | # Managed by homelab: manager job logs␊/Users/dev/.local/share/personal/fleet/manager/logs/personal-fleet-sync.out.log dev:staff 600 3 1024 * NZ␊/Users/dev/.local/share/personal/fleet/manager/logs/personal-fleet-sync.err.log dev:staff 600 3 1024 * NZ␊/Users/dev/.local/share/personal/fleet/manager/logs/dev.homelab.notify.out.log dev:staff 600 3 1024 * NZ␊/Users/dev/.local/share/personal/fleet/manager/logs/dev.homelab.notify.err.log dev:staff 600 3 1024 * NZ |
+        | /usr/sbin/ioreg -rn AppleSmartBattery | +-o AppleSmartBattery␊  "BatteryInstalled" = Yes␊  "DesignCapacity" = 5000␊  "AppleRawMaxCapacity" = 4600␊  "CycleCount" = 40␊  "Temperature" = 30115␊  "PermanentFailureStatus" = 0 |
 
     Scenario: A healthy manager still reports unsupported resource guards
       When the health of the manager is checked
@@ -515,3 +516,23 @@ Feature: The health of a machine itself
     When the health of the manager is checked
     Then the check "manager:disk-gc" warns
     And the summary of the check "manager:disk-gc" mentions "DISK_GC_OPERATIONS_FAILED 2"
+
+  Scenario: A desktop Mac without a battery reports battery health as not applicable
+    Given the command "/usr/sbin/ioreg -rn AppleSmartBattery" prints ""
+    When the health of the manager is checked
+    Then the check "manager:battery-health" is not applicable
+
+  Scenario Outline: A portable Mac battery with <condition> <verdict> naming <code>
+    Given these commands print:
+      | command                               | prints  |
+      | /usr/sbin/ioreg -rn AppleSmartBattery | <ioreg> |
+    When the health of the manager is checked
+    Then the check "manager:battery-health" <verdict>
+    And the summary of the check "manager:battery-health" mentions "<code>"
+
+    Examples:
+      | condition         | ioreg                                                                                                                               | verdict | code                        |
+      | warm temperature  | +-o AppleSmartBattery␊  "DesignCapacity" = 5000␊  "AppleRawMaxCapacity" = 4600␊  "Temperature" = 31215␊  "PermanentFailureStatus" = 0 | warns   | MANAGER_BATTERY_HOT         |
+      | overheating       | +-o AppleSmartBattery␊  "DesignCapacity" = 5000␊  "AppleRawMaxCapacity" = 4600␊  "Temperature" = 31915␊  "PermanentFailureStatus" = 0 | fails   | MANAGER_BATTERY_OVERHEATING |
+      | degraded capacity | +-o AppleSmartBattery␊  "DesignCapacity" = 5000␊  "AppleRawMaxCapacity" = 3800␊  "Temperature" = 30115␊  "PermanentFailureStatus" = 0 | warns   | MANAGER_BATTERY_DEGRADED    |
+      | permanent failure | +-o AppleSmartBattery␊  "DesignCapacity" = 5000␊  "AppleRawMaxCapacity" = 4600␊  "Temperature" = 30115␊  "PermanentFailureStatus" = 1 | fails   | MANAGER_BATTERY_FAILED      |
