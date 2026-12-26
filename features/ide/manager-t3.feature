@@ -143,6 +143,8 @@ Feature: The manager runs the T3 release the workers run
         | v0.2.1-nightly.20261201.100                                           | incomplete | refused                      | 1        |
         | v0.1.10-nightly.20261111.4544                                         | complete   | 0.1.10-nightly.20261111.4544 | 0        |
         | v0.1.10-nightly.20261111.999                                          | complete   | 0.1.10-nightly.20261111.4544 | 0        |
+        | v0.1.10-nightly.20261111.999,v0.1.11-nightly.20261201.100             | complete   | 0.1.11-nightly.20261201.100  | 1        |
+        | v0.1.11-nightly.20261201.100,v0.1.12-nightly.20261202.200             | complete   | 0.1.12-nightly.20261202.200  | 1        |
         | v0.2.0                                                                | complete   | refused                      | 0        |
 
     Scenario: The scheduled update stages a new server without forcing busy turns to stop
