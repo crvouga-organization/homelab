@@ -436,7 +436,7 @@ Then('the trial is skipped without a release lookup', (world) => {
 Then('the trial fails with {string}', (world, code: string) => {
   expect(world.trial).toEqual({
     action: 'failed',
-    version: world.newest!.version,
+    release: world.newest!.version,
     code,
   });
 });

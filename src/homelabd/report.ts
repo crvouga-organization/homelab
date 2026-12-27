@@ -77,7 +77,11 @@ export async function reportCanary(input: Trial) {
       dependencies: false,
       readReport: async () => report,
     });
-    if (result.action !== 'ready') return result;
+    if (result.action === 'no-release') return result;
+    if (result.action !== 'ready') {
+      const { version: release, ...outcome } = result;
+      return { ...outcome, release };
+    }
     const current = await readCurrentPointer(store);
     if (
       current?.deploymentId !== pointer.deploymentId ||
