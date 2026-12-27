@@ -62,10 +62,12 @@ archive, rather than the live checkout, and uses an explicit Python
 entrypoint. The created container holds the image while isolated setup
 tests run, so image pruning cannot replace its tooling.
 
-On the guest, the fixture play checks its disposable marker, disables future
-APT timers, and waits up to fifteen minutes for existing package transactions
-to finish. It never removes locks or kills package transactions. The normal
-baseline repairs interrupted package state. Immediately before memory
+On the guest, the fixture play checks its disposable marker, disables periodic
+APT transactions and waits up to fifteen minutes for existing ones to finish.
+The baseline enables both timers. Repeat applies leave them running so the
+test can detect drift. The fixture stops the timers again before reboot.
+It never removes locks or kills package transactions. The normal baseline
+repairs interrupted package state. Immediately before memory
 verification, read-only gates require the fixture files and observer, idle
 and clean package state, zram, the memory controller, and T3's active service
 and responding local API. `memory-readiness.json` records those gates.

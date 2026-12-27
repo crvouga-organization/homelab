@@ -378,8 +378,9 @@ one:
   none of Docker's or Tailscale's, which stay at their pins. A worker needs no
   person to keep it current: it reboots itself for kernel and library updates
   while it runs no agent turn (`personal-fleet-idle-reboot.timer`), and
-  `worker:updates-pending` fails when updates are pending and
-  `unattended-upgrades` has not run.
+  `worker:updates-pending` checks the last scheduled package list refresh
+  even when no updates appear. It warns if the refresh time is unknown and
+  fails if the lists are stale or pending updates lack a recent unattended run.
 - `worker:package:NAME` passes at the pin, **warns** with
   `PACKAGE_NEWER_THAN_PIN` above it, and fails with `PACKAGE_BELOW_PIN` below
   it or when the package is missing. A warning does not block convergence or
@@ -495,9 +496,11 @@ parent.
 The worker samples host pressure, blocked tasks, disk latency, and kernel
 cgroup limits independently of SSH. It keeps four hours of recent samples
 at the nominal interval under `/var/lib/personal-fleet-workload-evidence`.
-Use the timestamps in the JSON files to correlate with the T3 user journal
-and the local relay client log. Samples record warning counts and relay
-timeout signals without retaining log messages.
+Each slot becomes a gzip-compressed JSON file as it rotates. Read a slot
+with `gzip -dc 0000.json.gz` and use its timestamp to correlate with the T3
+user journal and local relay client log. Older `.json` slots remain readable
+until reused. Samples keep warning counts and relay timeout signals without
+retaining log messages.
 
 For canary acceptance, run concurrent builds, type checks and disk-heavy work
 from an ordinary agent, a T3 terminal and an ACP session. Check their live

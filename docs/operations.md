@@ -124,7 +124,7 @@ remote nodes' required lists. Run `workers --schema` for editor/agent validation
 | `worker:capacity:inodes`     | Free inodes on the home filesystem, against `inodeWarnFreePercent`/`inodeFailFreePercent` in `ansible/ubuntu/policy.json`. The disk guard and disk collector act on the same floors.                                                                                                                                                               |
 | `worker:clock`               | `timedatectl` says the clock is synchronised and a time service is enabled; with a reference time, the offset is held to `clock` in the policy.                                                                                                                                                                                                    |
 | `worker:reboot-pending`      | `/var/run/reboot-required` exists: warns with its age, fails after `rebootPendingFailDays`. Reboot when no agent turn is running.                                                                                                                                                                                                                  |
-| `worker:updates-pending`     | `apt-get -s dist-upgrade` against Ubuntu's own archives (`updates` in `policy.json`): passes when nothing is pending or `unattended-upgrades` ran within `pendingFailDays`, fails with `UPDATES_NOT_INSTALLING` otherwise.                                                                                                                         |
+| `worker:updates-pending`     | Checks the last scheduled package list refresh, even when `apt-get -s dist-upgrade` lists no Ubuntu updates. If updates are pending, also checks the last unattended upgrade. Both use `updates.pendingFailDays`.                                                                                                                                  |
 | `tailscale:key-expiry`       | The node key expiry Tailscale reports: warns 14 days ahead, fails 3 days ahead. See [Tailscale key expiry](#tailscale-key-expiry).                                                                                                                                                                                                                 |
 | `manager:release`            | `sw_vers` against `minimumMajorVersion` in `ansible/macos/policy.json`.                                                                                                                                                                                                                                                                            |
 | `manager:updates`            | `softwareupdate --list --no-scan` (nothing is downloaded): warns on pending updates, and names one that waits for a restart. Names never shown.                                                                                                                                                                                                    |
@@ -162,13 +162,14 @@ With `"updates": { "rebootWhileBusy": true }` in `fleet.json` (off by default)
 an overdue worker reboots even while a turn runs or T3 cannot say whether one
 does, and never during a package transaction or a fleet operation.
 
-A worker also reboots itself when its own networking is broken:
-`personal-fleet-connectivity-watchdog.timer`
-(`ansible/ubuntu/connectivity-watchdog.py`) acts only when the worker has no
-default route or `tailscaled` does not answer. Being cut off from the
-coordination server is not such a fault. Each reboot in a row that did not
-bring the worker online doubles the wait before the next one, from
-`rebootAfterMinutes` to at most `rebootBackoffMaxMinutes`.
+The connectivity watchdog acts when `tailscaled` stops answering or both
+IPv4 and IPv6 checks confirm there is no usable default route. A failed
+route lookup or loss of the Tailscale coordination server alone leaves
+working connections intact. The watchdog measures elapsed time independently
+of clock corrections and defers a network reboot while the package manager
+holds its lock. Each reboot that fails to restore connectivity doubles the
+wait from `rebootAfterMinutes` up to `rebootBackoffMaxMinutes`. Inspect
+`journalctl -u personal-fleet-connectivity-watchdog.service` for decisions.
 
 `homelab converge --maintenance-reboot` reboots each worker that has one
 pending: one at a time, the canary first, only while it runs no agent turn

@@ -19,6 +19,7 @@
     mode: '0644'
     content: |
       // Managed by personal Fleet: unattended upgrades
+      APT::Periodic::Enable "1";
       APT::Periodic::Update-Package-Lists "always";
       APT::Periodic::Unattended-Upgrade "always";
       #clear Unattended-Upgrade::Allowed-Origins;

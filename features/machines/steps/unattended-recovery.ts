@@ -137,6 +137,8 @@ When(
   async (world, uptimeMinutes: number) => {
     const f = await ensureFixture(world);
     await writeFile(f.uptimeFile, `${uptimeMinutes * 60}.00 0.00\n`);
+    const packageLock = join(f.dir, 'lock-frontend');
+    await writeFile(packageLock, '');
     const tailscalePayload = JSON.stringify({
       BackendState: f.backendState,
       Self: { Online: f.online },
@@ -192,6 +194,8 @@ exit 1`
         '60',
         '--uptime',
         f.uptimeFile,
+        '--dpkg-lock',
+        packageLock,
         '--now',
         String(f.now),
         '--tailscale-status-command',

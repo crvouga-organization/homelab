@@ -1,5 +1,10 @@
 import { updateT3Worker } from '../../../src/t3/update';
-import { installedT3, latestT3 } from '../../../bootstrap/t3-release';
+import {
+  installedT3,
+  latestT3,
+  validateRelease,
+  type Release,
+} from '../../../bootstrap/t3-release';
 import { runCommand } from '../../../src/runner';
 import type { Runner } from '../../../src/types';
 import { managerDesktop } from '../../../src/t3/manager-desktop';
@@ -22,6 +27,7 @@ interface Manager {
   complete?: boolean;
   artifact?: { name: string; sha256: string; url: string } | null;
   desktopRoot?: string;
+  desktopRelease?: Release;
   desktopCommands?: string[];
   policy?: string;
   playbook?: Play[];
@@ -236,7 +242,7 @@ async function stagePublishedDesktop(world: IdeWorld) {
   world.checks = await managerDesktop(
     { id: 'manager', workspace: ROOT, apply: true, run },
     of(world).desktopRoot!,
-    await latestT3()
+    of(world).desktopRelease!
   );
   of(world).desktopCommands = commands;
 }
@@ -244,6 +250,10 @@ async function stagePublishedDesktop(world: IdeWorld) {
 Given(
   'the pinned macOS desktop has been staged in a temporary directory',
   async (world) => {
+    const manifest = process.env['HOMELAB_TEST_DESKTOP_RELEASE'];
+    of(world).desktopRelease = manifest
+      ? validateRelease(JSON.parse(readFileSync(manifest, 'utf8')) as Release)
+      : await latestT3();
     of(world).desktopRoot = world.directory('manager-desktop-');
     await stagePublishedDesktop(world);
     expect(

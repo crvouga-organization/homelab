@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Keep a bounded, private record of worker pressure, without recording argv or log messages."""
 
+import gzip
 import itertools
 import json
 import os
@@ -144,15 +145,19 @@ def main():
         'cgroups': groups(os.getuid()),
         'logs': log_signals(),
     }
-    # Fixed slots bound storage even after timeout, reboot or a clock change.
-    directory = Path(os.environ['STATE_DIRECTORY'])
+    store_sample(Path(os.environ['STATE_DIRECTORY']), int(sys.argv[1]), sample)
+
+
+def store_sample(directory, count, sample):
+    """Compress repeated cgroup fields in memory before writing each fixed slot."""
     cursor = directory / 'latest'
-    count = int(sys.argv[1])
     previous = read(cursor)
     slot = (int(previous) + 1) % count if previous and previous.isdecimal() else 0
     temporary = directory / 'sample.tmp'
-    temporary.write_text(json.dumps(sample) + '\n')
-    temporary.replace(directory / f'{slot:04}.json')
+    temporary.write_bytes(gzip.compress((json.dumps(sample) + '\n').encode(), compresslevel=1))
+    temporary.replace(directory / f'{slot:04}.json.gz')
+    # Rotate legacy plain JSON only as its slot is reused.
+    (directory / f'{slot:04}.json').unlink(missing_ok=True)
     temporary.write_text(f'{slot}\n')
     temporary.replace(cursor)
 

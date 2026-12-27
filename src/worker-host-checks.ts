@@ -423,17 +423,25 @@ export async function rebootPendingCheck(
   };
 }
 
-/** The updates Ubuntu's own archives offer, which unattended-upgrades installs
- * by itself (`updates` in `policy.json`). Third-party archives are left out:
- * Docker and Tailscale stay at their pins. A pending update is normal for a
- * day; one that is still pending when unattended-upgrades has not run for
- * `updates.pendingFailDays` means the worker no longer keeps itself up to date.
- */
+async function aptAge(run: Runner, stamp: string, now: number) {
+  const result = await run([
+    'stat',
+    '-c',
+    '%Y',
+    `/var/lib/apt/periodic/${stamp}`,
+  ]);
+  const seconds = result.stdout.trim();
+  if (!result.ok || !/^\d+$/.test(seconds) || Number(seconds) > now / 1000)
+    return null;
+  return Math.floor((now / 1000 - Number(seconds)) / DAY_SECONDS);
+}
+
+/** The simulation reads local indexes. Check apt-daily's refresh separately
+ * from unattended-upgrades, even when those indexes list no updates. */
 export async function updatesPendingCheck(
   run: Runner,
   now = Date.now()
 ): Promise<Check> {
-  const id = 'worker:updates-pending';
   const origins = policy.updates.origins.join('|');
   const esm = policy.updates.esm ? '|UbuntuESM\\w*' : '';
   const offered = new RegExp(
@@ -448,7 +456,7 @@ export async function updatesPendingCheck(
   ]);
   if (!simulation.ok)
     return {
-      id,
+      id: 'worker:updates-pending',
       status: 'warn',
       summary: 'UPDATES_UNMEASURED: the pending updates could not be listed.',
       remedy: {
@@ -459,37 +467,54 @@ export async function updatesPendingCheck(
   const pending = simulation.stdout
     .split('\n')
     .filter((line) => offered.test(line)).length;
+  const refresh = await aptAge(run, 'update-stamp', now);
+  const upgrade = pending
+    ? await aptAge(run, 'unattended-upgrades-stamp', now)
+    : null;
+  return updateStatus(pending, refresh, upgrade);
+}
+
+function updateStatus(
+  pending: number,
+  refresh: number | null,
+  upgrade: number | null
+): Check {
+  const id = 'worker:updates-pending';
+  const limit = policy.updates.pendingFailDays;
+  if (pending && (upgrade === null || upgrade > limit))
+    return {
+      id,
+      status: 'fail',
+      summary: `UPDATES_NOT_INSTALLING: ${pending} updates are pending and unattended-upgrades ${upgrade === null ? 'has never run or has no valid timestamp' : `last ran ${upgrade} days ago`}.`,
+      remedy: {
+        action:
+          'Run converge to restore the unattended-upgrades policy and timers. Check journalctl -u apt-daily-upgrade on the worker if updates stay pending.',
+        command: 'homelab converge --node <worker>',
+      },
+    };
+  if (refresh === null || refresh > limit)
+    return {
+      id,
+      status: refresh === null ? 'warn' : 'fail',
+      summary:
+        refresh === null
+          ? 'UPDATES_UNMEASURED: the last scheduled package list refresh could not be verified.'
+          : `UPDATES_NOT_INSTALLING: apt-daily last refreshed the package lists ${refresh} days ago.`,
+      remedy: {
+        action:
+          'Check journalctl -u apt-daily.service on the worker for package list errors. Run converge to restore the update timers.',
+        command: 'homelab converge --node <worker>',
+      },
+    };
   if (pending === 0)
     return {
       id,
       status: 'pass',
       summary: 'Every update Ubuntu offers is installed.',
     };
-  const stamp = await run([
-    'stat',
-    '-c',
-    '%Y',
-    '/var/lib/apt/periodic/unattended-upgrades-stamp',
-  ]);
-  const seconds = Number(stamp.stdout.trim());
-  const days =
-    stamp.ok && /^\d+$/.test(stamp.stdout.trim())
-      ? Math.max(0, Math.floor((now / 1000 - seconds) / DAY_SECONDS))
-      : null;
-  if (days !== null && days <= policy.updates.pendingFailDays)
-    return {
-      id,
-      status: 'pass',
-      summary: `${pending} updates will install at the next unattended run, which last ran ${days} days ago.`,
-    };
   return {
     id,
-    status: 'fail',
-    summary: `UPDATES_NOT_INSTALLING: ${pending} updates are pending and unattended-upgrades ${days === null ? 'has never run' : `last ran ${days} days ago`}.`,
-    remedy: {
-      action:
-        'Run converge for the worker: it declares the unattended-upgrades policy and the timers that run it. Then read journalctl -u apt-daily-upgrade on the worker if updates stay pending.',
-      command: 'homelab converge --node <worker>',
-    },
+    status: 'pass',
+    summary: `${pending} updates will install at the next unattended run, which last ran ${upgrade} days ago.`,
   };
 }
