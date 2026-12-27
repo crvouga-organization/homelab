@@ -54,6 +54,7 @@ export async function workerPlacement(
       availableMb: sample.availableMb,
       diskMb: sample.diskMb,
       temperatureC: sample.temperature,
+      jobSlots: sample.jobSlots,
     };
     if (
       !ncpu ||
@@ -125,6 +126,16 @@ function capacityRefusal(
     return 'worker under pressure';
   if (sample.temperature !== undefined && sample.temperature >= limits.hotC)
     return 'worker too hot';
+  return jobRefusal(sample);
+}
+
+function jobRefusal(sample: HealthSample) {
+  if (sample.cooling) return 'worker cooling down';
+  if (
+    sample.jobSlots !== undefined &&
+    (!Number.isSafeInteger(sample.jobSlots) || sample.jobSlots < 1)
+  )
+    return 'worker job budget exhausted';
   return undefined;
 }
 
@@ -141,6 +152,7 @@ function spareSlots(
   return Math.max(
     0,
     Math.min(
+      sample.jobSlots ?? ncpu,
       Math.floor(ncpu - Math.max(load, runnable)),
       supportedSessions((memFreePct * (sample.memTotalMb ?? 0)) / 100),
       agentLimitHeld === undefined

@@ -129,11 +129,21 @@ The CLI runs on [Bun](https://bun.sh), which the package brings as a
 dependency. If your package manager does not run dependency install scripts,
 allow Bun's or install Bun yourself; the CLI uses the one on `PATH`.
 
-For a new remote T3 turn, clients can run `homelab check --placement --json`.
+For automatic distribution in T3 Code, enable **Automatically balance load**
+and register the same repository on the development workers that can run it.
+T3 scores connected environments that offer the project and provider using
+available CPU and memory. Set the manager and inference-only hosts to
+**Manual only**. Give a hot, high-core-count worker **Less often** and a
+cooler worker **Prefer** to counter the effect of core count. This applies
+to new automatic threads. Pinned threads and active worktrees stay put.
+The desktop reads its preferences on startup.
+
+For a new remote T3 turn, other clients can run `homelab check --placement --json`.
 Pass eligible worker IDs with `--node`, including only the pinned worker when
 the caller chose an environment. The reply names a preferred environment or
 says to queue, and gives the measurements behind each decision. Concurrent
-callers normally sample in proportion to available capacity. T3 must perform admission
+callers normally sample in proportion to available capacity. A worker in
+cooldown or out of job slots gets no new placement. T3 must perform admission
 when it starts a turn and retry placement if another start took the last slot.
 
 For independent tests, lint, type checks and analysis you can add this
@@ -168,8 +178,9 @@ required tools and job compatibility yourself before choosing a worker. Keep
 active worktrees, edits, secrets, device jobs and architecture-specific builds
 where they are. No new access, agent or data transfer is authorized.
 
-For heavy foreground jobs, projects on the same worker can share a budget
-with `homelab-admit --kind test --cpus 2 --memory-mib 4096 --wait 30 -- bun test`.
+Managed Bash tools automatically reserve capacity for common builds and tests.
+A worker also slows the combined agent workload during sustained load or heat.
+For other heavy foreground jobs, projects can share the same budget with `homelab-admit --kind test --cpus 2 --memory-mib 4096 --wait 30 -- bun test`.
 See [worker job admission](docs/ubuntu-sync.md#worker-job-admission) for the
 local status and retry contract and [manual maintenance](docs/ubuntu-sync.md#manual-worker-maintenance)
 for preview and recovery.

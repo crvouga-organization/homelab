@@ -207,6 +207,29 @@ and I/O stalls and the agent slice's CPU stalls. Sustained pressure sets a
 marker for T3 recovery and logs the largest memory consumer. It cannot stop
 a workload. The disk guard and systemd-oomd remain separate.
 
+The same service samples CPU sensors every five seconds. The
+`resourceSafety.pressureGuard.cooling` policy in `ansible/ubuntu/policy.json`
+limits all agents together to 25% of worker CPU capacity at 78 °C and 12%
+at 88 °C or after a minute continuously at or above 78 °C. The first
+limit also applies after 30 seconds of agents using 65% of total CPU,
+host memory or I/O full stalls at 20%, or agent CPU full stalls at 50%.
+On machines without a CPU sensor, recovery also waits for measured
+agent CPU use to fall below 15% of the machine. Each minute at or below
+70 °C with memory and I/O stalls below threshold releases one step, from
+12% to 25% and then to the previous budget. The guard ignores agent CPU
+stalls while capped because throttling itself can cause them. A worker
+without CPU sensors can still respond to stalls. If readings disappear
+during a heat event, the guard holds the limit until cooling is confirmed.
+
+While cooling, `/run/personal-fleet-pressure-guard/target` contains the
+requested percentage. The guard asks `personal-fleet-agent-cooling.service`
+to update only the live `cpu.max` of `app-t3code-agents.slice`. This
+oneshot preserves the period and any lower quota. It leaves systemd
+`CPUQuota` settings alone. Stopping the guard queues restoration of the
+previous budget only if the same slice still holds the guard's value.
+The limit covers agent work in this slice. Other processes and heat
+sources can keep the worker hot.
+
 The worker's designated `user@<uid>.service`, and agent and thread slices, use `ManagedOOMMemoryPressure=auto`: reclaim at
 `MemoryHigh` is throttling, not evidence that a whole session must die.
 This overrides Ubuntu's vendor pressure killer on that user service as well
@@ -613,7 +636,8 @@ has a 512 MiB swap limit and `OOMPolicy=stop`. A large build can exhaust the
 shared budget and affect other work. If a scope cannot be created, the
 wrapper reports `AGENT_TOOL_REFUSED` and exits with status 75.
 
-Tools start immediately. During sustained pressure, new managed shell tools
+Recognized test and build commands first pass [worker job admission](#worker-job-admission).
+During sustained pressure, new managed shell tools
 default Cargo, CMake, Turbo, Rayon and Go to two parallel jobs or threads.
 Explicit environment settings win. These hints cannot limit unrelated tools
 or coordinate simultaneous starts across projects. Older
@@ -730,9 +754,30 @@ changes. Existing sessions stay where they started.
 
 ## Worker job admission
 
-After converge, projects can opt in at the outermost heavy foreground
-command. Have the build use the parallelism you request. For example, from
-the checkout on an Ubuntu worker run
+Managed T3 agent Bash tools automatically reserve capacity before starting
+a recognized test or build. Examples include `bun test`, `npm run build`,
+`cargo test`, `pnpm exec tsx scripts/backend-contracts.ts` and
+`node --import tsx scripts/backend-contracts.ts`. The wrapper checks the
+literal Bash `-c` command, including common pipelines and command lists.
+It passes the original arguments to Bash unchanged. A refusal skips the
+entire command, including setup before the test. Diagnostics such as
+`git diff` and `homelab-admit --status` can run while jobs wait.
+
+Each recognized shell reserves four CPUs (or all available to a smaller
+worker), 4096 MiB RAM and zero additional scratch space for its foreground
+lifetime. It waits up to five seconds. Two running reservations, including
+explicit jobs, block further automatic starts even on a large idle worker.
+The status field `automaticSlots` gives the remaining count under this
+ceiling. Check resource availability and pressure separately.
+
+Recognition is best effort. A single shell gets one reservation even when
+it starts several suites. Script bodies, commands supplied through file
+descriptors, dynamic shell expansions and commands after a here-document
+can escape detection. Use one foreground shell per job. For other commands,
+terminals or a different estimate, wrap the whole job in `homelab-admit`.
+A recognized explicit invocation suppresses automatic admission for that
+shell to avoid reserving twice. Have the build use the parallelism you
+request. For example, from the checkout on an Ubuntu worker run
 
 ```sh
 homelab-admit --status --cpus 2 --memory-mib 4096 --disk-mib 1024
@@ -740,11 +785,11 @@ homelab-admit --kind build --cpus 2 --memory-mib 4096 --disk-mib 1024 --wait 30 
 ```
 
 All cooperating projects under the development account share one budget,
-including separate checkouts. Defaults are one CPU, 2048 MiB RAM, zero
+including separate checkouts. Explicit defaults are one CPU, 2048 MiB RAM, zero
 additional scratch MiB and no wait. Choose a peak estimate for the whole
 process tree. These are reservations. Enforcement stays with the worker's
-existing cgroups. Direct commands, older `homelab-heavy` calls and ordinary
-shell tools continue to start independently. Avoid nesting reservations.
+existing cgroups. Explicit requests use the shared resource budget without
+the automatic job ceiling. Avoid nesting reservations.
 Keep the command in the foreground until its children finish. Detached
 children outlive the reservation.
 
@@ -762,7 +807,7 @@ targets and existing sessions in place.
 The worker admits up to 16 waiting requests for up to 300 seconds each.
 Requests retry with jitter starting at 50–100 ms and backing off to five
 seconds. The lock is nonblocking and contenders can time out too. There is
-no FIFO guarantee. A smaller job can fit while a large job waits. A missing
+no FIFO guarantee. A smaller job can fit while a large job waits. A missing required
 measurement or unreadable reservation file fails closed. Retry after the
 worker's runtime directory, cgroup controllers and pressure data are available.
 
@@ -778,6 +823,9 @@ excludes command lines, repository paths and environment values.
   the working filesystem. Leave 1024 MiB RAM and 4096 MiB disk free, then
   subtract all running requests. This conservative estimate can count
   already consumed memory and disk twice, even across scopes or mounts.
+- Both launchers defer at 78 °C or higher on a supported CPU sensor.
+  `sample.cpuMaxC` is the hottest valid hwmon CPU reading in Celsius or
+  `null` when unavailable. Missing temperature alone does not block work.
 - The worker defers at 20% ten-second memory or I/O `some` PSI on the host
   or any ancestor, 20% cgroup CPU `full` or 95% host CPU `some`. Ordinary
   CPU contention can leave some threads waiting while others make progress.

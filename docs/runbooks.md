@@ -185,7 +185,17 @@ remaining ancestor-policy or swap-exhaustion kills. An unavailable journal
 warns instead of claiming no kills.
 
 Inspect `journalctl -u personal-fleet-pressure-guard --since yesterday` for
-the largest consumer and pressure samples. During a stall,
+the largest consumer, pressure samples and `agent_cooling` requests.
+During [adaptive cooling](ubuntu-sync.md#machine-policy-by-platform), inspect
+`/run/personal-fleet-pressure-guard/target` for the requested percentage
+of worker capacity. Check actual changes with
+`journalctl -u personal-fleet-agent-cooling --since yesterday` and read
+`cpu.max` under the agent slice as the worker user with
+`cat "/sys/fs/cgroup$(systemctl --user show app-t3code-agents.slice -p ControlGroup --value)/cpu.max"`.
+The two numbers give the CPU time budget and period in microseconds.
+A first field of `max` means the slice has no local cap. If adjustment
+fails, check the oneshot journal and run `homelab converge` to repair
+the service. During a stall,
 connect with `ssh -t WORKER bash --noprofile --norc` and inspect
 `memory.current` and `cpu.stat` on the T3 agent scopes. To stop a confirmed
 runaway, write `1` to that agent scope’s `cgroup.kill`.

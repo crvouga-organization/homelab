@@ -346,6 +346,17 @@
     ],
     "unbudgetedUnitMiB": 2048,
     "pressureGuard": {
+      "cooling": {
+        "hotC": 78,
+        "criticalC": 88,
+        "resumeC": 70,
+        "recoverSeconds": 60,
+        "stallPercent": 20,
+        "busyPercent": 65,
+        "idlePercent": 15,
+        "cpuPercent": 25,
+        "criticalCpuPercent": 12
+      },
       "threshold": 50,
       "cpuThreshold": 50,
       "duration": 30,
@@ -435,7 +446,14 @@
       "pressurePercent": 20,
       "hostCpuPercent": 95,
       "maxWaiting": 16,
-      "maxWaitSeconds": 300
+      "maxWaitSeconds": 300,
+      "cpuLimitC": 78,
+      "automatic": {
+        "cpus": 4,
+        "memoryMiB": 4096,
+        "maxRunning": 2,
+        "waitSeconds": 5
+      }
     },
     "agentTool": {
       "swapMiB": 512,
