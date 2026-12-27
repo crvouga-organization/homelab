@@ -28,6 +28,7 @@ Feature: Worker route readiness is measured independently
       """
     When the manager measures routes to "worker-one" with enrolled environment "env-one" and tailnet IP "100.64.0.2"
     Then worker route readiness is "degraded"
+    And strict route checks exit with 1
     And the worker route evidence is:
       | id                    | status | result  | measured |
       | tailscale:reachability | pass   | pass    | true     |
@@ -53,6 +54,7 @@ Feature: Worker route readiness is measured independently
       """
     When the manager measures routes to "worker-one" with enrolled environment "env-one" and tailnet IP "100.64.0.2"
     Then worker route readiness is "degraded"
+    And strict route checks exit with 1
     And the worker route evidence is:
       | id                     | status   | result   | measured |
       | tailscale:reachability | pass     | pass     | true     |
@@ -69,13 +71,15 @@ Feature: Worker route readiness is measured independently
       | private diagnostic detail                                   | 401  | skip   | unavailable |
       | {"environmentId":"other-worker","serverVersion":"example"}  | 200  | fail   | fail        |
 
-  Scenario: A missing managed Connect origin is explicitly unavailable
+  Scenario: A private worker is ready without an extra Connect origin
     Given the connectivity command containing "homelab-ssh-ready" answers:
       """
       homelab-ssh-ready
       """
     When the manager measures routes to "worker-one" with enrolled environment "env-one" and tailnet IP "100.64.0.2"
-    Then worker route readiness is "degraded"
+    Then worker route readiness is "ready"
+    And strict route checks exit with 0
+    And connectivity check "t3:connect-https" has no remedy
     And the worker route evidence is:
       | id                     | status | result      | measured |
       | tailscale:reachability | pass   | pass        | true     |

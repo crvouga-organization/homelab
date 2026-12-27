@@ -61,6 +61,19 @@ Feature: The manager's access to a worker's T3
       When the link from the manager to the T3 of the worker is checked
       Then the check "t3:paired-access" fails
       And the summary of the check "t3:paired-access" mentions "MANAGER_T3_LINK_UNVERIFIED"
+      And the remedy of the check "t3:paired-access" mentions "private link"
+
+    Scenario: The environment answers but its private authorization has expired
+      Given the time on the manager is "2026-01-01T00:00:00.000Z"
+      And the worker is enrolled with the T3 environment "enrolled"
+      And the worker reports the T3 environment "enrolled" over SSH
+      And the T3 of the manager lists these links:
+        | environment | status    | expires   | credential       |
+        | enrolled    | reachable | in 0 days | PRIVATE_SENTINEL |
+      When the link from the manager to the T3 of the worker is checked
+      Then the check "t3:paired-access" fails
+      And the remedy of the check "t3:paired-access" mentions "private link authorization has expired"
+      And nothing reported contains "PRIVATE_SENTINEL"
 
     Scenario Outline: The credential of a link never reaches the report, whether the link <outcome>
       The listing of links can carry what the manager's T3 authenticates

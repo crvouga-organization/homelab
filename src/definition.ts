@@ -127,6 +127,15 @@ export interface ParkingPolicy {
 export function sshTarget(worker: MachineDefinition): string {
   return worker.ssh ?? worker.network!.tailscaleName;
 }
+
+/** A tailnet origin uses the private route, even if listed as a Connect origin. */
+export function managedConnectOrigin(
+  worker: MachineDefinition
+): string | undefined {
+  const origin = worker.t3ConnectOrigin;
+  return origin?.endsWith('.ts.net') ? undefined : origin;
+}
+
 /** Explicit feature overrides at fleet or worker scope. */
 export type FeaturesDefinition = Partial<WorkerFeatures>;
 /** The singleton manager: the human's machine. It runs converge, and hosts

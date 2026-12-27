@@ -113,9 +113,26 @@ remote nodes' required lists. Run `workers --schema` for editor/agent validation
 | `auth:github`                                                                      | gh auth status --active succeeds; the `github:*` checks ([GitHub](github.md)) say which login, token, permissions and expiry.                                         |
 | `auth:vault`                                                                       | Server-side vault token lookup succeeds in this context; not proof of access to every secret path.                                                                    |
 | `auth:vscode`                                                                      | code CLI finds the local Remote-SSH extension. Other profiles/Cursor/GUI PATH/agents can differ.                                                                      |
-| `t3:settings`                                                                      | Connect explicitly enabled and not revoked in t3 status --json; settings are not connectivity.                                                                        |
+| `t3:settings`                                                                      | Checks the Connect settings and revocation state against the worker's declared route.                                                                                 |
 | `t3:api`                                                                           | Read-only t3 environment list --json succeeds against the local API; no pairing/token minting.                                                                        |
 | `t3:end-to-end`, `vscode:forwarding`                                               | SKIP: actual relay/peer authorization and VS Code tunnel/server installation require operator testing.                                                                |
+
+### Private T3 access and Connect
+
+`homelab check --workers` checks private HTTPS and the manager's authenticated
+link separately. The link must reach the enrolled environment and have an
+unexpired authorization. For a missing or expired link, check
+`t3:paired-access` and restore access to that environment in T3 Connections
+on the manager. For a failed `t3:private-https`, inspect the worker's private
+Serve route, certificate and T3 listener.
+
+Only declare `t3ConnectOrigin` when a worker also needs a managed Connect
+tunnel. A tailnet address ending in `.ts.net` uses the private route.
+With private access alone, Connect may be disabled and the skipped
+`t3:connect-https` check is optional. A separate Connect origin requires
+Connect to be enabled and the origin to answer for the enrolled environment.
+Revoked or unreadable settings still fail. Health checks never create a
+tunnel, pair a worker or renew authorization.
 
 ### Machine health
 

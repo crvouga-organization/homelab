@@ -81,6 +81,44 @@ Feature: A capability is checked only when it is required, and a check keeps not
     When the capability "t3" is checked for the checkout "/repo"
     Then the first check has the status "fail"
 
+  Scenario Outline: A private worker needs no additional tunnel, but its settings must be readable and unrevoked
+    Given a command with the argument "status" succeeds, printing:
+      """
+      {"connect":<settings>,"token":"never-print-this"}
+      """
+    And every other command succeeds, printing "[]"
+    When T3 is checked on worker "worker-one"
+    Then the checks are:
+      | id          | status   |
+      | t3:settings | <status> |
+      | t3:api      | pass     |
+    And "never-print-this" appears nowhere in what is reported
+    And no command with the argument "up" was run
+    And 3 commands were run
+
+    Examples:
+      | settings                           | status |
+      | {"enabled":false,"revoked":false}  | pass   |
+      | {"enabled":false,"revoked":true}   | fail   |
+      | {"enabled":false}                  | fail   |
+      | {"revoked":false}                  | fail   |
+      | null                               | fail   |
+
+  Scenario: A disabled tunnel needs attention on a worker that declares a Connect route
+    Given worker "worker-one" requires the Connect origin "https://connect.example.com"
+    And every command succeeds, printing '{"connect":{"enabled":false,"revoked":false}}'
+    When T3 is checked on worker "worker-one"
+    Then the check "t3:settings" has the status "fail"
+    And the settings remedy mentions "t3ConnectOrigin"
+    And no command with the argument "up" was run
+
+  Scenario: A private worker reports revocation without suggesting a new tunnel
+    Given every command succeeds, printing '{"connect":{"enabled":true,"revoked":true}}'
+    When T3 is checked on worker "worker-one"
+    Then the check "t3:settings" has the status "fail"
+    And the settings remedy mentions "private link"
+    And "--connect" appears nowhere in what is reported
+
   Scenario: With no t3 launcher on PATH, the pinned native CLI is used
     The SSH session may lack the user launcher on PATH.
     Given the shell finds the t3 executable only at "/home/dev/.local/share/personal/tools/t3-0.1.8-linux-arm64/t3"

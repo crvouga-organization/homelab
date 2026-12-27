@@ -387,7 +387,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 - `T3_LEGACY_PROVIDERS_PENDING`: a warning of `t3:legacy-providers` on a preview: T3 still holds provider instances an earlier release of the fleet added, which run launchers that no longer exist. `homelab converge` removes them once and the warning goes.
 - `T3_LEGACY_PROVIDERS_UNREADABLE`: `t3:legacy-providers` could not read or rewrite T3's settings. Remove the provider instances the fleet once added from `~/.t3/userdata/settings.json` by hand, then delete `~/.t3/userdata/personal-managed.json`. **Needs a person.**
-- `MANAGER_T3_LINK_UNVERIFIED`: manager t3 link unverified.
+- `MANAGER_T3_LINK_UNVERIFIED`: check the manager's private link to the enrolled worker in T3 Connections. Renew expired access or approve first pairing for a missing link. See [private T3 access and Connect](operations.md#private-t3-access-and-connect).
 - `T3_BASELINE_PREREQUISITES_REQUIRED`: t3 baseline prerequisites required.
 - `T3_CACHE_DRIFT`: t3 cache drift.
 - `T3_CHECKSUM_MISMATCH`: t3 checksum mismatch.

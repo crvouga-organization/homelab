@@ -7,6 +7,7 @@ import { sshConnectivity } from '../../src/ssh-health';
 import { deployWorker } from '../../src/cli/fleet-sync-worker';
 import { fleet } from '../../src/fleet-config';
 import { appendWorkerRoutes } from '../../src/cli/managed-health';
+import { makeReport, reportExitCode } from '../../src/report';
 import type { Check, FleetNode, NodeReport } from '../../src/types';
 
 export class ConnectivityWorld extends World {
@@ -214,6 +215,17 @@ When(
 );
 Then('worker route readiness is {string}', (world, readiness: string) => {
   expect(String(world.routeReadiness)).toBe(readiness);
+});
+Then('strict route checks exit with {int}', (world, code: number) => {
+  const report = makeReport('health', [
+    { node: 'worker-one', checks: world.checks },
+  ]);
+  expect(reportExitCode(report, true)).toBe(code);
+});
+Then('connectivity check {string} has no remedy', (world, id: string) => {
+  const check = world.checks.find((entry) => entry.id === id);
+  expect(check).toBeDefined();
+  expect(check?.remedy).toBeUndefined();
 });
 Then('the worker route evidence is:', (world, table: DataTable) => {
   expect(
