@@ -1,6 +1,6 @@
 ---
-# Always-on recovery for the system services every worker depends on. Drop-ins
-# change restart policy only; running services are never restarted here.
+# Retry the first failure quickly, then back off during a crash loop.
+# Applying the drop-ins leaves running services alone.
 - name: Create recovery drop-in directories for required system services
   ansible.builtin.file:
     path: '/etc/systemd/system/{{ item }}.service.d'
@@ -23,6 +23,8 @@
       [Service]
       Restart=always
       RestartSec=5
+      RestartSteps=4
+      RestartMaxDelaySec=60
       {% if item in (remoteAccessServices | default(['ssh', 'tailscaled'])) %}
       OOMScoreAdjust=-1000
       ManagedOOMPreference=omit

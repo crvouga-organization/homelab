@@ -2440,7 +2440,7 @@
     },
     {
       "id": "worker:updates-pending",
-      "meaning": "The updates Ubuntu offers are installed, or unattended-upgrades ran recently enough to install them.",
+      "meaning": "APT refreshed its package lists recently and unattended-upgrades ran recently if Ubuntu updates are pending.",
       "severity": "required",
       "repair": {
         "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."

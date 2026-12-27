@@ -190,7 +190,8 @@ Feature: The health of a machine itself
     they are never counted.
 
     Background:
-      Given the command "apt-get -s" prints:
+      Given the command "stat -c %Y /var/lib/apt/periodic/update-stamp" prints "1795046400"
+      And the command "apt-get -s" prints:
         """
         Inst libssl3t64 [3.0.13-0ubuntu3.4] (3.0.13-0ubuntu3.5 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
         Inst linux-image-generic [6.8.0-1] (6.8.0-2 Ubuntu:24.04/noble-updates [amd64])
@@ -200,20 +201,20 @@ Feature: The health of a machine itself
         """
 
     Scenario: Updates that unattended-upgrades is about to install pass
-      Given the command "stat" prints "1795046400"
+      Given the command "stat -c %Y /var/lib/apt/periodic/unattended-upgrades-stamp" prints "1795046400"
       When the pending updates of the worker are checked on "2026-11-20T00:00:00Z"
       Then the check "worker:updates-pending" passes
       And the summary of the check "worker:updates-pending" mentions "2 updates will install at the next unattended run"
 
     Scenario: Updates that stay pending while unattended-upgrades does not run fail
-      Given the command "stat" prints "1794787200"
+      Given the command "stat -c %Y /var/lib/apt/periodic/unattended-upgrades-stamp" prints "1794787200"
       When the pending updates of the worker are checked on "2026-11-20T00:00:00Z"
       Then the check "worker:updates-pending" fails
       And the summary of the check "worker:updates-pending" mentions "UPDATES_NOT_INSTALLING: 2 updates are pending and unattended-upgrades last ran 4 days ago"
       And the remedy of the check "worker:updates-pending" mentions "unattended-upgrades policy"
 
     Scenario: Updates pending on a worker that never ran unattended-upgrades fail
-      Given the command "stat" fails
+      Given the command "stat -c %Y /var/lib/apt/periodic/unattended-upgrades-stamp" fails
       When the pending updates of the worker are checked on "2026-11-20T00:00:00Z"
       Then the check "worker:updates-pending" fails
       And the summary of the check "worker:updates-pending" mentions "has never run"
@@ -223,6 +224,34 @@ Feature: The health of a machine itself
       When the pending updates of the worker are checked on "2026-11-20T00:00:00Z"
       Then the check "worker:updates-pending" passes
       And the summary of the check "worker:updates-pending" mentions "Every update Ubuntu offers is installed"
+
+    Scenario: Stale package lists can hide missing security updates
+      Given the command "apt-get -s" prints "Reading package lists..."
+      And the command "stat -c %Y /var/lib/apt/periodic/update-stamp" prints "1794787200"
+      When the pending updates of the worker are checked on "2026-11-20T00:00:00Z"
+      Then the check "worker:updates-pending" fails
+      And the summary of the check "worker:updates-pending" mentions "UPDATES_NOT_INSTALLING"
+      And the remedy of the check "worker:updates-pending" mentions "apt-daily.service"
+
+    Scenario: A recent upgrade cannot make stale package lists current
+      Given the command "stat -c %Y /var/lib/apt/periodic/update-stamp" prints "1794787200"
+      And the command "stat -c %Y /var/lib/apt/periodic/unattended-upgrades-stamp" prints "1795046400"
+      When the pending updates of the worker are checked on "2026-11-20T00:00:00Z"
+      Then the check "worker:updates-pending" fails
+      And the summary of the check "worker:updates-pending" mentions "4 days ago"
+
+    Scenario Outline: A worker with no reliable record of a refresh cannot confirm it is current
+      Given the command "apt-get -s" prints "Reading package lists..."
+      And the command "stat -c %Y /var/lib/apt/periodic/update-stamp" <answer>
+      When the pending updates of the worker are checked on "2026-11-20T00:00:00Z"
+      Then the check "worker:updates-pending" warns
+      And the summary of the check "worker:updates-pending" mentions "UPDATES_UNMEASURED"
+
+      Examples:
+        | answer              |
+        | fails               |
+        | prints "unknown"    |
+        | prints "1795305600" |
 
     Scenario: A package manager that does not answer is reported, not guessed at
       Given the command "apt-get -s" fails

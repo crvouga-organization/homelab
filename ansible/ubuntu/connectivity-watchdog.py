@@ -16,7 +16,8 @@ unauthenticated node:
   2. Unauthenticated (`NeedsLogin`, `NeedsMachineAuth`, `NoState`): clears any
      recorded outage and exits 0; auth state is never fixed by restarting or
      rebooting.
-  3. Not online, but `tailscale status` answers and a default route exists:
+  3. Not online, but `tailscale status` answers and a default route exists
+     or the route table cannot be read:
      nothing here is known to be broken, so this only says so. `Self.Online`
      is whether tailscaled has a map poll open to the coordination server, and
      nothing else: Tailscale 1.106.4 sets it from `health.GetInPollNetMap`
@@ -29,13 +30,14 @@ unauthenticated node:
      route exists, restarts the active network manager). Repeats at most once
      per `--restart-after-minutes` window.
   5. The same for at least `--reboot-after-minutes` AND uptime is at least
-     `--min-uptime-minutes` (and not inside a container): reboots the worker so
+     `--min-uptime-minutes` (outside a container, with dpkg idle): reboots the worker so
      wedged network hardware or drivers come back cleanly. Every reboot that
      did not bring the worker online doubles the wait before the next one, up
      to `--reboot-backoff-max-minutes`. `--reboots` keeps that count, and must
      be a file that survives a reboot; `--state` must be one that does not.
 """
 import argparse
+import fcntl
 import json
 import os
 import subprocess
@@ -127,6 +129,8 @@ def tailscale_state(command):
 
 
 def has_default_route(ip_command):
+    """Only two successful lookups can establish that both families lack a route."""
+    unknown = False
     for family in ('-4', '-6'):
         try:
             result = subprocess.run(
@@ -135,15 +139,28 @@ def has_default_route(ip_command):
                 text=True,
                 timeout=5,
             )
+            if result.returncode != 0:
+                unknown = True
+                continue
             # A route whose link lost its carrier stays listed, as "linkdown".
-            if result.returncode == 0 and any(
+            if any(
                 line.strip() and 'linkdown' not in line.split()
                 for line in result.stdout.splitlines()
             ):
                 return True
         except (OSError, subprocess.SubprocessError):
-            continue
-    return False
+            unknown = True
+    return None if unknown else False
+
+
+def package_manager_busy(path):
+    """A shared lock conflicts with apt/dpkg's exclusive frontend lock."""
+    try:
+        with open(path, 'rb') as lock:
+            fcntl.lockf(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
 
 
 def read_reboots(path):
@@ -172,9 +189,9 @@ def is_container(detect_virt_command):
         return False
 
 
-def restart_network_services(systemctl, ip_command, force_network_manager=False):
-    restarted = []
-    if force_network_manager or not has_default_route(ip_command):
+def restart_network_services(systemctl, no_route):
+    units = []
+    if no_route:
         chosen = None
         for probe in ('is-active', 'is-enabled'):
             for unit in ('NetworkManager.service', 'systemd-networkd.service'):
@@ -193,24 +210,16 @@ def restart_network_services(systemctl, ip_command, force_network_manager=False)
             if chosen:
                 break
         if chosen:
-            try:
-                subprocess.run(
-                    [*systemctl, 'restart', chosen],
-                    capture_output=True,
-                    timeout=30,
-                )
-                restarted.append(chosen)
-            except (OSError, subprocess.SubprocessError):
-                pass
-    try:
-        subprocess.run(
-            [*systemctl, 'restart', 'tailscaled.service'],
-            capture_output=True,
-            timeout=30,
-        )
-        restarted.append('tailscaled.service')
-    except (OSError, subprocess.SubprocessError):
-        pass
+            units.append(chosen)
+    restarted = []
+    for unit in [*units, 'tailscaled.service']:
+        try:
+            subprocess.run(
+                [*systemctl, 'restart', unit], capture_output=True, timeout=30, check=True
+            )
+            restarted.append(unit)
+        except (OSError, subprocess.SubprocessError):
+            pass
     return restarted
 
 
@@ -223,6 +232,7 @@ def main():
     parser.add_argument('--reboot-backoff-max-minutes', type=float, required=True)
     parser.add_argument('--min-uptime-minutes', type=float, required=True)
     parser.add_argument('--uptime', default=UPTIME_PATH)
+    parser.add_argument('--dpkg-lock', default='/var/lib/dpkg/lock-frontend')
     parser.add_argument('--now', type=float, default=None)
     parser.add_argument(
         '--tailscale-status-command',
@@ -239,7 +249,9 @@ def main():
     )
     args = parser.parse_args()
 
-    now = time.time() if args.now is None else args.now
+    # Outage state lives in /run. NTP corrections must not skip the grace
+    # period. moment() discards older wall-clock timestamps on migration.
+    now = time.monotonic() if args.now is None else args.now
     status, detail = tailscale_state(args.tailscale_status_command)
     if status in ('online', 'unauthenticated'):
         clear_state(args.state)
@@ -250,14 +262,14 @@ def main():
         say(f'Healthy ({status}): {detail}.')
         return 0
     routed = has_default_route(args.ip_command)
-    if status == 'unreachable' and routed:
+    if status == 'unreachable' and routed is not False:
         clear_state(args.state)
         say(
             f'Not connected to the coordination server ({detail}), and nothing on '
             'this worker is known to be broken: leaving it alone.'
         )
         return 0
-    if not routed:
+    if routed is False:
         detail = f'no default route, {detail}'
 
     state = load_state(args.state)
@@ -286,6 +298,9 @@ def main():
                 f'Offline for {int(offline_minutes)}m ({detail}); container cannot reboot host.'
             )
             return 0
+        if package_manager_busy(args.dpkg_lock):
+            say(f'Offline for {int(offline_minutes)}m ({detail}); package manager busy, deferring reboot.')
+            return 0
         clear_state(args.state)
         try:
             save_state(args.reboots, {'reboots': reboots + 1})
@@ -303,7 +318,7 @@ def main():
     if offline_minutes >= args.restart_after_minutes and (
         since_restart is None or since_restart >= args.restart_after_minutes
     ):
-        restarted = restart_network_services(args.systemctl, args.ip_command)
+        restarted = restart_network_services(args.systemctl, no_route=routed is False)
         state['lastRestartAt'] = now
         save_state(args.state, state)
         say(

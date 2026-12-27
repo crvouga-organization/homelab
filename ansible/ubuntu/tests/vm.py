@@ -308,7 +308,6 @@ done
 """])
     second = run(ssh + [command])
     (ROOT / 'repeat-apply.log').write_text(second.stdout + second.stderr)
-    run(ssh + ['cd baseline && ansible-playbook tests/fixture.yml'])
     assert 'changed=0' not in second.stdout, 'migration did not remove old overrides'
     check_slice_policy(ssh, check_io=False)
     run(ssh + ["""set -eu
@@ -320,8 +319,8 @@ test "$(systemctl show personal-fleet-pressure-guard.service -p ProtectControlGr
     run(ssh + [f'test "$(cat migration.pid)" = "$(systemctl --user show {QUIET} -p MainPID --value)" && systemctl --user stop {QUIET}'])
     run(ssh + ['test "$(cat migration-user-service.pid)" = "$(systemctl show user@$(id -u).service -p MainPID --value)"'])
     third = run(ssh + [command])
+    (ROOT / 'post-migration.log').write_text(third.stdout + third.stderr)
     assert 'changed=0' in third.stdout, 'post-migration run changed configuration'
-    run(ssh + ['cd baseline && ansible-playbook tests/fixture.yml'])
     check_admission(ssh)
     test_drift(ssh, command)
 
@@ -417,11 +416,16 @@ ssh_keys:
         command = "cd baseline && ansible-playbook baseline.yml --extra-vars '" + json.dumps({'development_user': 'fleettest', 'development_uid': 1000, 'development_home': HOME, 'tailscale_address': '100.64.0.2', 'ssh_port': 22, 'worker_exposure': EXPOSURE, 'worker_tool_profiles': ['web']}) + "'"
         first = run(ssh + [command])
         (ROOT / 'first-apply.log').write_text(first.stdout + first.stderr)
-        # The play starts Ubuntu's update timers. Prove that, then stop them
-        # again so later applies never race an unattended upgrade.
-        run(ssh + ['test "$(systemctl is-enabled apt-daily.timer)" = enabled && test "$(systemctl is-enabled apt-daily-upgrade.timer)" = enabled'])
-        setup = run(ssh + [fixture_setup])
-        (ROOT / 'fixture-after-first.log').write_text(setup.stdout + setup.stderr)
+        # Leave the timers as configured until the last apply. The fixture
+        # prevents apt.systemd.daily from acting when they fire.
+        run(ssh + ["""set -eu
+for timer in apt-daily.timer apt-daily-upgrade.timer; do
+  test "$(systemctl is-enabled "$timer")" = enabled
+  systemctl is-active --quiet "$timer"
+done
+test "$(systemctl show ssh.service -p RestartSteps --value)" = 4
+test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
+"""])
         test_pull_user_bus(ssh)
         check_admission(ssh)
         if DESKTOP and not SOAK_SECONDS:
@@ -916,12 +920,10 @@ def test_drift(ssh, command):
     run(ssh + ["sudo systemctl unmask sleep.target && printf '# Managed by personal Fleet; injected fixture drift\\nAllowTcpForwarding no\\n' | sudo tee /etc/ssh/sshd_config.d/60-personal-fleet.conf >/dev/null"])
     repaired = run(ssh + [command])
     (ROOT / 'drift-repair.log').write_text(repaired.stdout)
-    run(ssh + ['cd baseline && ansible-playbook tests/fixture.yml'])
     run(ssh + ['test "$(systemctl is-enabled sleep.target)" = masked && sudo sshd -T | grep -qx "allowtcpforwarding yes"'])
     repeated = run(ssh + [command])
     (ROOT / 'drift-repeat.log').write_text(repeated.stdout + repeated.stderr)
     assert 'changed=0' in repeated.stdout, 'repaired baseline did not converge'
-    run(ssh + ['cd baseline && ansible-playbook tests/fixture.yml'])
     # Simulate a resource-policy rejection without filling a disk or killing work.
     low_disk = subprocess.run(ssh + [command + ' --extra-vars \'{"worker_minimum_free_disk_mib":1000000000}\''], capture_output=True, text=True, timeout=120)
     (ROOT / 'capacity-refusal.log').write_text(low_disk.stdout + low_disk.stderr)

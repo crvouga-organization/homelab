@@ -1,9 +1,11 @@
 """The connectivity watchdog restarts the network, then reboots, and never invents a clock."""
+import fcntl
 import json
 import os
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -35,6 +37,8 @@ class ConnectivityWatchdog(unittest.TestCase):
         )
         self.uptime = self.root / 'uptime'
         self.uptime.write_text('3600 0\n')
+        self.dpkg_lock = self.root / 'lock-frontend'
+        self.dpkg_lock.touch()
 
     def executable(self, name, text):
         path = self.root / name
@@ -56,7 +60,8 @@ class ConnectivityWatchdog(unittest.TestCase):
                 '--reboot-backoff-max-minutes', '1440',
                 '--min-uptime-minutes', str(min_uptime),
                 '--uptime', str(self.uptime),
-                '--now', str(now),
+                '--dpkg-lock', str(self.dpkg_lock),
+                *([] if now is None else ['--now', str(now)]),
                 '--tailscale-status-command', str(self.tailscale),
                 '--systemctl', str(self.systemctl),
                 '--ip-command', str(self.ip),
@@ -89,6 +94,16 @@ class ConnectivityWatchdog(unittest.TestCase):
         self.assertEqual(json.loads(self.state.read_text())['firstOfflineAt'], 1000)
         self.assertNotIn('systemctl', self.actions())
 
+    def test_legacy_wall_clock_state_starts_a_fresh_monotonic_grace_period(self):
+        self.state.write_text(json.dumps({'firstOfflineAt': time.time() - 3600}))
+        start = time.monotonic()
+        result = self.invoke(OFFLINE, now=None)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(self.actions(), '')
+        first = json.loads(self.state.read_text())['firstOfflineAt']
+        self.assertLessEqual(start, first)
+        self.assertLessEqual(first, time.monotonic())
+
     def test_a_long_outage_restarts_once(self):
         self.invoke(OFFLINE, now=1_000)
         again = self.invoke(OFFLINE, now=1_000 + 10 * 60)
@@ -97,6 +112,39 @@ class ConnectivityWatchdog(unittest.TestCase):
         third = self.invoke(OFFLINE, now=1_000 + 11 * 60)
         self.assertIn('waiting', third.stdout)
         self.assertEqual(self.actions().count('restart tailscaled.service'), 1)
+
+    def test_an_unreadable_route_table_is_not_a_lost_route(self):
+        self.ip.write_text('#!/bin/sh\n[ "$1" = -4 ]\n')
+        self.state.write_text('{"firstOfflineAt": 1}')
+        result = self.invoke('{"BackendState":"Running","Self":{"Online":false}}', now=3600)
+        self.assertEqual(result.returncode, 0)
+        self.assertFalse(self.state.exists())
+        self.assertEqual(self.actions(), '')
+
+    def test_only_a_wedged_tailscaled_is_restarted_if_routes_are_unknown(self):
+        self.ip.unlink()
+        self.invoke(OFFLINE, now=1_000)
+        result = self.invoke(OFFLINE, now=1_600)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(self.actions(), 'systemctl restart tailscaled.service\n')
+
+    def test_a_failed_restart_is_not_reported_as_success(self):
+        self.systemctl.write_text('#!/bin/sh\nexit 1\n')
+        self.invoke(OFFLINE, now=1_000)
+        result = self.invoke(OFFLINE, now=1_600)
+        self.assertNotIn('restarted tailscaled.service', result.stdout)
+        self.assertIn('restarted none', result.stdout)
+
+    def test_a_network_reboot_waits_for_the_package_transaction_to_finish(self):
+        self.invoke(OFFLINE, now=1_000)
+        with self.dpkg_lock.open('w') as lock:
+            fcntl.lockf(lock, fcntl.LOCK_EX)
+            result = self.invoke(OFFLINE, now=2_800)
+            self.assertIn('package manager', result.stdout)
+            self.assertEqual(self.actions(), '')
+            self.assertFalse((self.root / 'reboots.json').exists())
+        self.invoke(OFFLINE, now=2_860)
+        self.assertEqual(self.actions(), 'reboot\n')
 
     def test_reboot_waits_for_minimum_uptime_and_skips_a_container(self):
         self.invoke(OFFLINE, now=1_000)

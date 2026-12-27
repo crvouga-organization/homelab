@@ -15,6 +15,16 @@
       ansible.builtin.assert:
         that: disposable_marker.content | b64decode | trim == 'homelab-disposable-vm'
         fail_msg: This play is only for the disposable VM fixture.
+    # Baseline enables its timers. Keep apt.systemd.daily idle even while
+    # verifying that a second apply leaves those timers enabled and running.
+    - name: Suppress periodic package transactions in the disposable guest
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/99-homelab-disposable-vm
+        content: |
+          APT::Periodic::Enable "0";
+        owner: root
+        group: root
+        mode: '0644'
     - name: Prevent a new unattended package transaction during verification
       ansible.builtin.systemd_service:
         name: '{{ item }}'
