@@ -304,6 +304,15 @@ Feature: Workers automatically pull the approved deployment from the bucket
       And the current pointer names revision "cccccccccccccccccccccccccccccccccccccccc"
       And worker "worker-one" reported status "converged" for the current deployment
 
+    Scenario: The anchor replaces the rollout before the manager would bootstrap an unreported worker
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with canary "worker-one"
+      And the anchor will publish revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" during the enrollment lookup
+      When the manager waits for worker "worker-one"
+      Then the manager stops verification with "WORKER_PULL_SUPERSEDED" and identifies both deployments
+      And the manager read the worker status 1 time
+      And the current pointer names revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
     Scenario Outline: A successful pull still needs live monitoring on a scheduled run
       Given a pull bucket and a worker "worker-one"
       And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3}'

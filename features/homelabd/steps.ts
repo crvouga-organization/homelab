@@ -50,6 +50,8 @@ export class HomelabdWorld extends World {
   trialCommands = new Commands();
   trialDirectory?: string;
   replacement?: string;
+  verifyDuringLookup = false;
+  excluded?: 'parked' | 'non-target';
   before?: Record<string, string>;
 
   ensureRoot(): string {
@@ -303,6 +305,13 @@ Then('the pass waits for the canary {string}', (world, canary: string) => {
 });
 
 Given(
+  /^the deployment has a (parked|non-target) canary$/,
+  (world, scope: 'parked' | 'non-target') => {
+    world.excluded = scope;
+  }
+);
+
+Given(
   'the deployment at {string} names {string} as canary',
   async (world, revision: string, canary: string) => {
     const root = world.ensureRoot();
@@ -317,7 +326,10 @@ Given(
         canary,
         config: JSON.stringify(exampleFleet()),
         sourceRepository: world.repository,
-        parkedWorkers: [],
+        parkedWorkers: world.excluded === 'parked' ? [canary] : [],
+        ...(world.excluded === 'non-target'
+          ? { targetWorkers: ['worker-a'] }
+          : {}),
         bundleBytes: new TextEncoder().encode(revision),
         allowMiseDowngrade: false,
         restartBusy: false,
@@ -327,19 +339,24 @@ Given(
   }
 );
 
+async function verifyCanary(world: HomelabdWorld, verifiedAt: string) {
+  const manifest = world.deployment!.manifest;
+  await writeWorkerStatus(
+    world.store!,
+    report(world, 'converged', verifiedAt, {
+      node: manifest.canary!,
+      deploymentId: manifest.id,
+      revision: manifest.revision,
+      configSha256: manifest.configSha256,
+    })
+  );
+}
+
+Given('the canary verified this deployment at {string}', verifyCanary);
 Given(
-  'the canary verified this deployment at {string}',
-  async (world, verifiedAt: string) => {
-    const manifest = world.deployment!.manifest;
-    await writeWorkerStatus(
-      world.store!,
-      report(world, 'converged', verifiedAt, {
-        node: manifest.canary!,
-        deploymentId: manifest.id,
-        revision: manifest.revision,
-        configSha256: manifest.configSha256,
-      })
-    );
+  'the canary will verify this deployment during release lookup',
+  (world) => {
+    world.verifyDuringLookup = true;
   }
 );
 
@@ -375,6 +392,8 @@ Then('the comparison is discarded as superseded', (world) => {
 When('homelabd runs in report-only mode', async (world) => {
   world.before = await snapshot(world);
   world.trialCommands.answer('gh release view', async () => {
+    if (world.verifyDuringLookup)
+      await verifyCanary(world, world.clock.toISOString());
     if (world.replacement) {
       const { manifest } = world.deployment!;
       await publishDeployment(

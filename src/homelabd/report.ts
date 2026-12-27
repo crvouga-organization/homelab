@@ -68,20 +68,25 @@ export async function reportCanary(input: Trial) {
   // agent might be using. In particular the two commits can be identical.
   const root = mkdtempSync(join(tmpdir(), 'homelabd-report-'));
   try {
-    const report = await readWorkerReport(store, node, manifest.config);
+    // The pull can complete during a long download. Share the receipt
+    // tick reads after attestation, and surface any bucket read failure.
+    let receipt: Promise<WorkerPullStatus | null> | undefined;
+    const readReport = () =>
+      (receipt ??= readWorkerReport(store, node, manifest.config));
     const result = await tick({
       ...input,
       root,
       canaries: [node],
       soakMs: 0,
       dependencies: false,
-      readReport: async () => report,
+      readReport,
     });
     if (result.action === 'no-release') return result;
     if (result.action !== 'ready') {
       const { version: release, ...outcome } = result;
       return { ...outcome, release };
     }
+    const report = await readReport();
     const current = await readCurrentPointer(store);
     if (
       current?.deploymentId !== pointer.deploymentId ||

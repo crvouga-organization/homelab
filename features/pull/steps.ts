@@ -61,7 +61,7 @@ export class PullWorld extends World {
   overview?: FleetPullOverview | null;
   pullReport?: WorkerDeployment | null;
   statusReads = 0;
-  anchorRevision?: string;
+  replacement?: { revision: string; during: 'enrollment' | 'poll' };
   hubChecks: Check[] = [];
   serializedWorkerBucket?: string;
   cleanRevisions = new Set<string>();
@@ -819,7 +819,14 @@ Then(
 Given(
   'the anchor will publish revision {string} and the canary will pull it during the next verification poll',
   (world, revision: string) => {
-    world.anchorRevision = revision;
+    world.replacement = { revision, during: 'poll' };
+  }
+);
+
+Given(
+  'the anchor will publish revision {string} during the enrollment lookup',
+  (world, revision: string) => {
+    world.replacement = { revision, during: 'enrollment' };
   }
 );
 
@@ -842,18 +849,22 @@ async function checkPull(world: PullWorld, node: string, wait: boolean) {
     {
       ...store,
       readText: async (key) => {
-        if (
-          key === workerStatusObjectKey(node) &&
-          ++world.statusReads === 2 &&
-          world.anchorRevision
-        ) {
-          await publishHelper(world, world.anchorRevision, { canary: node });
-          await reconcileWorker({
-            node,
-            home: world.ensureWorker(node),
-            store,
-            run: world.fakeRunner(),
-          });
+        if (key === workerStatusObjectKey(node)) {
+          world.statusReads++;
+          const change = world.replacement;
+          if (
+            change &&
+            world.statusReads === (change.during === 'poll' ? 2 : 1)
+          ) {
+            await publishHelper(world, change.revision, { canary: node });
+            if (change.during === 'poll')
+              await reconcileWorker({
+                node,
+                home: world.ensureWorker(node),
+                store,
+                run: world.fakeRunner(),
+              });
+          }
         }
         return store.readText(key);
       },
