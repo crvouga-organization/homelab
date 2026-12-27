@@ -465,6 +465,8 @@ test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
         # yet. The active watcher must see changes on the mounted user tmpfs.
         wait_for(ssh, 'systemctl is-active --quiet personal-fleet-agent-limits.path', 30,
                  'the runtime limit watcher did not start after reboot')
+        before = run(ssh + ['systemctl show personal-fleet-agent-limits.path -p Before --value']).stdout.split()
+        assert 'paths.target' not in before, 'the watcher would order the user manager before basic.target'
         run(ssh + [f'systemctl --user start {AGENTS}.slice && '
                    f'systemctl --user set-property --runtime {AGENTS}.slice MemoryHigh=2G'])
         settled_slice_policy(ssh)

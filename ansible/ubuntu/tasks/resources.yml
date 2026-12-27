@@ -602,8 +602,13 @@
         # Managed by personal converge.
         [Unit]
         Description=Watch T3 runtime overrides of the worker slice policy
-        Requires=user@{{ development_uid }}.service
-        After=user@{{ development_uid }}.service
+        # Keep the normal startup and shutdown edges except Before=paths.target.
+        # That target precedes basic.target, which the user manager needs.
+        DefaultDependencies=no
+        Requires=sysinit.target user@{{ development_uid }}.service
+        After=sysinit.target user@{{ development_uid }}.service
+        Conflicts=shutdown.target
+        Before=shutdown.target
         [Path]
         {% for override in t3_overrides %}
         PathExists={{ runtime_properties }}/{{ override }}
