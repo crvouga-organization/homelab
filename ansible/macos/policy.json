@@ -3,7 +3,7 @@
   "placementDefaults": {
     "memoryGiB": 8,
     "diskGiB": 20,
-    "hotC": 78,
+    "hotC": 75,
     "pressurePercent": 20
   },
   "minimumMajorVersion": 14,

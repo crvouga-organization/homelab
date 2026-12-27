@@ -145,7 +145,7 @@ def report(policy, sample, jobs, demand):
         if free[key] < demand[key]:
             reasons.append(key)
         free[key] = max(0, free[key])
-    if sample.get('cpuMaxC') is not None and sample['cpuMaxC'] >= policy.get('cpuLimitC', 78):
+    if sample.get('cpuMaxC') is not None and sample['cpuMaxC'] >= policy.get('cpuLimitC', 75):
         reasons.append('cpuMaxC')
     for source in ('hostPSI', 'cgroupPSI'):
         for key, value in sample[source].items():
