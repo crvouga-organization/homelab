@@ -227,7 +227,12 @@ async function chat(request, available, input, pause) {
     compatible = compatibleModels(models, input);
     for (const candidate of candidatesFor(compatible)) {
       request.signal.throwIfAborted();
-      const { reply, outcome } = await dispatch(request, candidate, input.body);
+      const { reply, outcome } = await dispatch(
+        request,
+        candidate,
+        input.body,
+        { retry: !!failure }
+      );
       if (request.signal.aborted || outcome === 'answered') return reply;
       if (outcome === 'refused') continue;
       // Limit actual failed generations to two, even across readiness
@@ -272,7 +277,7 @@ async function dispatch(
   request,
   { origin, reclaim },
   body,
-  { wait = false } = {}
+  { wait = false, retry = false } = {}
 ) {
   const { fetchOrigin } = origin;
   let reply;
@@ -284,6 +289,8 @@ async function dispatch(
         ...origin.headers,
         'Content-Type': 'application/json',
         ...admissionHeaders(reclaim, wait),
+        // The origin can recover after keepalives only on our first attempt.
+        ...(retry && { 'X-Homelab-Retry': 'true' }),
       },
       body: JSON.stringify(body),
       signal: request.signal,

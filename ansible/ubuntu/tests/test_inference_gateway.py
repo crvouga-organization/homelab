@@ -576,7 +576,7 @@ sys.stdin.read()
                 conn.close()
                 server.shutdown()
 
-    def stream(self, rpc, read):
+    def stream(self, rpc, read, headers=None):
         session = self.router.sessions["first"]
         with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
             server.router = self.router
@@ -587,12 +587,130 @@ sys.stdin.read()
                 conn = http.client.HTTPConnection(*server.server_address, timeout=3)
                 try:
                     conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small", "stream": True}),
-                                 {"Authorization": "Bearer client", "X-Homelab-Node": "first"})
+                                 {"Authorization": "Bearer client", "X-Homelab-Node": "first", **(headers or {})})
                     with conn.getresponse() as response:
                         read(response, refresh)
                 finally:
                     conn.close()
                     server.shutdown()
+
+    def test_cold_image_retries_after_keepalives_on_the_same_session(self):
+        # A disposable placement behind a real loopback origin and session pipe.
+        # The first generation fails just after loading. The warm one succeeds.
+        import base64
+        import struct
+        import zlib
+
+        def block(tag, data):
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+        png = (b"\x89PNG\r\n\x1a\n" + block(b"IHDR", struct.pack(">IIBBBBB", 128, 128, 8, 2, 0, 0, 0))
+               + block(b"IDAT", zlib.compress((b"\0" + b"\xff\0\0" * 128) * 128)) + block(b"IEND", b""))
+        image = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}}
+        body = {"model": "small", "stream": True, "messages": [{"role": "user", "content": [image]}]}
+        script = r"""
+import base64, json, sys
+def send(data=None, error=None):
+    print(json.dumps([key, base64.b64encode(data).decode() if data is not None else None, error]), flush=True)
+sys.stdin.readline()
+key, action, model, body = json.loads(sys.stdin.readline())
+assert action == "chat" and body["messages"][0]["content"][0]["image_url"]["url"].startswith("data:image/png;")
+send(b": loa")
+send(b"ding\r\n\r\n")
+send(error=502)
+key, *retry = json.loads(sys.stdin.readline())
+assert retry == [action, model, body]
+send(b'data: {"choices":[{"delta":{"content":"red"}}]}\n\ndata: [DONE]\n\n')
+send()
+key, action, _, _ = json.loads(sys.stdin.readline())
+assert action == "status"
+send(b'{"models":{"small":{"loaded":true,"cached":true}},"hardware":{"availableMiB":4096}}')
+send()
+sys.stdin.read()
+"""
+        session = self.router.sessions["first"]
+        session.node["models"][0]["engine"] = "vllm"
+        self.addCleanup(session.close)
+        with origin.OriginServer(("127.0.0.1", 0), origin.OriginHandler) as server, ThreadPoolExecutor(1) as pool, \
+                patch.object(session_module, "command", return_value=[sys.executable, "-c", script]), \
+                patch.object(gateway, "BEAT", 0):
+            server.node, server.router, server.token, server.admin = "first", self.router, b"Bearer origin", None
+            pool.submit(server.serve_forever, 0.01)
+            conn = http.client.HTTPConnection(*server.server_address, timeout=5)
+            try:
+                conn.request("POST", "/v1/chat/completions", json.dumps(body), {"Authorization": "Bearer origin"})
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.read(), b': waiting\n\ndata: {"choices":[{"delta":{"content":"red"}}]}\n\ndata: [DONE]\n\n')
+                stats = self.router.snapshot()["nodes"]["first"]["models"]["small"]
+                self.assertEqual((stats["requests"], stats["preTokenRetries"], stats["errors"]), (1, 1, 0))
+                self.assertEqual(stats["lastError"], "generation")
+                self.assertTrue(stats["loaded"])
+            finally:
+                conn.close()
+                server.shutdown()
+
+    def test_stream_error_events_are_sanitized_and_retried_at_most_once(self):
+        attempts = []
+
+        def rpc(*args, **kwargs):
+            attempts.append(args)
+            yield b": progress\n\ndata: {\"err"
+            yield b'or":{"code":503,"message":"private engine diagnostic"}}\r\n\r\n'
+
+        def read(response, refresh):
+            result = response.read()
+            self.assertEqual(len(attempts), 2)
+            self.assertNotIn(b"private", result)
+            self.assertEqual(result.count(b'"error"'), 1)
+            self.assertNotIn("private", json.dumps(self.router.snapshot()))
+
+        with patch.object(gateway, "BEAT", 0):
+            self.stream(rpc, read)
+
+    def test_no_stream_retry_after_tool_output_timeout_rejection_drain_or_final_edge_attempt(self):
+        for case in ("tool", "timeout", "rejection", "drain", "final"):
+            attempts = []
+
+            def rpc(*args, **kwargs):
+                attempts.append(args)
+                yield b""
+                if case == "tool":
+                    yield b'data: {"choices":[{"delta":{"tool_calls":[{}]}}]}\r\n\r\n'
+                if case == "drain":
+                    self.router.sessions["first"].node["draining"] = True
+                raise gateway.Failure({"timeout": 504, "rejection": 400}.get(case, 503))
+
+            def read(response, refresh):
+                result = response.read()
+                self.assertEqual(len(attempts), 1)
+                self.assertEqual(result.count(b"tool_calls"), int(case == "tool"))
+                self.assertEqual(result.count(b'"error"'), 1)
+
+            with self.subTest(case=case), patch.object(gateway, "BEAT", 0):
+                self.setUp()
+                self.stream(rpc, read, {"X-Homelab-Retry": "true"} if case == "final" else {})
+
+    def test_disconnect_after_keepalive_prevents_retry(self):
+        attempts = []
+        left = threading.Event()
+
+        def rpc(*args, **kwargs):
+            attempts.append(args)
+            yield b""
+            left.wait(3)
+            raise gateway.Failure(502)
+
+        def read(response, refresh):
+            self.assertEqual(response.readline(), b": waiting\n")
+            response.close()
+            left.set()
+
+        with patch.object(gateway, "BEAT", 0), patch.object(gateway.Handler, "left", side_effect=left.is_set):
+            self.stream(rpc, read)
+        with self.router.lock:
+            self.assertTrue(self.router.lock.wait_for(lambda: self.router.metrics["first", "small"]["active"] == 0, 2))
+        self.assertEqual(len(attempts), 1)
 
     def test_a_silent_start_keeps_the_stream_open_without_splitting_events(self):
         def rpc(*args, beat):

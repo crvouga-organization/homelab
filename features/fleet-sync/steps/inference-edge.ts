@@ -5,6 +5,7 @@ import { fleetSync, type FleetSyncWorld } from '../support/world';
 
 interface Edge {
   attempts: string[];
+  retries: string[];
   waits: number;
   recoverAfter?: number;
   unavailableUntil?: number;
@@ -101,6 +102,8 @@ Given(
       }
       expect(url.pathname).toBe('/v1/chat/completions');
       attempts.push(worker);
+      if (new Headers(init?.headers).get('X-Homelab-Retry') === 'true')
+        edges.get(world)!.retries.push(worker);
       if (new Headers(init?.headers).get('X-Homelab-Wait') === 'true')
         edges.get(world)!.queued.push(worker);
       if (new Headers(init?.headers).get('X-Homelab-Reclaim') === 'true')
@@ -123,6 +126,7 @@ Given(
       attempts,
       waits: 0,
       queued: [],
+      retries: [],
       reclaims,
       failures,
       broken,
@@ -264,6 +268,13 @@ Then(
     expect(edges.get(world)!.attempts).toEqual(
       workers ? workers.split(',') : []
     );
+  }
+);
+
+Then(
+  'the gateway marked only the request to {string} as the final attempt',
+  (world, worker: string) => {
+    expect(edges.get(world)!.retries).toEqual([worker]);
   }
 );
 

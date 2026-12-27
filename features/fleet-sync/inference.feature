@@ -223,6 +223,7 @@ Feature: The manager configures inference for active nodes
     When the Cloudflare gateway receives a streaming chat request for "small"
     Then the Cloudflare response is 200 and reports worker "worker-two"
     And the gateway sent generation requests in this order to "worker-one,worker-two"
+    And the gateway marked only the request to "worker-two" as the final attempt
 
   Scenario Outline: A request that fails on two workers is not tried on a third
     Given the Cloudflare gateway has these ready replicas:
