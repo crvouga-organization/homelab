@@ -10,6 +10,8 @@ export type HealthSample = {
   readonly ioPressure?: number;
   readonly ioFullPressure?: number;
   readonly temperature?: number;
+  readonly cooling?: number;
+  readonly jobSlots?: number;
   readonly availableMb?: number;
   readonly runnable?: number;
   readonly load?: number;
@@ -64,6 +66,8 @@ const PROBE_KEYS = {
   iopressure: 'ioPressure',
   iofull: 'ioFullPressure',
   temperature: 'temperature',
+  cooling: 'cooling',
+  jobslots: 'jobSlots',
   availablemb: 'availableMb',
   load: 'load',
   memfree: 'memFreePct',

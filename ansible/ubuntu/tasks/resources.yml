@@ -867,6 +867,32 @@
     mode: '0644'
   register: pressure_guard_script
 
+# A fresh mount namespace for each adjustment also covers a slice created
+# after boot or recreated by the user manager. Only cpu.max is writable.
+- name: Declare the aggregate agent CPU adjustment
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/personal-fleet-agent-cooling.service
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by personal converge.
+      [Unit]
+      Description=Adjust the aggregate agent CPU budget during worker pressure
+      [Service]
+      Type=oneshot
+      TimeoutStartSec=5
+      ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet-pressure-guard.py --adjust /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice/app-t3code.slice/app-t3code-agents.slice
+      ProtectSystem=strict
+      ReadOnlyPaths=/sys/fs/cgroup
+      ReadWritePaths=-/sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice/app-t3code.slice/app-t3code-agents.slice/cpu.max /run/personal-fleet-pressure-guard
+      # The user manager owns cpu.max. Limit overrides to the writable paths above.
+      CapabilityBoundingSet=CAP_DAC_OVERRIDE
+      NoNewPrivileges=true
+      PrivateNetwork=true
+      ProtectHome=true
+  register: agent_cooling_unit
+
 - name: Declare the agent pressure guard
   ansible.builtin.copy:
     dest: /etc/systemd/system/personal-fleet-pressure-guard.service
@@ -876,10 +902,14 @@
     content: |
       # Managed by personal converge.
       [Unit]
-      Description=Report sustained worker pressure and request settled worktree cleanup
+      Description=Cool busy agents, report worker pressure and request settled worktree cleanup
       [Service]
       RuntimeDirectory=personal-fleet-pressure-guard
-      ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet-pressure-guard.py --marker /run/personal-fleet-pressure-guard/active --agent-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice/app-t3code.slice/app-t3code-agents.slice --app-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice --threshold {{ resourceSafety.pressureGuard.threshold }} --cpu-threshold {{ resourceSafety.pressureGuard.cpuThreshold }} --duration {{ resourceSafety.pressureGuard.duration }} --cooldown {{ resourceSafety.pressureGuard.cooldown }} --interval {{ resourceSafety.pressureGuard.interval }}
+      # The asynchronous stop helper needs the saved quota until it restores it.
+      RuntimeDirectoryPreserve=yes
+      ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet-pressure-guard.py --marker /run/personal-fleet-pressure-guard/active --agent-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice/app-t3code.slice/app-t3code-agents.slice --app-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice --threshold {{ resourceSafety.pressureGuard.threshold }} --cpu-threshold {{ resourceSafety.pressureGuard.cpuThreshold }} --duration {{ resourceSafety.pressureGuard.duration }} --cooldown {{ resourceSafety.pressureGuard.cooldown }} --interval {{ resourceSafety.pressureGuard.interval }} --cooling '{{ resourceSafety.pressureGuard.cooling | to_json }}'
+      ExecStopPost=/usr/bin/rm -f /run/personal-fleet-pressure-guard/target /run/personal-fleet-pressure-guard/active
+      ExecStopPost=-/usr/bin/systemctl --no-block restart personal-fleet-agent-cooling.service
       Restart=always
       RestartSec=5
       MemoryMax=64M
@@ -917,7 +947,7 @@
   ansible.builtin.systemd_service:
     name: personal-fleet-pressure-guard.service
     enabled: true
-    daemon_reload: '{{ pressure_guard_unit.changed or pressure_guard_drop_ins.changed }}'
+    daemon_reload: '{{ agent_cooling_unit.changed or pressure_guard_unit.changed or pressure_guard_drop_ins.changed }}'
     state: '{{ "restarted" if pressure_guard_unit.changed or pressure_guard_script.changed or pressure_guard_drop_ins.changed else "started" }}'
 
 - name: Retain bounded worker pressure evidence across SSH outages and reboots

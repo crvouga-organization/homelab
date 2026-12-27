@@ -390,6 +390,8 @@ When(
         'memtotalmb=32768',
         'diskmb=40960',
         'temperature=60',
+        'cooling=0',
+        'jobslots=2',
         'environment=00000000-0000-0000-0000-000000000001',
       ];
       return succeeded(

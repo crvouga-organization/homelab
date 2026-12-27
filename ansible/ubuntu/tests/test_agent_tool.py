@@ -1,5 +1,6 @@
 """Shell tool isolation, with synthetic cgroups unless explicitly opted in."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -40,6 +41,75 @@ class ToolScope(unittest.TestCase):
                 self.assertEqual(args[-2:], argv)
                 self.assertIs(start.call_args.kwargs['close_fds'], False)
                 self.assertEqual(start.call_args.kwargs['env'], env)
+
+    def test_recognizes_heavy_commands_in_shell_lists_and_pipelines(self):
+        for command, expected in (
+                ('bun test', 'test'),
+                ('nice -n 10 pnpm --filter api exec tsx scripts/backend-contracts.ts', 'test'),
+                ('pnpm exec playwright test', 'test'),
+                ('pnpm install --frozen-lockfile', 'build'),
+                ('cd "my project" && CI=1 /usr/bin/bun test src | tail', 'test'),
+                ('env CI=1 pnpm exec tsx scripts/backend-contracts.ts', 'test'),
+                ('timeout 60s node --import tsx scripts/backend-contracts.ts', 'test'),
+                ('node --experimental-strip-types ./backend-contracts.ts', 'test'),
+                ('node --test foo.js', 'test'),
+                ('set -e\n# run tests\npython3 -m pytest', 'test'),
+                ('(cargo test --lib)', 'test'),
+                ('npm run build', 'build'), ('bun run typecheck', 'build'),
+                ('./gradlew build', 'build'), ('go build ./...', 'build')):
+            with self.subTest(command=command):
+                self.assertEqual(TOOL.shell_job(['-O', 'extglob', '-lc', command, 'arg']), expected)
+
+    def test_diagnostics_control_commands_and_explicit_reservations_stay_independent(self):
+        for command in ('git status', 'ps aux | grep "bun test"', 'node -e "console.log(1)"',
+                        'node control.js backend-contracts.ts', 'echo bun test', 'bun --version',
+                        'cat <<EOF\nbun test\nEOF', 'homelab-admit --status', 'cargo test --help',
+                        'cd repo && /usr/local/bin/homelab-admit --kind test -- bun test',
+                        'homelab-admit -- bash -c "bun test"', 'systemctl --user stop build'):
+            with self.subTest(command=command):
+                self.assertIsNone(TOOL.shell_job(['-c', command, 'bun test']))
+        self.assertIsNone(TOOL.shell_job(['script.sh']))
+
+    def test_deferral_precedes_any_shell_side_effects_and_preserves_arguments_on_success(self):
+        settings = json.loads((SOURCE / 'policy.json').read_text())['resourceSafety']['admission']
+        policy = dict(self.policy, admission=settings)
+        argv = ['-lc', 'touch private && bun test "$1"', '--', 'a b']
+        with patch.object(TOOL, 'admit') as admit, patch.object(subprocess, 'Popen') as start, \
+                patch.object(signal, 'signal'), patch('sys.stderr', new_callable=io.StringIO) as error:
+            admit.return_value = 75
+            self.assertEqual(TOOL.run_tool(policy, self.root, argv), 75)
+            admit.assert_called_once_with(settings, 'test')
+            admit.side_effect = OSError('private')
+            self.assertEqual(TOOL.run_tool(policy, self.root, argv), 75)
+            self.assertEqual(json.loads(error.getvalue()), {'event': 'ADMISSION_UNAVAILABLE'})
+            start.assert_not_called()
+            admit.side_effect = None
+            admit.return_value = None
+            start.return_value.wait.return_value = 23
+            self.assertEqual(TOOL.run_tool(policy, self.root, argv), 23)
+            self.assertEqual(start.call_args.args[0][-len(argv):], argv)
+            admit.reset_mock()
+            self.assertEqual(TOOL.run_tool(policy, self.root, ['-c', 'git diff']), 23)
+            admit.assert_not_called()
+
+    def test_installed_sibling_refuses_a_hot_worker_before_scope_creation(self):
+        settings = json.loads((SOURCE / 'policy.json').read_text())['resourceSafety']['admission']
+        settings['automatic']['waitSeconds'] = 0
+        fixture = """
+def runtime_directory():
+    return Path(__file__).parent / 'runtime'
+
+def capacity():
+    return dict(hostMiB=16384, cgroupMiB=None, cpus=8, diskMiB=8192, cpuMaxC=78,
+                hostPSI=dict(io=0), cgroupPSI={}, hostIOAvg60=0, cgroupIOWindows=[], appSlice=None)
+"""
+        (self.root / 'admission.py').write_text((SOURCE / 'admission.py').read_text() + fixture)
+        with patch.object(TOOL, '__file__', str(self.root / 'agent-tool.py')), \
+                patch.object(subprocess, 'Popen') as start, patch('sys.stderr', new_callable=io.StringIO) as error:
+            code = TOOL.run_tool(dict(self.policy, admission=settings), self.root, ['-c', 'bun test private'])
+            self.assertEqual(code, 75)
+            self.assertEqual(json.loads(error.getvalue()), dict(event='ADMISSION_DEFERRED', reasons=['cpuMaxC']))
+            start.assert_not_called()
 
     def test_pressure_defaults_respect_explicit_parallelism_and_old_policies(self):
         marker = self.root / 'active'

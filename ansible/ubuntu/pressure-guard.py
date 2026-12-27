@@ -1,10 +1,12 @@
 #!/usr/bin/python3
-"""Report sustained stalls and request cleanup of settled worktrees."""
+"""Cool busy agents, report sustained stalls and request settled worktree cleanup."""
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 import time
 
 
@@ -12,8 +14,17 @@ def pressure(path):
     for line in path.read_text().splitlines():
         kind, *fields = line.split()
         if kind == 'full':
-            return float(dict(field.split('=') for field in fields)['avg10'])
+            value = float(dict(field.split('=') for field in fields)['avg10'])
+            if 0 <= value <= 100:
+                return value
     raise ValueError('full pressure unavailable')
+
+
+def read_pressure(path):
+    try:
+        return pressure(path)
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def largest_consumer(args):
@@ -37,31 +48,207 @@ def largest_consumer(args):
     return dict(scope=unit.name, bytes=size, budgeted=args.agent_tree in unit.parents)
 
 
+RUNTIME = Path('/run/personal-fleet-pressure-guard')
+
+
+def cpu_temperature(hwmon=Path('/sys/class/hwmon')):
+    hottest = None
+    for chip in hwmon.glob('hwmon*'):
+        try:
+            name = (chip / 'name').read_text().strip()
+        except (OSError, ValueError):
+            continue
+        if name not in {'coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'soc_thermal'}:
+            continue
+        for path in chip.glob('temp*_input'):
+            try:
+                value = int(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if 0 < value < 150000:
+                hottest = max(hottest or 0, value / 1000)
+    return hottest
+
+
+def quota_plan(tree, saved, percent):
+    if not 0 <= percent < 100:
+        raise ValueError('invalid CPU target')
+    inode = tree.stat().st_ino
+    current = (tree / 'cpu.max').read_text().strip()
+    baseline = current
+    if saved.exists():
+        previous = json.loads(saved.read_text())
+        # A recreated group or a new external quota supersedes our ownership.
+        if previous['inode'] == inode and current in previous['applied']:
+            baseline = previous['baseline']
+    desired = baseline
+    if percent:
+        quota, period = baseline.split()
+        if not 1000 <= int(period) <= 1000000:
+            raise ValueError('invalid CPU period')
+        limit = max(1000, int(period) * len(os.sched_getaffinity(0)) * percent // 100)
+        if quota == 'max' or limit < int(quota):
+            desired = f'{limit} {period}'
+    return inode, current, baseline, desired
+
+
+def adjust(tree, runtime=RUNTIME):
+    """Oneshot with write access to this slice's cpu.max alone in cgroupfs."""
+    target, saved = runtime / 'target', runtime / 'quota'
+    try:
+        percent = int(target.read_text())
+    except FileNotFoundError:
+        percent = 0
+    try:
+        inode, current, baseline, desired = quota_plan(tree, saved, percent)
+    except FileNotFoundError:
+        saved.unlink(missing_ok=True)
+        return
+
+    def record(applied):
+        pending = saved.with_suffix('.tmp')
+        pending.write_text(json.dumps(dict(inode=inode, baseline=baseline, applied=applied)))
+        pending.replace(saved)
+
+    if desired != current:
+        path = tree / 'cpu.max'
+        # A stop or crash between the two writes may leave either cap live.
+        if desired != baseline:
+            record([current, desired] if current != baseline else [desired])
+        if tree.stat().st_ino != inode or path.read_text().strip() != current:
+            raise OSError('agent CPU limit changed')
+        path.write_text(desired)
+        if desired != baseline:
+            record([desired])
+        print(json.dumps(dict(event='agent_cpu_limit', previous=current, applied=desired)), flush=True)
+    if desired == baseline:
+        saved.unlink(missing_ok=True)
+
+
+class Cooling:
+    def __init__(self, policy, runtime=RUNTIME):
+        self.policy = policy
+        self.runtime = runtime
+        self.percent = 0
+        self.recovering = None
+        self.heat_triggered = False
+        self.previous = None
+        self.busy_since = None
+        self.hot_since = None
+
+    def utilization(self, tree, now):
+        # Include jobs started outside Bash. usage_usec is cumulative across CPUs.
+        try:
+            inode = tree.stat().st_ino
+            fields = dict(row.split() for row in (tree / 'cpu.stat').read_text().splitlines())
+            usage = int(fields['usage_usec'])
+        except (OSError, ValueError, KeyError):
+            self.previous = None
+            return None
+        last, self.previous = self.previous, (inode, now, usage)
+        if last is None or inode != last[0] or now <= last[1] or usage < last[2]:
+            return None
+        return (usage - last[2]) / ((now - last[1]) * 10000 * len(os.sched_getaffinity(0)))
+
+    def sample(self, args, now, sustained, clear):
+        p = self.policy
+        temp = cpu_temperature()
+        hot = temp is not None and temp >= p['hotC']
+        usage = self.utilization(args.agent_tree, now)
+        if usage is not None and usage >= p['busyPercent']:
+            if self.busy_since is None:
+                self.busy_since = now
+            sustained |= now - self.busy_since >= args.duration
+        else:
+            self.busy_since = None
+        # On sensorless hosts avoid cycling back to full speed under load.
+        if temp is None and usage is not None and usage >= p['idlePercent']:
+            clear = False
+        if not hot:
+            self.hot_since = None
+        elif self.hot_since is None:
+            self.hot_since = now
+        if hot or sustained:
+            self.heat_triggered |= hot
+            self.recovering = None
+            if hot and (temp >= p['criticalC'] or now - self.hot_since >= p['recoverSeconds']):
+                self.percent = p['criticalCpuPercent']
+            elif not self.percent:
+                self.percent = p['cpuPercent']
+        elif self.percent:
+            # A sensor lost during heat cannot certify a cool worker.
+            if not clear or (temp is None and self.heat_triggered) or (temp is not None and temp > p['resumeC']):
+                self.recovering = None
+            elif self.recovering is None:
+                self.recovering = now
+            elif now - self.recovering >= p['recoverSeconds']:
+                self.percent = p['cpuPercent'] if self.percent == p['criticalCpuPercent'] else 0
+                self.recovering = now
+                if not self.percent:
+                    self.heat_triggered = False
+        try:
+            self.reconcile(args, temp)
+        except (OSError, ValueError, KeyError):
+            print(json.dumps(dict(event='agent_cooling', success=False)), flush=True)
+
+    def reconcile(self, args, temp):
+        target = self.runtime / 'target'
+        saved = self.runtime / 'quota'
+        if self.percent:
+            if not target.exists() or target.read_text() != str(self.percent):
+                pending = target.with_suffix('.tmp')
+                pending.write_text(str(self.percent))
+                pending.replace(target)
+        else:
+            target.unlink(missing_ok=True)
+            if not saved.exists():
+                return
+        try:
+            _, current, baseline, desired = quota_plan(args.agent_tree, saved, self.percent)
+            if current == desired and (current != baseline or not saved.exists()):
+                return
+        except FileNotFoundError:
+            if not saved.exists():
+                return
+        try:
+            result = subprocess.run(
+                ['/usr/bin/systemctl', 'start', 'personal-fleet-agent-cooling.service'],
+                capture_output=True, timeout=args.interval, check=False)
+            success = result.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            success = False
+        print(json.dumps(dict(event='agent_cooling', cpuPercent=self.percent or None,
+                              temperatureC=temp, success=success)), flush=True)
+
+
 class Guard:
-    def __init__(self):
+    def __init__(self, cooling=None):
+        self.cooling = cooling
         self.since = {}
         self.next_reaper_request = 0
         self.next_report = 0
 
     def sample(self, args, now):
-        io = pressure(args.proc / 'pressure/io')
-        memory = pressure(args.proc / 'pressure/memory')
-        try:
-            # The host reports no full CPU pressure (always 0), only `some`,
-            # which a worker that builds holds high in ordinary work. The
-            # agents' own group has a real one: every agent waits at once.
-            cpu = pressure(args.agent_tree / 'cpu.pressure')
-        except (OSError, ValueError, KeyError):
-            cpu = 0
+        io = read_pressure(args.proc / 'pressure/io')
+        memory = read_pressure(args.proc / 'pressure/memory')
+        # Agent full CPU stalls include our own quota throttling. Reassess
+        # them after release so the cap cannot sustain its own trigger.
+        cpu = read_pressure(args.agent_tree / 'cpu.pressure')
         active = {}
 
         def sustained(key):
             active[key] = self.since.get(key, now)
             return now - active[key] >= args.duration
 
-        memory_due = memory >= args.threshold and sustained('memory')
-        io_due = io >= args.threshold and sustained('io')
-        cpu_due = cpu >= args.cpu_threshold and sustained('cpu')
+        memory_due = memory is not None and memory >= args.threshold and sustained('memory')
+        io_due = io is not None and io >= args.threshold and sustained('io')
+        cpu_due = (not (self.cooling and self.cooling.percent) and cpu is not None
+                   and cpu >= args.cpu_threshold and sustained('cpu'))
+        if self.cooling:
+            limit = self.cooling.policy['stallPercent']
+            clear = all(value is not None and value < limit for value in (io, memory))
+            stalled = any(value is not None and value >= limit for value in (io, memory))
+            self.cooling.sample(args, now, cpu_due or (stalled and sustained('stalls')), clear)
         self.since = active
         if args.marker:
             if memory_due or io_due or cpu_due:
@@ -87,7 +274,11 @@ class Guard:
 
 
 def main():
+    if sys.argv[1:2] == ['--adjust']:
+        adjust(Path(sys.argv[2]))
+        return
     parser = argparse.ArgumentParser()
+    parser.add_argument('--cooling', type=json.loads, required=True)
     parser.add_argument('--proc', type=Path, default=Path('/proc'))
     parser.add_argument('--agent-tree', type=Path, required=True)
     parser.add_argument('--app-tree', type=Path)
@@ -98,7 +289,7 @@ def main():
     parser.add_argument('--interval', type=int, required=True)
     parser.add_argument('--marker', type=Path)
     args = parser.parse_args()
-    guard = Guard()
+    guard = Guard(Cooling(args.cooling))
     while True:
         try:
             guard.sample(args, time.monotonic())

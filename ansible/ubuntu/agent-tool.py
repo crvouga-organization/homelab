@@ -1,6 +1,9 @@
 #!/usr/bin/python3
 """Run each shell tool in its own scope under the shared agent slice."""
+import importlib.util
 import json
+import re
+import shlex
 import os
 import signal
 from pathlib import Path
@@ -95,7 +98,128 @@ def build_defaults(policy, env, marker=Path('/run/personal-fleet-pressure-guard/
             env.setdefault(key, str(policy['pressureJobs']))
 
 
+def job_kind(words):
+    """Recognize command positions only. Never evaluate or rewrite shell input."""
+    at = 0
+    while at < len(words):
+        program = os.path.basename(words[at])
+        at += 1
+        if re.match(r'^[a-zA-Z_]\w*=', words[at - 1]) or program in (
+                'env', 'exec', 'command', 'time', 'then', 'do', 'if', 'else', '{', '!'):
+            continue
+        if program == 'nice':
+            if words[at:at + 1] == ['-n']:
+                at += 2
+            continue
+        if program == 'timeout' and at < len(words):
+            at += 1
+            continue
+        break
+    else:
+        return None
+    args = words[at:]
+    if program == 'homelab-admit' and '--' in args:
+        return 'explicit'
+    if any(arg in ('--version', '--help', '-h') for arg in args):
+        return None
+    if program in ('pytest', 'jest', 'vitest', 'ctest'):
+        return 'test'
+    if program in ('make', 'ninja', 'tsc') or (program == 'cmake' and '--build' in args):
+        return 'build'
+    if program in ('pnpm', 'npm', 'npx', 'bunx', 'yarn'):
+        while args and args[0] in ('--filter', '-F', '--dir', '-C', '--workspace', '-w'):
+            args = args[2:]
+        if args[:1] == ['exec']:
+            args = args[1:]
+    if program in ('pnpm', 'npm', 'npx', 'bunx', 'yarn') and args[:1] == ['tsx']:
+        program, args = 'tsx', args[1:]
+    if program in ('node', 'bun', 'tsx'):
+        if '--test' in args:
+            return 'test'
+        options = iter(args)
+        for arg in options:
+            if arg in ('--import', '--loader', '--require', '-r'):
+                next(options, None)
+            elif arg in ('-e', '-p', '--eval', '--print'):
+                break
+            elif not arg.startswith('-') and arg != 'run':
+                if re.search(r'(^|[./_-])(contracts?|tests?|spec)\.[cm]?[jt]sx?$', arg):
+                    return 'test'
+                break
+    if program in ('python', 'python3') and args[:2] in (['-m', 'pytest'], ['-m', 'unittest']):
+        return 'test'
+    if program in ('bun', 'npm', 'pnpm', 'yarn', 'cargo', 'go', 'gradle', 'gradlew', 'turbo', 'nx', 'npx', 'bunx'):
+        tasks = [arg for arg in args if not arg.startswith('-') and arg not in ('run', 'exec')]
+        if tasks and tasks[0] in ('turbo', 'nx'):
+            tasks.pop(0)
+        if tasks:
+            task = tasks[0].split(':')[0]
+            if task in ('test', 'check', 'vitest', 'jest') or tasks[:2] == ['playwright', 'test']:
+                return 'test'
+            if task in ('build', 'assemble', 'typecheck', 'tsc', 'install', 'ci'):
+                return 'build'
+    return None
+
+
+def shell_job(argv):
+    command = next((argv[i + 1] for i, flag in enumerate(argv[:-1])
+                    if re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', flag)), None)
+    if not command:
+        return None
+    separators = ';&|()\n'
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=separators)
+    lexer.whitespace = ' \t\r'
+    lexer.whitespace_split = True
+    lexer.commenters = ''
+    words = []
+    kind = None
+    try:
+        comment = False
+        for token in lexer:
+            if token.startswith('#'):
+                comment = True
+            if comment:
+                if '\n' not in token:
+                    continue
+                comment = False
+            if token.startswith('<<'):
+                # Data in a here-document is not a command list.
+                break
+            if token and all(char in separators for char in token):
+                match = job_kind(words)
+                if match == 'explicit':
+                    return None
+                kind = kind or match
+                words = []
+            else:
+                words.append(token)
+    except ValueError:
+        # Leave unsupported syntax to Bash.
+        return None
+    match = job_kind(words)
+    return None if match == 'explicit' else kind or match
+
+
+def admit(policy, kind):
+    # Python -I excludes the script directory. Load only the installed sibling.
+    spec = importlib.util.spec_from_file_location('admission', Path(__file__).with_name('admission.py'))
+    admission = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(admission)
+    return admission.admit_tool(policy, kind)
+
+
 def run_tool(policy, root, argv):
+    # Older installed policies lack automatic admission during a rolling upgrade.
+    if 'automatic' in policy.get('admission', {}):
+        kind = shell_job(argv)
+        if kind:
+            try:
+                result = admit(policy['admission'], kind)
+            except (OSError, ValueError, KeyError, ImportError, IndexError, TypeError, StopIteration, ArithmeticError):
+                print('{"event":"ADMISSION_UNAVAILABLE"}', file=sys.stderr)
+                return 75
+            if result is not None:
+                return result
     env = os.environ.copy()
     env.pop('BASH_ENV', None)
     build_defaults(policy, env)

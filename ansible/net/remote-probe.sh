@@ -21,6 +21,24 @@ else
   echo "ncpu=$(nproc)"
   if [ "${1:-}" = placement ]; then
     echo "platform=$(uname -s)/$(uname -m)"
+    # A worker can be cool again before its recovery interval has elapsed.
+    if [ -e /run/personal-fleet-pressure-guard/target ]; then
+      echo 'cooling=1'
+    fi
+    # Project only the shared budget, never local process records. Older
+    # launchers report reasons but do not yet impose a job count.
+    if [ -x /usr/local/bin/homelab-admit ]; then
+      timeout 3 /usr/local/bin/homelab-admit --status 2>/dev/null |
+        python3 -I -B -c '
+import json, sys
+status = json.load(sys.stdin)
+slots = 0 if status["reasons"] else status.get("automaticSlots")
+if slots is not None:
+    if type(slots) is not int or slots < 0:
+        sys.exit(1)
+    print("jobslots=" + str(slots))
+' 2>/dev/null || echo 'jobslots=0'
+    fi
     awk '/^MemAvailable:/{print "availablemb=" int($2/1024)}' /proc/meminfo
     for chip in /sys/class/hwmon/hwmon*; do
       case "$(cat "$chip/name" 2>/dev/null)" in

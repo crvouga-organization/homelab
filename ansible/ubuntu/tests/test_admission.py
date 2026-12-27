@@ -30,7 +30,7 @@ class Admission(unittest.TestCase):
         self.root = Path(temp.name)
         self.directory = self.root / 'runtime'
 
-    def launch(self, wait=0):
+    def launch(self, wait=0, sample=SAMPLE):
         # Each project has a separate cwd. Hold the winner open until released.
         cwd = Path(tempfile.mkdtemp(dir=self.root))
         script = """
@@ -44,7 +44,7 @@ input()
 sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])))
 """
         command = "import os; print('running', flush=True); input(); os._exit(23)"
-        child = subprocess.Popen([sys.executable, '-IBc', script, str(SOURCE), json.dumps(SAMPLE),
+        child = subprocess.Popen([sys.executable, '-IBc', script, str(SOURCE), json.dumps(sample),
                                   json.dumps(POLICY), str(self.directory), '--wait', str(wait),
                                   '--kind', 'test', '--', sys.executable, '-IBc', command, 'private'],
                                  cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -88,6 +88,44 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         self.release(waiter)
         self.assertEqual(waiter.wait(timeout=5), 23)
         self.assertEqual(A.live(self.directory / 'jobs'), [])
+
+    def test_automatic_jobs_share_explicit_reservations_and_bound_large_workers(self):
+        policy = dict(POLICY, automatic=dict(POLICY['automatic'], waitSeconds=0))
+        sample = dict(SAMPLE, cpus=32, cgroupMiB=None)
+        with patch.object(A, 'runtime_directory', return_value=self.directory), \
+                patch.object(A, 'capacity', return_value=sample):
+            first, second = self.launch(sample=sample), self.launch(sample=sample)
+            for child, slots in ((first, 1), (second, 0)):
+                self.release(child)
+                self.assertEqual(self.line(child), 'running')
+                status = A.attempt(self.directory, policy, DEMAND, 'test', True, 0)
+                self.assertEqual(status['automaticSlots'], slots)
+            self.assertEqual(A.admit_tool(policy, 'test'), 75)
+            self.release(second)
+            self.assertEqual(second.wait(timeout=5), 23)
+            sample['cpus'] = 3
+            self.assertEqual(A.admit_tool(policy, 'test'), 75)
+            self.release(first)
+            self.assertEqual(first.wait(timeout=5), 23)
+            self.assertIsNone(A.admit_tool(policy, 'test'))
+            job, = A.live(self.directory / 'jobs')
+            self.assertEqual((job['pid'], job['kind'], job['cpus'], job['memoryMiB']),
+                             (os.getpid(), 'test', 3, 4096))
+            self.assertIn('cpus', A.attempt(self.directory, policy, DEMAND, 'build', True, 0)['reasons'])
+
+    def test_only_valid_cpu_temperatures_block_work(self):
+        chip = self.root / 'hwmon0'
+        chip.mkdir()
+        (chip / 'name').write_text('nvme')
+        (chip / 'temp1_input').write_text('99000')
+        self.assertIsNone(A.cpu_temperature(self.root))
+        (chip / 'name').write_text('k10temp')
+        for i, value in enumerate(('invalid', '35000', '78000', '255000')):
+            (chip / f'temp{i}_input').write_text(value)
+        sample = dict(SAMPLE, cpuMaxC=A.cpu_temperature(self.root))
+        self.assertEqual(sample['cpuMaxC'], 78)
+        self.assertEqual(A.report(POLICY, sample, [], DEMAND)['reasons'], ['cpuMaxC'])
+        self.assertEqual(A.report(POLICY, dict(sample, cpuMaxC=77.9), [], DEMAND)['reasons'], [])
 
     def test_reused_pid_and_partial_update_do_not_consume_capacity(self):
         self.directory.mkdir(mode=0o700)
@@ -145,13 +183,13 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         (root / 'parent/memory.max').write_text(str(4096 * A.MIB))
         (root / 'parent/cpu.max').write_text('100000 100000')
         (root / 'parent/io.pressure').write_text('some avg10=32 avg60=0')
-        sample = A.capacity(self.root, root)
+        sample = A.capacity(self.root, root, self.root / 'hwmon')
         self.assertEqual((sample['cpus'], sample['cgroupMiB']), (1, 2048))
         self.assertEqual(sample['cgroupPSI'], dict(cpu=2, memory=7, io=32))
         self.assertEqual(A.report(POLICY, sample, [], DEMAND)['reasons'], ['memoryMiB', 'cgroupPSI.io'])
         (root / 'parent/io.pressure').write_text('some avg10=nan avg60=0')
         with self.assertRaises(ValueError):
-            A.capacity(self.root, root)
+            A.capacity(self.root, root, self.root / 'hwmon')
 
 
     def test_ssh_job_protects_sibling_app_slice_and_recovers_despite_old_events(self):
@@ -173,7 +211,7 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         (app / 'io.pressure').write_text('some avg10=2 avg60=90')
 
         def reasons():
-            sample = dict(A.capacity(self.root, root), diskMiB=8192)
+            sample = dict(A.capacity(self.root, root, self.root / 'hwmon'), diskMiB=8192)
             return A.report(POLICY, sample, [], DEMAND)['reasons']
 
         self.assertEqual(reasons(), ['appSlice.memoryHigh'])
@@ -188,7 +226,7 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         self.assertEqual((status['highEvents'], status['refaultFilePages']), (123, 456))
         (app / 'io.pressure').write_text('some avg10=0 avg60=nan')
         with self.assertRaises(ValueError):
-            A.capacity(self.root, root)
+            A.capacity(self.root, root, self.root / 'hwmon')
 
     def test_sustained_io_requires_both_windows_on_one_scope(self):
         sample = dict(SAMPLE, hostPSI=dict(SAMPLE['hostPSI'], io=15), hostIOAvg60=20,

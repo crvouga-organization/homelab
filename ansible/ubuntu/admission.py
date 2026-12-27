@@ -42,7 +42,26 @@ def app_slice(root):
                 io=psi(app / 'io.pressure', windows=('avg10', 'avg60')))
 
 
-def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup')):
+def cpu_temperature(hwmon):
+    hottest = None
+    for chip in hwmon.glob('hwmon*'):
+        try:
+            name = (chip / 'name').read_text().strip()
+        except OSError:
+            continue
+        if name not in ('coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'soc_thermal'):
+            continue
+        for sensor in chip.glob('temp*_input'):
+            try:
+                value = int(sensor.read_text()) / 1000
+            except (ValueError, OSError):
+                continue
+            if 0 < value < 150 and (hottest is None or value > hottest):
+                hottest = value
+    return hottest
+
+
+def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup'), hwmon=Path('/sys/class/hwmon')):
     memory = next(int(line.split()[1]) // 1024 for line in
                   (proc / 'meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
     cpus = len(os.sched_getaffinity(0))
@@ -76,7 +95,7 @@ def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup')):
             kind = 'full' if key == 'cpu' else 'some'
             group[key] = max(group[key], psi(unit / (key + '.pressure'), kind)[0])
         unit = unit.parent
-    return dict(hostMiB=memory, cgroupMiB=headroom, cpus=cpus,
+    return dict(cpuMaxC=cpu_temperature(hwmon), hostMiB=memory, cgroupMiB=headroom, cpus=cpus,
                 diskMiB=disk.f_bavail * disk.f_frsize // MIB, hostPSI=host, cgroupPSI=group,
                 hostIOAvg60=host60, cgroupIOWindows=group_io, appSlice=app_slice(root))
 
@@ -126,6 +145,8 @@ def report(policy, sample, jobs, demand):
         if free[key] < demand[key]:
             reasons.append(key)
         free[key] = max(0, free[key])
+    if sample.get('cpuMaxC') is not None and sample['cpuMaxC'] >= policy.get('cpuLimitC', 78):
+        reasons.append('cpuMaxC')
     for source in ('hostPSI', 'cgroupPSI'):
         for key, value in sample[source].items():
             limit = 'hostCpuPercent' if (source, key) == ('hostPSI', 'cpu') else 'pressurePercent'
@@ -149,10 +170,11 @@ def report(policy, sample, jobs, demand):
             reasons.append('appSlice.memory')
         if app['io'][0] >= policy['pressurePercent'] or sustained(app['io']):
             reasons.append('appSlice.io')
-    return dict(sample=sample, available=free, jobs=jobs, reasons=reasons)
+    slots = max(0, policy.get('automatic', {}).get('maxRunning', 0) - len(running))
+    return dict(sample=sample, available=free, jobs=jobs, reasons=reasons, automaticSlots=slots)
 
 
-def attempt(directory, policy, demand, kind, status, wait):
+def attempt(directory, policy, demand, kind, status, wait, automatic=False):
     # A stable directory inode serializes the read, measurement and publication.
     # The status path never creates or repairs files.
     if not status:
@@ -173,7 +195,13 @@ def attempt(directory, policy, demand, kind, status, wait):
             return dict(reasons=['busy'])
         path = directory / 'jobs'
         jobs = live(path)
-        result = report(policy, capacity(), jobs, demand)
+        sample = capacity()
+        if automatic:
+            # Small workers can run a single job using their entire CPU budget.
+            demand = dict(demand, cpus=min(demand['cpus'], max(1, sample['cpus'])))
+        result = report(policy, sample, jobs, demand)
+        if automatic and not result['automaticSlots']:
+            result['reasons'].append('maxRunning')
         if status:
             return result
         pid = os.getpid()
@@ -215,21 +243,40 @@ def main(argv, policy, directory):
             args.disk_mib < 0 or not 0 <= args.wait <= policy['maxWaitSeconds']):
         parser.error('provide --status or -- COMMAND and valid resource and wait bounds')
     demand = dict(memoryMiB=args.memory_mib, diskMiB=args.disk_mib, cpus=args.cpus)
-    deadline = time.monotonic() + args.wait
+    result = reserve(directory, policy, demand, args.kind, args.status, args.wait)
+    if result is not None:
+        return result
+    # exec preserves PID and kernel start time even if the job closes every extra descriptor.
+    try:
+        os.execvp(command[0], command)
+    except OSError as error:
+        return 127 if isinstance(error, FileNotFoundError) else 126
+
+
+def runtime_directory():
+    return Path('/run/user', str(os.getuid()), 'homelab-admit')
+
+
+def admit_tool(policy, kind):
+    auto = policy['automatic']
+    demand = dict(cpus=auto['cpus'], memoryMiB=auto['memoryMiB'], diskMiB=0)
+    if min(demand['cpus'], demand['memoryMiB']) < 1 or not 0 <= auto['waitSeconds'] <= policy['maxWaitSeconds']:
+        raise ValueError('invalid automatic admission bounds')
+    return reserve(runtime_directory(), policy, demand, kind, False, auto['waitSeconds'], automatic=True)
+
+
+def reserve(directory, policy, demand, kind, status, wait, automatic=False):
+    """Return None only after publishing the caller's foreground reservation."""
+    deadline = time.monotonic() + wait
     delay = 0.1
     while True:
-        result = attempt(directory, policy, demand, args.kind, args.status, args.wait)
+        result = attempt(directory, policy, demand, kind, status, wait, automatic)
         reasons = result['reasons']
-        if args.status and 'sample' in result:
+        if status and 'sample' in result:
             print(json.dumps(result))
             return 0
         if not reasons:
-            # exec preserves PID and kernel start time, even if the job closes
-            # every extra descriptor. No supervisor or expiry of live jobs.
-            try:
-                os.execvp(command[0], command)
-            except OSError as error:
-                return 127 if isinstance(error, FileNotFoundError) else 126
+            return None
         remaining = deadline - time.monotonic()
         if remaining <= 0 or reasons in (['queueFull'], ['nested']):
             break
@@ -244,7 +291,7 @@ def main(argv, policy, directory):
 if __name__ == '__main__':
     try:
         settings = json.loads(Path(__file__).with_name('agent-tool-policy.json').read_text())
-        sys.exit(main(sys.argv[1:], settings['admission'], Path('/run/user', str(os.getuid()), 'homelab-admit')))
+        sys.exit(main(sys.argv[1:], settings['admission'], runtime_directory()))
     except (OSError, ValueError, KeyError, IndexError, TypeError, StopIteration, ArithmeticError):
         print('{"event":"ADMISSION_UNAVAILABLE"}', file=sys.stderr)
         sys.exit(75)
