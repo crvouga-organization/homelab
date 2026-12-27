@@ -19,6 +19,8 @@ export interface TickInput {
   canaries: readonly string[];
   soakMs: number;
   run: Runner;
+  /** A report-only pass needs only the attested release manifest. */
+  dependencies?: boolean;
   /** Run one command for the release download; true when it exits 0. */
   runSync?: (command: string[], cwd: string) => boolean;
   /** What a worker last reported, or null. */
@@ -68,6 +70,7 @@ function fetchOnce(input: TickInput, version: string): Fetched {
     root: input.root,
     repository: input.repository,
     version,
+    dependencies: input.dependencies !== false,
     ...(input.installed ? { known: input.installed } : {}),
     ...(input.runSync ? { run: input.runSync } : {}),
   });

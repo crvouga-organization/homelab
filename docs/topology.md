@@ -70,6 +70,29 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
 - `parking.autoPark` parks nothing in a fleet with an anchor: parking changes
   the fleet state, which only the manager writes.
 
+### Compare releases on one canary
+
+After a pull has installed the new units, the operator can start a
+report-only trial on the canary named in the published deployment.
+The timer is off by default. For one observation run
+`sudo systemctl start homelabd-report.service`. For repeated observations
+use `sudo systemctl start homelabd-report.timer`. Stop the trial with
+`sudo systemctl stop homelabd-report.timer`. It also stops at reboot.
+
+Read `journalctl -u homelabd-report.service -o cat`. A pass skips other
+workers and parked or out-of-scope canaries. The canary checks the newest
+GitHub release's digest and attestation in a private temporary directory,
+then discards the files. It takes no pull lock, runs no downloaded code,
+changes no deployment and writes no worker receipt.
+
+For a `compared` result, `matchesDeployment` compares the release commit
+with the bucket's current revision. A difference can be expected while
+the fleet is pinned or before the anchor publishes. `deploymentVerified`
+requires a fresh, successful pull receipt for the published deployment.
+A `superseded` result means the pointer changed during the check. Compare
+again on the next pass. Keep the existing pull agent and anchor running
+throughout the trial.
+
 ## Manager
 
 - A singleton. All control happens from it, by the human: `homelab converge`

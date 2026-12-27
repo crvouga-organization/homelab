@@ -59,6 +59,7 @@ export function fetchRevision(input: {
   root: string;
   repository: string;
   version: string;
+  dependencies?: boolean;
   /** The commit of each revision already on disk, by release version. */
   known?: ReadonlyMap<string, string>;
   run?: (command: string[], cwd: string) => boolean;
@@ -77,6 +78,7 @@ export function fetchRevision(input: {
     prefix: input.root,
     version: input.version,
     repository: input.repository,
+    dependencies: input.dependencies !== false,
     ...(input.run ? { run: input.run } : {}),
     place: (unpacked) => {
       revision = releaseRevision(unpacked);
