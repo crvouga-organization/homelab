@@ -220,8 +220,10 @@ runtime `systemctl set-property` overrides for the declared agent slice
 properties, including pressure mode and its old threshold, on both aggregate
 and existing thread slices. It clears swap-cap overrides on `app.slice`
 and watches for the aggregate memory and parent task overrides that T3 writes
-when its server starts or its memory budget changes. The watcher removes
-those runtime overrides as the worker user and reloads the user manager.
+when its server starts or its memory budget changes. The watcher starts
+after the user manager so it watches the mounted runtime directory even
+after a reboot. It removes those runtime overrides as the worker user and
+reloads the user manager.
 Converge also removes the task cap and any memory, swap, `CPUQuota` and
 `AllowedCPUs` limit that `set-property` left on `app-t3code.slice`, on the
 designated user's `user-<uid>.slice` and `user@<uid>.service`, and on
