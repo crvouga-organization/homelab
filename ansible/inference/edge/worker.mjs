@@ -266,19 +266,16 @@ function outcomeOf({ status, headers }) {
   return status >= 500 && ![504, 524].includes(status) ? 'failed' : 'answered';
 }
 
-function admissionHeaders(reclaim, wait) {
+function admissionHeaders(reclaim, { wait, retry } = {}) {
   return {
     ...(reclaim === true && { 'X-Homelab-Reclaim': 'true' }),
     ...(wait && { 'X-Homelab-Wait': 'true' }),
+    // The origin can recover after keepalives only on our first attempt.
+    ...(retry && { 'X-Homelab-Retry': 'true' }),
   };
 }
 
-async function dispatch(
-  request,
-  { origin, reclaim },
-  body,
-  { wait = false, retry = false } = {}
-) {
+async function dispatch(request, { origin, reclaim }, body, options) {
   const { fetchOrigin } = origin;
   let reply;
   try {
@@ -288,9 +285,7 @@ async function dispatch(
       headers: {
         ...origin.headers,
         'Content-Type': 'application/json',
-        ...admissionHeaders(reclaim, wait),
-        // The origin can recover after keepalives only on our first attempt.
-        ...(retry && { 'X-Homelab-Retry': 'true' }),
+        ...admissionHeaders(reclaim, options),
       },
       body: JSON.stringify(body),
       signal: request.signal,

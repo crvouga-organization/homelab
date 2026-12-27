@@ -683,6 +683,19 @@ function supersededPull(
   };
 }
 
+// The enrollment lookup is already the first poll. Reuse fresh evidence
+// and keep a known failure visible to a scheduled run even when stale.
+function usableReceipt(
+  prior: WorkerPullStatus,
+  deploymentId: string,
+  wait: boolean
+) {
+  return (
+    prior.deploymentId === deploymentId &&
+    ((!wait && !prior.ok) || !staleVerification(prior.verifiedAt))
+  );
+}
+
 export async function waitForPulledWorker(
   store: PullStore,
   node: FleetNode,
@@ -720,12 +733,7 @@ export async function waitForPulledWorker(
   }
   if (!prior || (ui.targeted && staleVerification(prior.verifiedAt)))
     return null;
-  // The enrollment lookup is already the first poll. Reuse fresh evidence
-  // and keep a known failure visible to a scheduled run even when stale.
-  if (
-    prior.deploymentId === manifest.id &&
-    ((!ui.wait && !prior.ok) || !staleVerification(prior.verifiedAt))
-  )
+  if (usableReceipt(prior, manifest.id, ui.wait))
     return pulledWorkerReport(node, manifest, prior, ui.monitoring);
   if (!ui.wait) {
     return {

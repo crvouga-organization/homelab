@@ -576,13 +576,13 @@ sys.stdin.read()
                 conn.close()
                 server.shutdown()
 
-    def stream(self, rpc, read, headers=None):
+    def stream(self, rpc, read, headers=None, on_refresh=None):
         session = self.router.sessions["first"]
         with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
             server.router = self.router
             server.token, server.admin = b"Bearer client", None
             with ThreadPoolExecutor(1) as pool, patch.object(session, "rpc", side_effect=rpc), \
-                    patch.object(session, "refresh") as refresh:
+                    patch.object(session, "refresh", side_effect=on_refresh) as refresh:
                 pool.submit(server.serve_forever, 0.01)
                 conn = http.client.HTTPConnection(*server.server_address, timeout=3)
                 try:
@@ -649,6 +649,28 @@ sys.stdin.read()
             finally:
                 conn.close()
                 server.shutdown()
+
+    def test_retry_rechecks_capacity_when_the_last_sample_still_shows_startup(self):
+        session = self.router.sessions["first"]
+        attempts = []
+
+        def rpc(*args, **kwargs):
+            attempts.append(args)
+            if len(attempts) == 1:
+                session.status["starting"] = True
+                yield b""
+                raise gateway.Failure(503)
+            yield b"data: [DONE]\n\n"
+
+        def refresh():
+            session.status.pop("starting", None)
+
+        def read(response, _):
+            self.assertEqual(response.read(), b": waiting\n\ndata: [DONE]\n\n")
+            self.assertEqual(len(attempts), 2)
+
+        with patch.object(gateway, "BEAT", 0):
+            self.stream(rpc, read, on_refresh=refresh)
 
     def test_stream_error_events_are_sanitized_and_retried_at_most_once(self):
         attempts = []

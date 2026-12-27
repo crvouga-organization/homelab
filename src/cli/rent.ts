@@ -737,7 +737,7 @@ export function registerRent(
     )
     .option(
       '--status',
-      'Check live provider status, actual spend and expiration for one rental (--id)'
+      'Show the recorded deadline, estimated spend and available provider verification for one rental (--id)'
     )
     .option(
       '--extend',

@@ -585,7 +585,10 @@ async function resolveLiveLeaseState(
     };
   return {
     providerChecked: true,
-    providerExpiresAt: live.expiresAt,
+    providerExpiresAt:
+      live.expiresAt && Number.isFinite(Date.parse(live.expiresAt))
+        ? new Date(live.expiresAt).toISOString()
+        : null,
     liveStatus: live.status,
     actualSpend:
       live.actualSpendUsd !== null

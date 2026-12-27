@@ -79,8 +79,10 @@ Feature: Cloud GPU rental lifecycle, approval gates and cost safety
       And the rental ledger also records "gpu-remote" with provider "cloudrift" and deadline "2026-12-24T13:00:00.000Z"
 
     Scenario: Status separates a recorded deadline from provider verification
+      Given time has advanced by 2 hours
       When the operator checks rental status for "gpu-remote"
       Then the recorded deadline is "2026-12-24T13:00:00.000Z" with no verified provider status or deadline
+      And the status directs the operator to the provider without offering teardown
       And the ledger retains the original "gpu-remote" lease
 
     Scenario: A supported provider can confirm its own deadline in the mixed ledger
