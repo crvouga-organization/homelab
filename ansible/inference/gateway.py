@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import select
 import socket
 import threading
@@ -27,6 +28,58 @@ COOLDOWN = 15
 QUEUE_LIMIT = 8
 
 
+EVENT_END = re.compile(br"\r?\n\r?\n")
+
+
+def check_event(lines):
+    """Replace upstream error payloads with bounded categories, never diagnostics."""
+    data = b"\n".join(line[5:].lstrip() for line in lines if line.startswith(b"data:"))
+    error_event = any(line.startswith(b"event:") and line[6:].strip() == b"error" for line in lines)
+    if b'"error"' not in data and not error_event:
+        return
+    try:
+        value = json.loads(data)
+    except (ValueError, RecursionError):
+        raise Failure(502) from None
+    if isinstance(value, dict) and ("error" in value or value.get("object") == "error" or error_event):
+        error = value.get("error", value)
+        code = str(error.get("code")) if isinstance(error, dict) else ""
+        if code in ("500", "502", "503"):
+            raise Failure(503 if code == "503" else 502)
+        if code == "504":
+            raise Failure(504)
+        raise Failure(400)
+    if error_event:
+        raise Failure(502)
+
+
+def stream_events(reply):
+    """Keep a partial SSE event private until we know whether it is an error."""
+    pending = bytearray()
+    for chunk in reply:
+        if not chunk:
+            yield None if pending else b""  # Check for disconnect even mid-event.
+            continue
+        start = max(0, len(pending) - 3)
+        pending.extend(chunk)
+        while match := EVENT_END.search(pending, start):
+            if match.end() > MAX_BODY:
+                raise Failure(502)
+            event = bytes(pending[:match.end()])
+            del pending[:match.end()]
+            start = 0
+            lines = [line for line in event.splitlines() if line and not line.startswith(b":")]
+            if not lines:
+                yield b""
+                continue
+            check_event(lines)
+            yield event
+        if len(pending) > MAX_BODY:
+            raise Failure(502)
+    if pending.strip():
+        raise Failure(502)
+
+
 class Router:
     def __init__(self, config):
         self.catalog = config["catalog"]
@@ -38,7 +91,7 @@ class Router:
         self.queue = self.rejected = 0
         self.metrics = defaultdict(lambda: dict(active=0, requests=0, errors=0, latencyMs=0,
                                                 tokensPerSecond=0, last=0, retry=0, backoff=0,
-                                                probing=False, recoveries=0))
+                                                probing=False, recoveries=0, preTokenRetries=0, lastError=None))
 
     def reload_admission(self, path):
         # Ansible replaces the existing configuration atomically. Admission
@@ -508,19 +561,47 @@ class Handler(BaseHTTPRequestHandler):
 
             def generate():
                 received = False
+                last = time.monotonic()
                 try:
-                    with closing(session.rpc(action, model, body, beat=LOOK)) as reply:
-                        last = time.monotonic()
-                        for chunk in reply:
-                            if chunk:
-                                received = True
-                            else:
-                                if self.left():
-                                    raise BrokenPipeError
-                                if not stream or time.monotonic() - last < BEAT:
-                                    continue
-                            last = time.monotonic()
-                            yield chunk
+                    for attempt in range(2):
+                        try:
+                            with closing(session.rpc(action, model, body, beat=LOOK)) as reply:
+                                for chunk in stream_events(reply) if stream else reply:
+                                    if chunk:
+                                        received = True
+                                    else:
+                                        if self.left():
+                                            raise BrokenPipeError
+                                        if chunk is None or not stream or time.monotonic() - last < BEAT:
+                                            continue
+                                    last = time.monotonic()
+                                    yield chunk
+                            if not received:
+                                raise Failure(502)
+                            return
+                        except Failure as error:
+                            # Before headers the edge owns failover. After a
+                            # heartbeat we can only retry here, on this node.
+                            with router.lock:
+                                stats["lastError"] = {400: "invalid-request", 502: "generation",
+                                                      503: "unavailable", 504: "timeout"}.get(error.status, "other")
+                            if (attempt or received or not cold or not stream or not self.started
+                                    or error.status not in (502, 503)
+                                    or self.headers.get("X-Homelab-Retry") == "true"):
+                                raise
+                            if self.left():
+                                raise BrokenPipeError from None
+                            # The last monitor sample can still show the cold
+                            # launch. The failed RPC is closed, so it is now
+                            # safe to sample the shared session again.
+                            if session.status.get("starting"):
+                                session.refresh()
+                            if self.left():
+                                raise BrokenPipeError from None
+                            with router.lock:
+                                if not router.ready((name, model), targeted=target is not None):
+                                    raise
+                                stats["preTokenRetries"] += 1
                 finally:
                     # Status and tokens share one reader. Drain or cancel the
                     # reply first so a full token queue cannot block status.
@@ -551,17 +632,14 @@ class Handler(BaseHTTPRequestHandler):
                         self.send_header("Content-Length", str(len(chunk)))
                         self.end_headers()
                         self.started = True
-                    self.streaming = stream and (not sample or sample.endswith(b"\n\n"))
                     if not chunk:
                         # An SSE comment, which clients skip, between two events.
-                        if self.streaming:
-                            self.wfile.write(b": waiting\n\n")
+                        self.wfile.write(b": waiting\n\n")
                         continue
                     self.wfile.write(chunk)
                     sample.extend(chunk)
                     if len(sample) > MAX_BODY:
                         del sample[:-MAX_BODY]
-                    self.streaming = stream and sample.endswith(b"\n\n")
             if not self.started:
                 raise Failure(502)
             for line in reversed(sample.splitlines()):

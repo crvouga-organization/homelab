@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 607 codes; 135 need a person.
+There are 611 codes; 135 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -387,7 +387,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 - `T3_LEGACY_PROVIDERS_PENDING`: a warning of `t3:legacy-providers` on a preview: T3 still holds provider instances an earlier release of the fleet added, which run launchers that no longer exist. `homelab converge` removes them once and the warning goes.
 - `T3_LEGACY_PROVIDERS_UNREADABLE`: `t3:legacy-providers` could not read or rewrite T3's settings. Remove the provider instances the fleet once added from `~/.t3/userdata/settings.json` by hand, then delete `~/.t3/userdata/personal-managed.json`. **Needs a person.**
-- `MANAGER_T3_LINK_UNVERIFIED`: manager t3 link unverified.
+- `MANAGER_T3_LINK_UNVERIFIED`: check the manager's private link to the enrolled worker in T3 Connections. Renew expired access or approve first pairing for a missing link. See [private T3 access and Connect](operations.md#private-t3-access-and-connect).
 - `T3_BASELINE_PREREQUISITES_REQUIRED`: t3 baseline prerequisites required.
 - `T3_CACHE_DRIFT`: t3 cache drift.
 - `T3_CHECKSUM_MISMATCH`: t3 checksum mismatch.
@@ -905,6 +905,10 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `SCHEDULE_RELEASE_CONVERGE_FAILED`: inspect the candidate's converge report in the schedule log. Correct the reported failure and retry, or enable the pinned schedule from the project.
 - `DEPLOYMENT_BUCKET_NOT_CONFIGURED`: no storage bucket is configured under `state` in `fleet.json`, so no deployment could be published for pull-based workers. Configure `state` in `fleet.json` and rerun converge. **Needs a person.**
 - `DEPLOYMENT_PUBLISH_FAILED`: uploading the revision bundle, deployment manifest or current pointer to the fleet bucket failed. Verify bucket credentials and connectivity with `homelab state`, then rerun converge.
+- `WORKER_PULL_SUPERSEDED`: another deployment became current during verification. Compare the two deployment IDs in the remedy. Let the current rollout finish and check the worker reports. The manager leaves the earlier run unverified.
+- `HOMELABD_NOT_CONFIGURED`: the [canary trial](topology.md#compare-releases-on-one-canary) lacks a node ID, source repository or worker bucket. Check the worker's enrollment and let the pull agent install the current units before restarting the trial.
+- `HOMELABD_INVALID_DEPLOYMENT`: the published manifest is missing, invalid or disagrees with the pointer. Check the current deployment and its digest. If the next pass still fails, republish the approved configuration with `homelab converge`.
+- `HOMELABD_REPORT_FAILED`: the canary could not complete its read-only comparison. Check bucket access, worker receipts and temporary disk space, then retry the trial. Inspect `journalctl -u homelabd-report.service` for repeated failures.
 - `WORKER_PULL_TIMEOUT`: an enrolled worker did not report convergence for the published deployment before the wait deadline. Check its connectivity and `journalctl -u homelab-worker-pull` on the worker; it will catch up automatically once reachable.
 - `WORKER_PULL_FAILED`: the worker pulled the published deployment and reported a blocking convergence failure. Inspect the worker's reported checks or `journalctl -u homelab-worker-pull`.
 - `PULL_MANIFEST_INVALID`: the published deployment manifest in the bucket was missing or failed digest verification. Republish with `homelab converge` on the manager.

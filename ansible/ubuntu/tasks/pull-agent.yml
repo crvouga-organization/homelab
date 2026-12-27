@@ -47,6 +47,37 @@
         Persistent=true
         [Install]
         WantedBy=timers.target
+    # Opt-in on one canary. No dependency on the pull unit or its lock.
+    - dest: /etc/systemd/system/homelabd-report.service
+      content: |
+        # Managed by personal converge: ansible/ubuntu/tasks/pull-agent.yml
+        [Unit]
+        Description=Compare the attested release with the canary pull report
+        After=network-online.target
+        Wants=network-online.target
+        ConditionPathExists={{ development_home }}/.config/homelab/worker-bucket.json
+        ConditionPathExists={{ development_home }}/.local/share/personal/fleet/current/src/homelabd/report.ts
+        [Service]
+        Type=oneshot
+        User={{ development_user }}
+        Group={{ development_user }}
+        Environment=HOME={{ development_home }}
+        Environment=HOMELAB_NODE={{ worker_node_id | default('') }}
+        Environment="PATH={{ development_home }}/.local/share/mise/shims:{{ development_home }}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+        WorkingDirectory={{ development_home }}/.local/share/personal/fleet/current
+        ExecStart={{ development_home }}/.local/bin/mise exec --locked bun -- bun src/homelabd/report.ts
+        PrivateTmp=true
+        UMask=0077
+        TimeoutStartSec=25min
+    - dest: /etc/systemd/system/homelabd-report.timer
+      content: |
+        # Managed by personal converge: ansible/ubuntu/tasks/pull-agent.yml
+        [Unit]
+        Description=Observe releases alongside the canary pull agent
+        [Timer]
+        OnActiveSec=1min
+        OnUnitInactiveSec={{ pullAgent.driftCheckMinutes }}min
+        RandomizedDelaySec={{ pullAgent.jitterSeconds }}s
   loop_control:
     label: '{{ item.dest }}'
   register: worker_pull_units

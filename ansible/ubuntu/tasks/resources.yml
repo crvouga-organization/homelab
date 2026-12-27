@@ -580,6 +580,8 @@
   failed_when: false
 # T3 writes runtime properties when its server starts and when RAM or swap
 # changes. Restore the managed drop-ins even between converge runs.
+# Arm inotify on the mounted user runtime directory. A watch installed
+# before logind mounts it can miss every write on the new filesystem.
 - name: Watch the runtime slice properties written by T3
   vars:
     runtime_properties: '/run/user/{{ development_uid }}/systemd/user.control'
@@ -600,6 +602,13 @@
         # Managed by personal converge.
         [Unit]
         Description=Watch T3 runtime overrides of the worker slice policy
+        # Keep the normal startup and shutdown edges except Before=paths.target.
+        # That target precedes basic.target, which the user manager needs.
+        DefaultDependencies=no
+        Requires=sysinit.target user@{{ development_uid }}.service
+        After=sysinit.target user@{{ development_uid }}.service
+        Conflicts=shutdown.target
+        Before=shutdown.target
         [Path]
         {% for override in t3_overrides %}
         PathExists={{ runtime_properties }}/{{ override }}

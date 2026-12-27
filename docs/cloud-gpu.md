@@ -20,6 +20,15 @@ requires `systemd`, Tailscale, `nftables`, and Beszel agent parity. Within a
 virtualization tier, reliable (`>=98%`) hosts with the lowest combined compute
 plus storage hourly rate win.
 
+The rental ledger can include other providers such as CloudRift.
+`homelab rent --status --id <id>` shows the recorded deadline separately
+from any deadline returned by the provider. With no supported adapter,
+`providerChecked` is false, `liveStatus` is `unknown` and `providerExpiresAt`
+is null. Check billing directly with the provider. The recorded deadline
+alone cannot establish that charges have stopped. Reconciliation reports
+`unsupported-provider` and continues with other leases. The unsupported
+record stays read-only, including when another rental requests its ID.
+
 ## Verified Model Deployment: Muse Glimmer 1.5 NVFP4
 
 - **Checkpoint:** `meta-models/Muse-Glimmer-1.5-30B-NVFP4` pinned to commit `10be8b0abc62ea899ac715f7d9ad29517b203604`

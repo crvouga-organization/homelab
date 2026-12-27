@@ -420,7 +420,11 @@ export async function waitForWorkers(
   deploymentId: string,
   nodes: string[],
   options: WaitOptions = {}
-): Promise<Map<string, WorkerPullStatus | null>> {
+): Promise<{
+  reports: Map<string, WorkerPullStatus | null>;
+  supersededBy: CurrentDeploymentPointer | null;
+}> {
+  let supersededBy: CurrentDeploymentPointer | null = null;
   const results = new Map<string, WorkerPullStatus | null>(
     nodes.map((node) => [node, null])
   );
@@ -440,6 +444,13 @@ export async function waitForWorkers(
           ).catch(() => null),
         }))
       );
+      // The anchor can publish even while the manager holds its local lock.
+      // Check after reading receipts so a replacement during this poll wins.
+      const current = await readCurrentPointer(store).catch(() => null);
+      if (current && current.deploymentId !== deploymentId) {
+        supersededBy = current;
+        return true;
+      }
       let canaryFailed = false;
       for (const { node, status } of fetched) {
         if (
@@ -460,5 +471,5 @@ export async function waitForWorkers(
     }
   ).catch(() => undefined);
 
-  return results;
+  return { reports: results, supersededBy };
 }

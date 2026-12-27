@@ -86,7 +86,7 @@ async function linkedOnce(
     summary: 'MANAGER_T3_LINK_UNVERIFIED',
     remedy: {
       action:
-        'For first pairing, enable t3.pairOnEnrollment in fleet.json and sync, or link this exact worker in T3 Connections. Existing pairing identities are preserved; passwords and pairing tokens are never copied by Fleet.',
+        'Check the manager’s private link to this exact worker in T3 Connections. For first pairing, enable t3.pairOnEnrollment in fleet.json and run homelab converge, or link the worker with operator approval.',
     },
   };
   const missing = { check: unavailable, listedUnreachable: false };
@@ -127,14 +127,25 @@ function linkedEvidence(
   )
     return unavailable;
   const expires = Date.parse(link['expiresAt']);
-  if (!Number.isFinite(expires) || expires <= now) return unavailable;
+  if (!Number.isFinite(expires)) return unavailable;
+  if (expires - now < 7 * 86400000) {
+    const expired = expires <= now;
+    return {
+      id: unavailable.id,
+      status: expired ? 'fail' : 'warn',
+      summary: expired
+        ? unavailable.summary
+        : 'Exact worker link is reachable but its manager authorization expires within seven days.',
+      remedy: {
+        action: `The manager’s private link authorization ${expired ? 'has expired' : 'expires soon'}. Renew access to the enrolled environment in T3 Connections on the manager.`,
+      },
+    };
+  }
   return {
-    ...unavailable,
-    status: expires - now < 7 * 86400000 ? 'warn' : 'pass',
+    id: unavailable.id,
+    status: 'pass',
     summary:
-      expires - now < 7 * 86400000
-        ? 'Exact worker link is reachable but its manager authorization expires within seven days.'
-        : 'Native T3 authenticated link reaches the exact enrolled worker environment. This checks connected access, not a model task.',
+      'Native T3 authenticated link reaches the exact enrolled worker environment. This checks connected access, not a model task.',
   };
 }
 

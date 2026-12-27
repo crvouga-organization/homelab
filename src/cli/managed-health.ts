@@ -1,4 +1,4 @@
-import { sshTarget } from '../definition';
+import { managedConnectOrigin, sshTarget } from '../definition';
 import { mapBounded } from '../report';
 import { workerRouteChecks } from '../worker-route-checks';
 import { listT3Links, verifyT3Linked } from '../t3-linked-check';
@@ -297,16 +297,14 @@ export async function appendWorkerRoutes(
       .find((host) => host && /^[a-z0-9.-]+\.ts\.net$/.test(host));
     const privateOrigin = dns ? `https://${dns}` : undefined;
     const tailnetTarget = peer?.ips[0] ?? dns;
-    const connectOrigin = worker.t3ConnectOrigin;
+    const connectOrigin = managedConnectOrigin(worker);
     const checks = await workerRouteChecks(
       {
         id: worker.id,
         ssh: sshTarget(worker),
         ...(tailnetTarget ? { tailnetTarget } : {}),
         ...(privateOrigin ? { privateOrigin } : {}),
-        ...(connectOrigin && !connectOrigin.endsWith('.ts.net')
-          ? { t3ConnectOrigin: connectOrigin }
-          : {}),
+        ...(connectOrigin ? { t3ConnectOrigin: connectOrigin } : {}),
         ...(node?.t3EnvironmentId
           ? { t3EnvironmentId: node.t3EnvironmentId }
           : {}),
@@ -322,7 +320,11 @@ export async function appendWorkerRoutes(
     const reachability = checks[0]!.result;
     const readiness =
       reachability === 'pass'
-        ? checks.every((check) => check.status === 'pass')
+        ? checks.every(
+            (check) =>
+              check.status === 'pass' ||
+              (check.status === 'skip' && check.required === false)
+          )
           ? 'ready'
           : 'degraded'
         : reachability === 'unavailable'

@@ -1,6 +1,7 @@
 import { findT3 } from './t3/cli';
 import { resolveVaultConfig, usesVault } from './vault-config';
 import { fleet as definition } from './fleet-config';
+import { managedConnectOrigin } from './definition';
 import { workerReadiness } from './worker-readiness';
 import { record } from './config';
 import { serviceAuth } from './service-auth';
@@ -18,7 +19,7 @@ export async function authCheck(
   nodeId?: string
 ): Promise<Check[]> {
   if (capability === 'worker') return workerReadiness(run, nodeId, root);
-  if (capability === 't3') return t3Checks(run, nodeId !== undefined);
+  if (capability === 't3') return t3Checks(run, nodeId);
   if (capability === 'services') return serviceAuth(run);
   if (capability === 'workstation') return [await launcherCheck(run)];
   if (capability === 'github')
@@ -103,13 +104,15 @@ async function basicAuth(
   ];
 }
 
-async function t3Checks(
-  run: Runner,
-  managerChecksLinks = false
-): Promise<Check[]> {
+async function t3Checks(run: Runner, nodeId?: string): Promise<Check[]> {
   const t3 = await t3Executable(run);
   const config = await run([t3, 'status', '--json']);
-  const checks: Check[] = [t3Settings(config)];
+  const worker =
+    nodeId === undefined
+      ? undefined
+      : definition.workers.find((entry) => entry.id === nodeId);
+  const privateOnly = worker !== undefined && !managedConnectOrigin(worker);
+  const checks: Check[] = [t3Settings(config, privateOnly)];
   const live = await run([t3, 'environment', 'list', '--json']);
   checks.push({
     id: 't3:api',
@@ -126,7 +129,7 @@ async function t3Checks(
         }
       : {}),
   });
-  if (!managerChecksLinks)
+  if (nodeId === undefined)
     checks.push({
       id: 't3:end-to-end',
       status: 'skip',
@@ -142,36 +145,48 @@ async function t3Executable(run: Runner): Promise<string> {
   return /^\/[\x21-\x7e]+$/.test(path) ? path : 't3';
 }
 
-function t3Settings(config: CommandResult): Check {
+function t3Settings(config: CommandResult, privateOnly: boolean): Check {
   const fallback: Check = {
     id: 't3:settings',
     status: 'fail',
     summary: 'T3 settings unavailable or unsupported CLI response.',
     remedy: {
       action:
-        'Run t3 status --json on this node. Complete t3 up --connect as its operator if needed.',
+        'Check t3 status --json on this node for the Connect enabled and revoked settings.',
     },
   };
   try {
     const data: unknown = JSON.parse(config.stdout);
     if (config.ok && record(data) && record(data['connect'])) {
-      const enabled =
-        data['connect']['enabled'] === true &&
-        data['connect']['revoked'] === false;
+      const { enabled, revoked } = data['connect'];
+      if (revoked === true)
+        return {
+          id: 't3:settings',
+          status: 'fail',
+          summary: 'T3 Connect authorization was revoked.',
+          remedy: {
+            action: privateOnly
+              ? 'Review the revocation in T3 Connections and verify the manager’s private link with t3:paired-access. No additional tunnel is required.'
+              : 'Review the revocation with the operator and restore authorization for the intended T3 Connect route.',
+          },
+        };
+      if (revoked !== false || typeof enabled !== 'boolean') return fallback;
+      if (!enabled && !privateOnly)
+        return {
+          id: 't3:settings',
+          status: 'fail',
+          summary: 'Required T3 Connect route is disabled.',
+          remedy: {
+            action:
+              'Review t3 status and restore the required Connect route in T3 Connections. Check the configured t3ConnectOrigin on managed workers.',
+          },
+        };
       return {
         id: 't3:settings',
-        status: enabled ? 'pass' : 'fail',
+        status: 'pass',
         summary: enabled
           ? 'T3 Connect enabled and not marked revoked (settings only).'
-          : 'T3 Connect disabled, revoked, or unknown.',
-        ...(!enabled
-          ? {
-              remedy: {
-                action:
-                  'Review t3 status, then complete t3 up --connect as the operator. Never share pairing tokens.',
-              },
-            }
-          : {}),
+          : 'Connect is disabled for a private worker. The manager checks authorization separately with t3:paired-access.',
       };
     }
   } catch {}

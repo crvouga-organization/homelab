@@ -6,6 +6,9 @@
 
 export const RENTAL_PROVIDERS = ['tensordock', 'runpod', 'vast'] as const;
 export type RentalProviderId = (typeof RENTAL_PROVIDERS)[number];
+export function isRentalProvider(id: string): id is RentalProviderId {
+  return RENTAL_PROVIDERS.some((provider) => provider === id);
+}
 export type ProviderSelection = RentalProviderId | 'auto';
 
 export const GPU_PROFILE_IDS = [
@@ -179,7 +182,8 @@ export type RentalLeaseStatus =
 
 export interface RentalLease {
   id: string;
-  provider: RentalProviderId;
+  /** Historical records can outlive a provider adapter. */
+  provider: string;
   providerInstanceId: string;
   offerId: string;
   gpu: GpuProfileId;

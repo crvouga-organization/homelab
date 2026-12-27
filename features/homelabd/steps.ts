@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -13,6 +14,16 @@ import { join } from 'node:path';
 import { World, steps } from '../support/gherkin';
 import { promotion, type Promotion } from '../../src/homelabd/promotion';
 import { tick, type TickOutcome } from '../../src/homelabd/tick';
+import { reportCanary } from '../../src/homelabd/report';
+import {
+  pullStore,
+  publishDeployment,
+  writeWorkerStatus,
+  type PublishResult,
+  type PullStore,
+} from '../../src/pull/store';
+import { Commands, succeeded } from '../support/commands';
+import { exampleFleet } from '../support/fleet';
 import type { WorkerPullStatus } from '../../src/pull/types';
 import type { CommandResult } from '../../src/types';
 
@@ -33,6 +44,15 @@ export class HomelabdWorld extends World {
   installed = new Map<string, string>();
   root = '';
   outcome?: TickOutcome;
+  store?: PullStore;
+  deployment?: PublishResult;
+  trial?: Awaited<ReturnType<typeof reportCanary>>;
+  trialCommands = new Commands();
+  trialDirectory?: string;
+  replacement?: string;
+  verifyDuringLookup = false;
+  excluded?: 'parked' | 'non-target';
+  before?: Record<string, string>;
 
   ensureRoot(): string {
     if (!this.root) {
@@ -218,6 +238,7 @@ function fakeSync(world: HomelabdWorld) {
     if (command[0] === 'tar') {
       const root = join(cwd, `homelab-${newest.version}`);
       mkdirSync(root, { recursive: true });
+      if (world.trialDirectory) writeFileSync(join(root, 'bun.lock'), '{}');
       writeFileSync(
         join(root, 'package.json'),
         JSON.stringify({ version: newest.version, gitHead: newest.commit })
@@ -281,4 +302,167 @@ Then('the pass waits for the canary {string}', (world, canary: string) => {
     action: 'waiting',
     promotion: { reason: 'canary-pending', canaries: [canary] },
   });
+});
+
+Given(
+  /^the deployment has a (parked|non-target) canary$/,
+  (world, scope: 'parked' | 'non-target') => {
+    world.excluded = scope;
+  }
+);
+
+Given(
+  'the deployment at {string} names {string} as canary',
+  async (world, revision: string, canary: string) => {
+    const root = world.ensureRoot();
+    const checkout = join(root, 'revisions', revision);
+    mkdirSync(checkout, { recursive: true });
+    writeFileSync(join(checkout, 'package.json'), '{}');
+    world.store = pullStore({ kind: 'directory', path: join(root, 'bucket') })!;
+    world.deployment = await publishDeployment(
+      world.store,
+      {
+        revision,
+        canary,
+        config: JSON.stringify(exampleFleet()),
+        sourceRepository: world.repository,
+        parkedWorkers: world.excluded === 'parked' ? [canary] : [],
+        ...(world.excluded === 'non-target'
+          ? { targetWorkers: ['worker-a'] }
+          : {}),
+        bundleBytes: new TextEncoder().encode(revision),
+        allowMiseDowngrade: false,
+        restartBusy: false,
+      },
+      world.clock
+    );
+  }
+);
+
+async function verifyCanary(world: HomelabdWorld, verifiedAt: string) {
+  const manifest = world.deployment!.manifest;
+  await writeWorkerStatus(
+    world.store!,
+    report(world, 'converged', verifiedAt, {
+      node: manifest.canary!,
+      deploymentId: manifest.id,
+      revision: manifest.revision,
+      configSha256: manifest.configSha256,
+    })
+  );
+}
+
+Given('the canary verified this deployment at {string}', verifyCanary);
+Given(
+  'the canary will verify this deployment during release lookup',
+  (world) => {
+    world.verifyDuringLookup = true;
+  }
+);
+
+async function snapshot(world: HomelabdWorld) {
+  const store = world.store!;
+  const files = await store.list('');
+  const objects = await Promise.all(
+    files.map(async ({ key }) => [key, await store.readText(key)])
+  );
+  const checkout = join(
+    world.root,
+    'revisions',
+    world.deployment!.manifest.revision,
+    'package.json'
+  );
+  return {
+    ...Object.fromEntries(objects),
+    checkout: readFileSync(checkout, 'utf8'),
+  };
+}
+
+Given(
+  'the anchor will publish revision {string} during release lookup',
+  (world, revision: string) => {
+    world.replacement = revision;
+  }
+);
+
+Then('the comparison is discarded as superseded', (world) => {
+  expect(world.trial).toEqual({ action: 'superseded' });
+});
+
+When('homelabd runs in report-only mode', async (world) => {
+  world.before = await snapshot(world);
+  world.trialCommands.answer('gh release view', async () => {
+    if (world.verifyDuringLookup)
+      await verifyCanary(world, world.clock.toISOString());
+    if (world.replacement) {
+      const { manifest } = world.deployment!;
+      await publishDeployment(
+        world.store!,
+        {
+          revision: world.replacement,
+          sourceRepository: world.repository,
+          config: manifest.config,
+          canary: manifest.canary,
+          parkedWorkers: [],
+          restartBusy: false,
+          allowMiseDowngrade: false,
+          bundleBytes: new TextEncoder().encode(world.replacement),
+        },
+        world.clock
+      );
+    }
+    return succeeded('v' + world.newest!.version);
+  });
+  const fake = fakeSync(world);
+  world.trial = await reportCanary({
+    node: world.node,
+    repository: world.repository,
+    store: world.store!,
+    now: () => world.clock,
+    run: world.trialCommands.run,
+    runSync: (command, cwd) => {
+      if (command[1] === 'release') world.trialDirectory = join(cwd, '..');
+      return fake(command, cwd);
+    },
+  });
+});
+
+Then('the release matches the deployment', (world) => {
+  expect(world.trial).toMatchObject({
+    action: 'compared',
+    matchesDeployment: true,
+    revision: world.newest!.commit,
+  });
+});
+Then('the release differs from the deployment', (world) => {
+  expect(world.trial).toMatchObject({
+    action: 'compared',
+    matchesDeployment: false,
+    revision: world.newest!.commit,
+    publishedRevision: world.deployment!.manifest.revision,
+  });
+});
+Then('the report confirms the pull agent verified the deployment', (world) => {
+  expect(world.trial).toMatchObject({ deploymentVerified: true });
+});
+Then('the report leaves the deployment unverified', (world) => {
+  expect(world.trial).toMatchObject({ deploymentVerified: false });
+});
+Then('the trial is skipped without a release lookup', (world) => {
+  expect(world.trial).toEqual({ action: 'skipped' });
+  expect(world.trialCommands.calls).toHaveLength(0);
+});
+Then('the trial fails with {string}', (world, code: string) => {
+  expect(world.trial).toEqual({
+    action: 'failed',
+    release: world.newest!.version,
+    code,
+  });
+});
+Then('the worker checkout and the bucket are unchanged', async (world) => {
+  expect(await snapshot(world)).toEqual(world.before!);
+});
+Then('the temporary release is gone', (world) => {
+  expect(world.trialDirectory).toBeDefined();
+  expect(existsSync(world.trialDirectory!)).toBe(false);
 });

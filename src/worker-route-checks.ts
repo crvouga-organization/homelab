@@ -101,6 +101,36 @@ function application(run: Runner, origin: string, expected?: string) {
   );
 }
 
+function connectRoute(
+  run: Runner,
+  origin?: string,
+  identity?: string
+): Promise<Check> | Check {
+  const id = 't3:connect-https';
+  if (!origin)
+    return {
+      id,
+      status: 'skip',
+      required: false,
+      result: 'unavailable',
+      summary:
+        'Private access only. No additional T3 Connect origin is configured.',
+    };
+  if (!identity)
+    return {
+      id,
+      status: 'skip',
+      result: 'unavailable',
+      summary:
+        'The configured T3 Connect route has no enrolled environment to verify.',
+      remedy: {
+        action:
+          'Verify the worker’s T3 environment and enroll its identity before checking t3ConnectOrigin.',
+      },
+    };
+  return measure(id, () => application(run, origin, identity));
+}
+
 export function workerRouteChecks(
   worker: {
     id: string;
@@ -145,12 +175,7 @@ export function workerRouteChecks(
         ? () => application(run, privateOrigin, t3EnvironmentId)
         : undefined
     ),
-    measure(
-      't3:connect-https',
-      t3ConnectOrigin && t3EnvironmentId
-        ? () => application(run, t3ConnectOrigin, t3EnvironmentId)
-        : undefined
-    ),
+    connectRoute(run, t3ConnectOrigin, t3EnvironmentId),
     workerUplink(worker, run),
     workerDns(worker, run),
   ]);

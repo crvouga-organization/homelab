@@ -3,7 +3,6 @@ import { FleetUsageError } from '../errors';
 import {
   CUDA_ENGINES,
   GPU_PROFILE_IDS,
-  RENTAL_PROVIDERS,
   type RentalLease,
 } from '../rental/types';
 import { databasePath, stateRoot } from './paths';
@@ -21,7 +20,7 @@ export interface RentalState {
 
 const LeaseSchema = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,62}$/),
-  provider: z.enum(RENTAL_PROVIDERS),
+  provider: z.string().regex(/^[a-z][a-z0-9-]{0,62}$/),
   providerInstanceId: z.string().min(1).max(256),
   offerId: z.string().min(1).max(256),
   gpu: z.enum(GPU_PROFILE_IDS),

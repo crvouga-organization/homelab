@@ -104,7 +104,11 @@ single worker. Two failed generation attempts stop the request so a prompt
 that crashes an engine cannot reach the whole fleet. Timeouts and invalid
 input stop immediately. Busy and unavailable replies include `Retry-After`
 for clients that can keep waiting. A request that names a worker stays there.
-Cancellation stops retries and an answer that has begun is never generated again. The gateway streams successful responses directly and
+A cold origin that has sent only SSE keepalives can retry a transient
+generation or availability failure once in the same reservation. The edge
+marks its second attempt as final, so this limit also covers failover.
+Any answer event, including a tool call, ends eligibility for retry.
+Cancellation stops retries. The gateway streams successful responses directly and
 includes the same model discovery and selected-node metadata as the manager
 gateway.
 
@@ -510,7 +514,9 @@ with urllib.request.urlopen(req, timeout=180) as response:
 - Administrator GET `/catalog` lists every approved artifact, including offline ones.
 - Administrator GET `/metrics` returns JSON for hardware and per-instance
   readiness, loaded state, traffic, errors, latest latency and generation
-  speed when the engine reports it. Counters reset on gateway restart.
+  speed when the engine reports it. A model's `preTokenRetries` counts
+  retries after keepalives, and `lastError` retains only the most recent
+  failure category, even when the retry succeeds. Counters reset on gateway restart.
   Model fields include `engine` (last choice), `candidates` (cached runtimes),
   `benchmark` (probe scores), `degraded` and `startFailed`. The dashboard
   reports the selected engine after a load.

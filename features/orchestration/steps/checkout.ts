@@ -14,6 +14,7 @@ import { runCommand } from '../../../src/runner';
 import { inspectRemote } from '../../../src/transport';
 import type { Capability, Fingerprint } from '../../../src/types';
 import { succeeded } from '../../support/commands';
+import { declareFleet, workersOf } from '../../support/fleet';
 import type { DataTable } from '../../support/gherkin';
 import { bundledProbe } from '../support/probe';
 import { need, orchestration, type OrchestrationWorld } from '../support/world';
@@ -117,6 +118,27 @@ When(
     world.outcome = world.checks;
   }
 );
+
+Given(
+  'worker {string} requires the Connect origin {string}',
+  (world, id: string, origin: string) => {
+    declareFleet(world, (fleet) => {
+      const worker = workersOf(fleet).find((entry) => entry['id'] === id);
+      need(worker, 'a declared worker')['t3ConnectOrigin'] = origin;
+    });
+  }
+);
+
+When('T3 is checked on worker {string}', async (world, id: string) => {
+  world.checks = await authCheck('t3', world.run, '/repo', id);
+  world.outcome = world.checks;
+});
+
+Then('the settings remedy mentions {string}', (world, text: string) => {
+  expect(
+    world.checks.find((check) => check.id === 't3:settings')?.remedy?.action
+  ).toContain(text);
+});
 
 Given(
   'the shell finds the t3 executable only at {string}',

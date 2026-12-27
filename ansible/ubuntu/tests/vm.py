@@ -461,6 +461,14 @@ test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
         test_agent_pressure(ssh)
         test_agent(ssh)
         reboot(ssh)
+        # Exercise the boot-time watch even if T3 hasn't written an override
+        # yet. The active watcher must see changes on the mounted user tmpfs.
+        wait_for(ssh, 'systemctl is-active --quiet personal-fleet-agent-limits.path', 30,
+                 'the runtime limit watcher did not start after reboot')
+        before = run(ssh + ['systemctl show personal-fleet-agent-limits.path -p Before --value']).stdout.split()
+        assert 'paths.target' not in before, 'the watcher would order the user manager before basic.target'
+        run(ssh + [f'systemctl --user start {AGENTS}.slice && '
+                   f'systemctl --user set-property --runtime {AGENTS}.slice MemoryHigh=2G'])
         settled_slice_policy(ssh)
         run(ssh + ['test "$(systemctl is-enabled sleep.target)" = masked && test "$(cat work/uncommitted)" = preserved && sudo nft list table inet personal_fleet | grep -q "policy drop"'])
         # No play ran since the reboot: personal-fleet-firewall.service loaded it.
