@@ -72,3 +72,40 @@ Feature: Cloud GPU rental lifecycle, approval gates and cost safety
     Then the rental command succeeds
     And reconcile terminated "gpu-exp-1" for reason "expired"
     And the provider "tensordock" has 0 active instances
+
+  Rule: A recorded provider may have no available adapter
+    Background:
+      Given an active rental "gpu-local" on "tensordock" for 2 hours with budget 60
+      And the rental ledger also records "gpu-remote" with provider "cloudrift" and deadline "2026-12-24T13:00:00.000Z"
+
+    Scenario: Status separates a recorded deadline from provider verification
+      When the operator checks rental status for "gpu-remote"
+      Then the recorded deadline is "2026-12-24T13:00:00.000Z" with no verified provider status or deadline
+      And the ledger retains the original "gpu-remote" lease
+
+    Scenario: A supported provider can confirm its own deadline in the mixed ledger
+      When the operator checks rental status for "gpu-local"
+      Then the provider reports "running" with deadline "2026-12-24T14:00:00.000Z"
+
+    Scenario: Reconciliation flags an unsupported lease and still releases a supported lease
+      Given time has advanced by 3 hours
+      When the operator reconciles rentals with apply
+      Then reconcile reports "unsupported-provider" for "gpu-remote" with deadline "2026-12-24T13:00:00.000Z"
+      And reconcile terminated "gpu-local" for reason "expired"
+      And the ledger retains the original "gpu-remote" lease
+
+    Scenario: An unsupported lease cannot be extended
+      When the operator extends "gpu-remote" by 2 hours with apply
+      Then the rental command fails with "Unsupported rental provider cloudrift"
+      And the ledger retains the original "gpu-remote" lease
+
+    Scenario: An unsupported lease cannot be terminated
+      When the operator tears down "gpu-remote" with apply
+      Then the rental command fails with "Unsupported rental provider cloudrift"
+      And the ledger retains the original "gpu-remote" lease
+
+    Scenario: A supported provider cannot reuse an unsupported lease's ID
+      When the operator approves renting "gpu-remote" on "runpod" for 2 hours with budget 60
+      Then the rental command fails with "Unsupported rental provider cloudrift"
+      And the provider "runpod" has 0 active instances
+      And the ledger retains the original "gpu-remote" lease

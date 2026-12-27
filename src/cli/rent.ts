@@ -39,6 +39,7 @@ import {
   CUDA_ENGINES,
   GPU_PROFILE_IDS,
   RENTAL_PROVIDERS,
+  isRentalProvider,
   type CudaEngineChoice,
   type GpuProfileId,
   type ProviderSelection,
@@ -111,11 +112,7 @@ const PROVIDER_SECRETS: Record<
 
 function parseProviderSelection(raw?: string): ProviderSelection {
   const value = raw ?? 'auto';
-  if (
-    value === 'auto' ||
-    (RENTAL_PROVIDERS as readonly string[]).includes(value)
-  )
-    return value as ProviderSelection;
+  if (value === 'auto' || isRentalProvider(value)) return value;
   throw new FleetUsageError(
     `--provider must be auto, ${RENTAL_PROVIDERS.join(', ')}.`
   );
@@ -467,13 +464,16 @@ function formatCreateLines(
 function rentList(
   lifecycle: Awaited<ReturnType<typeof buildLifecycle>>
 ): CommandOutcome {
-  const leases = Object.values(lifecycle.readLeases()).sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt)
-  );
+  const leases = Object.values(lifecycle.readLeases())
+    .map((lease) => ({
+      ...lease,
+      providerSupported: isRentalProvider(lease.provider),
+    }))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const lines = leases.length
     ? leases.map(
         (l) =>
-          `${l.id}  ${l.status.padEnd(12)}  ${l.provider}/${l.hardwareName}  $${l.actualSpendUsd.toFixed(2)}/$${l.maxBudgetUsd.toFixed(2)}  expires ${l.expiresAt}`
+          `${l.id}  ${l.status.padEnd(12)}  ${l.provider}/${l.hardwareName}  $${l.actualSpendUsd.toFixed(2)}/$${l.maxBudgetUsd.toFixed(2)}  recorded deadline ${l.expiresAt}${l.providerSupported ? '' : ' (unsupported provider, unverified)'}`
       )
     : ['No cloud GPU rentals recorded.'];
   return ok({ version: 1, command: 'rent', leases }, lines.join('\n'));
@@ -537,16 +537,23 @@ async function rentStatus(
   if (!options.id)
     throw new FleetUsageError('--status requires --id <worker-id>.');
   const result = await rentalStatus(options.id, lifecycle);
-  const teardownCmd = `homelab rent --teardown --id ${result.lease.id} --apply --yes.`;
+  const remedy = result.providerSupported
+    ? `Run homelab rent --teardown --id ${result.lease.id} --apply --yes.`
+    : 'Check billing and terminate directly with the provider.';
   const lines = [
     `${result.lease.id} (${result.lease.provider} ${result.lease.hardwareName}): ${result.liveStatus}`,
-    `Spend: $${result.actualSpendUsd.toFixed(2)} actual / $${result.projectedTotalUsd.toFixed(2)} projected / $${result.lease.maxBudgetUsd.toFixed(2)} max budget (${Math.round(result.budgetUtilization * 100)}%)`,
-    `Remaining: ${result.remainingMinutes} minutes (expires ${result.lease.expiresAt})`,
+    ...(!result.providerChecked
+      ? [
+          `Recorded status ${result.lease.status}. ${result.providerSupported ? 'Provider not checked.' : 'Unsupported provider. Verify status and billing directly.'}`,
+        ]
+      : []),
+    `Spend: $${result.actualSpendUsd.toFixed(2)} accrued / $${result.projectedTotalUsd.toFixed(2)} projected / $${result.lease.maxBudgetUsd.toFixed(2)} max budget (${Math.round(result.budgetUtilization * 100)}%)`,
+    `Recorded deadline ${result.lease.expiresAt} (${result.remainingMinutes} minutes remaining). Provider deadline ${result.providerExpiresAt ?? 'unverified'}.`,
     ...(result.expired
-      ? [`WARNING: Rental has reached expiration. Run ${teardownCmd}`]
+      ? [`WARNING: Recorded deadline reached. ${remedy}`]
       : []),
     ...(result.overBudget
-      ? [`WARNING: Rental has reached its budget limit. Run ${teardownCmd}`]
+      ? [`WARNING: Rental has reached its budget limit. ${remedy}`]
       : []),
   ];
   return ok(

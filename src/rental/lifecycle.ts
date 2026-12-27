@@ -15,6 +15,7 @@ import {
   rankOffers,
   verifyModelFitsGpu,
 } from './catalog';
+import { isRentalProvider } from './types';
 import type {
   CostEstimate,
   CudaEngineChoice,
@@ -132,6 +133,9 @@ export interface CreateResult {
 
 export interface LiveStatusResult {
   lease: RentalLease;
+  providerSupported: boolean;
+  providerChecked: boolean;
+  providerExpiresAt: string | null;
   liveStatus: string;
   actualSpendUsd: number;
   projectedTotalUsd: number;
@@ -165,13 +169,21 @@ export interface TeardownResult {
 
 export interface ReconcileItem {
   id: string;
-  reason: 'expired' | 'over-budget' | 'healthy';
+  reason: 'expired' | 'over-budget' | 'healthy' | 'unsupported-provider';
   action: 'none' | 'planned-teardown' | 'terminated' | 'failed';
   detail: string;
   verification?: ReleaseVerification;
 }
 
 const WORKER_ID = /^[a-z][a-z0-9-]{0,62}$/;
+
+function supportedProvider(id: string): RentalProviderId {
+  if (!isRentalProvider(id))
+    throw new FleetUsageError(
+      `Unsupported rental provider ${id}. Check billing and manage this lease directly with the provider.`
+    );
+  return id;
+}
 
 function selectedProviders(
   selection: ProviderSelection,
@@ -318,7 +330,7 @@ function existingLeaseResult(
     existing.maxBudgetUsd
   );
   const offer: GpuOffer = {
-    provider: existing.provider,
+    provider: supportedProvider(existing.provider),
     offerId: existing.offerId,
     gpu: existing.gpu,
     gpuModel: existing.hardwareName,
@@ -482,6 +494,8 @@ export async function createRental(
     return existingLeaseResult(existing, request, profile, fit);
   }
 
+  if (existing) supportedProvider(existing.provider);
+
   const compared = await compareOffers(
     {
       provider: request.provider,
@@ -539,22 +553,39 @@ async function resolveLiveLeaseState(
   lease: RentalLease,
   providers: RentalLifecycleServices['providers'],
   nowIso: string
-): Promise<{ liveStatus: string; actualSpend: number }> {
+): Promise<{
+  liveStatus: string;
+  actualSpend: number;
+  providerChecked: boolean;
+  providerExpiresAt: string | null;
+}> {
   const hourlyTotal = lease.hourlyRateUsd + lease.storageHourlyUsd;
   const accrued = accruedSpendUsd(
     hourlyTotal,
     lease.createdAt,
     lease.terminatedAt ?? nowIso
   );
-  const provider = providers[lease.provider];
+  const provider = isRentalProvider(lease.provider)
+    ? providers[lease.provider]
+    : undefined;
   if (!provider || lease.status === 'terminated' || lease.status === 'failed')
     return {
-      liveStatus: lease.status,
+      providerChecked: false,
+      providerExpiresAt: null,
+      liveStatus: 'unknown',
       actualSpend: Math.max(accrued, lease.actualSpendUsd),
     };
   const live = await provider.getInstance(lease.providerInstanceId);
-  if (live === null) return { liveStatus: 'terminated', actualSpend: accrued };
+  if (live === null)
+    return {
+      providerChecked: true,
+      providerExpiresAt: null,
+      liveStatus: 'terminated',
+      actualSpend: accrued,
+    };
   return {
+    providerChecked: true,
+    providerExpiresAt: live.expiresAt,
     liveStatus: live.status,
     actualSpend:
       live.actualSpendUsd !== null
@@ -584,18 +615,15 @@ export async function rentalStatus(
     throw new FleetUsageError(`No rental lease found for worker ${id}.`);
   const nowIso = services.now().toISOString();
   const hourlyTotal = lease.hourlyRateUsd + lease.storageHourlyUsd;
-  const { liveStatus, actualSpend } = await resolveLiveLeaseState(
-    lease,
-    services.providers,
-    nowIso
-  );
+  const { liveStatus, actualSpend, providerChecked, providerExpiresAt } =
+    await resolveLiveLeaseState(lease, services.providers, nowIso);
 
   const remainingMs = Math.max(
     0,
     Date.parse(lease.expiresAt) - Date.parse(nowIso)
   );
   const projectedTotal =
-    liveStatus === 'terminated'
+    liveStatus === 'terminated' || lease.status === 'terminated'
       ? actualSpend
       : round2(actualSpend + (remainingMs / 3_600_000) * hourlyTotal);
   const active = lease.status !== 'terminated';
@@ -609,13 +637,17 @@ export async function rentalStatus(
     status: nextLeaseStatus(liveStatus, lease.status),
   };
   if (
-    updated.actualSpendUsd !== lease.actualSpendUsd ||
-    updated.status !== lease.status
+    providerChecked &&
+    (updated.actualSpendUsd !== lease.actualSpendUsd ||
+      updated.status !== lease.status)
   ) {
     await services.saveLeases((current) => ({ ...current, [id]: updated }));
   }
   return {
-    lease: updated,
+    lease: providerChecked ? updated : lease,
+    providerSupported: isRentalProvider(lease.provider),
+    providerChecked,
+    providerExpiresAt,
     liveStatus,
     actualSpendUsd: actualSpend,
     projectedTotalUsd: projectedTotal,
@@ -666,6 +698,7 @@ export async function extendRental(
   >
 ): Promise<ExtendResult> {
   const lease = validateExtendableLease(input, services.readLeases);
+  const providerId = supportedProvider(lease.provider);
   const baseMs = Math.max(
     services.now().getTime(),
     Date.parse(lease.expiresAt)
@@ -697,7 +730,7 @@ export async function extendRental(
     };
   }
 
-  const provider = services.providers[lease.provider];
+  const provider = services.providers[providerId];
   if (!provider)
     throw new FleetUsageError(
       `Provider ${lease.provider} credentials are unavailable to extend ${input.id}.`
@@ -776,6 +809,7 @@ export async function teardownRental(
   if (!lease)
     throw new FleetUsageError(`No rental lease found for worker ${input.id}.`);
 
+  const providerId = supportedProvider(lease.provider);
   if (lease.status === 'terminated' && lease.billingVerifiedReleasedAt) {
     return {
       applied: false,
@@ -790,7 +824,7 @@ export async function teardownRental(
     return { applied: false, lease, terminated: false, recordRemoved: false };
   }
 
-  const provider = services.providers[lease.provider];
+  const provider = services.providers[providerId];
   if (!provider)
     throw new FleetUsageError(
       `Provider ${lease.provider} credentials are required to terminate ${lease.id} and verify billing release.`
@@ -857,6 +891,15 @@ export async function reconcileRentals(
   );
   const items: ReconcileItem[] = [];
   for (const lease of leases) {
+    if (!isRentalProvider(lease.provider)) {
+      items.push({
+        id: lease.id,
+        reason: 'unsupported-provider',
+        action: 'failed',
+        detail: `Recorded deadline ${lease.expiresAt}. Verify status and billing directly with ${lease.provider}.`,
+      });
+      continue;
+    }
     const status = await rentalStatus(lease.id, services);
     const reason = status.expired
       ? 'expired'

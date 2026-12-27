@@ -2,6 +2,7 @@ import { expect } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseRentalState } from '../../src/state/rentals';
 import { parseDefinition } from '../../src/definition';
 import { parseInference } from '../../src/inference';
 import {
@@ -9,6 +10,8 @@ import {
   createRental,
   extendRental,
   reconcileRentals,
+  rentalStatus,
+  type LiveStatusResult,
   teardownRental,
   type CompareResult,
   type CreateResult,
@@ -141,6 +144,8 @@ export class RentalWorld extends World {
   extendResult?: ExtendResult;
   teardownResult?: TeardownResult;
   reconcileResults?: ReconcileItem[];
+  recorded?: RentalLease;
+  status?: LiveStatusResult;
   lastError: string | undefined;
   vaultPolicyText?: string;
   seedText?: string;
@@ -171,7 +176,9 @@ export class RentalWorld extends World {
       providers: map,
       readLeases: () => this.leases,
       saveLeases: async (mutate) => {
-        this.leases = mutate(this.leases);
+        this.leases = parseRentalState(
+          JSON.stringify({ version: 1, leases: mutate(this.leases) })
+        ).leases;
         return this.leases;
       },
       now: () => new Date(this.clockMs),
@@ -268,6 +275,68 @@ Given(
       services
     );
     expect(created.applied).toBe(true);
+  }
+);
+
+Given(
+  'the rental ledger also records {string} with provider {string} and deadline {string}',
+  (world, id: string, provider: string, expiresAt: string) => {
+    world.recorded = {
+      ...Object.values(world.leases)[0]!,
+      id,
+      provider,
+      expiresAt,
+    };
+    world.leases = parseRentalState(
+      JSON.stringify({
+        version: 1,
+        leases: { [id]: world.recorded, ...world.leases },
+      })
+    ).leases;
+  }
+);
+
+When(
+  'the operator checks rental status for {string}',
+  async (world, id: string) => {
+    world.status = await rentalStatus(id, world.lifecycle());
+  }
+);
+
+Then(
+  'the recorded deadline is {string} with no verified provider status or deadline',
+  (world, expiresAt: string) => {
+    expect(world.status).toMatchObject({
+      lease: { expiresAt },
+      liveStatus: 'unknown',
+      providerSupported: false,
+      providerChecked: false,
+      providerExpiresAt: null,
+    });
+  }
+);
+
+Then(
+  'the provider reports {string} with deadline {string}',
+  (world, liveStatus: string, providerExpiresAt: string) => {
+    expect(world.status).toMatchObject({
+      liveStatus,
+      providerChecked: true,
+      providerExpiresAt,
+    });
+  }
+);
+
+Then('the ledger retains the original {string} lease', (world, id: string) => {
+  expect(world.leases[id]).toEqual(world.recorded);
+});
+
+Then(
+  'reconcile reports {string} for {string} with deadline {string}',
+  (world, reason: string, id: string, deadline: string) => {
+    const item = world.reconcileResults?.find((entry) => entry.id === id);
+    expect(item?.reason).toBe(reason);
+    expect(item?.detail).toContain(deadline);
   }
 );
 
