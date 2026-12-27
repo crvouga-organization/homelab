@@ -663,6 +663,26 @@ async function publishForWorkers(
   }
 }
 
+function supersededPull(
+  node: string,
+  original: string,
+  replacement: string
+): WorkerDeployment {
+  return {
+    node,
+    checks: [
+      {
+        id: 'worker:pull-sync',
+        status: 'fail',
+        summary: 'WORKER_PULL_SUPERSEDED',
+        remedy: {
+          action: `Deployment ${replacement.slice(0, 12)} replaced ${original.slice(0, 12)}. Verification stopped. Let the current rollout continue and check its worker reports.`,
+        },
+      },
+    ],
+  };
+}
+
 export async function waitForPulledWorker(
   store: PullStore,
   node: FleetNode,
@@ -678,6 +698,11 @@ export async function waitForPulledWorker(
   let prior;
   try {
     prior = await readWorkerReport(store, node.id, manifest.config);
+    // A replacement can precede the first poll, including on a serial rollout.
+    // Do not fall back to bootstrapping a worker with the obsolete payload.
+    const current = await readCurrentPointer(store);
+    if (current && current.deploymentId !== manifest.id)
+      return supersededPull(node.id, manifest.id, current.deploymentId);
   } catch {
     return {
       node: node.id,
@@ -720,7 +745,13 @@ export async function waitForPulledWorker(
     timeoutMs: ui.waitTimeoutMs,
     configuration: manifest.config,
   });
-  const reported = waited.get(node.id);
+  if (waited.supersededBy)
+    return supersededPull(
+      node.id,
+      manifest.id,
+      waited.supersededBy.deploymentId
+    );
+  const reported = waited.reports.get(node.id);
   if (!reported) {
     return {
       node: node.id,

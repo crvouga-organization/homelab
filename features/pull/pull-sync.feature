@@ -293,6 +293,17 @@ Feature: Workers automatically pull the approved deployment from the bucket
       Then the manager confirms the worker pulled the deployment
       And the manager read the worker status 1 time
 
+    Scenario: The anchor replaces the rollout while the manager polls the canary
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with canary "worker-one"
+      And worker "worker-one" reconciles
+      And the manager published revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" with canary "worker-one"
+      And the anchor will publish revision "cccccccccccccccccccccccccccccccccccccccc" and the canary will pull it during the next verification poll
+      When the manager waits for worker "worker-one"
+      Then the manager stops verification with "WORKER_PULL_SUPERSEDED" and identifies both deployments
+      And the current pointer names revision "cccccccccccccccccccccccccccccccccccccccc"
+      And worker "worker-one" reported status "converged" for the current deployment
+
     Scenario Outline: A successful pull still needs live monitoring on a scheduled run
       Given a pull bucket and a worker "worker-one"
       And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3}'

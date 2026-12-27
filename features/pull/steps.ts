@@ -61,6 +61,7 @@ export class PullWorld extends World {
   overview?: FleetPullOverview | null;
   pullReport?: WorkerDeployment | null;
   statusReads = 0;
+  anchorRevision?: string;
   hubChecks: Check[] = [];
   serializedWorkerBucket?: string;
   cleanRevisions = new Set<string>();
@@ -815,13 +816,45 @@ Then(
   }
 );
 
+Given(
+  'the anchor will publish revision {string} and the canary will pull it during the next verification poll',
+  (world, revision: string) => {
+    world.anchorRevision = revision;
+  }
+);
+
+Then(
+  'the manager stops verification with {string} and identifies both deployments',
+  (world, summary: string) => {
+    const checks = world.pullReport?.checks;
+    expect(checks).toMatchObject([
+      { id: 'worker:pull-sync', status: 'fail', summary },
+    ]);
+    const action = checks![0]!.remedy?.action;
+    expect(action).toContain(world.previousDeploymentId!.slice(0, 12));
+    expect(action).toContain(world.published!.manifest.id.slice(0, 12));
+  }
+);
+
 async function checkPull(world: PullWorld, node: string, wait: boolean) {
   const store = world.ensureBucket();
   world.pullReport = await waitForPulledWorker(
     {
       ...store,
       readText: async (key) => {
-        if (key === workerStatusObjectKey(node)) world.statusReads++;
+        if (
+          key === workerStatusObjectKey(node) &&
+          ++world.statusReads === 2 &&
+          world.anchorRevision
+        ) {
+          await publishHelper(world, world.anchorRevision, { canary: node });
+          await reconcileWorker({
+            node,
+            home: world.ensureWorker(node),
+            store,
+            run: world.fakeRunner(),
+          });
+        }
         return store.readText(key);
       },
     },
