@@ -102,6 +102,8 @@
       when: agent_archive.changed or not agent_binary.stat.exists or not agent_binary.stat.executable
       changed_when: true
       notify: Restart agent
+    # Interactive, because launchd starves Background jobs on a busy manager:
+    # the agent then misses the hub's deadlines and the manager reads as down.
     - name: Install the source-owned always-on launch agent
       ansible.builtin.copy:
         dest: '{{ beszel_plist }}'
@@ -126,7 +128,7 @@
             </dict>
             <key>RunAtLoad</key><true/>
             <key>KeepAlive</key><true/>
-            <key>ProcessType</key><string>Background</string>
+            <key>ProcessType</key><string>Interactive</string>
             <key>ThrottleInterval</key><integer>20</integer>
             <key>Umask</key><integer>63</integer>
             <key>StandardOutPath</key><string>{{ beszel_data }}/agent.log</string>

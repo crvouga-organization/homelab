@@ -26,7 +26,9 @@ converge enrolls the manager like a worker and installs its agent locally with
 `agent-darwin.yml`: the same pinned binary (`lock.json` carries the darwin
 checksums) as a per-user launchd agent with `KeepAlive`
 (`~/Library/LaunchAgents/dev.homelab.beszel-agent.plist`, state under
-`~/Library/Application Support/personal-beszel-agent`). It needs no sudo, so
+`~/Library/Application Support/personal-beszel-agent`). Its `ProcessType` is
+`Interactive`: macOS starves `Background` jobs under load, and a busy manager
+would then show as down. It needs no sudo, so
 converge stays unattended; it is less sandboxed than the Linux unit. It refuses
 to run beside a leftover root LaunchDaemon with the same label
 (`BESZEL_LEGACY_DAEMON`).

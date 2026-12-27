@@ -473,6 +473,18 @@ When(
   }
 );
 
+Then(
+  'the launch agent it writes has the process type {string}',
+  (_world, type) => {
+    const copy = task['ansible.builtin.copy'] as { content: string };
+    expect(
+      /<key>ProcessType<\/key>\s*<string>([^<]*)<\/string>/.exec(
+        copy.content
+      )?.[1]
+    ).toBe(String(type));
+  }
+);
+
 const userModule = (): Record<string, unknown> =>
   task['ansible.builtin.user'] as Record<string, unknown>;
 
