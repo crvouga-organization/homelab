@@ -120,12 +120,12 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         (chip / 'temp1_input').write_text('99000')
         self.assertIsNone(A.cpu_temperature(self.root))
         (chip / 'name').write_text('k10temp')
-        for i, value in enumerate(('invalid', '35000', '78000', '255000')):
+        for i, value in enumerate(('invalid', '35000', '75000', '255000')):
             (chip / f'temp{i}_input').write_text(value)
         sample = dict(SAMPLE, cpuMaxC=A.cpu_temperature(self.root))
-        self.assertEqual(sample['cpuMaxC'], 78)
+        self.assertEqual(sample['cpuMaxC'], 75)
         self.assertEqual(A.report(POLICY, sample, [], DEMAND)['reasons'], ['cpuMaxC'])
-        self.assertEqual(A.report(POLICY, dict(sample, cpuMaxC=77.9), [], DEMAND)['reasons'], [])
+        self.assertEqual(A.report(POLICY, dict(sample, cpuMaxC=74.9), [], DEMAND)['reasons'], [])
 
     def test_reused_pid_and_partial_update_do_not_consume_capacity(self):
         self.directory.mkdir(mode=0o700)

@@ -209,13 +209,13 @@ a workload. The disk guard and systemd-oomd remain separate.
 
 The same service samples CPU sensors every five seconds. The
 `resourceSafety.pressureGuard.cooling` policy in `ansible/ubuntu/policy.json`
-limits all agents together to 25% of worker CPU capacity at 78 °C and 12%
-at 88 °C or after a minute continuously at or above 78 °C. The first
+limits all agents together to 25% of worker CPU capacity at 75 °C and 12%
+at 82 °C or after a minute continuously at or above 75 °C. The first
 limit also applies after 30 seconds of agents using 65% of total CPU,
 host memory or I/O full stalls at 20%, or agent CPU full stalls at 50%.
 On machines without a CPU sensor, recovery also waits for measured
 agent CPU use to fall below 15% of the machine. Each minute at or below
-70 °C with memory and I/O stalls below threshold releases one step, from
+65 °C with memory and I/O stalls below threshold releases one step, from
 12% to 25% and then to the previous budget. The guard ignores agent CPU
 stalls while capped because throttling itself can cause them. A worker
 without CPU sensors can still respond to stalls. If readings disappear
@@ -823,7 +823,7 @@ excludes command lines, repository paths and environment values.
   the working filesystem. Leave 1024 MiB RAM and 4096 MiB disk free, then
   subtract all running requests. This conservative estimate can count
   already consumed memory and disk twice, even across scopes or mounts.
-- Both launchers defer at 78 °C or higher on a supported CPU sensor.
+- Both launchers defer at 75 °C or higher on a supported CPU sensor.
   `sample.cpuMaxC` is the hottest valid hwmon CPU reading in Celsius or
   `null` when unavailable. Missing temperature alone does not block work.
 - The worker defers at 20% ten-second memory or I/O `some` PSI on the host

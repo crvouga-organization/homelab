@@ -59,31 +59,32 @@ class CoolingTests(unittest.TestCase):
         if temp is None:
             self.sensor.unlink(missing_ok=True)
         else:
-            self.sensor.write_text(str(temp * 1000))
+            self.sensor.write_text(str(round(temp * 1000)))
         self.guard.sample(self.args, second)
         return self.limit.read_text()
 
     def test_heat_reacts_immediately_and_recovers_one_step_per_cool_minute(self):
-        self.assertEqual(self.sample(0, 77), 'max 100000')
-        self.assertEqual(self.sample(5, 78), '800000 100000')
+        self.assertEqual(self.sample(0, 74.9), 'max 100000')
+        self.assertEqual(self.sample(5, 75), '800000 100000')
         self.assertEqual(self.target.read_text(), '25')
-        self.assertEqual(self.sample(10, 88), '384000 100000')
+        self.assertEqual(self.sample(9, 81.9), '800000 100000')
+        self.assertEqual(self.sample(10, 82), '384000 100000')
         self.assertEqual(self.target.read_text(), '12')
-        self.sample(15, 70)
-        self.sample(70, 71)
-        self.sample(75, 69)
+        self.sample(15, 65)
+        self.sample(70, 65.1)
+        self.sample(75, 64)
         self.assertEqual(self.sample(135), '384000 100000')
-        self.sample(140, 70)
-        self.assertEqual(self.sample(195, 70), '384000 100000')
-        self.assertEqual(self.sample(200, 70), '800000 100000')
-        self.assertEqual(self.sample(260, 70), 'max 100000')
+        self.sample(140, 65)
+        self.assertEqual(self.sample(195, 65), '384000 100000')
+        self.assertEqual(self.sample(200, 65), '800000 100000')
+        self.assertEqual(self.sample(260, 65), 'max 100000')
         self.assertFalse(self.target.exists())
         self.assertFalse(self.args.marker.exists())
 
     def test_heat_that_persists_despite_the_first_limit_escalates(self):
-        self.assertEqual(self.sample(0, 79), '800000 100000')
-        self.assertEqual(self.sample(55, 79), '800000 100000')
-        self.assertEqual(self.sample(60, 79), '384000 100000')
+        self.assertEqual(self.sample(0, 75), '800000 100000')
+        self.assertEqual(self.sample(55, 75), '800000 100000')
+        self.assertEqual(self.sample(60, 75), '384000 100000')
 
     def test_sensorless_load_is_bounded_until_work_subsides(self):
         stat = self.tree / 'cpu.stat'

@@ -158,7 +158,7 @@ example ID with a declared worker):
     "memoryGiB": 8,
     "diskGiB": 20,
     "pressurePercent": 20,
-    "hotC": 78
+    "hotC": 75
   }
 }
 ```
