@@ -30,3 +30,11 @@ Feature: The manager runs its own agent as a launch agent of its user
       | /bin/launchctl print gui/501/dev.homelab.beszel-agent | prints state = waiting |
     When the manager "manager", whose user is 501, installs its own agent from the package at "/repo"
     Then the summary of the check is "BESZEL_SERVICE_STOPPED"
+
+  Scenario: A busy manager still reports to its hub
+    macOS gives background jobs almost no CPU while the machine is loaded. The
+    agent would miss the hub's deadlines and a working manager would show as
+    down.
+
+    When the task "Install the source-owned always-on launch agent" of "ansible/monitoring/agent-darwin.yml" is read
+    Then the launch agent it writes has the process type "Interactive"
