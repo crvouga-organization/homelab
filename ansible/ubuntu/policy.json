@@ -347,9 +347,9 @@
     "unbudgetedUnitMiB": 2048,
     "pressureGuard": {
       "cooling": {
-        "hotC": 78,
-        "criticalC": 88,
-        "resumeC": 70,
+        "hotC": 75,
+        "criticalC": 82,
+        "resumeC": 65,
         "recoverSeconds": 60,
         "stallPercent": 20,
         "busyPercent": 65,
@@ -447,7 +447,7 @@
       "hostCpuPercent": 95,
       "maxWaiting": 16,
       "maxWaitSeconds": 300,
-      "cpuLimitC": 78,
+      "cpuLimitC": 75,
       "automatic": {
         "cpus": 4,
         "memoryMiB": 4096,

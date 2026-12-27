@@ -35,7 +35,8 @@ Feature: New T3 work can choose a worker with spare capacity
       | worker-one | jobslots=0            | queue             |
       | worker-one | cooling=1             | queue             |
       | worker-one | jobslots=1            | prefer:worker-one |
-      | all        | temperature=78        | prefer:worker-b   |
+      | all        | temperature=74.9      | prefer:worker-one |
+      | all        | temperature=75        | prefer:worker-b   |
       | all        | cpupressure=35        | prefer:worker-b   |
       | all        | iopressure=35         | prefer:worker-b   |
       | all        | availablemb=8191      | prefer:worker-b   |
@@ -59,6 +60,7 @@ Feature: New T3 work can choose a worker with spare capacity
 
     Examples:
       | sample             |
+      | temperature=75     |
       | memorypressure=20  |
       | iopressure=21      |
       | iopressure=unknown |

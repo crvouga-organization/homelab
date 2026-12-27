@@ -114,10 +114,12 @@ apply and measure the same baseline across every non-container Ubuntu worker:
   thermal throttling, or correctable ECC errors (calibrated above steady 2.6 GHz
   build peaks so alerts do not flap); fails at CPU 90°C, GPU 88°C, DIMM 80°C,
   NVMe 75°C, or uncorrectable ECC errors.
-- **Fleet-wide 78°C sustained steering guardrails:** Beszel temperature alerts
-  (`ansible/monitoring/policy.json`), macOS placement defaults (`placementDefaults.hotC`
-  in `ansible/macos/policy.json`), and the inference gateway (`HOT_C` in
-  `ansible/inference/gateway.py`) all trigger at 78°C.
+- **CPU workload controls:** the manager's default placement limit and worker
+  job admission defer new heavy work at 75°C. The [worker guard](ubuntu-sync.md#machine-policy-by-platform)
+  throttles agent CPU at 75°C, tightens the limit at 82°C or after a minute
+  at or above 75°C, and recovers one step per cool minute at or below 65°C
+  when memory and I/O pressure clear. Beszel's sustained temperature alert
+  and the inference gateway's GPU limit remain at 78°C.
 - **Early longevity notifications (`homelab notify`):** actionable warnings from
   `worker:drive-health`, `worker:hardware-health` and `manager:battery-health`
   (excluding `*_UNMEASURED`) notify configured targets before checks hit fail.
