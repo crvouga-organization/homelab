@@ -2037,6 +2037,14 @@
       }
     },
     {
+      "id": "worker:kernel",
+      "meaning": "No kernel update failed to start, so GRUB did not fall back to an older kernel.",
+      "severity": "advisory",
+      "repair": {
+        "manual": "It is a property of the hardware, the firmware or the operating system release, which no command changes."
+      }
+    },
+    {
       "id": "worker:manifest",
       "meaning": "A worker is made of what the declared pins and a fresh build of the same revision are made of.",
       "severity": "required",
@@ -2432,7 +2440,7 @@
     },
     {
       "id": "worker:unattended-recovery",
-      "meaning": "Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot, connectivity self-healing watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.",
+      "meaning": "Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot with a fallback kernel, connectivity self-healing watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.",
       "severity": "required",
       "repair": {
         "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."

@@ -2,7 +2,8 @@ Feature: An unattended Ubuntu worker recovers without physical console access
   A worker that is plugged in must remain reachable and maintainable over SSH
   without anyone at a keyboard. Kernel panics, lockups and PID 1 hangs reboot
   automatically, through a hardware watchdog that is really armed, GRUB never
-  blocks at a boot menu or interactive fsck shell, SSH and Tailscale are
+  blocks at a boot menu or interactive fsck shell and starts an older kernel
+  when the newest does not come up, SSH and Tailscale are
   protected from the OOM killer, a connectivity watchdog restarts wedged
   networking or reboots after a prolonged outage, and Git flushes what it
   commits, so pulling the plug costs at most the work in flight, never a
@@ -17,7 +18,9 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | cat /etc/systemd/system.conf.d/60-personal-fleet.conf                             | prints [Manager]\nRuntimeWatchdogSec=60s\nRebootWatchdogSec=5min                                           |
         | cat /sys/class/watchdog/watchdog0/state                                           | prints active                                                                                              |
         | test -f /etc/default/grub                                                         | succeeds                                                                                                   |
-        | cat /etc/default/grub.d/60-personal-fleet.cfg                                     | prints GRUB_TIMEOUT=3\nGRUB_RECORDFAIL_TIMEOUT=3\nGRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX fsck.repair=yes" |
+        | cat /etc/default/grub.d/60-personal-fleet.cfg                                     | prints GRUB_RECORDFAIL_TIMEOUT=3\nGRUB_DISABLE_SUBMENU=true\nGRUB_CMDLINE_LINUX="fsck.repair=yes panic=10" |
+        | test -x /etc/grub.d/09_personal-fleet                                             | succeeds                                                                                                   |
+        | systemctl is-enabled personal-fleet-boot-healthy.service                          | prints enabled                                                                                             |
         | systemctl is-active personal-fleet-connectivity-watchdog.timer                    | prints active                                                                                              |
         | test -r /usr/local/lib/personal-fleet/connectivity-watchdog.py                    | succeeds                                                                                                   |
         | systemctl show ssh.service --property=OOMScoreAdjust --value                      | prints -1000                                                                                               |
@@ -60,11 +63,37 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | systemd watchdog      | cat /etc/systemd/system.conf.d/60-personal-fleet.conf                         | fails         | systemd-watchdog          |
         | armed watchdog        | cat /sys/class/watchdog/watchdog0/state                                       | prints inactive | hardware-watchdog       |
         | GRUB unattended boot  | cat /etc/default/grub.d/60-personal-fleet.cfg                                 | fails         | grub-unattended-boot      |
+        | reboot on early panic | cat /etc/default/grub.d/60-personal-fleet.cfg                                 | prints GRUB_RECORDFAIL_TIMEOUT=3\nGRUB_DISABLE_SUBMENU=true\nGRUB_CMDLINE_LINUX="fsck.repair=yes" | grub-unattended-boot |
+        | flat boot menu        | cat /etc/default/grub.d/60-personal-fleet.cfg                                 | prints GRUB_RECORDFAIL_TIMEOUT=3\nGRUB_CMDLINE_LINUX="fsck.repair=yes panic=10" | grub-unattended-boot |
+        | fallback kernel       | test -x /etc/grub.d/09_personal-fleet                                         | fails         | kernel-fallback           |
+        | report of a good boot | systemctl is-enabled personal-fleet-boot-healthy.service                      | fails         | kernel-fallback           |
         | connectivity watchdog | systemctl is-active personal-fleet-connectivity-watchdog.timer                | fails         | connectivity-watchdog     |
         | ssh OOM protection    | systemctl show ssh.service --property=OOMScoreAdjust --value                  | prints 0      | oom-protection-ssh        |
         | tailscaled OOM guard  | systemctl show tailscaled.service --property=OOMScoreAdjust --value           | prints 0      | oom-protection-tailscaled |
         | Git durable writes    | git config --file /etc/gitconfig --get core.fsync                             | fails         | git-durability            |
         | Git batch flushing    | git config --file /etc/gitconfig --get core.fsyncMethod                       | prints fsync  | git-durability            |
+
+  Rule: A kernel update that does not start is named while an older kernel runs
+
+    GRUB gives up on the newest kernel after two starts that did not come up,
+    and tries the next update. The worker keeps working in between, so this
+    warns and never blocks anything.
+
+    Scenario Outline: A worker whose GRUB <state> <verdict>
+      Given these commands answer:
+        | command                | answer                  |
+        | uname -r               | prints 7.0.0-56-generic |
+        | cat /boot/grub/grubenv | <environment>           |
+      When the kernel of the worker is checked
+      Then the check <verdict>
+      And the summary of the check contains "<summary>"
+
+      Examples:
+        | state                          | environment                                                     | verdict | summary                                                                                                                 |
+        | gave up on no kernel           | prints # GRUB Environment Block\nhomelab_good=7.0.0-56-generic  | passes  | No kernel failed to start; 7.0.0-56-generic runs.                                                                       |
+        | gave up on the newest kernel   | prints homelab_failed=7.0.0-57-generic                          | warns   | WORKER_KERNEL_FALLBACK: kernel 7.0.0-57-generic did not come up, so 7.0.0-56-generic runs until the next kernel update. |
+        | gave up on the one now running | prints homelab_failed=7.0.0-56-generic                          | passes  | No kernel failed to start; 7.0.0-56-generic runs.                                                                       |
+        | does not exist                 | fails                                                           | passes  | No kernel failed to start; 7.0.0-56-generic runs.                                                                       |
 
   Rule: The connectivity watchdog self-heals wedged networking without reboot loops
 

@@ -1,7 +1,10 @@
 import { expect } from 'bun:test';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { unattendedRecoveryCheck } from '../../../src/unattended-recovery';
+import {
+  kernelCheck,
+  unattendedRecoveryCheck,
+} from '../../../src/unattended-recovery';
 import { machines, temporary, type MachinesWorld } from './world';
 
 const { Given, When, Then } = machines;
@@ -49,6 +52,10 @@ async function ensureFixture(world: MachinesWorld): Promise<WatchdogFixture> {
 
 When('the unattended recovery of the worker is checked', async (world) => {
   world.checks = [await unattendedRecoveryCheck(world.commands.run)];
+});
+
+When('the kernel of the worker is checked', async (world) => {
+  world.checks = [await kernelCheck(world.commands.run)];
 });
 
 Then(

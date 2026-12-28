@@ -529,6 +529,9 @@
     - ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
     - grub_paths.results is defined
     - grub_paths.results | selectattr('stat.exists') | list | length == 2
+# An early kernel panic halts for good unless the command line says to reboot:
+# sysctl is not applied yet. The flat menu gives every kernel an ID and a
+# position grub-fallback.sh can name.
 - name: Declare unattended GRUB timeout and noninteractive filesystem repair
   ansible.builtin.copy:
     dest: /etc/default/grub.d/60-personal-fleet.cfg
@@ -539,17 +542,90 @@
       # Managed by personal converge: never block boot at a menu or drop to an interactive fsck shell.
       GRUB_TIMEOUT={{ unattendedRecovery.grubTimeoutSeconds }}
       GRUB_RECORDFAIL_TIMEOUT={{ unattendedRecovery.grubTimeoutSeconds }}
-      GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX fsck.repair=yes"
+      GRUB_DISABLE_SUBMENU=true
+      GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX fsck.repair=yes panic={{ unattendedRecovery.kernelPanicSeconds }}"
   register: grub_recovery_config
   when:
     - ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
     - grub_paths.results is defined
     - grub_paths.results | selectattr('stat.exists') | list | length == 2
+- name: Start an older kernel when the newest does not come up
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/grub-fallback.sh'
+    dest: '{{ unattendedRecovery.kernelFallback.grubScript }}'
+    owner: root
+    group: root
+    mode: '0755'
+  register: grub_fallback_script
+  when: grub_recovery_config is not skipped
+# A run cut off between the files and the menu leaves the old menu behind.
+- name: Look for the fallback in the generated boot menu
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -qF
+      - '### BEGIN {{ unattendedRecovery.kernelFallback.grubScript }} ###'
+      - /boot/grub/grub.cfg
+  register: grub_menu
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: grub_recovery_config is not skipped
 - name: Regenerate GRUB configuration after updating unattended boot policy
   ansible.builtin.command:
     argv: [/usr/sbin/update-grub]
-  when: grub_recovery_config is changed
+  when: grub_recovery_config is not skipped and (grub_recovery_config is changed or grub_fallback_script is changed or grub_menu.rc != 0)
   changed_when: true
+- name: Create the directory of the installed boot health script
+  ansible.builtin.file:
+    path: /usr/local/lib/personal-fleet
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  when: grub_recovery_config is not skipped
+- name: Install the script that tells GRUB a boot came up
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/boot-healthy.sh'
+    dest: '{{ unattendedRecovery.kernelFallback.healthScript }}'
+    owner: root
+    group: root
+    mode: '0755'
+  when: grub_recovery_config is not skipped
+- name: Declare the unit that tells GRUB a boot came up
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ unattendedRecovery.kernelFallback.unit }}
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by personal converge: ansible/ubuntu/boot-healthy.sh
+      [Unit]
+      Description=Tell GRUB that this boot came up reachable
+      # They rewrite the same file, and one of two writers at a time would lose.
+      After=grub-common.service grub2-common.service grub-initrd-fallback.service
+      StartLimitIntervalSec=0
+      [Service]
+      # Not oneshot: the boot would wait for it.
+      Type=exec
+      ExecStart={{ unattendedRecovery.kernelFallback.healthScript }} {{ remoteAccessServices | join(' ') }}
+      RemainAfterExit=yes
+      Restart=on-failure
+      RestartSec=5
+      RestartSteps=4
+      RestartMaxDelaySec=60
+      RuntimeMaxSec=60
+      [Install]
+      WantedBy=multi-user.target
+  register: boot_healthy_unit
+  when: grub_recovery_config is not skipped
+- name: Tell GRUB at every boot that the worker came up
+  ansible.builtin.systemd_service:
+    name: '{{ unattendedRecovery.kernelFallback.unit }}'
+    daemon_reload: '{{ boot_healthy_unit is changed }}'
+    enabled: true
+    state: started
+  when: grub_recovery_config is not skipped
 # A power cut must cost at most the work in flight, never a repository. Git
 # fsyncs only packs by default: loose objects, refs and the index written just
 # before a cut can come back empty ("object file is empty"), which breaks the

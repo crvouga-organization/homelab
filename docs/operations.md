@@ -142,6 +142,7 @@ tunnel, pair a worker or renew authorization.
 | `worker:capacity:inodes`     | Free inodes on the home filesystem, against `inodeWarnFreePercent`/`inodeFailFreePercent` in `ansible/ubuntu/policy.json`. The disk guard and disk collector act on the same floors.                                                                                                                                                               |
 | `worker:clock`               | `timedatectl` says the clock is synchronised and a time service is enabled; with a reference time, the offset is held to `clock` in the policy.                                                                                                                                                                                                    |
 | `worker:reboot-pending`      | `/var/run/reboot-required` exists: warns with its age, fails after `rebootPendingFailDays`. Reboot when no agent turn is running.                                                                                                                                                                                                                  |
+| `worker:kernel`              | The kernel GRUB gave up on after two starts that did not come up: warns with its version while an older one runs. See [below](#a-kernel-update-that-does-not-start).                                                                                                                                                                               |
 | `worker:updates-pending`     | Checks the last scheduled package list refresh, even when `apt-get -s dist-upgrade` lists no Ubuntu updates. If updates are pending, also checks the last unattended upgrade. Both use `updates.pendingFailDays`.                                                                                                                                  |
 | `tailscale:key-expiry`       | The node key expiry Tailscale reports: warns 14 days ahead, fails 3 days ahead. See [Tailscale key expiry](#tailscale-key-expiry).                                                                                                                                                                                                                 |
 | `manager:release`            | `sw_vers` against `minimumMajorVersion` in `ansible/macos/policy.json`.                                                                                                                                                                                                                                                                            |
@@ -164,6 +165,25 @@ worker whose key still expires (one that joined before it was tagged),
 (`tailscale:key-expiry-policy`); `tailscale:key-expiry` measures the result on
 the next run. Headscale gives a node registered with a pre-authorised key no
 expiry.
+
+### A kernel update that does not start
+
+Kernel updates install and reboot with nobody watching, so GRUB itself decides
+when to give up on one (`ansible/ubuntu/grub-fallback.sh`). It counts the
+starts since the last one that came up. A start came up once SSH and Tailscale
+run and the worker has a network route, which
+`personal-fleet-boot-healthy.service` reports. After two starts of the newest
+kernel that did not, GRUB starts the last kernel that did, and then the one
+before the newest. A kernel that failed twice is skipped until the next kernel
+update, and `worker:kernel` warns with its version. A kernel that GRUB cannot
+load gives way in the same start.
+
+A kernel panic reboots after `unattendedRecovery.kernelPanicSeconds`, also
+before the worker's own settings load. A kernel that freezes before systemd
+arms the hardware watchdog still needs its power cut, and each cut counts as a
+start. GRUB keeps the count in `/boot/grub/grubenv`. It cannot write to LVM,
+btrfs or ZFS: with `/boot` on one of those, only a kernel it cannot load gives
+way.
 
 ### Maintenance reboots
 
