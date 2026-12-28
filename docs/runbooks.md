@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 611 codes; 135 need a person.
+There are 613 codes; 135 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -453,6 +453,8 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `T3_LINK_T3_RESTARTING`: the worker's T3 is starting or was restarted in the last three minutes, by the watchdog or a sync, and the manager's link has not reconnected. Check again in a few minutes; a worker that keeps doing this fails `worker:t3-stability`.
 - `T3_LINK_T3_NOT_ANSWERING`: the worker answers over SSH but its T3 does not answer its local API. See `worker:t3-health`, `worker:t3-stability` and the hang snapshots on the worker.
 - `T3_LINK_RELAY_DOWN`: T3 answers on the worker but the manager's link does not reach it. Check `t3:private-route` and the link in T3 Connections on the manager.
+- `T3_RELAY_DEGRADED`: a warning of `t3:relay`: the relay answered, but slowly or with a 5xx, while the local T3 APIs and private links are healthy. It is T3's upstream service, not a worker fault: wait and retry `homelab check`; do not restart or re-pair workers.
+- `T3_RELAY_UNREACHABLE`: a warning of `t3:relay`: the relay did not answer this machine at all. If only one machine warns, check its outbound internet and DNS; if every machine warns, the relay is unreachable upstream: wait and retry `homelab check`.
 - `T3_API_SLOW`: a failure of `worker:t3-stability`: more than `t3Stability.slowProbeFraction` of the watchdog's probes of the T3 local API in the last 24 hours took longer than `t3Stability.slowProbeMs`. T3 answers but the worker is overloaded or T3 stalls; check `worker:pressure-events` and the load of the worker.
 - `UNITS_OUTSIDE_AGENT_BUDGET`: a warning of `worker:unbudgeted-units`: detached units hold `resourceSafety.unbudgetedUnitMiB` or more outside the agent budget, so no declared limit counts them. They started before the policy was applied, or were given a slice of their own. On the worker, `systemctl --user stop NAME` what nobody needs and start the rest again.
 - `AGENT_OOM_KILLS`: a warning of `worker:agent-oom`: the kernel killed processes inside agent scopes in the last 24 hours although the worker as a whole had memory left; the summary names the programs (never their arguments). Agent scopes are slowed by reclaim at `memory.high` before they are killed at `memory.max`; shell tools use the shared agent budget. Run fewer builds at once, lower their parallelism (`TURBO_CONCURRENCY`, `gradle --max-workers`) or move the work to a larger worker.

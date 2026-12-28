@@ -405,6 +405,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'sync:*':
     "An input of the computer's checkout (a lockfile, a tool pin, a manifest) matches the manager's.",
   't3:api': 'The local T3 API answers.',
+  't3:relay':
+    'The T3 relay answers unauthenticated requests promptly from this machine; a slow or 5xx answer is upstream degradation, reported as a warning.',
   't3:end-to-end': 'T3 relay and peer access, which need an operator test.',
   't3:link':
     "The manager's T3 link to a replaced or retired worker's old environment is gone, and the manager's T3 is paired with a replacement's new environment.",
@@ -599,6 +601,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
  * warning, or with `required: false`. Every other check is required: its
  * failure blocks readiness unless the run says the check is out of scope. */
 export const ADVISORY_CHECKS = [
+  't3:relay',
   'tool:harness-owner-missing',
   'tool:harness-path-shadowed',
   'beszel:alerts',

@@ -129,14 +129,90 @@ async function t3Checks(run: Runner, nodeId?: string): Promise<Check[]> {
         }
       : {}),
   });
+  checks.push(await relayCheck(run));
   if (nodeId === undefined)
     checks.push({
       id: 't3:end-to-end',
       status: 'skip',
       summary:
-        'Relay traversal and remote peer authorization require an operator connection test; local settings are not proof.',
+        'Peer authorization requires an operator connection test; local settings and t3:relay are not proof of it.',
     });
   return checks;
+}
+
+/** The relay answers an unauthenticated request promptly. The root path
+ * answers even while the API behind it is degraded, so this probes the
+ * agent-activity path itself: a healthy relay refuses an unauthenticated
+ * request at once (401). A slow 401 or a 5xx is the upstream service, not
+ * this machine: a warning, never a failure, and never a reason to restart
+ * or re-pair a worker. */
+async function relayCheck(run: Runner): Promise<Check> {
+  const result = await run(
+    [
+      'curl',
+      '--disable',
+      '--silent',
+      '--noproxy',
+      '*',
+      '--max-time',
+      '10',
+      '--output',
+      '/dev/null',
+      '--write-out',
+      '%{http_code} %{time_total}',
+      '--request',
+      'POST',
+      '--header',
+      'Content-Type: application/json',
+      '--data',
+      '{}',
+      'https://relay.t3.codes/v1/environments/00000000-0000-0000-0000-000000000000/threads/dummy/agent-activity',
+    ],
+    { timeoutMs: 15_000 }
+  );
+  const match = /^(\d{3}) (\d+(?:\.\d+)?)$/.exec(result.stdout.trim());
+  if (result.reason === 'missing' || (result.ok && !match))
+    return {
+      id: 't3:relay',
+      status: 'skip',
+      required: false,
+      summary: 'The T3 relay could not be measured from this machine.',
+    };
+  const durationMs = match ? Math.round(Number(match[2]) * 1000) : undefined;
+  if (!result.ok)
+    return {
+      id: 't3:relay',
+      status: 'warn',
+      required: false,
+      summary:
+        'T3_RELAY_UNREACHABLE: the T3 relay did not answer this machine.',
+      remedy: {
+        action:
+          'The T3 relay is upstream of the fleet. If other machines answer it, check this machine’s outbound internet and DNS; otherwise wait and retry. Restarting or re-pairing workers does not help.',
+      },
+    };
+  const code = match![1];
+  if (code === '401' && durationMs !== undefined && durationMs <= 2_000)
+    return {
+      id: 't3:relay',
+      status: 'pass',
+      summary: `T3 relay refused an unauthenticated request in ${durationMs} ms.`,
+      durationMs,
+    };
+  return {
+    id: 't3:relay',
+    status: 'warn',
+    required: false,
+    summary:
+      code === '401'
+        ? `T3_RELAY_DEGRADED: the T3 relay answered in ${durationMs} ms, slower than a healthy relay.`
+        : `T3_RELAY_DEGRADED: the T3 relay answered ${code}.`,
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    remedy: {
+      action:
+        'The T3 relay is upstream of the fleet and degraded: T3 clients will show reconnecting while it stays slow. Wait and retry; do not restart or re-pair workers, and do not treat local T3 health as broken.',
+    },
+  };
 }
 
 async function t3Executable(run: Runner): Promise<string> {
