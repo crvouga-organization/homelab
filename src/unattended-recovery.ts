@@ -175,6 +175,10 @@ async function missingOomProtections(run: Runner): Promise<string[]> {
   return missing;
 }
 
+/** A warning converge answers: it authorises the manager's key (authoriseManager,
+ * src/cli/fleet-sync-worker.ts). */
+export const LAN_KEY_MISSING = 'WORKER_LAN_KEY_MISSING';
+
 /** Somebody can log in without Tailscale's own SSH: the firewall lets private
  * networks reach sshd while Tailscale is down, and sshd takes keys only. */
 async function authorizesKey(run: Runner): Promise<boolean> {
@@ -219,11 +223,10 @@ export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
     return {
       id,
       status: 'warn',
-      summary:
-        'WORKER_LAN_KEY_MISSING: this worker authorises no SSH key, so nobody could log in over the local network while Tailscale is down.',
+      summary: `${LAN_KEY_MISSING}: this worker authorises no SSH key, so nobody could log in over the local network while Tailscale is down.`,
       remedy: {
         action:
-          'Run homelab converge from the manager: with nativeSsh it authorises the key ~/.ssh/id_ed25519.pub of the manager; make one there first if it has none (ssh-keygen -t ed25519). Otherwise add a public key of yours to ~/.ssh/authorized_keys on the worker.',
+          "Run homelab converge on the manager: it authorises the manager's ~/.ssh/id_ed25519.pub on this worker. If the manager has no such key, make one there first (ssh-keygen -t ed25519).",
       },
     };
 

@@ -1,0 +1,41 @@
+---
+# A worker on the tailnet needs no SSH key, and then nobody gets in while
+# Tailscale is down there. converge applies this from the manager to a worker
+# that authorises none: it lets the manager's own key in, but only from the
+# private networks connectivity-watchdog.py opens SSH to at that time.
+# Variables: target (the SSH alias, or the declared tailnet name), login
+# (empty for the alias's own user) and ssh_options (the SSH options every
+# session of the manager takes, src/ssh-connection.ts).
+- name: Let the manager in over the local network
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Address the worker, with strict host keys
+      ansible.builtin.add_host:
+        name: homelab_ssh_worker
+        ansible_connection: ssh
+        ansible_host: '{{ target }}'
+        ansible_python_interpreter: /usr/bin/python3
+        ansible_ssh_args: -o ControlMaster=no -o ControlPath=none
+        ansible_ssh_common_args: '{{ ssh_options }}'
+        ansible_user: '{{ login | default(omit, true) }}'
+      changed_when: false
+    # sshd ignores the keys in a directory others can write to.
+    - name: Keep the worker's SSH directory private
+      ansible.builtin.file:
+        path: ~/.ssh
+        state: directory
+        mode: '0700'
+      delegate_to: homelab_ssh_worker
+    - name: Authorise the manager's key for private networks
+      ansible.builtin.lineinfile:
+        path: ~/.ssh/authorized_keys
+        regexp: ' homelab-manager-lan$'
+        line: >-
+          from="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+          {{ (lookup('ansible.builtin.file', '~/.ssh/id_ed25519.pub') | split)[:2] | join(' ') }}
+          homelab-manager-lan
+        create: true
+        mode: '0600'
+      delegate_to: homelab_ssh_worker

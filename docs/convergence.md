@@ -18,6 +18,7 @@ is missing from it.
 | `ansible/ubuntu/quiet.yml`                   | Hardware-specific CPU quiet policy, also imported by baseline                    |
 | `ansible/ubuntu/quiet-rollback.yml`          | Restore pre-quiet CPU policy ownership and governors                             |
 | `ansible/ubuntu/native-ssh.yml`              | Enroll and verify native SSH in both directions                                  |
+| `ansible/ubuntu/manager-key.yml`             | The manager's key on a worker that authorises none, for private networks only    |
 | `ansible/ubuntu/t3-mesh.yml`                 | Replace or create one declared full-access T3 grant                              |
 | `ansible/ubuntu/retire-screen-sharing.yml`   | Retire the desktop sharing a worker once had, before changing the firewall       |
 | `ansible/ubuntu/tailscale.yml`               | Tailscale on a worker                                                            |

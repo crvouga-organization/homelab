@@ -623,9 +623,7 @@ and explicit tailnet SSH accept rules in both directions. Enroll with ordinary
 verified OpenSSH first. The first adoption checks the existing account and
 host key in each direction, then verifies port 22 with SSH authentication
 methods disabled so only native tailnet authorization can succeed. A worker
-arms a local rollback timer during adoption. Each sync repeats the checks, and
-authorises the manager's own key for
-[the day Tailscale is down](operations.md#reach-a-worker-while-tailscale-is-down).
+arms a local rollback timer during adoption. Each sync repeats the checks.
 
 ### Shared Codex providers and shell tool memory
 

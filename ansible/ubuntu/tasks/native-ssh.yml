@@ -140,22 +140,3 @@
     - name: Report that the two unattended routes did not verify
       ansible.builtin.fail:
         msg: TAILSCALE_SSH_VERIFICATION_FAILED
-# Tailnet SSH needs no key, so a worker may hold none, and then nobody gets in
-# while Tailscale is down there. The manager's own key does, but only from the
-# private networks connectivity-watchdog.py opens SSH to at that time.
-- name: Look for the manager's own SSH key
-  ansible.builtin.stat:
-    path: ~/.ssh/id_ed25519.pub
-  register: manager_key
-- name: Authorise it on the worker for private networks
-  ansible.builtin.lineinfile:
-    path: ~/.ssh/authorized_keys
-    regexp: ' homelab-manager-lan$'
-    line: >-
-      from="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-      {{ (lookup('ansible.builtin.file', '~/.ssh/id_ed25519.pub') | split)[:2] | join(' ') }}
-      homelab-manager-lan
-    create: true
-    mode: '0600'
-  delegate_to: homelab_ssh_worker
-  when: manager_key.stat.exists

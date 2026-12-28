@@ -293,6 +293,15 @@ Feature: Workers automatically pull the approved deployment from the bucket
       Then the manager confirms the worker pulled the deployment
       And the manager read the worker status 1 time
 
+    Scenario: A worker that pulls and authorises no SSH key gets the manager's all the same
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3}'
+      And worker "worker-one" reported "converged" for the current deployment, with the warning "WORKER_LAN_KEY_MISSING: this worker authorises no key."
+      When the manager waits for worker "worker-one"
+      Then the manager confirms the worker pulled the deployment
+      And the manager applied "ubuntu/manager-key.yml" to "worker-one"
+      And the pull report says nothing of "WORKER_LAN_KEY_MISSING"
+
     Scenario: The anchor replaces the rollout while the manager polls the canary
       Given a pull bucket and a worker "worker-one"
       And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with canary "worker-one"

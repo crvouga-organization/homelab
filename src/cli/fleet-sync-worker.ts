@@ -21,6 +21,7 @@ import {
   type RebootReason,
 } from '../worker-reboot';
 import { ensureWorkerRunners } from '../github/runners';
+import { LAN_KEY_MISSING } from '../unattended-recovery';
 import {
   tailscaleUpgradePending,
   upgradeTailscale,
@@ -125,6 +126,7 @@ export async function deployWorker(
     result.checks.push(await nativeSsh(await playbookNode(), deployment));
     result.checks.push(...(await connectivity(target, deployment)));
   }
+  result = await authoriseManager(target, result, deployment);
   result.checks = await applyWorkerRunners(
     target.id,
     result.checks,
@@ -156,7 +158,7 @@ async function applyWorkerRunners(
  */
 async function managedWorkspace(
   node: FleetNode,
-  deployment: WorkerDeployment
+  deployment: Pick<WorkerDeployment, 'accountHome'>
 ): Promise<FleetNode> {
   if (workerHome(node) || !deployment.accountHome) return node;
   const home = await deployment.accountHome(node);
@@ -272,6 +274,41 @@ async function rootOnly(
       ssh: `${user}@${node.ssh}`,
       workspace: `/home/${user}/.local/share/personal/fleet`,
     },
+  };
+}
+
+/** A worker that authorises no SSH key lets nobody in while Tailscale is down
+ * there. The manager's own key is authorised then, for private networks only,
+ * and the warning in what the worker reported before is settled.
+ */
+export async function authoriseManager<Report extends { checks: Check[] }>(
+  node: FleetNode,
+  report: Report,
+  deployment: Pick<WorkerDeployment, 'playbook' | 'accountHome'>
+): Promise<Report> {
+  const warning = report.checks.find((check) =>
+    check.summary.startsWith(LAN_KEY_MISSING)
+  );
+  if (!warning) return report;
+  const address = playbookAddress(await managedWorkspace(node, deployment));
+  if (!address) return report;
+  const applied = await deployment.playbook(
+    'ubuntu/manager-key.yml',
+    address,
+    120_000
+  );
+  // Without a key on the manager there is nothing to authorise: the warning
+  // says how to make one.
+  if (!applied.ok) return report;
+  const settled: Check = {
+    id: warning.id,
+    status: 'pass',
+    summary:
+      "This worker authorised no SSH key. The manager's now lets it in from private networks, for when Tailscale is down.",
+  };
+  return {
+    ...report,
+    checks: report.checks.map((check) => (check === warning ? settled : check)),
   };
 }
 
