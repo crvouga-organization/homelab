@@ -35,6 +35,10 @@ unauthenticated node:
      did not bring the worker online doubles the wait before the next one, up
      to `--reboot-backoff-max-minutes`. `--reboots` keeps that count, and must
      be a file that survives a reboot; `--state` must be one that does not.
+
+Whatever the state but online, each run lets the private networks around the
+worker reach SSH, which takes keys only, for the next `--lan-ssh-minutes`: a
+worker that is signed out can only be repaired by somebody who gets in.
 """
 import argparse
 import fcntl
@@ -46,6 +50,8 @@ import time
 
 UPTIME_PATH = '/proc/uptime'
 UNAUTHENTICATED_STATES = frozenset({'NeedsLogin', 'NeedsMachineAuth', 'NoState'})
+# RFC 1918. tasks/native-ssh.yml limits the manager's key to the same.
+PRIVATE_NETWORKS = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')
 
 
 def say(message):
@@ -126,6 +132,24 @@ def tailscale_state(command):
     if backend == 'Running' and online:
         return ('online', 'tailscale Running and Online')
     return ('unreachable', f'tailscale BackendState={backend or "unknown"} Online={online}')
+
+
+def open_lan_ssh(nft, minutes):
+    """Name the private networks in the set firewall.nft.j2 admits to SSH.
+    Nothing has to close it again: the kernel drops each entry when its time is
+    up, after Tailscale came back or this script died."""
+    entries = ', '.join(f'{network} timeout {round(minutes * 60)}s' for network in PRIVATE_NETWORKS)
+    lan_ssh = 'inet personal_fleet lan_ssh'
+    try:
+        return subprocess.run(
+            [*nft, '-f', '-'],
+            input=f'flush set {lan_ssh}\nadd element {lan_ssh} {{ {entries} }}\n',
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def has_default_route(ip_command):
@@ -231,6 +255,7 @@ def main():
     parser.add_argument('--reboots', required=True)
     parser.add_argument('--reboot-backoff-max-minutes', type=float, required=True)
     parser.add_argument('--min-uptime-minutes', type=float, required=True)
+    parser.add_argument('--lan-ssh-minutes', type=float, required=True)
     parser.add_argument('--uptime', default=UPTIME_PATH)
     parser.add_argument('--dpkg-lock', default='/var/lib/dpkg/lock-frontend')
     parser.add_argument('--now', type=float, default=None)
@@ -241,6 +266,7 @@ def main():
     )
     parser.add_argument('--systemctl', nargs='+', default=['/usr/bin/systemctl'])
     parser.add_argument('--ip-command', nargs='+', default=['/usr/sbin/ip'])
+    parser.add_argument('--nft', nargs='+', default=['/usr/sbin/nft'])
     parser.add_argument(
         '--detect-virt-command', nargs='+', default=['/usr/bin/systemd-detect-virt']
     )
@@ -253,6 +279,8 @@ def main():
     # period. moment() discards older wall-clock timestamps on migration.
     now = time.monotonic() if args.now is None else args.now
     status, detail = tailscale_state(args.tailscale_status_command)
+    if status != 'online' and open_lan_ssh(args.nft, args.lan_ssh_minutes):
+        say('Private networks can reach SSH until Tailscale is back.')
     if status in ('online', 'unauthenticated'):
         clear_state(args.state)
         # Only being online ends a run of reboots: tailscaled can say NoState

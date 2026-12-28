@@ -167,6 +167,40 @@ worker whose key still expires (one that joined before it was tagged),
 the next run. Headscale gives a node registered with a pre-authorised key no
 expiry.
 
+To re-join a worker whose key expired, a person signs it in again, because
+only a person's identity can authorise a device:
+
+1. On the worker, [over the local network](#reach-a-worker-while-tailscale-is-down)
+   or at its console, run `sudo tailscale up` and open the link it prints,
+   signed in to the fleet's tailnet.
+2. In the admin console, disable key expiry for the worker, or tag it.
+3. From the manager, run `homelab converge`: `ansible/ubuntu/tailscale.yml`
+   verifies the login and `tailscale:key-expiry` passes.
+
+### Reach a worker while Tailscale is down
+
+A worker that is signed out, or whose `tailscaled` does not start, cannot be
+reached over the tailnet, not even to repair it. Its connectivity watchdog then
+lets private networks reach SSH, with a key only: from five minutes after a
+start, for `lanSshMinutes` at a time, until Tailscale is back. In a fleet with
+`nativeSsh`, `converge` authorises the manager's `~/.ssh/id_ed25519.pub` on
+every worker for this, from those networks only. `worker:unattended-recovery`
+warns about a worker that authorises no key.
+
+From the manager, on the same network as the worker, with the address your
+router lists for it:
+
+```sh
+ssh -i ~/.ssh/id_ed25519 -o HostKeyAlias=TAILNET_NAME USER@192.168.1.20
+```
+
+`HostKeyAlias` makes `ssh` verify the host key it knows for the worker's tailnet
+name. For a worker reached from `fleet.json` without an SSH alias, use
+`homelab-ID` and add
+`-o UserKnownHostsFile=~/.local/share/homelab/ssh/known_hosts`. Never accept an
+unknown key here. Then look at `tailscale status` and
+[sign the worker in again](#tailscale-key-expiry) if it says so.
+
 ### A kernel update that does not start
 
 Kernel updates install and reboot with nobody watching, so GRUB itself decides
@@ -240,15 +274,6 @@ a detached unit (`homelab-tailscale-upgrade.service`), the manager waits for
 the worker to answer again and for the unit to end, then converges it once
 more. An upgrade that did not complete (`WORKER_TAILSCALE_UPGRADE_FAILED`)
 stops the workers after it.
-
-To re-join a worker whose key expired, a person signs it in again, because
-only a person's identity can authorise a device:
-
-1. On the worker's console, run `sudo tailscale up` and open the link it
-   prints, signed in to the fleet's tailnet.
-2. In the admin console, disable key expiry for the worker, or tag it.
-3. From the manager, run `homelab converge`: `ansible/ubuntu/tailscale.yml`
-   verifies the login and `tailscale:key-expiry` passes.
 
 An SSH shell is not proof that VS Code or T3 Connect works. Diagnostics check
 **directed manager → node** connectivity, not all pairs. Run from each intended

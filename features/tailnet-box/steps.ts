@@ -625,19 +625,103 @@ When('the manager reads the tailnet', async (world) => {
   world.tailnet = tailnet.computers;
 });
 
+/** The firewall play, in a session from the address `client`, if any. */
+async function firewallPlay(
+  world: TailnetBoxWorld,
+  name: string,
+  client = ''
+): Promise<void> {
+  const box = await machine(await lab!, name);
+  // sshd -T, which the firewall reads its ports from, needs this.
+  await on(box, 'mkdir -p /run/sshd');
+  const session = client ? `SSH_CONNECTION='${client} 50000 0.0.0.0 22' ` : '';
+  const result = await on(
+    box,
+    `cd /u && ${session}ANSIBLE_NOCOLOR=1 ansible-playbook tailnet-box-firewall.yml 2>&1`,
+    { timeoutMs: 600_000 }
+  );
+  world.play = { ok: result.ok, output: result.stdout };
+  if (!result.ok) throw new Error(result.stdout.slice(-3000));
+}
+
 When(
   'the fleet firewall is applied on {string}',
   async (world, name: string) => {
-    const box = await machine(await lab!, name);
-    // sshd -T, which the firewall reads its ports from, needs this.
-    await on(box, 'mkdir -p /run/sshd');
-    const result = await on(
+    await firewallPlay(world, name);
+  }
+);
+
+/** What `from` hears first from the SSH port of `name` over the private
+ * network: "SSH-" from a server, nothing where a firewall is silent. */
+async function greeting(name: string, from: string): Promise<string> {
+  const address = await privateAddress(name);
+  const heard = await on(
+    await machine(await lab!, from),
+    `timeout 3 bash -c 'head -c 4 </dev/tcp/${address}/22' || true`
+  );
+  return heard.stdout.trim();
+}
+
+/** Waits for what the watchdog opened to expire. */
+async function fallsSilent(name: string, from: string): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  while (await greeting(name, from)) {
+    expect(Date.now()).toBeLessThan(deadline);
+    await Bun.sleep(1000);
+  }
+}
+
+/** Stops or starts Tailscale, then runs the production watchdog as its unit
+ * does, but opening for 15 seconds, until it has seen the change. */
+async function tailscale(name: string, change: string): Promise<void> {
+  const box = await machine(await lab!, name);
+  const [verb, says] =
+    change === 'stops'
+      ? ['stop', 'Private networks can reach SSH']
+      : ['start', 'Healthy (online)'];
+  expect((await on(box, `systemctl ${verb} tailscaled`)).ok).toBe(true);
+  let said = '';
+  for (let attempt = 0; attempt < 30 && !said.includes(says!); attempt += 1) {
+    if (attempt > 0) await Bun.sleep(1000);
+    const ran = await on(
       box,
-      'cd /u && ANSIBLE_NOCOLOR=1 ansible-playbook tailnet-box-firewall.yml 2>&1',
-      { timeoutMs: 600_000 }
+      'python3 -I -B /u/connectivity-watchdog.py --state /run/watchdog.json --restart-after-minutes 5 --reboots /run/reboots.json --reboot-after-minutes 30 --reboot-backoff-max-minutes 1440 --min-uptime-minutes 60 --lan-ssh-minutes 0.25'
     );
-    world.play = { ok: result.ok, output: result.stdout };
-    if (!result.ok) throw new Error(result.stdout.slice(-3000));
+    said = ran.stdout;
+  }
+  expect(said).toContain(says!);
+}
+
+Given(
+  'the fleet firewall of {string} closed SSH to the private network once {string} came over the tailnet',
+  async (world, name: string, from: string) => {
+    const current = await lab!;
+    await tailscale(name, 'starts');
+    const client = await on(await machine(current, from), 'tailscale ip -4');
+    await on(await machine(current, name), 'systemctl start ssh');
+    await firewallPlay(world, name, client.stdout.trim());
+    await fallsSilent(name, from);
+  }
+);
+
+When(
+  /^Tailscale (stops|starts) on "([^"]+)" and its connectivity watchdog runs$/,
+  async (_world, change: string, name: string) => {
+    await tailscale(name, change);
+  }
+);
+
+Then(
+  'SSH on {string} answers {string} over the private network',
+  async (_world, name: string, from: string) => {
+    expect(await greeting(name, from)).toBe('SSH-');
+  }
+);
+
+Then(
+  'SSH on {string} stops answering {string} over the private network',
+  async (_world, name: string, from: string) => {
+    await fallsSilent(name, from);
   }
 );
 
@@ -966,5 +1050,23 @@ Then(
       strictProbe(worker, user, true).join(' ')
     );
     expect(proof.ok && proof.stdout.trim()).toBe(user);
+  }
+);
+Then(
+  'with every key gone but the one the sync authorised, {string} lets {string} in as {string} over the private network',
+  async (_world, worker: string, manager: string, user: string) => {
+    const current = await lab!;
+    const box = await machine(current, worker);
+    const kept = await on(
+      box,
+      `sed -i '/ homelab-manager-lan$/!d' /home/${user}/.ssh/authorized_keys && systemctl start ssh && wc -l </home/${user}/.ssh/authorized_keys`
+    );
+    expect(kept.stdout.trim()).toBe('1');
+    // The same command the operator is told to run (docs/operations.md).
+    const login = await on(
+      await machine(current, manager),
+      `ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -i ~/.ssh/id_ed25519 -o HostKeyAlias=${worker}.tailnet.test ${user}@${await privateAddress(worker)} id -un`
+    );
+    expect(login.ok && login.stdout.trim()).toBe(user);
   }
 );

@@ -343,7 +343,9 @@ Every worker, with a public address or without one, admits inbound traffic
 only over loopback and the tailnet (`ansible/ubuntu/tasks/firewall.yml`, the
 `inet personal_fleet` nftables table, loaded at boot by
 `personal-fleet-firewall.service`). Open beyond it: tailscaled's UDP port,
-DHCP replies, ICMP, and what the exposure policy opens. Where Docker is
+DHCP replies, ICMP, what the exposure policy opens, and
+[SSH from private networks while Tailscale is down](operations.md#reach-a-worker-while-tailscale-is-down).
+Where Docker is
 installed, a published container port is dropped from outside the tailnet
 before Docker's own chains see it. Docker's and Tailscale's tables are left to
 their owners.
@@ -620,7 +622,9 @@ and explicit tailnet SSH accept rules in both directions. Enroll with ordinary
 verified OpenSSH first. The first adoption checks the existing account and
 host key in each direction, then verifies port 22 with SSH authentication
 methods disabled so only native tailnet authorization can succeed. A worker
-arms a local rollback timer during adoption. Each sync repeats the checks.
+arms a local rollback timer during adoption. Each sync repeats the checks, and
+authorises the manager's own key for
+[the day Tailscale is down](operations.md#reach-a-worker-while-tailscale-is-down).
 
 ### Shared Codex providers and shell tool memory
 

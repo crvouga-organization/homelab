@@ -169,6 +169,30 @@ const portRule = (
   },
 });
 
+/** The set of the rules that admit private networks to SSH, as `nft -j` lists
+ * it: without "elem" while it is empty. */
+const lanSsh = (networks: [string, number][]) => ({
+  set: {
+    family: 'inet',
+    name: 'lan_ssh',
+    table: 'personal_fleet',
+    type: 'ipv4_addr',
+    handle: 2,
+    flags: ['interval', 'timeout'],
+    ...(networks.length
+      ? {
+          elem: networks.map(([addr, len]) => ({
+            elem: {
+              val: { prefix: { addr, len } },
+              timeout: 300,
+              expires: 288,
+            },
+          })),
+        }
+      : {}),
+  },
+});
+
 const firewall = (publicSsh: boolean, rules: unknown[] = []) =>
   JSON.stringify({
     nftables: [
@@ -205,13 +229,24 @@ const firewall = (publicSsh: boolean, rules: unknown[] = []) =>
   });
 
 Given(
-  /^the fleet firewall is (loaded|not loaded|loaded, keeping SSH open beyond the tailnet)$/,
+  /^the fleet firewall is (loaded|not loaded|loaded, keeping SSH open beyond the tailnet|loaded, letting private networks reach SSH)$/,
   (world, state: string) => {
     world.commands.answer(
       (command) => command.join(' ').startsWith('sudo -n nft -j list table'),
       state === 'not loaded'
         ? failed('Error: No such file or directory')
-        : succeeded(firewall(state !== 'loaded'))
+        : succeeded(
+            firewall(state.includes('beyond the tailnet'), [
+              lanSsh(
+                state.includes('private networks')
+                  ? [
+                      ['10.0.0.0', 8],
+                      ['192.168.0.0', 16],
+                    ]
+                  : []
+              ),
+            ])
+          )
     );
   }
 );
@@ -469,6 +504,30 @@ Then(
 );
 
 Then(
+  'the SSH port is accepted from the networks in the set {string} by a rule marked {string}',
+  (world, set: string, comment: string) => {
+    const rules = conditionsAt(world.text).filter(({ line }) =>
+      line.includes(`@${set}`)
+    );
+    expect(rules).toEqual([
+      {
+        line: `ip saddr @${set} tcp dport {{ port }} accept comment "${comment}"`,
+        when: [],
+      },
+    ]);
+  }
+);
+
+Then(
+  'the set {string} is empty at first, and each entry in it has a time to live',
+  (world, set: string) => {
+    expect(world.text).toContain(
+      `\tset ${set} {\n\t\ttype ipv4_addr\n\t\tflags interval, timeout\n\t}\n`
+    );
+  }
+);
+
+Then(
   'each port of {string} is dropped by a rule marked {string}',
   (world, list: string, comment: string) => {
     const lines = chain(world.text, 'input');
@@ -500,6 +559,7 @@ const RULES_OF: Record<string, RegExp> = {
   DHCP: /comment "dhcp"$/,
   DHCPv6: /comment "dhcpv6"$/,
   'the public SSH port': /comment "public-ssh"$/,
+  'SSH from private networks': /comment "lan-ssh"$/,
   'container bridges': /comment "containers reach the host"$/,
   'public ports': /comment "public-port"$/,
 };
