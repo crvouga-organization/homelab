@@ -649,7 +649,8 @@
   register: local_fs_target
 # Whatever else ends in emergency mode gets another start, and an older kernel
 # after two, rather than wait for a keyboard. The console says so above its
-# prompt, for whoever is at work there.
+# prompt, for whoever is at work there. Only a finished boot calls it off: a
+# timer or a device can end emergency mode half-way, which leaves no SSH either.
 - name: Ensure the emergency console drop-in directory exists
   ansible.builtin.file:
     path: /etc/systemd/system/emergency.service.d
@@ -672,8 +673,7 @@
         [Unit]
         Description=Restart a worker that ends in emergency mode
         DefaultDependencies=no
-        PartOf=emergency.target
-        Conflicts=shutdown.target
+        Conflicts=multi-user.target shutdown.target
         Before=shutdown.target
         [Timer]
         OnActiveSec={{ unattendedRecovery.emergencyMode.rebootAfterMinutes }}min
