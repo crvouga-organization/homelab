@@ -69,7 +69,8 @@ def test_fallback_kernel(ssh, run, wait_for, power_cycle):
     install_kernel(ssh, run, '99.0.0-2-generic')
     ran = restart('the guest did not start the next kernel update')
     assert ran == ('99.0.0-2-generic', ['1'], ''), f'after the next, working kernel update: {ran}'
-    install_kernel(ssh, run, '99.0.0-3-generic', kernel='sudo head -c 65536 /boot/vmlinuz-$running')
+    # Not half of a real one: GRUB on a BIOS starts that, and the machine resets.
+    install_kernel(ssh, run, '99.0.0-3-generic', kernel='head -c 65536 /dev/urandom')
     ran = restart('a kernel GRUB cannot load left the guest at its boot menu')
     assert ran == ('99.0.0-2-generic', ['1'], ''), f'after a kernel GRUB cannot load: {ran}'
     print(json.dumps({'passed': ['a kernel update that panics gives way to the last kernel that came up after two starts, and stays skipped over a power cut', 'the next kernel update is tried', 'a kernel GRUB cannot load gives way to the one before it in the same start']}), flush=True)
