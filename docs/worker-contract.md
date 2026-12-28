@@ -433,8 +433,9 @@ The desired fleet contract is stronger than today's live acceptance. A real
 power-loss test cannot be proved by the firmware reporting the setting:
 `converge` sets a recognized restore-after-AC-loss setting when the
 firmware exposes one, and `worker:power-loss-recovery` reads it back.
-Firmware that exposes no such setting stays unverified. A virtual machine's
-provider restarts it. External providers can
+Where it exposes none, the check passes only on
+[a test you record](operations.md#test-that-a-worker-comes-back-after-an-outage).
+A virtual machine's provider restarts it. External providers can
 revoke authorization; renewal is not a substitute for an initially granted,
 renewable node identity. Required expired/missing credentials remain failures,
 never interactive password prompts or successful receipts.

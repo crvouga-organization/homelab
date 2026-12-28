@@ -126,8 +126,9 @@
 # setting is written when the firmware exposes one, and only that setting.
 # fwupd refuses a value the setting does not offer. Nothing is rebooted:
 # firmware applies the value at the next boot, and worker:reboot reports
-# when one is pending. A machine with no such setting is left as it is;
-# worker:power-loss-recovery then skips it.
+# when one is pending. The policy names the values best first: "Last State"
+# leaves a worker off that was shut down before the outage. A machine with no
+# such setting is left as it is; worker:power-loss-recovery then asks for a test.
 - name: Read the firmware settings this machine exposes
   ansible.builtin.command:
     argv: [fwupdmgr, get-bios-settings, --json]

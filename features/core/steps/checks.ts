@@ -25,6 +25,7 @@ import {
 } from '../../../src/platform/t3-service';
 import { wipGuardCheck } from '../../../src/platform/wip-guard-check';
 import { launcherCheck } from '../../../src/workstation-checks';
+import type { PowerLossTest } from '../../../src/definition';
 import type { Check } from '../../../src/types';
 import { core, need, type CoreWorld } from './world';
 
@@ -62,10 +63,32 @@ When('the access of the worker is checked', async (world) => {
   reported(world, await workerAccessChecks(world.commands.run));
 });
 
+const powerLossTests = new WeakMap<CoreWorld, PowerLossTest>();
+
+Given(
+  'the firmware of the worker is version {string} of {string}',
+  (world, version: string, vendor: string) => {
+    world.commands.otherwise = failed();
+    world.commands.answer(
+      'cat /sys/class/dmi/id/bios_vendor /sys/class/dmi/id/bios_version',
+      succeeded(`${vendor}\n${version}\n`)
+    );
+  }
+);
+
+Given(
+  'fleet.json records a power-loss test of the worker on {string} with firmware {string}',
+  (world, date: string, firmware: string) => {
+    powerLossTests.set(world, { date, firmware });
+  }
+);
+
 When(
   'the recovery of the worker after a power loss is checked',
   async (world) => {
-    reported(world, [await powerRecoveryCheck(world.commands.run)]);
+    reported(world, [
+      await powerRecoveryCheck(world.commands.run, powerLossTests.get(world)),
+    ]);
   }
 );
 

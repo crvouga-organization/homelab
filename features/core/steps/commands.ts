@@ -131,6 +131,12 @@ Then(
   }
 );
 
+Then('a command line contains {string}', (world, text: string) => {
+  expect(ran(world).some((command) => command.join(' ').includes(text))).toBe(
+    true
+  );
+});
+
 Then('no command line contains {string}', (world, text: string) => {
   for (const command of ran(world))
     expect(JSON.stringify(command)).not.toContain(text);

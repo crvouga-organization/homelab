@@ -155,6 +155,8 @@ Feature: The fleet configuration
         | a worker declares what it costs   | accept  | workers.0.billing | {"hourlyRate":0.5,"currency":"USD","note":"rented"} |
         | a worker's host key is given      | accept  | workers.0.network.hostKey | "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyOfTheWorker" |
         | a worker carries labels           | accept  | workers.0.labels | {"pool":"rented"} |
+        | a power-loss test is recorded     | accept  | workers.0.powerLossTest | {"date":"2026-12-28","firmware":"1.03"} |
+        | a test names no firmware          | accept  | workers.0.powerLossTest | {"date":"2026-12-28"} |
 
       Examples: Refused
         | change                           | verdict | field                       | value                                                          |
@@ -166,6 +168,9 @@ Feature: The fleet configuration
         | a worker has an unknown setting  | refuse  | workers.0.colour            | "red"                                                          |
         | a worker id is upper case        | refuse  | workers.0.id                | "Worker"                                                       |
         | an earlier id is upper case      | refuse  | workers.0.renamedFrom       | "Worker"                                                       |
+        | a power-loss test has no day     | refuse  | workers.0.powerLossTest     | {"firmware":"1.03"}                                            |
+        | a power-loss test has no such day | refuse | workers.0.powerLossTest     | {"date":"28-12-2026"}                                          |
+        | a test says more than it may     | refuse  | workers.0.powerLossTest     | {"date":"2026-12-28","by":"somebody"}                          |
         | the CLI proxy is named           | refuse  | services.proxy              | {"endpoint":"https://proxy.example"}                           |
         | the hub port is another          | refuse  | services.monitoring.hubPort | 8080                                                           |
         | the release is not a version     | refuse  | ubuntu.release              | "latest"                                                       |
