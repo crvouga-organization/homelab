@@ -31,6 +31,8 @@ What it deletes:
   * whole directories of the host /var/tmp matching a --scratch pattern
     (verification runs, agent session scratchpads) that
     the worker owns, nothing changed for --scratch-hours and no process uses;
+  * Git's own lock files from before the machine started (Linux): a power cut
+    leaves them, and what needs the lock fails until they are gone;
   * whole children of each --cache-root directory (~/.cache, and
     ~/Library/Caches on macOS) beyond --home-cache-mib, oldest first;
   * tool versions no mise configuration uses (--mise, run as --user).
@@ -107,6 +109,16 @@ GIT = ['git', '-c', 'safe.directory=*',
        '-c', 'maintenance.autoDetach=false', '-c', 'gc.autoDetach=false',
        '-c', 'pack.threads=1', '-c', 'pack.windowMemory=64m']
 
+
+# What Git locks by making a file, in a repository and in each of its
+# worktrees. Other tools keep .lock files there too, open and however old.
+GIT_LOCKS = (
+    '*HEAD.lock', '*MERGE*.lock', 'config*.lock', 'gc.*.lock', 'index*.lock',
+    'packed-refs.lock', 'shallow.lock', 't3-checkpoint-index-*.lock',
+    'info/*.lock', 'logs/**/*.lock', 'refs/**/*.lock', 'reftable/*.lock',
+    'rebase-*/*.lock', 'sequencer/*.lock', 'objects/*.lock',
+    'objects/info/**/*.lock', 'objects/pack/multi-pack-index*.lock',
+)
 
 OPERATION_FAILURES = 0
 
@@ -1510,7 +1522,37 @@ def expire_packs(common, opened, cutoff, dry, limit=None, uid=None):
     return count, size
 
 
-def collect_git_temps(checkouts, opened, cutoff, dry_run):
+def repositories(checkouts):
+    """The Git directory each repository keeps for all its worktrees."""
+    found = {git_line(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+             for checkout in checkouts}
+    return [Path(common) for common in sorted(filter(None, found)) if is_real_dir(common)]
+
+
+def boot_time(proc):
+    """When this machine started, or None where /proc does not say."""
+    try:
+        with open(os.path.join(proc, 'stat')) as lines:
+            return next((int(line.split()[1]) for line in lines if line.startswith('btime ')), None)
+    except OSError:
+        return None
+
+
+def remove_abandoned_locks(commons, booted, dry_run):
+    """Git's locks from before the boot. Git makes the file to take the lock,
+    so nothing that runs now can hold one of those."""
+    for admin in (admin for common in commons for admin in (common, *common.glob('worktrees/*'))):
+        for path in (path for name in GIT_LOCKS for path in admin.glob(name)):
+            try:
+                info = path.lstat()
+            except OSError:
+                continue  # A command that runs now has just let go of it.
+            if stat.S_ISREG(info.st_mode) and info.st_mtime < booted:
+                unlink(path, dry_run)
+                log(event='git_lock_removed', lock=str(path), dry_run=dry_run)
+
+
+def collect_git_temps(commons, opened, cutoff, dry_run):
     """Only stale, unopened regular tmp_pack files in real Git object stores.
 
     A repository with an open temporary pack or a Git lock is active: keep
@@ -1520,14 +1562,9 @@ def collect_git_temps(checkouts, opened, cutoff, dry_run):
         log(event='git_temp_unobserved')
         return 0
     freed = 0
-    seen = set()
-    for checkout in checkouts:
-        common = git_line(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-        if not common or common in seen or not is_real_dir(common):
-            continue
-        seen.add(common)
+    for common in commons:
         try:
-            _, size = expire_packs(Path(common), opened, cutoff, dry_run)
+            _, size = expire_packs(common, opened, cutoff, dry_run)
             freed += size
         except OSError:
             log(event='git_temp_unobserved')
@@ -1666,7 +1703,11 @@ def main(argv):
             checkouts.extend(find_checkouts(os.path.join(home, root), args.max_depth))
         for current in args.current:
             checkouts.extend(find_checkouts(os.path.realpath(os.path.join(home, current)), args.max_depth))
-        categories['git_temps'] = collect_git_temps(checkouts, open_files(args.proc, args.lsof),
+        commons = repositories(checkouts)
+        booted = boot_time(args.proc)
+        if booted:
+            remove_abandoned_locks(commons, booted, args.dry_run)
+        categories['git_temps'] = collect_git_temps(commons, open_files(args.proc, args.lsof),
                                                     now - args.git_temp_hours * HOUR, args.dry_run)
     generations = {}
     freed = collect_checkouts(home, idle, args.max_depth, busy, now, args.dry_run)

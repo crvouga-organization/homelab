@@ -421,6 +421,12 @@ makes the same repair before it installs what it lacks, whoever started the
 run, waiting up to two minutes for a package process that holds the lock;
 only a database still inconsistent stops it with `DPKG_INTERRUPTED`.
 
+A Git command cut off by a power loss leaves its lock file behind, and from
+then on every command that needs that lock fails; a fetch says that a
+`reference already exists`. Within about ten minutes of a start the disk GC
+removes Git's own lock files from before the boot: nothing that runs now can
+hold one of those. Newer locks and those of other tools stay.
+
 Health does not mutate configuration, renew tokens, log in, install software, or
 make billable inference requests. It audits the immutable desired worker deployment,
 not an unrelated developer branch. Every declared worker must be enrolled and

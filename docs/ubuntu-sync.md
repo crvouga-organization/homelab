@@ -732,6 +732,8 @@ when expiring temporary packs. Known markers must be unopened and at least
 different hostname requires a local block device. The sweep leaves these
 markers intact. Git locks such as `index.lock`, unknown locks and Git
 operations still protect the store. Checkout removal keeps all lock checks.
+Before all this the regular collector removes
+[the locks a power loss left behind](worker-contract.md#package-pins-and-security-updates).
 
 T3 cleanup requires old terminal evidence for every owner. Cache cleanup
 covers ignored `node_modules`, `.turbo`, `.next`, `.vite` and `.parcel-cache`

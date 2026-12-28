@@ -969,6 +969,26 @@ Given(
   }
 );
 
+Given('the checkout holds these lock files:', (world, table: DataTable) => {
+  const state = collector(world);
+  state.options.push('--git-temp-hours', '1');
+  for (const row of table.hashes()) {
+    const path = join(state.repo, row['file']!);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '');
+    const made = new Date(Date.now() - Number(row['minutes old']) * 60_000);
+    utimesSync(path, made, made);
+  }
+});
+
+Given('the machine started {int} minutes ago', (world, minutes: number) => {
+  const started = Math.floor(Date.now() / 1000) - minutes * 60;
+  writeFileSync(
+    join(collector(world).proc, 'stat'),
+    `cpu  1 0 1 9 0 0 0 0 0 0\nbtime ${started}\nprocesses 42\n`
+  );
+});
+
 const fetchResults = new WeakMap<
   BootstrapWorld,
   { success: boolean; fetches: number; limit: number }
