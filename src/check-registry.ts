@@ -537,6 +537,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot with a fallback kernel, connectivity self-healing watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
   'worker:kernel':
     'No kernel update failed to start, so GRUB did not fall back to an older kernel.',
+  'worker:mounts': 'Every filesystem of /etc/fstab is mounted.',
   'worker:wifi-powersave':
     'NetworkManager disables Wi-Fi power saving and runtime power_save is off on active Wi-Fi interfaces.',
   'worker:performance':

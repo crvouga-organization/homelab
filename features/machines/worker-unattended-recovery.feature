@@ -18,9 +18,11 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | cat /etc/systemd/system.conf.d/60-personal-fleet.conf                             | prints [Manager]\nRuntimeWatchdogSec=60s\nRebootWatchdogSec=5min                                           |
         | cat /sys/class/watchdog/watchdog0/state                                           | prints active                                                                                              |
         | test -f /etc/default/grub                                                         | succeeds                                                                                                   |
-        | cat /etc/default/grub.d/60-personal-fleet.cfg                                     | prints GRUB_RECORDFAIL_TIMEOUT=3\nGRUB_DISABLE_SUBMENU=true\nGRUB_CMDLINE_LINUX="fsck.repair=yes panic=10" |
+        | cat /etc/default/grub.d/60-personal-fleet.cfg                                     | prints GRUB_RECORDFAIL_TIMEOUT=3\nGRUB_DISABLE_SUBMENU=true\nGRUB_CMDLINE_LINUX="fsck.repair=yes panic=10 rd.shell=0 rd.emergency=reboot" |
         | test -x /etc/grub.d/09_personal-fleet                                             | succeeds                                                                                                   |
         | systemctl is-enabled personal-fleet-boot-healthy.service                          | prints enabled                                                                                             |
+        | systemctl show local-fs.target --property=OnFailure --value                       | succeeds                                                                                                   |
+        | systemctl is-enabled personal-fleet-emergency-reboot.timer                        | prints enabled                                                                                             |
         | systemctl is-active personal-fleet-connectivity-watchdog.timer                    | prints active                                                                                              |
         | test -r /usr/local/lib/personal-fleet/connectivity-watchdog.py                    | succeeds                                                                                                   |
         | systemctl show ssh.service --property=OOMScoreAdjust --value                      | prints -1000                                                                                               |
@@ -63,10 +65,13 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | systemd watchdog      | cat /etc/systemd/system.conf.d/60-personal-fleet.conf                         | fails         | systemd-watchdog          |
         | armed watchdog        | cat /sys/class/watchdog/watchdog0/state                                       | prints inactive | hardware-watchdog       |
         | GRUB unattended boot  | cat /etc/default/grub.d/60-personal-fleet.cfg                                 | fails         | grub-unattended-boot      |
-        | reboot on early panic | cat /etc/default/grub.d/60-personal-fleet.cfg                                 | prints GRUB_RECORDFAIL_TIMEOUT=3\nGRUB_DISABLE_SUBMENU=true\nGRUB_CMDLINE_LINUX="fsck.repair=yes" | grub-unattended-boot |
-        | flat boot menu        | cat /etc/default/grub.d/60-personal-fleet.cfg                                 | prints GRUB_RECORDFAIL_TIMEOUT=3\nGRUB_CMDLINE_LINUX="fsck.repair=yes panic=10" | grub-unattended-boot |
+        | reboot on early panic | cat /etc/default/grub.d/60-personal-fleet.cfg                                 | prints GRUB_RECORDFAIL_TIMEOUT=3\nGRUB_DISABLE_SUBMENU=true\nGRUB_CMDLINE_LINUX="fsck.repair=yes rd.shell=0 rd.emergency=reboot" | grub-unattended-boot |
+        | reboot on a lost root | cat /etc/default/grub.d/60-personal-fleet.cfg                                 | prints GRUB_RECORDFAIL_TIMEOUT=3\nGRUB_DISABLE_SUBMENU=true\nGRUB_CMDLINE_LINUX="fsck.repair=yes panic=10" | grub-unattended-boot |
+        | flat boot menu        | cat /etc/default/grub.d/60-personal-fleet.cfg                                 | prints GRUB_RECORDFAIL_TIMEOUT=3\nGRUB_CMDLINE_LINUX="fsck.repair=yes panic=10 rd.shell=0 rd.emergency=reboot" | grub-unattended-boot |
         | fallback kernel       | test -x /etc/grub.d/09_personal-fleet                                         | fails         | kernel-fallback           |
         | report of a good boot | systemctl is-enabled personal-fleet-boot-healthy.service                      | fails         | kernel-fallback           |
+        | boot without a disk   | systemctl show local-fs.target --property=OnFailure --value                   | prints emergency.target | emergency-mode  |
+        | end of emergency mode | systemctl is-enabled personal-fleet-emergency-reboot.timer                    | fails         | emergency-mode            |
         | connectivity watchdog | systemctl is-active personal-fleet-connectivity-watchdog.timer                | fails         | connectivity-watchdog     |
         | ssh OOM protection    | systemctl show ssh.service --property=OOMScoreAdjust --value                  | prints 0      | oom-protection-ssh        |
         | tailscaled OOM guard  | systemctl show tailscaled.service --property=OOMScoreAdjust --value           | prints 0      | oom-protection-tailscaled |
@@ -94,6 +99,30 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | gave up on the newest kernel   | prints homelab_failed=7.0.0-57-generic                          | warns   | WORKER_KERNEL_FALLBACK: kernel 7.0.0-57-generic did not come up, so 7.0.0-56-generic runs until the next kernel update. |
         | gave up on the one now running | prints homelab_failed=7.0.0-56-generic                          | passes  | No kernel failed to start; 7.0.0-56-generic runs.                                                                       |
         | does not exist                 | fails                                                           | passes  | No kernel failed to start; 7.0.0-56-generic runs.                                                                       |
+
+  Rule: A disk that is not mounted is named, for the worker boots without it
+
+    systemd used to end such a boot at a console, waiting for a password. It
+    now goes on to SSH and calls the machine healthy, so only this check says
+    that a disk is missing.
+
+    Scenario Outline: A worker <without> <verdict>
+      Given these commands answer:
+        | command                                                   | answer             |
+        | findmnt --json --output TARGET,OPTIONS --fstab --evaluate | prints <declared>  |
+        | findmnt --json --output TARGET,OPTIONS --kernel --list    | <mounted>          |
+      When the mounts of the worker are checked
+      Then the check <verdict>
+      And the summary of the check contains "<summary>"
+
+      Examples:
+        | without                       | verdict | summary                                                           | mounted                                                                           | declared                                                                                                                        |
+        | with every disk it declares   | passes  | Every filesystem of /etc/fstab is mounted.                        | prints {"filesystems":[{"target":"/"},{"target":"/boot/efi"},{"target":"/data"}]} | {"filesystems":[{"target":"/","options":"defaults"},{"target":"/boot/efi"},{"target":"/data/","options":"defaults,nofail"}]}    |
+        | without one it may do without | warns   | WORKER_MOUNT_MISSING: /data of /etc/fstab not mounted.            | prints {"filesystems":[{"target":"/"},{"target":"/boot/efi"}]}                    | {"filesystems":[{"target":"/","options":"defaults"},{"target":"/boot/efi"},{"target":"/data/","options":"defaults,nofail"}]}    |
+        | without one it needs          | fails   | WORKER_MOUNT_MISSING: /boot/efi of /etc/fstab not mounted.        | prints {"filesystems":[{"target":"/"},{"target":"/data"}]}                        | {"filesystems":[{"target":"/","options":"defaults"},{"target":"/boot/efi"},{"target":"/data/","options":"defaults,nofail"}]}    |
+        | without either                | fails   | WORKER_MOUNT_MISSING: /boot/efi, /data of /etc/fstab not mounted. | prints {"filesystems":[{"target":"/"}]}                                           | {"filesystems":[{"target":"/","options":"defaults"},{"target":"/boot/efi"},{"target":"/data/","options":"defaults,nofail"}]}    |
+        | with swap and a disk on call  | passes  | Every filesystem of /etc/fstab is mounted.                        | prints {"filesystems":[{"target":"/"}]}                                           | {"filesystems":[{"target":"/","options":"defaults"},{"target":"none","options":"sw"},{"target":"/backup","options":"noauto"}]}  |
+        | whose mounts are not listed   | warns   | WORKER_MOUNTS_UNMEASURED                                          | fails                                                                             | {"filesystems":[{"target":"/","options":"defaults"}]}                                                                           |
 
   Rule: The connectivity watchdog self-heals wedged networking without reboot loops
 

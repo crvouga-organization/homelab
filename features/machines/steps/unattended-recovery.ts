@@ -5,6 +5,7 @@ import {
   kernelCheck,
   unattendedRecoveryCheck,
 } from '../../../src/unattended-recovery';
+import { mountsCheck } from '../../../src/worker-mounts';
 import { machines, temporary, type MachinesWorld } from './world';
 
 const { Given, When, Then } = machines;
@@ -56,6 +57,10 @@ When('the unattended recovery of the worker is checked', async (world) => {
 
 When('the kernel of the worker is checked', async (world) => {
   world.checks = [await kernelCheck(world.commands.run)];
+});
+
+When('the mounts of the worker are checked', async (world) => {
+  world.checks = [await mountsCheck(world.commands.run)];
 });
 
 Then(
