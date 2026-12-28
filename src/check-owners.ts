@@ -100,6 +100,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
       'The operator manages the worker’s upstream network, DNS and default routes.',
   },
   { pattern: 'worker:kernel', manual: HARDWARE },
+  {
+    pattern: 'worker:mounts',
+    manual:
+      'A disk that cannot be mounted is gone, damaged or no longer declared right: the operator repairs or replaces it, or corrects /etc/fstab.',
+  },
   { pattern: 'worker:power-loss-recovery', repair: 'power' },
   { pattern: 'worker:wifi-powersave', repair: 'power' },
   { pattern: 'worker:performance', repair: 'power' },

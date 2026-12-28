@@ -87,9 +87,12 @@ async function hasGrubUnattendedBoot(run: Runner): Promise<boolean> {
       `GRUB_RECORDFAIL_TIMEOUT=${grubTimeoutSeconds}`,
       'GRUB_DISABLE_SUBMENU=true',
     ].every((line) => grub.stdout.split('\n').includes(line)) &&
-    ['fsck.repair=yes', `panic=${kernelPanicSeconds}`].every((option) =>
-      grub.stdout.includes(option)
-    )
+    [
+      'fsck.repair=yes',
+      `panic=${kernelPanicSeconds}`,
+      'rd.shell=0',
+      'rd.emergency=reboot',
+    ].every((option) => grub.stdout.includes(option))
   );
 }
 
@@ -102,6 +105,24 @@ async function hasKernelFallback(run: Runner): Promise<boolean> {
   const script = await run(['test', '-x', grubScript]);
   const reports = await run(['systemctl', 'is-enabled', unit]);
   return script.ok && reports.ok;
+}
+
+/** A disk that cannot be mounted does not end the boot in emergency mode, and
+ * what does end there restarts. */
+async function leavesEmergencyMode(run: Runner): Promise<boolean> {
+  const disks = await run([
+    'systemctl',
+    'show',
+    'local-fs.target',
+    '--property=OnFailure',
+    '--value',
+  ]);
+  const restarts = await run([
+    'systemctl',
+    'is-enabled',
+    policy.unattendedRecovery.emergencyMode.timer,
+  ]);
+  return disks.ok && disks.stdout.trim() === '' && restarts.ok;
 }
 
 async function hasConnectivityWatchdog(run: Runner): Promise<boolean> {
@@ -169,6 +190,7 @@ export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
   if (!(await hasHardwareWatchdog(run))) missing.push('hardware-watchdog');
   if (!(await hasGrubUnattendedBoot(run))) missing.push('grub-unattended-boot');
   if (!(await hasKernelFallback(run))) missing.push('kernel-fallback');
+  if (!(await leavesEmergencyMode(run))) missing.push('emergency-mode');
   if (!(await hasConnectivityWatchdog(run)))
     missing.push('connectivity-watchdog');
   if (!(await hasGitDurability(run))) missing.push('git-durability');
