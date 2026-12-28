@@ -32,7 +32,7 @@ import {
 } from './worker-features';
 import { detectMachineClass, type MachineClass } from './machine/machine-class';
 import { fleet } from './fleet-config';
-import { rebootsWhileBusy } from './definition';
+import { rebootsWhileBusy, type WorkerPower } from './definition';
 import { compareDebianVersions } from './platform/debian-version';
 import { packagePins, ubuntuRelease } from './platform/ubuntu-release';
 import type { Check, Runner } from './types';
@@ -114,7 +114,7 @@ export async function workerHostChecks(
   user: string,
   run: Runner,
   features: WorkerFeatures = DEFAULT_FEATURES,
-  powerRecoveryNote?: string
+  power: WorkerPower = {}
 ): Promise<Check[]> {
   const audit = await auditUbuntu(run);
   const off = partsOff(features);
@@ -186,7 +186,7 @@ export async function workerHostChecks(
     ...(await recoveryChecks(run, {
       machine,
       virtualization,
-      ...(powerRecoveryNote ? { note: powerRecoveryNote } : {}),
+      ...power,
     }))
   );
   checks.push(...(await verifyUbuntuBoot(user, run, machine)));
@@ -196,7 +196,7 @@ export async function workerHostChecks(
 
 async function recoveryChecks(
   run: Runner,
-  host: { machine: MachineClass; virtualization: string; note?: string }
+  host: { machine: MachineClass; virtualization: string } & WorkerPower
 ): Promise<Check[]> {
   const checks: Check[] = [];
   const t3 = await run([
@@ -239,9 +239,9 @@ async function recoveryChecks(
     host.machine === 'virtual'
       ? notApplicable(
           'worker:power-loss-recovery',
-          `a virtual machine (${host.virtualization}) has no firmware its guest can read, and its provider restarts it after a power loss${host.note ? ` (${host.note})` : ''}`
+          `a virtual machine (${host.virtualization}) has no firmware its guest can read, and its provider restarts it after a power loss${host.powerRecoveryNote ? ` (${host.powerRecoveryNote})` : ''}`
         )
-      : await powerRecoveryCheck(run)
+      : await powerRecoveryCheck(run, host.powerLossTest)
   );
   checks.push(await wifiPowerSaveCheck(run));
   checks.push(await workerEgressCheck(run));

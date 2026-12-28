@@ -84,7 +84,7 @@ When(
         'dev',
         world.commands.run,
         { containers: true },
-        note
+        { powerRecoveryNote: note }
       )
     );
   }

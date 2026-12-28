@@ -81,6 +81,10 @@ export interface MachineDefinition {
    * machine, such as "provider restarts instances"; shown with
    * worker:power-loss-recovery, which does not apply to one. */
   powerRecoveryNote?: string;
+  /** The last time somebody cut this machine's power and it came back by
+   * itself: worker:power-loss-recovery passes on it where Linux cannot read
+   * the firmware's setting. */
+  powerLossTest?: PowerLossTest;
   network?: {
     tailscaleName: string;
     user: string;
@@ -100,6 +104,19 @@ export interface MachineDefinition {
    */
   origin?: 'records';
 }
+export interface PowerLossTest {
+  /** The day, `YYYY-MM-DD`. */
+  date: string;
+  /** The firmware version it was made with, as the check prints it: an update
+   * can reset the setting. Absent where Linux reads none. */
+  firmware?: string;
+}
+/** What fleet.json says about a worker's power. */
+export type WorkerPower = Pick<
+  MachineDefinition,
+  'powerRecoveryNote' | 'powerLossTest'
+>;
+export const FIRMWARE_VERSION = /^[\w.()+ -]{1,64}$/;
 export interface WorkerBilling {
   /** The declared cost of one hour of running. No pricing API is asked. */
   hourlyRate: number;
@@ -559,6 +576,7 @@ function worker(value: unknown, path: string): MachineDefinition {
       'agentSessionLimit',
       'backgroundActivity',
       'powerRecoveryNote',
+      'powerLossTest',
       'renamedFrom',
       'labels',
       'billing',
@@ -613,14 +631,47 @@ function worker(value: unknown, path: string): MachineDefinition {
       : { features: features(fields['features'], `${path}.features`) }),
     ...sessionLimit(fields, path),
     ...backgroundActivity(fields, path),
-    ...(fields['powerRecoveryNote'] === undefined
+    ...power(fields, path),
+  };
+}
+/** What brings a worker back after a power loss, where no check can tell. */
+function power(fields: Record<string, unknown>, path: string): WorkerPower {
+  const note = fields['powerRecoveryNote'];
+  const test = fields['powerLossTest'];
+  return {
+    ...(note === undefined
       ? {}
       : {
           powerRecoveryNote: text(
-            fields['powerRecoveryNote'],
+            note,
             /^[^\n\r]{1,120}$/,
             `${path}.powerRecoveryNote`,
             'one line of at most 120 characters'
+          ),
+        }),
+    ...(test === undefined
+      ? {}
+      : { powerLossTest: powerLossTest(test, `${path}.powerLossTest`) }),
+  };
+}
+function powerLossTest(value: unknown, path: string): PowerLossTest {
+  const fields = object(value, path);
+  keys(fields, ['date', 'firmware'], path);
+  return {
+    date: text(
+      fields['date'],
+      /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/,
+      `${path}.date`,
+      'the day of the test, YYYY-MM-DD'
+    ),
+    ...(fields['firmware'] === undefined
+      ? {}
+      : {
+          firmware: text(
+            fields['firmware'],
+            FIRMWARE_VERSION,
+            `${path}.firmware`,
+            'the firmware version worker:power-loss-recovery prints'
           ),
         }),
   };

@@ -26,8 +26,9 @@ Feature: What a virtual machine does not have is not applicable to it
       Given every command fails
       And the command "systemd-detect-virt" prints "none␊"
       When the host of a worker whose declared note is "provider restarts instances" is checked
-      Then the check "worker:power-loss-recovery" is skipped
-      And the summary of the check "worker:power-loss-recovery" mentions "not observable"
+      Then the check "worker:power-loss-recovery" warns
+      And the summary of the check "worker:power-loss-recovery" mentions "POWER_LOSS_RECOVERY_UNTESTED"
+      And a command line contains "fwupdmgr"
 
   Rule: A virtual machine has no lid; its sleep masks are still checked
 

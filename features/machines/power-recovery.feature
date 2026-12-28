@@ -18,11 +18,16 @@ Feature: A physical worker is configured to power on after a power loss
     Then NetworkManager Wi-Fi power saving is disabled in a drop-in that sorts after Ubuntu's default
 
   @ansible @slow
-  Scenario Outline: Physical firmware selection uses the configured values without changing the machine
-    When the physical worker selects firmware setting "RestoreACPowerLoss" from "Power Off" to "Power On" in <mode> mode
+  Scenario Outline: The best value the firmware offers is selected, without changing the machine
+    When the physical worker selects firmware setting "RestoreACPowerLoss" from "<from>" to "<to>" in <mode> mode
     Then firmware selection succeeds without changing the machine
 
     Examples:
-      | mode  |
-      | check |
-      | apply |
+      | from       | to         | mode  |
+      | Power Off  | Power On   | check |
+      | Power Off  | Power On   | apply |
+
+    Examples: Restoring the last state beats staying off, and nothing else
+      | from       | to         | mode  |
+      | Last State | Power On   | apply |
+      | Stay Off   | Last State | apply |

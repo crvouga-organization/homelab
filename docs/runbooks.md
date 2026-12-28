@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 617 codes; 136 need a person.
+There are 619 codes; 138 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -33,6 +33,8 @@ There are 617 codes; 136 need a person.
 - `UBUNTU_ARCHITECTURE_UNSUPPORTED`: ubuntu architecture unsupported. **Needs a person.**
 - `WORKER_ENVIRONMENT_UNSUPPORTED`: worker environment unsupported: a container or WSL2. **Needs a person.**
 - `POWER_LOSS_RECOVERY_UNSET`: the firmware exposes a recognized restore-after-AC-loss setting and it is not set to power on. `homelab converge` sets it; the firmware applies it at the next boot, which `worker:reboot` reports. A virtual machine is restarted by its provider and the check does not apply.
+- `POWER_LOSS_RECOVERY_UNTESTED`: a warning: Linux cannot read whether the firmware powers this machine on after an outage, and `fleet.json` records no test. Test it once (`docs/operations.md`, “Test that a worker comes back after an outage”). Until then somebody may have to press its power button. **Needs a person.**
+- `POWER_LOSS_RECOVERY_FIRMWARE_UPDATED`: a warning: the firmware is not the version the recorded test was made with, and an update can reset the setting. Look at the setting, repeat the test and record it with the new version. **Needs a person.**
 - `UNATTENDED_RECOVERY_INCOMPLETE`: one or more unattended remote-server recovery mechanisms are missing on the worker (kernel panic/oops/softlockup auto-reboot, systemd hardware watchdog drop-in, a watchdog device systemd has armed (`hardware-watchdog`: on an AMD worker the `sp5100_tco` driver Ubuntu blacklists, loaded by `personal-fleet-hardware-watchdog.service`), GRUB recordfail timeout, flat menu, `fsck.repair=yes`, `panic=`, `rd.shell=0` and `rd.emergency=reboot` (`grub-unattended-boot`), the start of an older kernel when the newest does not come up (`kernel-fallback`), a boot that goes on without a missing disk and restarts out of emergency mode (`emergency-mode`), connectivity self-healing watchdog timer, `core.fsync` and `core.fsyncMethod` in `/etc/gitconfig` (`git-durability`), or `OOMScoreAdjust=-1000` on `ssh` and `tailscaled`). Run `homelab converge` to apply the Ubuntu baseline, then rerun `homelab check --workers`.
 - `WORKER_LAN_KEY_MISSING`: a warning: the worker's `~/.ssh/authorized_keys` holds no key, so nobody could log in over the local network while Tailscale is down (`docs/operations.md`, “Reach a worker while Tailscale is down”). With `nativeSsh`, `homelab converge` from the manager authorises its `~/.ssh/id_ed25519.pub`; make one there first if it has none (`ssh-keygen -t ed25519`). Otherwise add a public key of yours on the worker.
 - `WORKER_KERNEL_FALLBACK`: a warning: two starts of the newest kernel did not come up, so GRUB starts an older one (`docs/operations.md`, “A kernel update that does not start”). Nothing is broken now, and the next kernel update is tried by itself. Repeated power cuts during a start can also cause it. To try the skipped kernel again, run `sudo grub-editenv /boot/grub/grubenv unset homelab_failed` on the worker and reboot it when no agent turn is running.

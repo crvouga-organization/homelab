@@ -27,7 +27,7 @@ Feature: converge prints a short report that is the same every time
       Given the worker "w1", online and applied at "abc" after 10 ms, reports:
         | check          | status | summary              |
         | ubuntu:disk-gc | skip   | DISK_GC_NOT_REPORTED |
-        | worker:power-loss-recovery | skip | Firmware setting unavailable. |
+        | worker:clock   | skip   | CLOCK_UNOBSERVED     |
       And the worker "w2", online and applied at "abc" after 10 ms, reports:
         | check          | status | summary              |
         | ubuntu:disk-gc | skip   | DISK_GC_NOT_REPORTED |
@@ -43,7 +43,6 @@ Feature: converge prints a short report that is the same every time
       And each worker retains 3 earlier observations
       And the printed report names "DISK_GC_NOT_REPORTED" 1 time
       And the printed report contains "3 skipped   2 not applicable"
-      And the printed report contains "Firmware settings unavailable on this hardware"
 
   Rule: Plain output is greppable
 

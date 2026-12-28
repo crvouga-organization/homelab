@@ -1,3 +1,4 @@
+import type { WorkerPower } from '../definition';
 import type { Check, Runner } from '../types';
 import type { WorkerFeatures } from '../worker-features';
 
@@ -62,11 +63,11 @@ export interface WorkerPlatform {
   /** Checks: the measured host evidence of a worker of this platform,
    * read-only, run on the worker itself. What its declared features leave
    * out is not applicable; so is a physical machine's power recovery on a
-   * virtual one, which `powerRecoveryNote` may say who provides. */
+   * virtual one. `power` is what fleet.json says about it. */
   hostChecks(
     user: string,
     run: Runner,
     features?: WorkerFeatures,
-    powerRecoveryNote?: string
+    power?: WorkerPower
   ): Promise<Check[]>;
 }

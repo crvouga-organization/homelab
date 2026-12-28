@@ -144,6 +144,7 @@ tunnel, pair a worker or renew authorization.
 | `worker:reboot-pending`      | `/var/run/reboot-required` exists: warns with its age, fails after `rebootPendingFailDays`. Reboot when no agent turn is running.                                                                                                                                                                                                                  |
 | `worker:kernel`              | The kernel GRUB gave up on after two starts that did not come up: warns with its version while an older one runs. See [below](#a-kernel-update-that-does-not-start).                                                                                                                                                                               |
 | `worker:mounts`              | Every filesystem of `/etc/fstab` against what is mounted: fails for one that is not, warns when it is marked `nofail`. See [below](#a-disk-that-cannot-be-mounted).                                                                                                                                                                                |
+| `worker:power-loss-recovery` | The firmware's restore-after-AC-loss setting where Linux can read it. Elsewhere the power-loss test recorded in `fleet.json`: warns without one, and once the firmware was updated since. See [below](#test-that-a-worker-comes-back-after-an-outage).                                                                                             |
 | `worker:updates-pending`     | Checks the last scheduled package list refresh, even when `apt-get -s dist-upgrade` lists no Ubuntu updates. If updates are pending, also checks the last unattended upgrade. Both use `updates.pendingFailDays`.                                                                                                                                  |
 | `tailscale:key-expiry`       | The node key expiry Tailscale reports: warns 14 days ahead, fails 3 days ahead. See [Tailscale key expiry](#tailscale-key-expiry).                                                                                                                                                                                                                 |
 | `manager:release`            | `sw_vers` against `minimumMajorVersion` in `ansible/macos/policy.json`.                                                                                                                                                                                                                                                                            |
@@ -233,6 +234,35 @@ Whatever else ends in emergency mode restarts after
 `unattendedRecovery.emergencyMode.rebootAfterMinutes`, unless the boot is
 finished by then. The console says so above its prompt. Before a repair that
 takes longer, run `systemctl stop personal-fleet-emergency-reboot.timer` there.
+
+### Test that a worker comes back after an outage
+
+After an outage a machine waits for its power button, unless its firmware
+powers it on. `converge` sets that where the firmware lets Linux. Most does
+not, and then Linux cannot read the setting either, so
+`worker:power-loss-recovery` warns until you have tried it once on each
+physical worker:
+
+1. In the firmware, choose to power on after an AC loss. The setting is called
+   “Restore on AC Power Loss”, “AC Back” or “State After G3”. Many AMD boards
+   have it under Advanced → AMD CBS → FCH Common Options → Ac Power Loss
+   Options → Ac Loss Control. Choose “Power On” or “Always On”, not the last
+   state: that leaves a worker off which was shut down before the outage ended.
+2. When no agent works on it, shut the worker down
+   (`sudo systemctl poweroff`) and unplug it for half a minute.
+3. Plug it in and do not touch its power button. It must answer
+   `homelab check --workers` within a few minutes.
+4. Record the day on that worker in `fleet.json`, as the check prints it, and
+   run `homelab converge`:
+
+   ```json
+   "powerLossTest": { "date": "2026-12-28", "firmware": "1.03" }
+   ```
+
+A firmware update can reset the setting, so the check asks for another test
+once the version differs. A Mac has the setting only in macOS
+(`sudo pmset -a autorestart 1`). It is about a power failure, so unplug a Mac
+while it runs instead of shutting it down first.
 
 ### Maintenance reboots
 
