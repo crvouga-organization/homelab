@@ -13,6 +13,7 @@ import time
 import re
 import urllib.request
 
+import boot_fixture
 import soak_fixture
 from vm_fixture import memory_fixture_ready, validate_fixture_paths
 
@@ -22,6 +23,9 @@ BOOTSTRAP = MODE == 'bootstrap'
 # What runs on a converged worker, after one apply. Applying it again is what
 # `baseline` tests; both in one guest take longer than a night's job may.
 RUNTIME = MODE == 'runtime'
+# What a converged worker survives at boot without anyone at its console
+# (boot_fixture.py), after one apply: it damages the guest it runs in.
+BOOT = MODE == 'boot'
 # A worker converged from an Ubuntu Desktop image ends headless: the guest
 # installs the desktop first, several GiB and a graphical login on QEMU's
 # virtual display. Opt in with FLEET_TEST_DESKTOP=1.
@@ -435,6 +439,12 @@ test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
             t3 = test_headless(ssh)
             assert t3, 'the desktop image test requires the verified T3 build'
             test_desktop_image(ssh, command, fixture_setup)
+            return
+        if BOOT:
+            def restart():
+                nonlocal vm
+                vm = power_cycle(vm, log)
+            boot_fixture.test_fallback_kernel(ssh, run, wait_for, restart)
             return
         if not RUNTIME:
             test_reapply(ssh, command)

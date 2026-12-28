@@ -99,6 +99,7 @@ export const CHECK_OWNERS: CheckOwner[] = [
     manual:
       'The operator manages the worker’s upstream network, DNS and default routes.',
   },
+  { pattern: 'worker:kernel', manual: HARDWARE },
   { pattern: 'worker:power-loss-recovery', repair: 'power' },
   { pattern: 'worker:wifi-powersave', repair: 'power' },
   { pattern: 'worker:performance', repair: 'power' },

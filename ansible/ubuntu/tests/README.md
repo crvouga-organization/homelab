@@ -12,6 +12,7 @@ and before every release:
 ```sh
 bun ansible/ubuntu/tests/run-vm.ts baseline    # applying the baseline, again and after drift
 bun ansible/ubuntu/tests/run-vm.ts runtime     # what runs on a converged worker
+bun ansible/ubuntu/tests/run-vm.ts boot        # broken kernels and power cuts, with nobody at the console
 bun ansible/ubuntu/tests/run-vm.ts bootstrap   # the full SSH bootstrap of HEAD
 ```
 
@@ -33,9 +34,10 @@ Add `-e FLEET_TEST_DESKTOP=1` to run the desktop image scenario.
 It starts from a converged worker, installs a graphical desktop in the
 guest and boots it to its display manager, then converges again and checks
 the worker ends headless. The Ubuntu VM workflow's desktop option runs this scenario in a separate
-job alongside baseline, runtime and bootstrap, each with a 30-minute limit.
-`baseline` and `runtime` each converge their own guest: the repeated applies
-and the reboots, T3 and pressure tests do not fit that limit in one.
+job alongside baseline, runtime, boot and bootstrap, each with a 30-minute limit.
+`baseline`, `runtime` and `boot` each converge their own guest: the repeated
+applies, the reboots, T3 and pressure tests and the damaged boots do not fit
+that limit in one.
 
 The harness downloads the latest nightly T3 server archive and verifies the
 Ubuntu image against its pin and the T3 archive against the release digest. It generates
@@ -113,6 +115,11 @@ The tracked test covers:
   server's state database. After an unclean power cycle on the same disk,
   the loopback API answers on a new boot, the production readiness probe
   records a time within the declared boot limit, and T3 state is preserved.
+- With `boot` (`boot_fixture.py`), a converged guest whose power is cut after
+  each kernel update. One that panics at every start gives way after two
+  starts to the last kernel that came up, and is skipped at the next power
+  cut; the update after it is tried; and one GRUB cannot load gives way in the
+  same start. A stand-in service replaces Tailscale.
 - With `FLEET_TEST_DESKTOP=1`, a worker from a Desktop image: the guest
   installs `ubuntu-desktop-minimal` and boots to its display manager with the
   T3 server answering. The baseline then boots it to `multi-user.target`,

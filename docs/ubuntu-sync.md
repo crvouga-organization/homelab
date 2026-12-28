@@ -320,7 +320,8 @@ On a physical worker it also sets the recognized restore-after-AC-loss
 firmware setting when the firmware exposes one (`powerLossRecovery` in
 `ansible/ubuntu/policy.json`, applied by `tasks/power.yml`). The firmware
 applies the value at the next boot; the play never reboots. A virtual
-machine is left to its provider.
+machine is left to its provider. GRUB starts an older kernel when the newest
+[does not come up](operations.md#a-kernel-update-that-does-not-start).
 GNOME lock/idle changes apply to the designated user only. Effective running
 session/logind behavior still needs a maintenance/reboot acceptance check; writing
 a file does not prove logout/reboot survival. The sudoers fragment is validated

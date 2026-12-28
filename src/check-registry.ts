@@ -534,7 +534,9 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'worker:account-password':
     "Root and the developer account have the fleet's one password (account-password-hash); SSH still accepts keys only.",
   'worker:unattended-recovery':
-    'Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot, connectivity self-healing watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
+    'Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot with a fallback kernel, connectivity self-healing watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
+  'worker:kernel':
+    'No kernel update failed to start, so GRUB did not fall back to an older kernel.',
   'worker:wifi-powersave':
     'NetworkManager disables Wi-Fi power saving and runtime power_save is off on active Wi-Fi interfaces.',
   'worker:performance':
@@ -625,6 +627,7 @@ export const ADVISORY_CHECKS = [
   'ubuntu:disk-gc',
   'worker:auto-park',
   'worker:idle',
+  'worker:kernel',
   'worker:outbound-dns',
   'worker:outbound-route',
   'worker:parked-online',
