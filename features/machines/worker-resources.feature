@@ -247,6 +247,12 @@ Feature: A worker's memory and disk guards are measured where they run
     When the resource safety of the worker whose home is "/home/fixture" is measured
     Then the check passes
 
+  Scenario: A disk GC that started within this very second has run
+    systemd dates it to the microsecond, the clock only counts whole seconds.
+    Given the command "busctl get-property … LastTriggerUSec" prints t 100900600000
+    When the resource safety of the worker whose home is "/home/fixture" is measured
+    Then the check passes
+
   Scenario Outline: <what is wrong> fails the worker
     Free space under the floor fails even when every guard runs: the disk GC
     has already removed idle build output and caches, so what is left is work
