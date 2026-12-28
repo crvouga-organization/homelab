@@ -3,7 +3,7 @@
 # min_version is also the mise bootstrap/bootstrap.sh installs on a machine
 # that has none or an older one (a newer one is kept); the mise_*_sha256
 # digests under [vars] move with it (bun bootstrap/pins.ts mise).
-min_version = "2026.12.15"
+min_version = "2026.12.21"
 
 [settings]
 lockfile = true
@@ -92,10 +92,10 @@ TURBO_CACHE_DIR = "{{env.HOME}}/.cache/turbo"
 # mise itself, installed by bootstrap/bootstrap.sh before mise can read this
 # file: the version is min_version above, these are its release archives
 # (SHASUMS256.txt of that release).
-mise_linux_x64_sha256 = "9dc994017cf6af3c8f73cd9ab06539bc76282561259d6b34af4577e36a08eaec"
-mise_linux_arm64_sha256 = "325f3dc74db7a37945af0468d0a37b08af5fa30f29c81b765c53e1d4e812488b"
-mise_macos_x64_sha256 = "c7a732edb8b0bf6756fb5f033e69dc14ae7d7274d1482c8666bdaaa8ad7e2813"
-mise_macos_arm64_sha256 = "faabf95980a7394b976e059c09f95d33cc25ea2f7f896950e3d80103bc8520e4"
+mise_linux_x64_sha256 = "2faaf2ca717f18a97600f3801a168ac8d8de44f0190e529937e0b917b874f132"
+mise_linux_arm64_sha256 = "ecc1d979f75d7d055c3416231582c9322f8327f3597f66a352ce5b240dcfc44d"
+mise_macos_x64_sha256 = "497cfe01f150ff41321adc7fde9044718db98a04039ad01abe016411e1e7b17c"
+mise_macos_arm64_sha256 = "05b0019c653bd3b1581c964a002a3c9719c8010d4b0d478df74658aad9e59d2c"
 # Docker Desktop supplies the macOS engine, Compose and Buildx as one vendor bundle.
 # Official release/checksums: https://docs.docker.com/desktop/release-notes/#4980
 docker_desktop_version = "4.98.0"
