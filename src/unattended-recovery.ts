@@ -175,6 +175,18 @@ async function missingOomProtections(run: Runner): Promise<string[]> {
   return missing;
 }
 
+/** Somebody can log in without Tailscale's own SSH: the firewall lets private
+ * networks reach sshd while Tailscale is down, and sshd takes keys only. */
+async function authorizesKey(run: Runner): Promise<boolean> {
+  // Fails for a file that holds no valid key, or that does not exist.
+  const keys = await run([
+    'sh',
+    '-c',
+    'ssh-keygen -l -f ~/.ssh/authorized_keys',
+  ]);
+  return keys.ok;
+}
+
 /** Measure unattended remote-server recovery settings on an Ubuntu worker:
  * kernel panic/oops/softlockup auto-reboot, systemd hardware watchdog drop-in
  * and a device it is petting,
@@ -202,6 +214,17 @@ export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
       status: 'fail',
       summary: `UNATTENDED_RECOVERY_INCOMPLETE: missing ${missing.join(', ')}.`,
       remedy: REMEDY,
+    };
+  if (!(await authorizesKey(run)))
+    return {
+      id,
+      status: 'warn',
+      summary:
+        'WORKER_LAN_KEY_MISSING: this worker authorises no SSH key, so nobody could log in over the local network while Tailscale is down.',
+      remedy: {
+        action:
+          'Run homelab converge from the manager: with nativeSsh it authorises the key ~/.ssh/id_ed25519.pub of the manager; make one there first if it has none (ssh-keygen -t ed25519). Otherwise add a public key of yours to ~/.ssh/authorized_keys on the worker.',
+      },
     };
 
   return {

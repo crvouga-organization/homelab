@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 616 codes; 136 need a person.
+There are 617 codes; 136 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -34,6 +34,7 @@ There are 616 codes; 136 need a person.
 - `WORKER_ENVIRONMENT_UNSUPPORTED`: worker environment unsupported: a container or WSL2. **Needs a person.**
 - `POWER_LOSS_RECOVERY_UNSET`: the firmware exposes a recognized restore-after-AC-loss setting and it is not set to power on. `homelab converge` sets it; the firmware applies it at the next boot, which `worker:reboot` reports. A virtual machine is restarted by its provider and the check does not apply.
 - `UNATTENDED_RECOVERY_INCOMPLETE`: one or more unattended remote-server recovery mechanisms are missing on the worker (kernel panic/oops/softlockup auto-reboot, systemd hardware watchdog drop-in, a watchdog device systemd has armed (`hardware-watchdog`: on an AMD worker the `sp5100_tco` driver Ubuntu blacklists, loaded by `personal-fleet-hardware-watchdog.service`), GRUB recordfail timeout, flat menu, `fsck.repair=yes`, `panic=`, `rd.shell=0` and `rd.emergency=reboot` (`grub-unattended-boot`), the start of an older kernel when the newest does not come up (`kernel-fallback`), a boot that goes on without a missing disk and restarts out of emergency mode (`emergency-mode`), connectivity self-healing watchdog timer, `core.fsync` and `core.fsyncMethod` in `/etc/gitconfig` (`git-durability`), or `OOMScoreAdjust=-1000` on `ssh` and `tailscaled`). Run `homelab converge` to apply the Ubuntu baseline, then rerun `homelab check --workers`.
+- `WORKER_LAN_KEY_MISSING`: a warning: the worker's `~/.ssh/authorized_keys` holds no key, so nobody could log in over the local network while Tailscale is down (`docs/operations.md`, “Reach a worker while Tailscale is down”). With `nativeSsh`, `homelab converge` from the manager authorises its `~/.ssh/id_ed25519.pub`; make one there first if it has none (`ssh-keygen -t ed25519`). Otherwise add a public key of yours on the worker.
 - `WORKER_KERNEL_FALLBACK`: a warning: two starts of the newest kernel did not come up, so GRUB starts an older one (`docs/operations.md`, “A kernel update that does not start”). Nothing is broken now, and the next kernel update is tried by itself. Repeated power cuts during a start can also cause it. To try the skipped kernel again, run `sudo grub-editenv /boot/grub/grubenv unset homelab_failed` on the worker and reboot it when no agent turn is running.
 - `WORKER_MOUNT_MISSING`: a filesystem of `/etc/fstab` is not mounted; the worker booted without it so that you can log in. A warning when all of them are marked `nofail`. On the worker, run `lsblk --fs` to see whether the disk is there and `journalctl --boot --priority err` to see why it was not mounted. Repair or replace it, or correct `/etc/fstab`, then run `sudo mount --all` and restart what uses it. **Needs a person.**
 - `WORKER_MOUNTS_UNMEASURED`: a warning: `findmnt` did not list the filesystems. Run `findmnt --fstab` on the worker, repair what it reports in `/etc/fstab`, then rerun `homelab check --workers`.
@@ -360,7 +361,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `TAILSCALE_KEY_EXPIRY_UNOBSERVED`: tailscale key expiry unobserved.
 - `TAILSCALE_LOGIN_REQUIRED`: tailscale login required. **Needs a person.**
 - `TAILSCALE_NODE_MISSING`: tailscale node missing.
-- `TAILSCALE_NODE_OFFLINE`: tailscale node offline.
+- `TAILSCALE_NODE_OFFLINE`: the worker is off, or off the tailnet. If it has power, [log in over the local network](operations.md#reach-a-worker-while-tailscale-is-down) and see what `tailscale status` says there.
 - `TAILSCALE_SETUP_OR_LOGIN_REQUIRED`: the Tailscale play stopped on no code of its own and the worker is not logged in to the tailnet. Declare `tailnet` in `fleet.json` so `homelab converge` enrols it with a single-use key, or sign it in (`sudo tailscale up`). **Needs a person.**
 - `TAILSCALE_CONFIGURATION_INCOMPLETE`: the Tailscale play stopped on no code of its own while the worker is logged in and running: a package source or the daemon failed. Run `homelab converge` again; when it repeats, apply `ansible/ubuntu/tailscale.yml` of the approved revision on the worker to see the task that stops.
 - `TAILSCALE_SOURCE_OWNER_CONFLICT`: tailscale source owner conflict. **Needs a person.**
@@ -882,7 +883,7 @@ To authorize every enrolled environment's agents to work with full access on eve
 - **Meaning:** Native SSH health is measured from the declared manager. A running daemon, reachable port or recently approved browser check is not durable access. Temporary policy grants are excluded before evaluating the effective policy, including the return route to the manager.
 - **Confirm:** Run `homelab check --workers --json` on the manager. Check the separate client identity, effective alias, service preference, policy and forwarding checks. Raw netmaps, credentials, delegation URLs and subprocess output are never included in the report.
 - **Fix:** `homelab converge` reconciles owned local services and native SSH preferences, then verifies connectivity again. The existing converge schedule retries transient failures; `homelab notify` checks these same failures and sends alerts through configured targets. A consumer infrastructure owner reconciles scoped noninteractive policy, then repeats verification. No browser approval is a permanent remedy.
-- **Escalate:** With no reachable SSH route, use the consumer-owned console or an independently verified alternate route. A disconnected route cannot repair itself over SSH. Never disable host-key checking, broaden cloud grants implicitly, expose public SSH, reset an existing identity or copy auth responses into an issue.
+- **Escalate:** With no reachable SSH route, use [the local network](operations.md#reach-a-worker-while-tailscale-is-down), the consumer-owned console or an independently verified alternate route. A disconnected route cannot repair itself over SSH. Never disable host-key checking, broaden cloud grants implicitly, expose public SSH, reset an existing identity or copy auth responses into an issue.
 
 - `SSH_CLIENT_IDENTITY_UNVERIFIED`: the probe did not originate from the declared authenticated manager, its identity expired, or its daemon/status could not be verified. Restore the manager's existing enrollment and service; a worker checking itself is insufficient. **Needs a person.**
 - `SSH_CONFIGURATION_MISMATCH`: effective SSH hostname, user, native port or proxy route differs from the declaration. Reconcile the consumer-owned alias; no personal SSH configuration is rewritten. **Needs a person.**

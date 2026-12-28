@@ -531,7 +531,7 @@ async function inspectManagerNode(
       summary: peer ? 'TAILSCALE_NODE_OFFLINE' : 'TAILSCALE_NODE_MISSING',
       remedy: {
         action:
-          'Restore the intended node’s private connection. A trusted LAN SSH route can be inspected, but discovery never enrolls a replacement.',
+          'Check that the machine has power and a network. If only Tailscale is down on it, log in over the local network and repair it there (docs/operations.md, Reach a worker while Tailscale is down). Discovery never enrolls a replacement.',
       },
     });
   return {

@@ -32,6 +32,7 @@ class ConnectivityWatchdog(unittest.TestCase):
             'ip', '#!/bin/sh\necho "default via 192.0.2.1 dev eth0"\n'
         )
         self.virt = self.executable('virt', '#!/bin/sh\nexit 1\n')
+        self.nft = self.executable('nft', '#!/bin/sh\nexit 0\n')
         self.reboot = self.executable(
             'reboot', '#!/bin/sh\nprintf "reboot\\n" >> "$FAKE_LOG"\n'
         )
@@ -59,6 +60,8 @@ class ConnectivityWatchdog(unittest.TestCase):
                 '--reboots', str(self.root / 'reboots.json'),
                 '--reboot-backoff-max-minutes', '1440',
                 '--min-uptime-minutes', str(min_uptime),
+                '--lan-ssh-minutes', '5',
+                '--nft', str(self.nft),
                 '--uptime', str(self.uptime),
                 '--dpkg-lock', str(self.dpkg_lock),
                 *([] if now is None else ['--now', str(now)]),
@@ -112,6 +115,15 @@ class ConnectivityWatchdog(unittest.TestCase):
         third = self.invoke(OFFLINE, now=1_000 + 11 * 60)
         self.assertIn('waiting', third.stdout)
         self.assertEqual(self.actions().count('restart tailscaled.service'), 1)
+
+    def test_a_firewall_that_refuses_the_private_networks_does_not_stop_the_recovery(self):
+        for nft in ('#!/bin/sh\nexit 1\n', None):
+            with self.subTest(nft=nft):
+                self.nft.write_text(nft) if nft else self.nft.unlink()
+                self.state.write_text('{"firstOfflineAt": 0}')
+                result = self.invoke(OFFLINE, now=700)
+                self.assertNotIn('SSH', result.stdout)
+                self.assertIn('restarted tailscaled.service', result.stdout)
 
     def test_an_unreadable_route_table_is_not_a_lost_route(self):
         self.ip.write_text('#!/bin/sh\n[ "$1" = -4 ]\n')

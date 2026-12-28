@@ -6,6 +6,7 @@ import {
   unattendedRecoveryCheck,
 } from '../../../src/unattended-recovery';
 import { mountsCheck } from '../../../src/worker-mounts';
+import type { DataTable } from '../../support/gherkin';
 import { machines, temporary, type MachinesWorld } from './world';
 
 const { Given, When, Then } = machines;
@@ -24,6 +25,8 @@ interface WatchdogFixture {
   said: string;
   inContainer: boolean;
   actions: string[];
+  /** What the watchdog told nftables. */
+  rules: string;
 }
 
 const fixtures = new WeakMap<MachinesWorld, WatchdogFixture>();
@@ -46,6 +49,7 @@ async function ensureFixture(world: MachinesWorld): Promise<WatchdogFixture> {
     said: '',
     inContainer: false,
     actions: [],
+    rules: '',
   };
   fixtures.set(world, fixture);
   return fixture;
@@ -182,6 +186,12 @@ exit 1`
       'reboot.sh',
       `echo "reboot" >> "${f.logFile}"`
     );
+    const rulesFile = join(f.dir, 'rules.nft');
+    const nftCmd = await writeScript(
+      f.dir,
+      'nft.sh',
+      `[ "$*" = "-f -" ] && cat >> "${rulesFile}"`
+    );
     const script = join(
       import.meta.dir,
       '../../../ansible/ubuntu/connectivity-watchdog.py'
@@ -204,6 +214,10 @@ exit 1`
         '1440',
         '--min-uptime-minutes',
         '60',
+        '--lan-ssh-minutes',
+        '5',
+        '--nft',
+        nftCmd,
         '--uptime',
         f.uptimeFile,
         '--dpkg-lock',
@@ -225,6 +239,7 @@ exit 1`
     );
     expect(proc.exitCode).toBe(0);
     f.said = proc.stdout.toString();
+    f.rules = await readFile(rulesFile, 'utf8').catch(() => '');
     const raw = await readFile(f.logFile, 'utf8').catch(() => '');
     f.actions = raw
       .split('\n')
@@ -251,6 +266,25 @@ Then('the connectivity watchdog does not reboot', (world) => {
 Then('the connectivity watchdog reboots the worker', (world) => {
   const f = fixtures.get(world);
   expect(f?.actions).toContain('reboot');
+});
+
+Then(
+  'the connectivity watchdog lets these networks reach SSH for {int} seconds:',
+  (world, seconds: number, networks: DataTable) => {
+    const entries = networks
+      .list()
+      .map((network) => `${network} timeout ${seconds}s`)
+      .join(', ');
+    // One transaction, and what an earlier run named does not outlive it.
+    expect(fixtures.get(world)?.rules.trim().split('\n')).toEqual([
+      'flush set inet personal_fleet lan_ssh',
+      `add element inet personal_fleet lan_ssh { ${entries} }`,
+    ]);
+  }
+);
+
+Then('the connectivity watchdog lets no network reach SSH', (world) => {
+  expect(fixtures.get(world)?.rules).toBe('');
 });
 
 Then('the connectivity watchdog says {string}', (world, text: string) => {

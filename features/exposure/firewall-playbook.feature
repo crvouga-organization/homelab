@@ -15,6 +15,13 @@ Feature: The baseline closes a worker to everything but the tailnet without lock
       And the input chain accepts UDP to tailscaled's port 41641
       And the SSH port is accepted beyond the tailnet only by a rule marked "public-ssh", written only when "firewall_public_ssh" holds
 
+    Scenario: Private networks reach SSH only while the connectivity watchdog names them
+      It does while Tailscale is down. The set starts empty, and an entry the
+      watchdog does not repeat expires.
+      When the firewall rules the baseline loads are read
+      Then the SSH port is accepted from the networks in the set "lan_ssh" by a rule marked "lan-ssh"
+      And the set "lan_ssh" is empty at first, and each entry in it has a time to live
+
     Scenario: A tailnet-only port is dropped for everything but loopback and the tailnet
       The rule is written for a service that cannot bind one address. It
       stands after loopback and the tailnet, which may reach the port, and
@@ -53,6 +60,7 @@ Feature: The baseline closes a worker to everything but the tailnet without lock
         | DHCP                |
         | DHCPv6              |
         | the public SSH port |
+        | SSH from private networks |
 
     Scenario: The public SSH port closes only when the session arrived over the tailnet
       When the firewall tasks are read
