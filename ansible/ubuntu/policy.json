@@ -351,6 +351,7 @@
         "criticalC": 82,
         "resumeC": 65,
         "recoverSeconds": 60,
+        "warmRecoverSeconds": 600,
         "stallPercent": 20,
         "busyPercent": 65,
         "idlePercent": 15,
