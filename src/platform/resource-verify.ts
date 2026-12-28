@@ -342,7 +342,8 @@ const diskGcRecent: Probe = async (run) => {
     '--property=Result',
     '--value',
   ]);
-  const age = Number(clock.stdout.trim()) - since;
+  // `date +%s` drops the fraction: a run of this very second is not ahead of it.
+  const age = Number(clock.stdout.trim()) - Math.floor(since);
   if (
     !clock.ok ||
     !service.ok ||
