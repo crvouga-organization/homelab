@@ -4,6 +4,10 @@
 # (worker_exposure, src/exposure.ts). The same rules apply with or without a
 # public address. Measured as worker:exposure.
 #
+# While Tailscale is down, private networks reach SSH too, so that somebody
+# nearby can repair it: connectivity-watchdog.py names them in the set lan_ssh
+# for a few minutes at a time.
+#
 # A tailnet-only port (exposure.tailnetOnlyPorts) is for a service that cannot
 # bind one address. Its rule drops the port for whatever loopback and the
 # tailnet did not already accept, containers included. It stands after what

@@ -534,7 +534,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'worker:account-password':
     "Root and the developer account have the fleet's one password (account-password-hash); SSH still accepts keys only.",
   'worker:unattended-recovery':
-    'Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot with a fallback kernel, connectivity self-healing watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
+    'Kernel panic/lockup auto-reboot, systemd hardware watchdog, unattended GRUB boot with a fallback kernel, connectivity self-healing watchdog, power-loss-safe Git writes and remote-access OOM protection are configured, and an SSH key is authorised for when Tailscale is down.',
   'worker:kernel':
     'No kernel update failed to start, so GRUB did not fall back to an older kernel.',
   'worker:mounts': 'Every filesystem of /etc/fstab is mounted.',

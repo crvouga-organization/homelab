@@ -152,6 +152,8 @@ export function unitOf(cgroup: string): string | null {
 interface Firewall {
   active: boolean;
   publicSsh: boolean;
+  /** connectivity-watchdog.py lets private networks reach SSH just now. */
+  lanSsh: boolean;
   /** The ports a loaded rule closes to everything but loopback and the
    * tailnet. */
   tailnetOnly: PublicPort[];
@@ -160,6 +162,7 @@ interface Firewall {
 const NO_FIREWALL: Firewall = {
   active: false,
   publicSsh: false,
+  lanSsh: false,
   tailnetOnly: [],
 };
 
@@ -211,10 +214,17 @@ export function parseFirewall(text: string): Firewall {
     );
     const rules = items.map((item) => item['rule']).filter(record);
     const publicSsh = rules.some((rule) => rule['comment'] === 'public-ssh');
+    // nft lists no "elem" for a set with nothing in it.
+    const lanSsh = items.some(
+      (item) =>
+        record(item['set']) &&
+        item['set']['name'] === 'lan_ssh' &&
+        'elem' in item['set']
+    );
     const tailnetOnly = rules
       .map(tailnetOnlyPort)
       .filter((port): port is PublicPort => port !== null);
-    return { active, publicSsh, tailnetOnly };
+    return { active, publicSsh, lanSsh, tailnetOnly };
   } catch {
     return NO_FIREWALL;
   }
@@ -489,9 +499,12 @@ export async function exposureCheck(
       [...new Set(problems.map((problem) => problem.split(' ')[0]!))],
       problems.join('; ')
     );
-  const summary = rules.policy.publicSsh
-    ? 'Only loopback, the tailnet and the declared allow-list listen beyond this worker, and the fleet firewall is loaded; SSH stays open beyond the tailnet by the declared break-glass opt-in.'
-    : 'Only loopback, the tailnet and the declared allow-list listen beyond this worker, and the fleet firewall admits inbound traffic only over the tailnet.';
+  const admits = rules.policy.publicSsh
+    ? 'is loaded; SSH stays open beyond the tailnet by the declared break-glass opt-in'
+    : observed.firewall.lanSsh
+      ? 'is loaded; it lets private networks reach SSH until Tailscale is back'
+      : 'admits inbound traffic only over the tailnet';
+  const summary = `Only loopback, the tailnet and the declared allow-list listen beyond this worker, and the fleet firewall ${admits}.`;
   return result(
     'pass',
     [],

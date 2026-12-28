@@ -5,7 +5,8 @@ Feature: An unattended Ubuntu worker recovers without physical console access
   blocks at a boot menu or interactive fsck shell and starts an older kernel
   when the newest does not come up, SSH and Tailscale are
   protected from the OOM killer, a connectivity watchdog restarts wedged
-  networking or reboots after a prolonged outage, and Git flushes what it
+  networking or reboots after a prolonged outage and lets the local network
+  reach SSH while Tailscale is down, and Git flushes what it
   commits, so pulling the plug costs at most the work in flight, never a
   repository.
 
@@ -29,6 +30,7 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | systemctl show tailscaled.service --property=OOMScoreAdjust --value               | prints -1000                                                                                               |
         | git config --file /etc/gitconfig --get core.fsync                                 | prints committed,index                                                                                     |
         | git config --file /etc/gitconfig --get core.fsyncMethod                           | prints batch                                                                                               |
+        | sh -c ssh-keygen -l -f ~/.ssh/authorized_keys                                     | prints 256 SHA256:example homelab-manager-lan (ED25519)                                                    |
 
     Scenario: A fully configured worker passes unattended recovery verification
       When the unattended recovery of the worker is checked
@@ -51,6 +53,13 @@ Feature: An unattended Ubuntu worker recovers without physical console access
       When the unattended recovery of the worker is checked
       Then the check fails
       And the summary of the check contains "hardware-watchdog"
+
+    Scenario: A worker that authorises no SSH key warns
+      Tailscale's own SSH needs none, so nobody notices until it is down.
+      Given the command "sh -c ssh-keygen -l -f ~/.ssh/authorized_keys" fails
+      When the unattended recovery of the worker is checked
+      Then the check warns
+      And the summary of the check contains "WORKER_LAN_KEY_MISSING"
 
     Scenario Outline: Missing <layer> fails unattended recovery naming <finding>
       Given the command "<command>" <answer>
@@ -166,6 +175,31 @@ Feature: An unattended Ubuntu worker recovers without physical console access
       And the worker runs inside a container
       When the connectivity watchdog runs with uptime 90 minutes
       Then the connectivity watchdog does not reboot
+
+  Rule: While Tailscale is down, private networks can reach SSH
+
+    A worker that is signed out can only be repaired by somebody who gets in.
+    sshd takes keys only. What the watchdog opens expires by itself, so
+    nothing has to close it, not even a watchdog that died.
+
+    Scenario Outline: A worker whose Tailscale <state> opens SSH for five minutes
+      Given <situation>
+      When the connectivity watchdog runs with uptime 120 minutes
+      Then the connectivity watchdog lets these networks reach SSH for 300 seconds:
+        | 10.0.0.0/8     |
+        | 172.16.0.0/12  |
+        | 192.168.0.0/16 |
+
+      Examples:
+        | state           | situation                                                    |
+        | is signed out   | Tailscale reports BackendState "NeedsLogin" and Online false |
+        | finds no server | Tailscale reports BackendState "Running" and Online false    |
+        | does not answer | Tailscale does not answer                                    |
+
+    Scenario: A worker on the tailnet opens SSH to nobody
+      Given Tailscale reports BackendState "Running" and Online true
+      When the connectivity watchdog runs with uptime 120 minutes
+      Then the connectivity watchdog lets no network reach SSH
 
   Rule: The connectivity watchdog acts only on a fault of the worker itself
 

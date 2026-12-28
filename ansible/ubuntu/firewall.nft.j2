@@ -5,6 +5,14 @@ table inet personal_fleet
 delete table inet personal_fleet
 
 table inet personal_fleet {
+	# Who may reach SSH besides the tailnet: nobody, but while Tailscale is
+	# down. connectivity-watchdog.py names the private networks here for a few
+	# minutes at a time, and what it does not repeat expires.
+	set lan_ssh {
+		type ipv4_addr
+		flags interval, timeout
+	}
+
 	chain input {
 		type filter hook input priority filter - 10; policy drop;
 		iif "lo" accept
@@ -16,6 +24,9 @@ table inet personal_fleet {
 		meta l4proto icmp accept
 		udp sport 67 udp dport 68 accept comment "dhcp"
 		ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept comment "dhcpv6"
+{% for port in firewall_ssh_ports %}
+		ip saddr @lan_ssh tcp dport {{ port }} accept comment "lan-ssh"
+{% endfor %}
 {% if firewall_public_ssh | bool %}
 {% for port in firewall_ssh_ports %}
 		tcp dport {{ port }} accept comment "public-ssh"

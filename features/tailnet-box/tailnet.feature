@@ -61,6 +61,23 @@ Feature: A worker joins a real tailnet unattended, is reached only through it, a
     Then the manager reaches port 8080 of "worker-one" over the tailnet
     But the manager does not reach port 8080 of "worker-one" over the private network
 
+  Scenario: A worker whose Tailscale is down lets the private network reach SSH
+    Nobody could repair it otherwise without a keyboard. The connectivity
+    watchdog opens SSH for a few minutes at a time.
+    Given "manager" joined the tailnet with a key of its own user, untagged
+    And "worker-one" joined the tailnet
+    And the fleet firewall of "worker-one" closed SSH to the private network once "manager" came over the tailnet
+    When Tailscale stops on "worker-one" and its connectivity watchdog runs
+    Then SSH on "worker-one" answers "manager" over the private network
+
+  Scenario: A worker whose Tailscale is back closes SSH to the private network by itself
+    Given "manager" joined the tailnet with a key of its own user, untagged
+    And "worker-one" joined the tailnet
+    And the fleet firewall of "worker-one" closed SSH to the private network once "manager" came over the tailnet
+    And Tailscale stops on "worker-one" and its connectivity watchdog runs
+    When Tailscale starts on "worker-one" and its connectivity watchdog runs
+    Then SSH on "worker-one" stops answering "manager" over the private network
+
   Scenario: A worker destroyed and created again under the same ID is one device once its old one is removed
     The old device is removed through the tailnet clean-up retire
     uses (src/tailnet-cleanup.ts), by the device ID the worker reported for
@@ -79,3 +96,4 @@ Feature: A worker joins a real tailnet unattended, is reached only through it, a
     When native SSH is applied from "ssh-manager" to "ssh-worker"
     Then native SSH on "ssh-worker" still answers "ssh-manager" as "fleettest" after a reboot
     And repairing a disabled native SSH preference on "ssh-worker" restores unattended access as "fleettest"
+    And with every key gone but the one the sync authorised, "ssh-worker" lets "ssh-manager" in as "fleettest" over the private network

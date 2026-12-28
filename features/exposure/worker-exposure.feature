@@ -347,6 +347,15 @@ Feature: Nothing on a worker listens beyond loopback and the tailnet unless the 
       Then the check passes
       And the summary of the check mentions "break-glass"
 
+    Scenario: SSH open to private networks while Tailscale is down passes, and says so
+      Given the fleet firewall is loaded, letting private networks reach SSH
+      And these sockets listen:
+        | protocol | address | port | unit        |
+        | tcp      | 0.0.0.0 | 22   | ssh.service |
+      When the exposure of the worker is checked
+      Then the check passes
+      And the summary of the check mentions "lets private networks reach SSH until Tailscale is back"
+
   Rule: A worker with no address outside the tailnet has nothing to expose
 
     Scenario: Only loopback, the tailnet and a container bridge have addresses

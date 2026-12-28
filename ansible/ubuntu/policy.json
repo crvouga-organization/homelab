@@ -136,7 +136,8 @@
       "restartAfterMinutes": 5,
       "rebootAfterMinutes": 30,
       "rebootBackoffMaxMinutes": 1440,
-      "minUptimeMinutes": 60
+      "minUptimeMinutes": 60,
+      "lanSshMinutes": 5
     }
   },
   "powerLossRecovery": {
