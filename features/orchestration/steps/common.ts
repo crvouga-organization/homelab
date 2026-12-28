@@ -182,13 +182,20 @@ Given(
   }
 );
 
+const hasArgument = (argument: string) => (command: string[]) =>
+  command.some((word) => word.includes(argument));
+
 Given(
   'a command with the argument {string} succeeds, printing:',
   (world, argument: string, output: string) => {
-    world.commands.answer(
-      (command) => command.includes(argument),
-      succeeded(output)
-    );
+    world.commands.answer(hasArgument(argument), succeeded(output));
+  }
+);
+
+Given(
+  'a command with the argument {string} succeeds, printing {string}',
+  (world, argument: string, output: string) => {
+    world.commands.answer(hasArgument(argument), succeeded(output));
   }
 );
 

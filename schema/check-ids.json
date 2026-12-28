@@ -1552,6 +1552,14 @@
       }
     },
     {
+      "id": "t3:relay",
+      "meaning": "The T3 relay answers unauthenticated requests promptly from this machine; a slow or 5xx answer is upstream degradation, reported as a warning.",
+      "severity": "advisory",
+      "repair": {
+        "manual": "The T3 relay is T3’s upstream service, not fleet state: a warning there means it is degraded, not that a worker is broken. Wait and retry; restarting or re-pairing workers does not help."
+      }
+    },
+    {
       "id": "t3:running-version",
       "meaning": "The running T3 server is the installed release and no restart of it is pending; a pending restart waits for running agent turns, until its deadline.",
       "severity": "required",

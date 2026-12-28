@@ -40,6 +40,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
   { pattern: 't3:settings', repair: 't3' },
   { pattern: 't3:api', repair: 't3' },
   {
+    pattern: 't3:relay',
+    manual:
+      'The T3 relay is T3’s upstream service, not fleet state: a warning there means it is degraded, not that a worker is broken. Wait and retry; restarting or re-pairing workers does not help.',
+  },
+  {
     pattern: 't3:mesh-*',
     manual:
       'Verify the enrolled identities and their tailnet connections, then run converge to reconcile the directed grants declared by t3.meshAccess.',
