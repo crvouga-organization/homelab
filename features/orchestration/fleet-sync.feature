@@ -245,7 +245,7 @@ Feature: converge converges every worker on one approved revision
       | id                         | status | summary                       |
       | workstation:configuration  | pass   | ok                            |
       | beszel:leftover            | warn   | LEFTOVER_FOUND                |
-      | worker:power-loss-recovery | skip   | unobservable                  |
+      | worker:clock               | skip   | unobservable                  |
     When converge applies the approved revision
     Then the fleet is ready
     And these workers are recorded as having these revisions applied:

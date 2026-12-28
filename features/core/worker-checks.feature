@@ -83,12 +83,46 @@ Feature: What is measured on a worker
       And the remedy of the check "worker:vault-renewal" mentions "issue none"
       And the remedy of the check "worker:vault-renewal" mentions "vault status -address=https://vault.example.com"
 
-  Rule: Recovery after a power loss never passes without a firmware setting that was read
+  Rule: Recovery after a power loss passes on a firmware setting that was read, or on a test somebody recorded
+    Most firmware does not tell Linux whether the machine powers on once an
+    outage is over. Only cutting its power shows it, so a person does that
+    once and records the day in fleet.json.
 
-    Scenario: A worker whose firmware cannot be read is skipped
+    Scenario: A worker whose firmware cannot be read asks for a test
+      Given the firmware of the worker is version "1.03" of "Example Megatrends"
+      When the recovery of the worker after a power loss is checked
+      Then the check "worker:power-loss-recovery" warns
+      And the summary of the check "worker:power-loss-recovery" mentions "POWER_LOSS_RECOVERY_UNTESTED"
+      And the remedy of the check "worker:power-loss-recovery" mentions "unplug this machine once"
+      And the remedy of the check "worker:power-loss-recovery" mentions '"powerLossTest": {"date":"YYYY-MM-DD","firmware":"1.03"}'
+
+    Scenario: A recorded test passes
+      Given the firmware of the worker is version "1.03" of "Example Megatrends"
+      And fleet.json records a power-loss test of the worker on "2026-12-28" with firmware "1.03"
+      When the recovery of the worker after a power loss is checked
+      Then the check "worker:power-loss-recovery" passes
+      And the summary of the check "worker:power-loss-recovery" mentions "on 2026-12-28, and it came back by itself"
+
+    Scenario: A firmware update asks for another test, for it can reset the setting
+      Given the firmware of the worker is version "1.04" of "Example Megatrends"
+      And fleet.json records a power-loss test of the worker on "2026-12-28" with firmware "1.03"
+      When the recovery of the worker after a power loss is checked
+      Then the check "worker:power-loss-recovery" warns
+      And the summary of the check "worker:power-loss-recovery" mentions "POWER_LOSS_RECOVERY_FIRMWARE_UPDATED"
+      And the summary of the check "worker:power-loss-recovery" mentions "It runs 1.04 now"
+      And the remedy of the check "worker:power-loss-recovery" mentions '"firmware":"1.04"'
+
+    Scenario: The boot loader of a Mac is not its firmware, and its updates ask for no other test
+      Given the firmware of the worker is version "2026.10-1" of "U-Boot"
+      And fleet.json records a power-loss test of the worker on "2026-12-28" with firmware "2025.10-1"
+      When the recovery of the worker after a power loss is checked
+      Then the check "worker:power-loss-recovery" passes
+
+    Scenario: A worker that names no firmware is asked for the day only
       Given every command fails
       When the recovery of the worker after a power loss is checked
-      Then the check "worker:power-loss-recovery" is skipped
+      Then the check "worker:power-loss-recovery" warns
+      And the remedy of the check "worker:power-loss-recovery" mentions '"powerLossTest": {"date":"YYYY-MM-DD"}'
 
     Scenario: A worker whose firmware powers on after a power loss passes
       Given every command prints:
@@ -115,6 +149,21 @@ Feature: What is measured on a worker
       Then the check "worker:power-loss-recovery" fails
       And the summary of the check "worker:power-loss-recovery" mentions "POWER_LOSS_RECOVERY_UNSET"
       And the remedy of the check "worker:power-loss-recovery" mentions "converge"
+
+    Scenario Outline: Restoring the last state <verdict> where the firmware offers <offered>
+      A worker that was shut down before the outage ended, as a battery backup
+      does, stays off with it. converge writes the best value offered.
+      Given every command prints:
+        """
+        {"BiosSettings":[{"Name":"AfterPowerLoss","BiosSettingCurrentValue":"Last State","BiosSettingPossibleValues":<offered>}]}
+        """
+      When the recovery of the worker after a power loss is checked
+      Then the check "worker:power-loss-recovery" <verdict>
+
+      Examples:
+        | verdict | offered                             |
+        | fails   | ["Stay Off","Last State","Power On"] |
+        | passes  | ["Stay Off","Last State"]            |
 
   Rule: Wi-Fi power saving is disabled on workers with an active Wi-Fi link
     NetworkManager defaults to wifi.powersave = 3 on Ubuntu, causing latency

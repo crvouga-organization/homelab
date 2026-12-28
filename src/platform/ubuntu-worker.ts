@@ -1,3 +1,4 @@
+import type { WorkerPower } from '../definition';
 import type { Runner } from '../types';
 import type { WorkerFeatures } from '../worker-features';
 import {
@@ -36,13 +37,13 @@ export const UBUNTU_WORKER: WorkerPlatform = {
     user: string,
     run: Runner,
     features?: WorkerFeatures,
-    powerRecoveryNote?: string
+    power?: WorkerPower
   ) =>
     (await import('../worker-host-checks')).workerHostChecks(
       user,
       run,
       features,
-      powerRecoveryNote
+      power
     ),
 };
 

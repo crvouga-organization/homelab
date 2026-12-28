@@ -186,6 +186,24 @@
             "pattern": "^[^\\n\\r]{1,120}$",
             "description": "On a virtual machine, who restarts it after a power loss (for example: provider restarts instances). Shown with worker:power-loss-recovery, which is not applicable to a virtual machine."
           },
+          "powerLossTest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["date"],
+            "properties": {
+              "date": {
+                "type": "string",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
+                "description": "The day of the test, YYYY-MM-DD."
+              },
+              "firmware": {
+                "type": "string",
+                "pattern": "^[\\w.()+ -]{1,64}$",
+                "description": "The firmware version worker:power-loss-recovery prints. The check asks for another test once it changes: an update can reset the setting."
+              }
+            },
+            "description": "On a physical machine, the last time somebody cut its power and it came back by itself. worker:power-loss-recovery passes on it where Linux cannot read the firmware's setting."
+          },
           "toolProfiles": {
             "type": "array",
             "uniqueItems": true,

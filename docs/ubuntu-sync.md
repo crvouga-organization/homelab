@@ -319,8 +319,9 @@ Power policy masks sleep/hibernate targets and declares logind sleep/lid default
 On a physical worker it also sets the recognized restore-after-AC-loss
 firmware setting when the firmware exposes one (`powerLossRecovery` in
 `ansible/ubuntu/policy.json`, applied by `tasks/power.yml`). The firmware
-applies the value at the next boot; the play never reboots. A virtual
-machine is left to its provider. GRUB starts an older kernel when the newest
+applies the value at the next boot; the play never reboots. Where the firmware
+exposes none, [test it once](operations.md#test-that-a-worker-comes-back-after-an-outage).
+A virtual machine is left to its provider. GRUB starts an older kernel when the newest
 [does not come up](operations.md#a-kernel-update-that-does-not-start), and a
 worker boots to SSH without
 [a disk that cannot be mounted](operations.md#a-disk-that-cannot-be-mounted).

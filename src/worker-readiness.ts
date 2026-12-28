@@ -37,7 +37,7 @@ export async function workerReadiness(
       userInfo().username,
       run,
       features,
-      fleet.workers.find((entry) => entry.id === nodeId)?.powerRecoveryNote
+      fleet.workers.find((entry) => entry.id === nodeId)
     ),
     workerAccessChecks(run, nodeId),
     exposureCheck(exposure, run),

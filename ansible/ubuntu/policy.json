@@ -158,10 +158,10 @@
       "Always On",
       "PowerOn",
       "On",
-      "Last State",
       "S0 State",
       "Power on",
-      "Enabled"
+      "Enabled",
+      "Last State"
     ]
   },
   "headless": {

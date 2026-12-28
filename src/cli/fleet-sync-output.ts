@@ -101,13 +101,7 @@ export function managerText(
   lines.push('', totals(c, counts, options.color === true));
   lines.push(...parityLines(report));
   lines.push(...slowLines(c, report.nodes));
-  for (const status of [
-    'fail',
-    'warn',
-    'skip',
-    'firmware',
-    'not-applicable',
-  ] as const) {
+  for (const status of ['fail', 'warn', 'skip', 'not-applicable'] as const) {
     const problems = groupProblems(
       all.filter(({ check }) => problemSection(check) === status)
     );
@@ -191,19 +185,13 @@ export function stableUrls(text: string): string {
 }
 
 function problemSection(check: Check) {
-  if (check.status === 'skip' && check.id === 'worker:power-loss-recovery')
-    return 'firmware';
   if (check.status === 'fail' && !blocking(check)) return 'warn';
   return check.status;
 }
 
-const SECTION: Record<
-  'fail' | 'warn' | 'skip' | 'firmware' | 'not-applicable',
-  string
-> = {
+const SECTION: Record<'fail' | 'warn' | 'skip' | 'not-applicable', string> = {
   fail: 'Failing — fix these',
   warn: 'Warnings',
-  firmware: 'Firmware settings unavailable on this hardware',
   skip: 'Skipped checks — evidence unavailable',
   'not-applicable': 'Not applicable to this machine — with the reason',
 };
