@@ -143,6 +143,7 @@ tunnel, pair a worker or renew authorization.
 | `worker:clock`               | `timedatectl` says the clock is synchronised and a time service is enabled; with a reference time, the offset is held to `clock` in the policy.                                                                                                                                                                                                    |
 | `worker:reboot-pending`      | `/var/run/reboot-required` exists: warns with its age, fails after `rebootPendingFailDays`. Reboot when no agent turn is running.                                                                                                                                                                                                                  |
 | `worker:kernel`              | The kernel GRUB gave up on after two starts that did not come up: warns with its version while an older one runs. See [below](#a-kernel-update-that-does-not-start).                                                                                                                                                                               |
+| `worker:mounts`              | Every filesystem of `/etc/fstab` against what is mounted: fails for one that is not, warns when it is marked `nofail`. See [below](#a-disk-that-cannot-be-mounted).                                                                                                                                                                                |
 | `worker:updates-pending`     | Checks the last scheduled package list refresh, even when `apt-get -s dist-upgrade` lists no Ubuntu updates. If updates are pending, also checks the last unattended upgrade. Both use `updates.pendingFailDays`.                                                                                                                                  |
 | `tailscale:key-expiry`       | The node key expiry Tailscale reports: warns 14 days ahead, fails 3 days ahead. See [Tailscale key expiry](#tailscale-key-expiry).                                                                                                                                                                                                                 |
 | `manager:release`            | `sw_vers` against `minimumMajorVersion` in `ansible/macos/policy.json`.                                                                                                                                                                                                                                                                            |
@@ -184,6 +185,20 @@ arms the hardware watchdog still needs its power cut, and each cut counts as a
 start. GRUB keeps the count in `/boot/grub/grubenv`. It cannot write to LVM,
 btrfs or ZFS: with `/boot` on one of those, only a kernel it cannot load gives
 way.
+
+### A disk that cannot be mounted
+
+A worker boots to SSH without a disk of `/etc/fstab` that is missing or
+damaged, even the firmware's own `/boot/efi`: `local-fs.target` no longer ends
+in emergency mode, which waits for somebody at its console. systemd calls such
+a machine healthy, so `worker:mounts` names what is missing. A start that finds
+no root filesystem gives up after about three minutes and tries again, with an
+older kernel after two.
+
+Whatever else ends in emergency mode restarts after
+`unattendedRecovery.emergencyMode.rebootAfterMinutes`. The console says so above
+its prompt. Before a repair that takes longer, run
+`systemctl stop personal-fleet-emergency-reboot.timer` there.
 
 ### Maintenance reboots
 

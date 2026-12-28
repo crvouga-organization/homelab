@@ -2053,6 +2053,14 @@
       }
     },
     {
+      "id": "worker:mounts",
+      "meaning": "Every filesystem of /etc/fstab is mounted.",
+      "severity": "required",
+      "repair": {
+        "manual": "A disk that cannot be mounted is gone, damaged or no longer declared right: the operator repairs or replaces it, or corrects /etc/fstab."
+      }
+    },
+    {
       "id": "worker:online",
       "meaning": "The tailnet sees the worker.",
       "severity": "required",

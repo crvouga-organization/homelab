@@ -2,7 +2,11 @@
 guest must come back without anyone at its console. Everything here cuts the
 power or damages /boot: never run it outside the fixture."""
 import json
+import time
 
+BOOT_ID = 'cat /proc/sys/kernel/random/boot_id'
+# A filesystem no disk has.
+NOBODY = '00000000-dead-beef-0000-000000000000'
 # There is no tailnet in the guest: a service of that name that runs is all
 # boot-healthy.sh asks for.
 TAILSCALED = '''[Unit]
@@ -46,6 +50,61 @@ def started(ssh, run, wait_for):
     assert 'homelab_boots' not in values, f'a boot that came up is still counted: {environment}'
     attempts = [line.removeprefix('homelab_boots=') for line in counted if line.startswith('homelab_boots=')]
     return image.rsplit('/vmlinuz-', 1)[1], attempts[-1:], values.get('homelab_failed', '')
+
+
+def test_missing_disks(ssh, run, wait_for, power_cycle):
+    """Two filesystems of /etc/fstab that cannot be mounted: the disk of one is
+    gone, and the disk of the other, the seed of cloud-init, holds no ext4."""
+    run(ssh + [f'''set -eu
+sudo cp /etc/fstab /etc/fstab.kept
+printf '%s\\n' 'UUID={NOBODY} /srv/gone ext4 defaults,x-systemd.device-timeout=10s 0 2' '/dev/vdb /srv/unreadable ext4 defaults 0 2' |
+  sudo tee -a /etc/fstab >/dev/null
+sudo sync'''])
+    power_cycle()
+    wait_for(ssh, 'systemctl is-active --quiet multi-user.target', 300, 'a disk that cannot be mounted kept the guest from finishing its boot')
+    run(ssh + ['! findmnt /srv/gone && ! findmnt /srv/unreadable'])
+    run(ssh + ['sudo mv /etc/fstab.kept /etc/fstab && sudo systemctl daemon-reload && sudo sync'])
+    print(json.dumps({'passed': ['a missing disk and an unreadable one of /etc/fstab leave the guest booting to SSH']}), flush=True)
+
+
+def test_emergency_mode(ssh, run, wait_for, power_cycle):
+    """Emergency mode waits for a keyboard. The guest leaves it by itself, but
+    not once somebody at the console went on with the boot."""
+    timer = 'personal-fleet-emergency-reboot.timer'
+    # Entering it stops SSH, and whatever is not told to stay. It is there once
+    # everything else has stopped, which takes a busy guest a while.
+    stay = 'sudo systemd-run --quiet --property=IgnoreOnIsolate=yes --property=DefaultDependencies=no sh -c'
+    enter = f"{stay} 'sleep 2; systemctl --no-block emergency'"
+    leave = f"{stay} 'until systemctl is-active --quiet emergency.target; do sleep 1; done; systemctl --no-block default'"
+    boot = run(ssh + [BOOT_ID]).stdout.strip()
+    run(ssh + [f'''set -eu
+sudo mkdir -p /run/systemd/system/{timer}.d
+printf '[Timer]\\nOnActiveSec=\\nOnActiveSec=60s\\n' | sudo tee /run/systemd/system/{timer}.d/soon.conf >/dev/null
+sudo systemctl daemon-reload
+{leave}
+{enter}'''])
+    wait_for(ssh, 'sudo journalctl --boot --unit emergency.target --output cat | grep -q "Reached target" && systemctl is-active --quiet multi-user.target', 180,
+             'the guest did not enter emergency mode and go on with its boot')
+    assert run(ssh + [f'systemctl is-active {timer} || true']).stdout.strip() == 'inactive', 'the guest still restarts after somebody left emergency mode'
+    run(ssh + [enter])
+    wait_for(ssh, f'test "$({BOOT_ID})" != {boot}', 300, 'the guest stayed in emergency mode')
+    print(json.dumps({'passed': ['emergency mode restarts the guest, unless somebody left it before']}), flush=True)
+
+
+def test_lost_root(ssh, run, wait_for, power_cycle):
+    """One start that finds no root filesystem, with the options converge gives
+    every start and a shorter wait for the disk."""
+    run(ssh + [f'''set -eu
+sudo awk '/^menuentry /{{found++}} found==1; found==1 && /^}}/{{exit}}' /boot/grub/grub.cfg |
+  sed -e "s/gnulinux-[^']*/lost-root/" -e '/^[[:space:]]*linux/{{s/ root=[^ ]*/ root=UUID={NOBODY}/;s/$/ rd.timeout=20/}}' |
+  sudo tee /boot/grub/custom.cfg >/dev/null
+grep -q 'root=UUID={NOBODY}.* rd.timeout=20' /boot/grub/custom.cfg
+sudo grub-reboot lost-root'''])
+    run(ssh + ['sudo python3 -'], input=CHECKPOINT)
+    power_cycle()
+    wait_for(ssh, 'true', 300, 'a start without its root filesystem never ended')
+    run(ssh + ['! grub-editenv /boot/grub/grubenv list | grep -q next_entry=lost-root && sudo rm /boot/grub/custom.cfg'])
+    print(json.dumps({'passed': ['a start that finds no root filesystem restarts by itself']}), flush=True)
 
 
 def test_fallback_kernel(ssh, run, wait_for, power_cycle):

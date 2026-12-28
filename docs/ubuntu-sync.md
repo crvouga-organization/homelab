@@ -321,7 +321,9 @@ firmware setting when the firmware exposes one (`powerLossRecovery` in
 `ansible/ubuntu/policy.json`, applied by `tasks/power.yml`). The firmware
 applies the value at the next boot; the play never reboots. A virtual
 machine is left to its provider. GRUB starts an older kernel when the newest
-[does not come up](operations.md#a-kernel-update-that-does-not-start).
+[does not come up](operations.md#a-kernel-update-that-does-not-start), and a
+worker boots to SSH without
+[a disk that cannot be mounted](operations.md#a-disk-that-cannot-be-mounted).
 GNOME lock/idle changes apply to the designated user only. Effective running
 session/logind behavior still needs a maintenance/reboot acceptance check; writing
 a file does not prove logout/reboot survival. The sudoers fragment is validated

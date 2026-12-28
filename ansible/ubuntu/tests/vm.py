@@ -444,7 +444,11 @@ test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
             def restart():
                 nonlocal vm
                 vm = power_cycle(vm, log)
-            boot_fixture.test_fallback_kernel(ssh, run, wait_for, restart)
+            # The last one leaves kernels behind that do not start.
+            for test in (boot_fixture.test_missing_disks, boot_fixture.test_emergency_mode,
+                         boot_fixture.test_lost_root, boot_fixture.test_fallback_kernel):
+                test(ssh, run, wait_for, restart)
+            assert 'To stay here: systemctl stop' in (ROOT / 'serial.log').read_text(errors='replace'), 'emergency mode does not say at its console that it restarts'
             return
         if not RUNTIME:
             test_reapply(ssh, command)
@@ -563,8 +567,11 @@ def main_pid(ssh, unit):
 def wait_for(ssh, command, seconds, message):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        if subprocess.run(ssh + [command], capture_output=True, timeout=20).returncode == 0:
-            return time.monotonic() - (deadline - seconds)
+        try:
+            if subprocess.run(ssh + [command], capture_output=True, timeout=20).returncode == 0:
+                return time.monotonic() - (deadline - seconds)
+        except subprocess.TimeoutExpired:
+            pass  # A guest on its way down can leave the connection open.
         time.sleep(5)
     raise AssertionError(message)
 

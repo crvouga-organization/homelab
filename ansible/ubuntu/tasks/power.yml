@@ -530,8 +530,9 @@
     - grub_paths.results is defined
     - grub_paths.results | selectattr('stat.exists') | list | length == 2
 # An early kernel panic halts for good unless the command line says to reboot:
-# sysctl is not applied yet. The flat menu gives every kernel an ID and a
-# position grub-fallback.sh can name.
+# sysctl is not applied yet. An initramfs that finds no root filesystem opens a
+# shell nobody types in, unless it says that too. The flat menu gives every
+# kernel an ID and a position grub-fallback.sh can name.
 - name: Declare unattended GRUB timeout and noninteractive filesystem repair
   ansible.builtin.copy:
     dest: /etc/default/grub.d/60-personal-fleet.cfg
@@ -543,7 +544,7 @@
       GRUB_TIMEOUT={{ unattendedRecovery.grubTimeoutSeconds }}
       GRUB_RECORDFAIL_TIMEOUT={{ unattendedRecovery.grubTimeoutSeconds }}
       GRUB_DISABLE_SUBMENU=true
-      GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX fsck.repair=yes panic={{ unattendedRecovery.kernelPanicSeconds }}"
+      GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX fsck.repair=yes panic={{ unattendedRecovery.kernelPanicSeconds }} rd.shell=0 rd.emergency=reboot"
   register: grub_recovery_config
   when:
     - ansible_facts.virtualization_type not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
@@ -626,6 +627,72 @@
     enabled: true
     state: started
   when: grub_recovery_config is not skipped
+# systemd gives up a boot for one disk of /etc/fstab it cannot mount, the
+# firmware's own partition included, and waits for somebody at its console. A
+# worker boots without that disk instead, so that somebody can log in and
+# repair it; worker:mounts names it. A drop-in cannot take OnFailure= away, so
+# this is the whole unit of the distribution without it.
+- name: Boot to SSH without a disk that cannot be mounted
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/local-fs.target
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by personal converge: the distribution's unit without OnFailure=emergency.target.
+      [Unit]
+      Description=Local File Systems
+      Documentation=man:systemd.special(7)
+      DefaultDependencies=no
+      After=local-fs-pre.target
+      Conflicts=shutdown.target
+  register: local_fs_target
+# Whatever else ends in emergency mode gets another start, and an older kernel
+# after two, rather than wait for a keyboard. The console says so above its
+# prompt, for whoever is at work there.
+- name: Ensure the emergency console drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/emergency.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+- name: Declare the restart out of emergency mode
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ item.unit }}
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by personal converge: ansible/ubuntu/tasks/power.yml
+      {{ item.content }}
+  loop:
+    - unit: '{{ unattendedRecovery.emergencyMode.timer }}'
+      content: |-
+        [Unit]
+        Description=Restart a worker that ends in emergency mode
+        DefaultDependencies=no
+        PartOf=emergency.target
+        Conflicts=shutdown.target
+        Before=shutdown.target
+        [Timer]
+        OnActiveSec={{ unattendedRecovery.emergencyMode.rebootAfterMinutes }}min
+        AccuracySec=1s
+        Unit=reboot.target
+        [Install]
+        WantedBy=emergency.target
+    - unit: emergency.service.d/60-personal-fleet.conf
+      content: |-
+        [Service]
+        ExecStartPre=-/usr/bin/echo "This worker restarts in {{ unattendedRecovery.emergencyMode.rebootAfterMinutes }} minutes. To stay here: systemctl stop {{ unattendedRecovery.emergencyMode.timer }}"
+  loop_control:
+    label: '{{ item.unit }}'
+  register: emergency_restart
+- name: Restart a worker that ends in emergency mode
+  ansible.builtin.systemd_service:
+    name: '{{ unattendedRecovery.emergencyMode.timer }}'
+    daemon_reload: '{{ local_fs_target is changed or emergency_restart is changed }}'
+    enabled: true
 # A power cut must cost at most the work in flight, never a repository. Git
 # fsyncs only packs by default: loose objects, refs and the index written just
 # before a cut can come back empty ("object file is empty"), which breaks the

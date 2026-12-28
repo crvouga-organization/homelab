@@ -119,6 +119,10 @@
       "healthScript": "/usr/local/lib/personal-fleet/boot-healthy.sh",
       "unit": "personal-fleet-boot-healthy.service"
     },
+    "emergencyMode": {
+      "timer": "personal-fleet-emergency-reboot.timer",
+      "rebootAfterMinutes": 10
+    },
     "gitDurability": {
       "config": "/etc/gitconfig",
       "fsync": "committed,index",

@@ -1,6 +1,7 @@
 import { powerRecoveryCheck } from './power-recovery';
 import { kernelCheck, unattendedRecoveryCheck } from './unattended-recovery';
 import { driveHealthCheck } from './drive-health';
+import { mountsCheck } from './worker-mounts';
 import { hardwareHealthCheck } from './hardware-health';
 import { wifiPowerSaveCheck } from './wifi-powersave';
 import { workerPerformanceCheck } from './worker-performance';
@@ -247,6 +248,7 @@ async function recoveryChecks(
   checks.push(await unattendedRecoveryCheck(run));
   checks.push(await kernelCheck(run));
   checks.push(await workerPerformanceCheck(run, host.machine));
+  checks.push(await mountsCheck(run));
   checks.push(await driveHealthCheck(run, host.machine));
   checks.push(await hardwareHealthCheck(run, host.machine));
   return checks;
