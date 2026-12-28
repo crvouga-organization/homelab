@@ -567,3 +567,36 @@ Feature: The disk GC removes only what a node can rebuild
   Scenario: A blocked inventory leaves fresh cleanup evidence over an older report
     When optional footprint inventory overruns its budget after cleanup reclaims 21 MiB with 2 failures
     Then the report recorded pending inventory before the scan and deferred inventory afterward
+
+  Rule: A power cut in the middle of a Git command does not block Git for good
+    Git creates a lock file to take the lock and removes it afterwards. One from
+    before the machine started belongs to nobody, and every later command that
+    needs the lock fails until the file is gone.
+
+    Background:
+      Given the checkout holds these lock files:
+        | file                                  | minutes old |
+        | .git/refs/remotes/origin/a/topic.lock | 11          |
+        | .git/worktrees/task/index.lock        | 11          |
+        | .git/objects/maintenance.lock         | 40000       |
+        | .git/config.lock                      | 9           |
+        | .git/search-daemon.lock               | 40000       |
+
+    Scenario: Git's own locks from before the machine started are removed
+      Given the machine started 10 minutes ago
+      When the disk GC runs
+      Then these are gone from the checkout:
+        | .git/refs/remotes/origin/a/topic.lock |
+        | .git/worktrees/task/index.lock        |
+        | .git/objects/maintenance.lock         |
+      # A command may hold this one now, and another tool made that one.
+      And these are still in the checkout:
+        | .git/config.lock        |
+        | .git/search-daemon.lock |
+
+    Scenario: Every lock stays where nothing tells when the machine started
+      When the disk GC runs
+      Then these are still in the checkout:
+        | .git/refs/remotes/origin/a/topic.lock |
+        | .git/worktrees/task/index.lock        |
+        | .git/objects/maintenance.lock         |
