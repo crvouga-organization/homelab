@@ -86,6 +86,54 @@ class CoolingTests(unittest.TestCase):
         self.assertEqual(self.sample(55, 75), '800000 100000')
         self.assertEqual(self.sample(60, 75), '384000 100000')
 
+    def test_a_worker_that_idles_warm_is_released_after_ten_minutes_below_the_hot_line(self):
+        # Measured: a worker in a warm room idled between 69.5 and 73.9 °C and
+        # kept its agents at 12% for ten hours, waiting for 65 °C.
+        self.assertEqual(self.sample(0, 82), '384000 100000')
+        for second in range(5, 605, 5):
+            self.assertEqual(self.sample(second, 69.5 if second % 60 else 73.9), '384000 100000')
+        self.assertEqual(self.sample(605, 71), '800000 100000')
+        for second in range(610, 1205, 5):
+            self.assertEqual(self.sample(second, 71), '800000 100000')
+        self.assertEqual(self.sample(1205, 71), 'max 100000')
+
+    def test_touching_the_hot_line_or_stalling_restarts_the_wait_of_a_warm_worker(self):
+        self.sample(0, 82)
+        self.sample(5, 71)
+        self.assertEqual(self.sample(600, 75), '384000 100000')
+        self.sample(605, 71)
+        self.memory.write_text('full avg10=25')
+        self.sample(1200, 71)
+        self.memory.write_text('full avg10=0')
+        self.sample(1205, 71)
+        self.assertEqual(self.sample(1800, 71), '384000 100000')
+        self.assertEqual(self.sample(1805, 71), '800000 100000')
+
+    def test_a_warm_worker_is_neither_stuck_nor_flapping_under_steady_demand(self):
+        """Six hours of a worker that idles at 70 °C, gains 25 °C at full load
+        and follows its load with a time constant of two minutes."""
+        for demand, released in ((0.1, True), (0.6, False)):
+            with self.subTest(demand=demand):
+                self.guard.cooling.__init__(POLICY['cooling'], self.root)
+                self.target.unlink(missing_ok=True)
+                (self.root / 'quota').unlink(missing_ok=True)
+                self.limit.write_text('max 100000')
+                # The heat of earlier work.
+                temperature, limits, settled = 90.0, [], []
+                for second in range(0, 6 * 3600, 5):
+                    limit = self.sample(second, temperature)
+                    if not limits or limit != limits[-1]:
+                        limits.append(limit)
+                    quota = limit.split()[0]
+                    share = min(demand, 1 if quota == 'max' else int(quota) / 3200000)
+                    temperature += (70 + 25 * share - temperature) * 5 / 120
+                    if second >= 1800:
+                        settled.append(temperature)
+                self.assertLess(max(settled), POLICY['cooling']['criticalC'])
+                self.assertEqual(limits[-1] == 'max 100000', released)
+                # Two changes per ten-minute wait at most, over six hours.
+                self.assertLessEqual(len(limits), 2 * 6 * 6)
+
     def test_sensorless_load_is_bounded_until_work_subsides(self):
         stat = self.tree / 'cpu.stat'
         for second in range(0, 40, 5):

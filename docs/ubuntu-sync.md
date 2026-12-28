@@ -216,8 +216,9 @@ host memory or I/O full stalls at 20%, or agent CPU full stalls at 50%.
 On machines without a CPU sensor, recovery also waits for measured
 agent CPU use to fall below 15% of the machine. Each minute at or below
 65 °C with memory and I/O stalls below threshold releases one step, from
-12% to 25% and then to the previous budget. The guard ignores agent CPU
-stalls while capped because throttling itself can cause them. A worker
+12% to 25% and then to the previous budget. So does every ten minutes below
+75 °C, because a worker in a warm room can idle above 65 °C. The guard ignores
+agent CPU stalls while capped because throttling itself can cause them. A worker
 without CPU sensors can still respond to stalls. If readings disappear
 during a heat event, the guard holds the limit until cooling is confirmed.
 

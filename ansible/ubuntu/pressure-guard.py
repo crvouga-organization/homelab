@@ -131,6 +131,7 @@ class Cooling:
         self.runtime = runtime
         self.percent = 0
         self.recovering = None
+        self.cool_since = None
         self.heat_triggered = False
         self.previous = None
         self.busy_since = None
@@ -170,22 +171,31 @@ class Cooling:
             self.hot_since = now
         if hot or sustained:
             self.heat_triggered |= hot
-            self.recovering = None
+            self.recovering = self.cool_since = None
             if hot and (temp >= p['criticalC'] or now - self.hot_since >= p['recoverSeconds']):
                 self.percent = p['criticalCpuPercent']
             elif not self.percent:
                 self.percent = p['cpuPercent']
         elif self.percent:
             # A sensor lost during heat cannot certify a cool worker.
-            if not clear or (temp is None and self.heat_triggered) or (temp is not None and temp > p['resumeC']):
-                self.recovering = None
-            elif self.recovering is None:
-                self.recovering = now
-            elif now - self.recovering >= p['recoverSeconds']:
-                self.percent = p['cpuPercent'] if self.percent == p['criticalCpuPercent'] else 0
-                self.recovering = now
-                if not self.percent:
-                    self.heat_triggered = False
+            if not clear or (temp is None and self.heat_triggered):
+                self.recovering = self.cool_since = None
+            else:
+                if self.recovering is None:
+                    self.recovering = now
+                if temp is not None and temp > p['resumeC']:
+                    self.cool_since = None
+                elif self.cool_since is None:
+                    self.cool_since = now
+                # In a warm room even an idle worker can stay above resumeC. A
+                # longer time below hotC releases a step too, or it never would.
+                cool = self.cool_since is not None and now - self.cool_since >= p['recoverSeconds']
+                if cool or now - self.recovering >= p['warmRecoverSeconds']:
+                    self.percent = p['cpuPercent'] if self.percent == p['criticalCpuPercent'] else 0
+                    self.recovering = now
+                    self.cool_since = now if cool else None
+                    if not self.percent:
+                        self.heat_triggered = False
         try:
             self.reconcile(args, temp)
         except (OSError, ValueError, KeyError):

@@ -117,8 +117,8 @@ apply and measure the same baseline across every non-container Ubuntu worker:
 - **CPU workload controls:** the manager's default placement limit and worker
   job admission defer new heavy work at 75°C. The [worker guard](ubuntu-sync.md#machine-policy-by-platform)
   throttles agent CPU at 75°C, tightens the limit at 82°C or after a minute
-  at or above 75°C, and recovers one step per cool minute at or below 65°C
-  when memory and I/O pressure clear. Beszel's sustained temperature alert
+  at or above 75°C, and recovers one step per minute at or below 65°C or per
+  ten minutes below 75°C when memory and I/O pressure clear. Beszel's sustained temperature alert
   and the inference gateway's GPU limit remain at 78°C.
 - **Early longevity notifications (`homelab notify`):** actionable warnings from
   `worker:drive-health`, `worker:hardware-health` and `manager:battery-health`
