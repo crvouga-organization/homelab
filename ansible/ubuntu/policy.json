@@ -114,6 +114,11 @@
       "driverByCpuVendor": { "AuthenticAMD": "sp5100_tco" }
     },
     "grubTimeoutSeconds": 3,
+    "kernelFallback": {
+      "grubScript": "/etc/grub.d/09_personal-fleet",
+      "healthScript": "/usr/local/lib/personal-fleet/boot-healthy.sh",
+      "unit": "personal-fleet-boot-healthy.service"
+    },
     "gitDurability": {
       "config": "/etc/gitconfig",
       "fsync": "committed,index",

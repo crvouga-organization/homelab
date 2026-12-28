@@ -9,7 +9,7 @@ export const CONNECTIVITY_WATCHDOG_TIMER =
 
 const REMEDY = {
   action:
-    'Run homelab converge to apply the unattended recovery policy (kernel panic/lockup reboot, systemd hardware watchdog, GRUB unattended boot, connectivity watchdog, power-loss-safe Git writes and remote-access OOM protection), then rerun homelab check --workers.',
+    'Run homelab converge to apply the unattended recovery policy (kernel panic/lockup reboot, systemd hardware watchdog, GRUB unattended boot with a fallback kernel, connectivity watchdog, power-loss-safe Git writes and remote-access OOM protection), then rerun homelab check --workers.',
   command: 'homelab converge --node <worker>',
 };
 
@@ -80,12 +80,28 @@ async function hasGrubUnattendedBoot(run: Runner): Promise<boolean> {
   const hasGrub = await run(['test', '-f', '/etc/default/grub']);
   if (!hasGrub.ok) return true;
   const grub = await run(['cat', GRUB_RECOVERY_CONFIG]);
-  const timeout = String(policy.unattendedRecovery.grubTimeoutSeconds);
+  const { grubTimeoutSeconds, kernelPanicSeconds } = policy.unattendedRecovery;
   return (
     grub.ok &&
-    new RegExp(`^GRUB_RECORDFAIL_TIMEOUT=${timeout}$`, 'm').test(grub.stdout) &&
-    grub.stdout.includes('fsck.repair=yes')
+    [
+      `GRUB_RECORDFAIL_TIMEOUT=${grubTimeoutSeconds}`,
+      'GRUB_DISABLE_SUBMENU=true',
+    ].every((line) => grub.stdout.split('\n').includes(line)) &&
+    ['fsck.repair=yes', `panic=${kernelPanicSeconds}`].every((option) =>
+      grub.stdout.includes(option)
+    )
   );
+}
+
+/** GRUB starts an older kernel when the newest does not come up: the script
+ * that generates its menu is installed, and every boot reports back. */
+async function hasKernelFallback(run: Runner): Promise<boolean> {
+  const hasGrub = await run(['test', '-f', '/etc/default/grub']);
+  if (!hasGrub.ok) return true;
+  const { grubScript, unit } = policy.unattendedRecovery.kernelFallback;
+  const script = await run(['test', '-x', grubScript]);
+  const reports = await run(['systemctl', 'is-enabled', unit]);
+  return script.ok && reports.ok;
 }
 
 async function hasConnectivityWatchdog(run: Runner): Promise<boolean> {
@@ -141,7 +157,7 @@ async function missingOomProtections(run: Runner): Promise<string[]> {
 /** Measure unattended remote-server recovery settings on an Ubuntu worker:
  * kernel panic/oops/softlockup auto-reboot, systemd hardware watchdog drop-in
  * and a device it is petting,
- * GRUB recordfail/fsck.repair config (when GRUB is present), connectivity
+ * GRUB recordfail/fsck.repair config and the fallback to an older kernel (when GRUB is present), connectivity
  * self-healing watchdog timer, Git's power-loss flushes, and OOM protection for remote-access services. */
 export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
   const id = 'worker:unattended-recovery';
@@ -152,6 +168,7 @@ export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
   if (!(await hasSystemdWatchdog(run))) missing.push('systemd-watchdog');
   if (!(await hasHardwareWatchdog(run))) missing.push('hardware-watchdog');
   if (!(await hasGrubUnattendedBoot(run))) missing.push('grub-unattended-boot');
+  if (!(await hasKernelFallback(run))) missing.push('kernel-fallback');
   if (!(await hasConnectivityWatchdog(run)))
     missing.push('connectivity-watchdog');
   if (!(await hasGitDurability(run))) missing.push('git-durability');
@@ -169,6 +186,32 @@ export async function unattendedRecoveryCheck(run: Runner): Promise<Check> {
     id,
     status: 'pass',
     summary:
-      'Kernel panic/lockup reboot, systemd hardware watchdog on a live watchdog device, unattended GRUB boot, connectivity watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
+      'Kernel panic/lockup reboot, systemd hardware watchdog on a live watchdog device, unattended GRUB boot with a fallback kernel, connectivity watchdog, power-loss-safe Git writes and remote-access OOM protection are configured.',
+  };
+}
+
+/** Whether a kernel update did not start on this machine, so that GRUB runs an
+ * older kernel (ansible/ubuntu/grub-fallback.sh). It writes the version it
+ * gave up on where every user can read it. */
+export async function kernelCheck(run: Runner): Promise<Check> {
+  const id = 'worker:kernel';
+  const running = (await run(['uname', '-r'])).stdout.trim();
+  const grub = await run(['cat', '/boot/grub/grubenv']);
+  const failed = /^homelab_failed=(.+)$/m.exec(grub.stdout)?.[1];
+  // Power cuts alone can use up the attempts of a kernel that is fine.
+  if (!failed || failed === running)
+    return {
+      id,
+      status: 'pass',
+      summary: `No kernel failed to start; ${running} runs.`,
+    };
+  return {
+    id,
+    status: 'warn',
+    summary: `WORKER_KERNEL_FALLBACK: kernel ${failed} did not come up, so ${running} runs until the next kernel update.`,
+    remedy: {
+      action:
+        'Nothing is broken now, and the next kernel update is tried by itself. To try the skipped kernel again, for example after repeated power cuts, run sudo grub-editenv /boot/grub/grubenv unset homelab_failed on the worker and reboot it when no agent turn is running.',
+    },
   };
 }
