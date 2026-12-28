@@ -183,13 +183,13 @@ only a person's identity can authorise a device:
 A worker that is signed out, or whose `tailscaled` does not start, cannot be
 reached over the tailnet, not even to repair it. Its connectivity watchdog then
 lets private networks reach SSH, with a key only: from five minutes after a
-start, for `lanSshMinutes` at a time, until Tailscale is back. In a fleet with
-`nativeSsh`, `converge` authorises the manager's `~/.ssh/id_ed25519.pub` on
-every worker for this, from those networks only. `worker:unattended-recovery`
-warns about a worker that authorises no key.
+start, for `lanSshMinutes` at a time, until Tailscale is back.
+`worker:unattended-recovery` warns about a worker that authorises no key. There
+`converge`, run on the manager, authorises the manager's
+`~/.ssh/id_ed25519.pub`, from those networks only.
 
 From the manager, on the same network as the worker, with the address your
-router lists for it:
+router lists for it and the key that worker authorises:
 
 ```sh
 ssh -i ~/.ssh/id_ed25519 -o HostKeyAlias=TAILNET_NAME USER@192.168.1.20

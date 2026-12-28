@@ -1,4 +1,5 @@
 import { waitForPulledWorker } from '../../src/cli/fleet-sync-remote';
+import { authoriseManager } from '../../src/cli/fleet-sync-worker';
 import { syncProgress } from '../../src/cli/fleet-sync-progress';
 import type { WorkerDeployment } from '../../src/manager-sync';
 import { followRelease } from '../../src/scheduled-release';
@@ -46,6 +47,7 @@ import {
   WORKER_SECRET_KEY_ENV,
 } from '../../src/pull/worker-bucket';
 import type { Check, CommandResult, Runner } from '../../src/types';
+import { succeeded } from '../support/commands';
 
 export class PullWorld extends World {
   bucketDir?: string;
@@ -63,6 +65,8 @@ export class PullWorld extends World {
   statusReads = 0;
   replacement?: { revision: string; during: 'enrollment' | 'poll' };
   hubChecks: Check[] = [];
+  /** The playbooks the manager applied, each with the worker it went to. */
+  applied: { name: string; target: unknown }[] = [];
   serializedWorkerBucket?: string;
   cleanRevisions = new Set<string>();
   installFails = false;
@@ -512,6 +516,25 @@ Given(
 );
 
 Given(
+  'worker {string} reported {string} for the current deployment, with the warning {string}',
+  async (world, id: string, status: string, summary: string) => {
+    const manifest = world.published!.manifest;
+    await writeWorkerStatus(world.ensureBucket(), {
+      version: 1,
+      node: id,
+      deploymentId: manifest.id,
+      revision: manifest.revision,
+      configSha256: manifest.configSha256,
+      status: status as WorkerPullState,
+      ok: true,
+      verifiedAt: new Date().toISOString(),
+      durationMs: 1200,
+      checks: [{ id: 'worker:unattended-recovery', status: 'warn', summary }],
+    });
+  }
+);
+
+Given(
   "someone edited the worker's installed configuration to {string}",
   (world, content: string) => {
     writeFileSync(
@@ -843,24 +866,30 @@ Then(
   }
 );
 
-async function checkPull(world: PullWorld, node: string, wait: boolean) {
+async function checkPull(world: PullWorld, id: string, wait: boolean) {
   const store = world.ensureBucket();
+  const node = {
+    id,
+    ssh: id,
+    workspace: '/home/dev/.local/share/personal/fleet',
+    required: [],
+  };
   world.pullReport = await waitForPulledWorker(
     {
       ...store,
       readText: async (key) => {
-        if (key === workerStatusObjectKey(node)) {
+        if (key === workerStatusObjectKey(id)) {
           world.statusReads++;
           const change = world.replacement;
           if (
             change &&
             world.statusReads === (change.during === 'poll' ? 2 : 1)
           ) {
-            await publishHelper(world, change.revision, { canary: node });
+            await publishHelper(world, change.revision, { canary: id });
             if (change.during === 'poll')
               await reconcileWorker({
-                node,
-                home: world.ensureWorker(node),
+                node: id,
+                home: world.ensureWorker(id),
                 store,
                 run: world.fakeRunner(),
               });
@@ -869,7 +898,7 @@ async function checkPull(world: PullWorld, node: string, wait: boolean) {
         return store.readText(key);
       },
     },
-    { id: node, ssh: node, workspace: '~', required: [] },
+    node,
     world.published!.manifest,
     {
       wait,
@@ -877,9 +906,30 @@ async function checkPull(world: PullWorld, node: string, wait: boolean) {
       progress: syncProgress(false),
       waitTimeoutMs: 1000,
       monitoring: async () => world.hubChecks,
+      authorise: (report) =>
+        authoriseManager(node, report, {
+          playbook: async (name, variables) => {
+            world.applied.push({
+              name,
+              target: (variables as Record<string, unknown>)['target'],
+            });
+            return succeeded();
+          },
+        }),
     }
   );
 }
+
+Then(
+  'the manager applied {string} to {string}',
+  (world, name: string, target: string) => {
+    expect(world.applied).toEqual([{ name, target }]);
+  }
+);
+
+Then('the pull report says nothing of {string}', (world, code: string) => {
+  expect(JSON.stringify(world.pullReport)).not.toContain(code);
+});
 
 When(
   'the manager checks worker {string} without waiting',

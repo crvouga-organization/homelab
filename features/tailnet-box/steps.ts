@@ -1053,18 +1053,28 @@ Then(
   }
 );
 Then(
-  'with every key gone but the one the sync authorised, {string} lets {string} in as {string} over the private network',
+  'after {string} lost every key it authorised, the next sync lets {string} in as {string} over the private network',
   async (_world, worker: string, manager: string, user: string) => {
     const current = await lab!;
     const box = await machine(current, worker);
-    const kept = await on(
-      box,
-      `sed -i '/ homelab-manager-lan$/!d' /home/${user}/.ssh/authorized_keys && systemctl start ssh && wc -l </home/${user}/.ssh/authorized_keys`
+    const from = await machine(current, manager);
+    // Only Tailscale's own SSH lets the manager in now.
+    const emptied = await on(box, `rm -r /home/${user}/.ssh`);
+    expect(emptied.ok).toBe(true);
+    const applied = await on(
+      from,
+      'cd /u && ansible-playbook manager-key.yml --extra-vars @native-vars.json'
     );
-    expect(kept.stdout.trim()).toBe('1');
+    expect(applied.ok ? '' : applied.stdout + applied.stderr).toBe('');
+    // Then only sshd and that key do.
+    const alone = await on(
+      box,
+      'tailscale set --ssh=false && systemctl start ssh'
+    );
+    expect(alone.ok).toBe(true);
     // The same command the operator is told to run (docs/operations.md).
     const login = await on(
-      await machine(current, manager),
+      from,
       `ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -i ~/.ssh/id_ed25519 -o HostKeyAlias=${worker}.tailnet.test ${user}@${await privateAddress(worker)} id -un`
     );
     expect(login.ok && login.stdout.trim()).toBe(user);

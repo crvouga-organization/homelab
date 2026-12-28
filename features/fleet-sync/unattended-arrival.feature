@@ -119,6 +119,41 @@ Feature: A new worker reaches ready in one converge, with no hands on it
       And the deployment reports "worker:account" as "fail", saying "SUDOERS_OWNERSHIP_CONFLICT"
       And the remedy of "worker:account" names "useradd --create-home --shell /bin/bash --groups sudo dev"
 
+  Rule: A worker that authorises no SSH key lets the manager in for the day Tailscale is down
+    Tailscale's own SSH needs no key, so nobody misses one until Tailscale
+    fails there, and then nobody can log in to repair it.
+
+    Background:
+      Given the roster entry "worker-one", with the workspace "/home/dev/.local/share/personal/fleet" and the Tailscale ID "nWorkerOne"
+      And the tailnet shows "nWorkerOne" with a node key that never expires
+
+    Scenario: converge authorises the manager's own key there
+      Given each converge reports:
+        | check                      | status | summary                                                |
+        | worker:unattended-recovery | warn   | WORKER_LAN_KEY_MISSING: this worker authorises no key. |
+      And the playbook "ubuntu/manager-key.yml" succeeds
+      When the worker is deployed
+      Then the playbook "ubuntu/manager-key.yml" was applied with:
+        | variable | value      |
+        | target   | worker-one |
+        | login    |            |
+      And the deployment reports "worker:unattended-recovery" as "pass"
+
+    Scenario: The warning stays when the manager has no key to authorise
+      Given each converge reports:
+        | check                      | status | summary                                                |
+        | worker:unattended-recovery | warn   | WORKER_LAN_KEY_MISSING: this worker authorises no key. |
+      And the playbook "ubuntu/manager-key.yml" fails, printing "could not locate file"
+      When the worker is deployed
+      Then the deployment reports "worker:unattended-recovery" as "warn", saying "WORKER_LAN_KEY_MISSING"
+
+    Scenario: A worker that authorises a key keeps its keys as they are
+      Given each converge reports:
+        | check                      | status | summary    |
+        | worker:unattended-recovery | pass   | Configured |
+      When the worker is deployed
+      Then the manager applied no playbook to the worker
+
   Rule: A worker that was never ready is rebooted once after its first converge
 
     Background:

@@ -66,7 +66,7 @@ import {
 import { secret } from '../fleet-config';
 import { fleetTailnetControl, type TailnetControl } from '../tailnet-control';
 import { discoverTailnet, type TailnetComputer } from '../tailscale';
-import { deployWorker } from './fleet-sync-worker';
+import { authoriseManager, deployWorker } from './fleet-sync-worker';
 import { packagePlaybook } from '../platform/ansible';
 import { machineRoot } from './fleet-sync';
 import { allowsMiseDowngrade } from './fleet-sync-mise';
@@ -506,6 +506,10 @@ function deployWithMonitoring(
   let control: Promise<TailnetControl | null> | undefined;
   let computers: Promise<TailnetComputer[]> | undefined;
   const converge = convergeWorker(payload, canonical, run, ui);
+  const reach = {
+    playbook: packagePlaybook(run),
+    accountHome: (target: FleetNode) => accountHome(target, run),
+  };
   return async (node, revision) => {
     const manifest = ui.published();
     const pulled =
@@ -513,6 +517,7 @@ function deployWithMonitoring(
         ? await waitForPulledWorker(ui.store, node, manifest, {
             ...ui,
             monitoring: () => convergePulledMonitoring(node.id, canonical, run),
+            authorise: (report) => authoriseManager(node, report, reach),
           })
         : null;
     if (pulled) return pulled;
@@ -534,8 +539,7 @@ function deployWithMonitoring(
     const enrolled = await deployWorker(node, revision, {
       definition: canonical,
       verifyConnectivity: (target) => sshConnectivity(target, run),
-      playbook: packagePlaybook(run),
-      accountHome: (target) => accountHome(target, run),
+      ...reach,
       converge,
       control: () =>
         (control ??= fleetTailnetControl(canonical.tailnet, secret)),
@@ -706,6 +710,8 @@ export async function waitForPulledWorker(
     wait: boolean;
     waitTimeoutMs: number;
     monitoring: () => Promise<Check[]>;
+    /** Lets the manager in where the worker reported that it has no key. */
+    authorise: (report: NodeReport) => Promise<NodeReport>;
   }
 ): Promise<WorkerDeployment | null> {
   let prior;
@@ -734,7 +740,9 @@ export async function waitForPulledWorker(
   if (!prior || (ui.targeted && staleVerification(prior.verifiedAt)))
     return null;
   if (usableReceipt(prior, manifest.id, ui.wait))
-    return pulledWorkerReport(node, manifest, prior, ui.monitoring);
+    return ui.authorise(
+      await pulledWorkerReport(node, manifest, prior, ui.monitoring)
+    );
   if (!ui.wait) {
     return {
       node: node.id,
@@ -776,7 +784,9 @@ export async function waitForPulledWorker(
       ],
     };
   }
-  return pulledWorkerReport(node, manifest, reported, ui.monitoring);
+  return ui.authorise(
+    await pulledWorkerReport(node, manifest, reported, ui.monitoring)
+  );
 }
 
 async function pulledWorkerReport(

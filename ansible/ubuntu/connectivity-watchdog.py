@@ -50,7 +50,7 @@ import time
 
 UPTIME_PATH = '/proc/uptime'
 UNAUTHENTICATED_STATES = frozenset({'NeedsLogin', 'NeedsMachineAuth', 'NoState'})
-# RFC 1918. tasks/native-ssh.yml limits the manager's key to the same.
+# RFC 1918. manager-key.yml limits the manager's key to the same.
 PRIVATE_NETWORKS = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')
 
 

@@ -96,4 +96,4 @@ Feature: A worker joins a real tailnet unattended, is reached only through it, a
     When native SSH is applied from "ssh-manager" to "ssh-worker"
     Then native SSH on "ssh-worker" still answers "ssh-manager" as "fleettest" after a reboot
     And repairing a disabled native SSH preference on "ssh-worker" restores unattended access as "fleettest"
-    And with every key gone but the one the sync authorised, "ssh-worker" lets "ssh-manager" in as "fleettest" over the private network
+    And after "ssh-worker" lost every key it authorised, the next sync lets "ssh-manager" in as "fleettest" over the private network
