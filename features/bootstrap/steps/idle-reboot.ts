@@ -3,6 +3,8 @@ import { Database } from 'bun:sqlite';
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
+  readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -14,6 +16,11 @@ import { part, type BootstrapWorld } from './world';
 const root = resolve(import.meta.dir, '../../..');
 const script = join(root, 'ansible/ubuntu/idle-reboot.py');
 const probe = join(root, 'ansible/ubuntu/t3-idle.py');
+/** The processes the unit of a worker tells the script to wait for. */
+const busyProcesses =
+  readFileSync(join(root, 'ansible/ubuntu/tasks/updates.yml'), 'utf8').match(
+    /--busy-process \S+/g
+  ) ?? [];
 
 /** One worker, as the script sees it: the files it reads and a stand-in for
  * the reboot command, which leaves a marker instead of rebooting the machine
@@ -25,6 +32,9 @@ const worker = part((world) => {
   const rebooted = join(directory, 'rebooted');
   writeFileSync(reboot, `#!/bin/sh\ntouch '${rebooted}'\n`);
   chmodSync(reboot, 0o755);
+  // One process that ended while the script looks, and what is no process.
+  mkdirSync(join(directory, 'proc/77'), { recursive: true });
+  mkdirSync(join(directory, 'proc/sys'));
   return {
     directory,
     reboot,
@@ -36,6 +46,7 @@ const worker = part((world) => {
     uptime: join(directory, 'uptime'),
     lock: join(directory, 'lock-frontend'),
     operationLock: join(directory, 'remote-operation.lock'),
+    proc: join(directory, 'proc'),
     state: join(directory, 'statev2.sqlite'),
     database: undefined as Database | undefined,
     said: '',
@@ -155,6 +166,19 @@ Given('a fleet operation holds its lock', async (world) => {
   expect(new TextDecoder().decode(first.value)).toContain('held');
 });
 
+Given(
+  /^a GitHub runner (waits for a job|runs a job)$/,
+  (world, what: string) => {
+    const processes = ['bash', 'Runner.Listener'];
+    if (what === 'runs a job') processes.push('Runner.Worker');
+    for (const [index, name] of processes.entries()) {
+      const process = join(worker(world).proc, String(100 + index));
+      mkdirSync(process);
+      writeFileSync(join(process, 'comm'), `${name}\n`);
+    }
+  }
+);
+
 When(
   /^the idle reboot runs, wanting (\d+) minutes of uptime and (\d+) minutes without an agent turn$/,
   (world, uptime: string, quiet: string) => {
@@ -189,6 +213,9 @@ When(
         state.lock,
         '--operation-lock',
         state.operationLock,
+        ...busyProcesses.flatMap((option) => option.split(' ')),
+        '--proc',
+        state.proc,
         '--reboot-command',
         state.reboot,
       ],
