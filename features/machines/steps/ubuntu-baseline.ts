@@ -1,7 +1,12 @@
 import { expect } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ubuntuBaseline } from '../../../src/platform/ubuntu-baseline';
+import {
+  baselineServicesActive,
+  ubuntuBaseline,
+} from '../../../src/platform/ubuntu-baseline';
+import { DEFAULT_FEATURES } from '../../../src/worker-features';
+import { failed, succeeded } from '../../support/commands';
 import { machines, temporary } from './world';
 
 const { Given, When, Then } = machines;
@@ -35,4 +40,35 @@ Then(
 );
 Then('the baseline report contains no {string}', (world, text: string) => {
   expect(JSON.stringify(world.checks)).not.toContain(text);
+});
+
+Given(
+  'a worker with containers and for development, whose services all run',
+  (world) => {
+    world.commands.answer('docker image inspect', succeeded());
+    // It has no actions runner.
+    world.commands.answer('test -x', failed());
+    // As systemctl does it: yes when one of those it is asked about is active.
+    world.commands.answer('is-active', (command) =>
+      command
+        .filter((word) => /\.(?:service|timer)$/.test(word))
+        .some((unit) => !world.stopped.has(unit))
+        ? succeeded()
+        : failed()
+    );
+  }
+);
+Given('the service {string} stopped', (world, unit: string) => {
+  world.stopped.add(unit);
+});
+When('the worker looks whether its baseline still holds', async (world) => {
+  world.holds = await baselineServicesActive(
+    world.run,
+    DEFAULT_FEATURES,
+    false,
+    true
+  );
+});
+Then(/^it does( not)?$/, (world, not?: string) => {
+  expect(world.holds).toBe(!not);
 });
