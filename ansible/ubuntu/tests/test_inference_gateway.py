@@ -33,6 +33,7 @@ class Nodes(unittest.TestCase):
         self.hardware = self.enterContext(patch.object(node, "hardware", return_value={"deviceFreeMiB": {}}))
         self.memory = self.enterContext(patch.object(node, "memory", return_value=(8192, 4096)))
         self.enterContext(patch.object(node, "admission_memory", side_effect=lambda: self.memory()[1]))
+        self.enterContext(patch.object(node, "longevity_status", return_value={}))
         self.node.paths = {"small": {"llama.cpp": "a"}, "large": {"llama.cpp": "b"}}
 
     def test_preload_uses_verified_drafter_and_releases_the_slot(self):

@@ -29,6 +29,8 @@ class Admission(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.directory = self.root / 'runtime'
+        # The worker these tests run on may be warm itself.
+        self.enterContext(patch.object(A, 'longevity_status', return_value={}))
 
     def launch(self, wait=0, sample=SAMPLE):
         # Each project has a separate cwd. Hold the winner open until released.
