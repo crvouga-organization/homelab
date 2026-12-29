@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import policy from '../ansible/ubuntu/policy.json';
 import type { Check, Runner } from './types';
 
 /** What the disk GC (ansible/ubuntu/disk-gc.py --report) leaves after a run:
@@ -16,8 +17,13 @@ export interface DiskGcReport {
   inventory: Inventory;
 }
 
+/** `finished` and the largest worktree are missing in the report of an
+ * earlier release. */
 interface Footprint {
+  finished?: number | undefined;
   worktreesMiB: number;
+  largestWorktreeMiB?: number | undefined;
+  largestWorktreePercent?: number | undefined;
   storesMiB: number;
   toolsMiB: number;
   hardlinkedPercent: number;
@@ -44,10 +50,15 @@ const RawDiskGcReportSchema = z.object({
     .discriminatedUnion('status', [
       z.object({ status: z.literal('pending'), started: nonNegative }),
       z.object({ status: z.literal('deferred') }),
-      z.object({ status: z.literal('complete') }),
+      z.object({
+        status: z.literal('complete'),
+        finished: nonNegative.optional(),
+      }),
     ])
     .optional(),
   worktreesMiB: z.unknown().optional(),
+  largestWorktreeMiB: z.unknown().optional(),
+  largestWorktreePercent: z.unknown().optional(),
   storesMiB: z.unknown().optional(),
   toolsMiB: z.unknown().optional(),
   hardlinkedPercent: z.unknown().optional(),
@@ -56,6 +67,8 @@ const RawDiskGcReportSchema = z.object({
 
 const FootprintSchema = z.object({
   worktreesMiB: nonNegative,
+  largestWorktreeMiB: nonNegative.optional(),
+  largestWorktreePercent: nonNegative.optional(),
   storesMiB: nonNegative,
   toolsMiB: nonNegative,
   hardlinkedPercent: nonNegative,
@@ -87,7 +100,12 @@ export async function readDiskGcReport(
       ? data.inventory
       : (() => {
           const fp = FootprintSchema.safeParse(data);
-          return fp.success ? { status: 'complete', footprint: fp.data } : null;
+          return fp.success
+            ? {
+                status: 'complete',
+                footprint: { ...fp.data, finished: data.inventory?.finished },
+              }
+            : null;
         })();
   if (!inventory) return null;
   const failures = nonNegative.safeParse(data.operationFailures);
@@ -116,7 +134,8 @@ export async function readDiskGcReport(
 const gib = (mib: number): string => `${(mib / 1024).toFixed(1)} GiB`;
 
 /** One line for check: the last run, what it reclaimed by category,
- * and what the worktrees, package stores and tool installs hold. */
+ * and what the worktrees, package stores and tool installs held when the
+ * collector last counted, which it does once a day. */
 export function describeDiskGc(report: DiskGcReport, now: number): string {
   const minutes = Math.max(0, Math.round((now - report.finished) / 60));
   const categories = Object.entries(report.categoriesMiB)
@@ -129,8 +148,14 @@ export function describeDiskGc(report: DiskGcReport, now: number): string {
   ].join('; ');
 }
 
+/** INVENTORY_SECONDS of the collector. */
+const INVENTORY_SECONDS = 900;
+
 function inventoryOverdue(inventory: Inventory, now: number): boolean {
-  return inventory.status === 'pending' && now - inventory.started > 60;
+  return (
+    inventory.status === 'pending' &&
+    now - inventory.started > INVENTORY_SECONDS
+  );
 }
 
 function describeInventory(inventory: Inventory, now: number): string {
@@ -140,25 +165,69 @@ function describeInventory(inventory: Inventory, now: number): string {
       : 'footprint inventory is in progress.';
   if (inventory.status === 'deferred')
     return 'footprint inventory was deferred.';
-  const { worktreesMiB, storesMiB, toolsMiB, hardlinkedPercent } =
-    inventory.footprint;
-  return `worktrees hold ${gib(worktreesMiB)}, package stores ${gib(storesMiB)}, tool installs ${gib(toolsMiB)}; ${hardlinkedPercent}% of the worktrees' and stores' bytes are hardlinked.`;
+  const {
+    finished = now,
+    worktreesMiB,
+    largestWorktreeMiB,
+    storesMiB,
+    toolsMiB,
+    hardlinkedPercent,
+  } = inventory.footprint;
+  const largest = largestWorktreeMiB
+    ? ` (the largest ${gib(largestWorktreeMiB)})`
+    : '';
+  const hours = Math.round((now - finished) / 3600);
+  return `worktrees hold ${gib(worktreesMiB)}${largest}, package stores ${gib(storesMiB)}, tool installs ${gib(toolsMiB)}; ${hardlinkedPercent}% of the worktrees' and stores' bytes are hardlinked${hours > 0 ? `, counted ${hours} h ago` : ''}.`;
 }
 
 export const STORE_FILESYSTEM_REMEDY =
   'Hardlinks cannot cross filesystems, so every install copies its packages instead of linking them from the shared store. Keep the package stores (~/.local/share/pnpm/store, ~/.bun/install/cache) on the filesystem of the agent worktrees (~/.t3/worktrees): move whichever is mounted elsewhere, or unset an override of pnpm_config_store_dir or BUN_INSTALL_CACHE_DIR.';
 
-/** What a node's report says, as the check `id`: a store on another
- * filesystem than the worktrees warns, since nothing is linked then. */
+function storesElsewhere(inventory: Inventory): boolean {
+  return (
+    inventory.status === 'complete' &&
+    inventory.footprint.sameFilesystem === false
+  );
+}
+
+/** A worktree that holds much of its disk warns, since the collector keeps
+ * what an agent may still need, and so does a store on another filesystem
+ * than the worktrees, since nothing is linked then. */
+function footprintCheck(
+  id: string,
+  inventory: Inventory,
+  summary: string
+): Check {
+  const { largestWorktreeMiB = 0, largestWorktreePercent = 0 } =
+    inventory.status === 'complete' ? inventory.footprint : {};
+  if (largestWorktreePercent >= policy.resourceSafety.diskGcWorktreeWarnPercent)
+    return {
+      id,
+      status: 'warn',
+      summary: `WORKTREE_OVERSIZED: one worktree holds ${gib(largestWorktreeMiB)}, ${largestWorktreePercent}% of its disk. ${summary}`,
+      remedy: {
+        action:
+          'On that machine, `du -sm ~/.t3/worktrees/*/* | sort -n | tail -3` names the largest. Look at what fills it, and delete what nobody needs. The collector keeps a worktree that an agent uses or that holds something saved nowhere else, files Git ignores included.',
+      },
+    };
+  if (storesElsewhere(inventory))
+    return {
+      id,
+      status: 'warn',
+      summary: `PACKAGE_STORE_OTHER_FILESYSTEM ${summary}`,
+      remedy: { action: STORE_FILESYSTEM_REMEDY },
+    };
+  return { id, status: 'pass', summary };
+}
+
+/** What a node's report says, as the check `id`: first what went wrong with
+ * the collection, then what stays on the disk. */
 export function diskGcReportCheck(
   id: string,
   report: DiskGcReport,
   now: number
 ): Check {
   const summary = describeDiskGc(report, now);
-  const otherFilesystem =
-    report.inventory.status === 'complete' &&
-    report.inventory.footprint.sameFilesystem === false;
   if (report.operationFailures)
     return {
       id,
@@ -181,7 +250,9 @@ export function diskGcReportCheck(
       remedy: {
         action:
           'Inspect the remaining protected data and the GC service result. Add disk capacity if live data exceeds the target.' +
-          (otherFilesystem ? ' ' + STORE_FILESYSTEM_REMEDY : ''),
+          (storesElsewhere(report.inventory)
+            ? ' ' + STORE_FILESYSTEM_REMEDY
+            : ''),
       },
     };
   if (inventoryOverdue(report.inventory, now))
@@ -194,12 +265,5 @@ export function diskGcReportCheck(
           'Inspect the collector service and storage I/O pressure. Cleanup reported its outcome before inventory began.',
       },
     };
-  return otherFilesystem
-    ? {
-        id,
-        status: 'warn',
-        summary: `PACKAGE_STORE_OTHER_FILESYSTEM ${summary}`,
-        remedy: { action: STORE_FILESYSTEM_REMEDY },
-      }
-    : { id, status: 'pass', summary };
+  return footprintCheck(id, report.inventory, summary);
 }

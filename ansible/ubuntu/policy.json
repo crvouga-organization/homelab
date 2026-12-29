@@ -402,6 +402,7 @@
     },
     "diskGcWorktreeRoots": [".t3/worktrees"],
     "diskGcWorktreeIdleDays": 30,
+    "diskGcWorktreeWarnPercent": 25,
     "diskGcCacheCapsMiB": {
       ".cache/pip": 1024,
       ".cache/turbo": 16384

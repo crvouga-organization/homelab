@@ -552,7 +552,12 @@ reports reclaimed MiB by category, and the run leaves a report
 (`diskGcReport` on a worker, `diskGc.report` on the manager) that
 `ubuntu:disk-gc` and `manager:disk-gc` read: the last run, what it reclaimed
 by category, and what the worktrees, the package stores and the tool installs
-hold, with the share that is hardlinked.
+hold, with the share that is hardlinked. Counting that reads the size of every
+file, over a minute's work for millions of them. So it happens once a day, for
+at most 15 minutes, and stops when other work waits for the drive; until a
+count is complete, the report keeps the one before. Both checks warn
+`WORKTREE_OVERSIZED` when one worktree holds a quarter of its disk
+(`diskGcWorktreeWarnPercent`), without its name.
 
 On workers the timer also expires old files in recognized Jest, Node compile,
 Metro and tsx caches under the host `/var/tmp`. The process checks open files,

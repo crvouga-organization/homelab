@@ -543,10 +543,6 @@ When("the hub's backups are read without a fleet login", async (world) => {
   ];
 });
 
-Then('the check is skipped', (world) => {
-  expect(world.check.status).toBe('skip');
-});
-
 Then('the hub was asked exactly, in order:', (world, table: DataTable) => {
   expect(world.asked).toEqual(table.list());
 });
