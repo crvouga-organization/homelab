@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 625 codes; 144 need a person.
+There are 623 codes; 144 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -411,7 +411,6 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `T3_LEGACY_PROVIDERS_UNREADABLE`: `t3:legacy-providers` could not read or rewrite T3's settings. Remove the provider instances the fleet once added from `~/.t3/userdata/settings.json` by hand, then delete `~/.t3/userdata/personal-managed.json`. **Needs a person.**
 - `MANAGER_T3_LINK_UNVERIFIED`: check the manager's private link to the enrolled worker in T3 Connections. Renew expired access or approve first pairing for a missing link. See [private T3 access and Connect](operations.md#private-t3-access-and-connect).
 - `T3_BASELINE_PREREQUISITES_REQUIRED`: t3 baseline prerequisites required.
-- `T3_CACHE_DRIFT`: t3 cache drift.
 - `T3_CHECKSUM_MISMATCH`: t3 checksum mismatch.
 - `T3_RECOVERY_IN_PROGRESS`: another recovery holds the lock. The next timer tick remeasures the service.
 - `T3_DOWNLOAD_UNAVAILABLE`: the nightly feed, complete release digests or download are unavailable. Check access to GitHub and retry after publication finishes.
@@ -419,7 +418,6 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `T3_EXECUTABLE_FAILED`: t3 executable failed.
 - `T3_EXECUTABLE_OWNER_CONFLICT`: t3 executable owner conflict. **Needs a person.**
 - `T3_EXTRACTION_FAILED`: t3 extraction failed.
-- `T3_INSTALLATION_DRIFT`: t3 installation drift.
 - `T3_MANAGER_ENDPOINT_REJECTED`: t3 manager endpoint rejected.
 - `T3_MANAGER_ENDPOINT_UNREACHABLE`: t3 manager endpoint unreachable.
 - `T3_MANAGER_IDENTITY_UNVERIFIED`: t3 manager identity unverified.

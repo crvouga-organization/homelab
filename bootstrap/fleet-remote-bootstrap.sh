@@ -391,7 +391,7 @@ fi
 # A new revision's checkout still needs its own (cached, frozen) dependencies.
 if [ -n "$toolchain_warm" ] && [ ! -f node_modules/.homelab-deps-ready ]; then
   # shellcheck disable=SC2086
-  $bounded mise exec --locked bun -- bun install --frozen-lockfile >/dev/null 2>&1 || die TOOLCHAIN_FROZEN_DEPENDENCIES_FAILED
+  $bounded mise exec --locked bun -- env BUN_INSTALL_CACHE_DIR="$root/packages" bun install --frozen-lockfile >/dev/null 2>&1 || die TOOLCHAIN_FROZEN_DEPENDENCIES_FAILED
   : >node_modules/.homelab-deps-ready
 fi
 [ -n "$toolchain_warm" ] || printf '%s' "$toolchain_key" >"$ready_file"

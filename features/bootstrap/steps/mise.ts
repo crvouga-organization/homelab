@@ -9,7 +9,7 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { steps } from '../../support/gherkin';
 import { part, type BootstrapWorld } from './world';
 
@@ -25,9 +25,17 @@ const PLATFORM = `${process.platform === 'darwin' ? 'macos' : 'linux'}_${
   process.arch === 'arm64' ? 'arm64' : 'x64'
 }`;
 
-/** A mise that says it is `version`, and records how else it is called. */
+/** A mise that says it is `version`, and records how else it is called. The
+ * bun it runs is the file `bun` beside that record, for the version only.
+ */
 const standIn = (version: string, calls: string): string =>
-  `#!/bin/sh\nif [ "$1" = --version ]; then echo "${version} fixture"; exit 0; fi\necho "mise $*" >> ${calls}\n`;
+  [
+    '#!/bin/sh',
+    `if [ "$1" = --version ]; then echo "${version} fixture"; exit 0; fi`,
+    `case "$*" in *' -- bun --version') exec ${join(dirname(calls), 'bun')};; esac`,
+    `echo "mise $*" >> ${calls}`,
+    '',
+  ].join('\n');
 
 function executable(path: string, text: string): void {
   writeFileSync(path, text);
@@ -56,6 +64,17 @@ const machine = part((world) => {
     ].join('\n')
   );
   executable(join(tools, 'unzip'), '#!/bin/sh\n');
+  executable(join(root, 'bun'), '#!/bin/sh\necho 1.4.5\n');
+  // What is asked of the drive, and which mise the machine runs until then.
+  executable(
+    join(tools, 'sync'),
+    [
+      '#!/bin/sh',
+      'version() { "$1" --version 2>/dev/null | cut -d" " -f1; }',
+      `echo "sync $(version ${join(home, '.local/bin/mise.new')}) while $(version ${join(home, '.local/bin/mise')})" >> ${calls}`,
+      '',
+    ].join('\n')
+  );
   return {
     root,
     home,
@@ -71,6 +90,14 @@ Given('a machine that runs mise {string}', (world, version: string) => {
   mkdirSync(join(home, '.local/bin'), { recursive: true });
   executable(join(home, '.local/bin/mise'), standIn(version, calls));
 });
+
+Given(
+  /^the bun of that machine says (nothing|its version)$/,
+  (world, says: string) => {
+    // An empty program succeeds without a word.
+    if (says === 'nothing') writeFileSync(join(machine(world).root, 'bun'), '');
+  }
+);
 
 Given('a machine that has no mise', (world) => {
   expect(existsSync(join(machine(world).home, '.local/bin/mise'))).toBe(false);
@@ -157,5 +184,26 @@ Then(
     expect(readFileSync(machine(world).calls, 'utf8')).toContain(
       'mise install --locked bun'
     );
+  }
+);
+
+Then(
+  'the drive was asked to hold a whole mise {string} while the machine still ran {string}',
+  (world, whole: string, running: string) => {
+    expect(
+      readFileSync(machine(world).calls, 'utf8')
+        .split('\n')
+        .filter((line) => line.startsWith('sync '))
+    ).toEqual([`sync ${whole} while ${running}`]);
+  }
+);
+
+Then(
+  /^the bootstrap (installs bun again|does not install bun again)$/,
+  (world, verdict: string) => {
+    const again = readFileSync(machine(world).calls, 'utf8').includes(
+      'mise install --locked --force bun\n'
+    );
+    expect(again).toBe(verdict === 'installs bun again');
   }
 );

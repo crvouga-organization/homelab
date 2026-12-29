@@ -1,13 +1,14 @@
 /** Persistent shims make the same tool commands work in interactive shells and agents. */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { replaceFile } from './durable';
 
 export function appendOnce(path: string, block: string): void {
   const current = existsSync(path) ? readFileSync(path, 'utf8') : '';
   if (current.includes(block.trim())) return;
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${current}\n${block}\n`);
+  replaceFile(path, `${current}\n${block}\n`);
 }
 
 export function miseDataDir(env = process.env, home = homedir()): string {
@@ -16,6 +17,9 @@ export function miseDataDir(env = process.env, home = homedir()): string {
     join(env['XDG_DATA_HOME'] || join(home, '.local', 'share'), 'mise')
   );
 }
+
+export const shimsDir = (): string =>
+  process.env['MISE_SHIMS_DIR'] || join(miseDataDir(), 'shims');
 
 export function configurePosixShellPath(
   bin: string,
@@ -43,7 +47,7 @@ export function configurePosixShellPath(
     const next = `${block}\n${body.replace(/\n*$/, '\n')}`;
     if (next === current) continue;
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, next);
+    replaceFile(path, next);
   }
 }
 
@@ -59,7 +63,7 @@ function removeManagedPathBlocks(text: string): string {
 
 export function configureShellPath(): void {
   const bin = join(homedir(), '.local', 'bin');
-  const shims = process.env['MISE_SHIMS_DIR'] || join(miseDataDir(), 'shims');
+  const shims = shimsDir();
   configurePosixShellPath(bin, shims);
   const fishQuote = (value: string) =>
     `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
@@ -70,7 +74,7 @@ export function configureShellPath(): void {
       /^# (?:homelab|dev-fleet|crvouga\/workspace) toolchain\nfish_add_path --prepend [^\n]*\n?/gm,
       ''
     );
-    if (next !== current) writeFileSync(fish, next);
+    if (next !== current) replaceFile(fish, next);
   }
   appendOnce(
     fish,

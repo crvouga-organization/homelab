@@ -71,6 +71,19 @@ Feature: User and vendor commands remain independent of the shared toolchain
       And a noninteractive Bash with the PATH "/usr/bin:/bin" that reads ".bashrc" on startup can run "fleet-tool"
       And it prints "stray"
 
+    Scenario: A startup file is never cut short, and a link to it stays a link
+      A power cut within a minute leaves a file that is rewritten in place
+      empty, and with it what the person had in there.
+      Given ".bashrc" in the home directory is a link to "dotfiles/bashrc", which reads:
+        """
+        # user config
+        """
+      And a program has "dotfiles/bashrc" in the home directory open
+      When the shell PATH is set up
+      Then "dotfiles/bashrc" in the home directory contains "# homelab toolchain"
+      And ".bashrc" in the home directory is still a link
+      And that program still reads the whole startup file it opened
+
   Rule: Retired fleet launchers are not added to PATH
     Coding agents are T3's to install and update, so no directory of the
     fleet's own launchers is added to PATH.

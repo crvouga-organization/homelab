@@ -44,6 +44,21 @@ Feature: The shared toolchain is published as the global mise configuration
         # my config
         """
 
+    Scenario: The new configuration takes the old one's place at once
+      Written in place, it is empty after a power cut within a minute, and
+      every later bootstrap would refuse it as somebody else's.
+      Given the global configuration has been published
+      And a program has the published "config.toml" open
+      And the toolchain now pins "bun" at "1.4.5"
+      When the global configuration is published again
+      Then the published "config.toml" contains 'bun = "1.4.5"'
+      And that program still reads the whole configuration it opened
+
+    Scenario: An empty configuration is nobody's, so it is published
+      Given a global configuration that is empty
+      When the global configuration is published
+      Then the published "config.toml" contains 'bun = "1.4.4"'
+
   Rule: The marker says a configuration is managed, never where it came from
     Any earlier owner name counts: the marker text identifies the file, not
     the repository or the path it was published from.
@@ -212,6 +227,95 @@ Feature: The shared toolchain is published as the global mise configuration
       And the machine runs mise "2026.10.24"
       And the bootstrap says "TOOLCHAIN_DOWNGRADE"
       And the bootstrap says "replacing mise 2026.11.11 with the older 2026.10.24"
+
+    @bash
+    Scenario: The new mise is whole before it takes the old one's place
+      Given a machine that runs mise "2026.10.3"
+      And a checkout whose mise.toml pins mise "2026.10.24"
+      When the checkout's bootstrap runs with "--tools-only"
+      Then it exits with 0
+      And the drive was asked to hold a whole mise "2026.10.24" while the machine still ran "2026.10.3"
+
+  Rule: A tool that is there and does not run is installed again
+    A new file reaches the drive up to a minute after the install that wrote
+    it: a power cut in between leaves it empty. An empty program succeeds
+    without a word, and mise takes any version folder for an installed tool.
+
+    @bash
+    Scenario Outline: A machine whose bun <bun> <verdict>
+      Given a machine that runs mise "2026.10.24"
+      And the bun of that machine <bun>
+      And a checkout whose mise.toml pins mise "2026.10.24"
+      When the checkout's bootstrap runs with "--tools-only"
+      Then it exits with 0
+      And the bootstrap <verdict>
+
+      Examples:
+        | bun               | verdict                    |
+        | says nothing      | installs bun again         |
+        | says its version  | does not install bun again |
+
+    Scenario: Only the tools that do not say their version are installed again
+      Given the installed tools say this when they are asked for their version:
+        | tool | pinned | says                 |
+        | bun  | 1.4.4  | 1.4.4                |
+        | gh   | 2.80.0 |                      |
+        | jq   | 1.8.1  | jq-1.8.1             |
+        | node | 26.1.0 | v24.9.0              |
+      When the toolchain looks at its tools
+      Then mise installs exactly these again:
+        | gh   |
+        | node |
+      And mise makes its shims again
+
+    Scenario: Tools that all run are left alone
+      Given the installed tools say this when they are asked for their version:
+        | tool | pinned | says     |
+        | jq   | 1.8.1  | jq-1.8.1 |
+      When the toolchain looks at its tools
+      Then mise is not asked for anything
+
+  Rule: What was being installed when the machine went off is installed again
+    mise ends its own mark of an unfinished install before the drive holds the
+    files, and keeps what it finds. Asking for a version does not help either:
+    node says its own while the npm beside it is empty and succeeds without a
+    word. So a bootstrap notes that it installs, until the drive holds it all.
+
+    Scenario Outline: The next bootstrap after one that <ended>
+      Given "gh" was installed, then a bootstrap began and installed "node"
+      And that bootstrap <ended>
+      When the next bootstrap begins to install
+      Then mise first installs again: <again>
+
+      Examples:
+        | ended                              | again   |
+        | was cut off by a power cut         | node    |
+        | failed                             | nothing |
+        | was done before a power cut        | nothing |
+
+    Scenario: What was installed again is whole, also when a later step fails
+      Given "gh" was installed, then a bootstrap began and installed "node"
+      And that bootstrap was cut off by a power cut
+      And the next bootstrap installed that again, but failed later
+      When the next bootstrap begins to install
+      Then mise first installs again: nothing
+
+    Scenario: A note that says nothing puts every tool in doubt
+      Given "gh" was installed, then a bootstrap began and installed "node"
+      And the note of that bootstrap is empty
+      When the next bootstrap begins to install
+      Then mise first installs again: gh, node
+
+  Rule: A worker installs homelab's packages from a cache of its own
+    Bun links what a cache holds into every later checkout and never looks at
+    it again. So the worker keeps one apart from the account's, which every
+    install of an agent writes to, and fills it anew with its tools.
+
+    @bash
+    Scenario: The worker's own cache is used although mise names the account's
+      Given a mise that gives every command the package cache ".bun/install/cache"
+      When a worker installs its packages through it
+      Then bun used the package cache ".local/share/personal/fleet/packages"
 
   Rule: A download that fails once does not fail the toolchain
     The pinned tools and the frozen dependencies come from release hosts and

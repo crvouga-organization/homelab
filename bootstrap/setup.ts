@@ -4,8 +4,9 @@ import {
   workerToolset,
   type ToolSelection,
 } from './worker-tools';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, rmSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 /** Used by both OS bootstraps, homelab tools sync and homelab update. No workspace dependencies. */
 import { setupStatus, setupFailureCode, type SetupPhase } from './setup-status';
 import { spawnSync } from 'node:child_process';
@@ -16,8 +17,20 @@ import {
   workspaceRoot,
 } from './global-config';
 import { configureShellPath } from './shell-path';
-import { harnessHandoffChecks } from './doctor';
+import {
+  harnessHandoffChecks,
+  installed,
+  silentTools,
+  type Tool,
+} from './doctor';
+import { beginInstall, finishInstall } from './durable';
 import { installNativeT3 } from './native-t3';
+import { releaseFile } from './t3-release';
+import { installWorkerPackages, workerPackages } from './worker-packages';
+
+/** Where an install is noted while it is under way. */
+const installNote = (): string =>
+  join(dirname(releaseFile()), 'installing.json');
 
 /** Pauses before each further try of a download: a registry or release host
  * that answered with an error a moment ago usually answers the next call. */
@@ -46,19 +59,87 @@ export function run(args: string[], pauses: readonly number[] = []): void {
   }
 }
 
-/** Installs this checkout's packages. */
-export function installPackages(command = run): void {
+/** When the folder of an installed tool last changed. */
+function installedAt(tool: string): number {
+  const where = spawnSync('mise', ['where', tool], {
+    cwd: workspaceRoot,
+    encoding: 'utf8',
+  });
+  const folder =
+    where.status === 0
+      ? statSync(where.stdout.trim(), { throwIfNoEntry: false })
+      : undefined;
+  return folder?.ctimeMs ?? 0;
+}
+
+/** Notes that an install begins, and first does again what an earlier one had
+ * installed when the machine went off. mise takes those tools for installed,
+ * and asking one for its version does not show that the files beside it are
+ * empty: node runs while its npm succeeds without a word.
+ */
+export function redoInterrupted(
+  tools: string[],
+  note: string,
+  machine = {
+    begin: beginInstall,
+    finish: finishInstall,
+    installedAt,
+    command: run,
+  }
+): void {
+  const since = machine.begin(note);
+  if (since === undefined) return;
+  const cut = tools.filter((tool) => machine.installedAt(tool) >= since);
+  if (cut.length) {
+    console.error(`Installed when the machine went off: ${cut.join(', ')}.`);
+    machine.command(
+      ['mise', 'install', '--locked', '--force', ...cut],
+      RETRY_PAUSES_SECONDS
+    );
+  }
+  // Whole from here on, also when a later step fails.
+  machine.finish(note);
+  machine.begin(note);
+}
+
+/** Installs again the tools that do not run. mise takes any version folder for
+ * an installed tool, and an empty program, which a power cut leaves, succeeds
+ * without a word.
+ */
+export function repairTools(
+  tools: Record<string, Tool>,
+  silent: (tools: Record<string, Tool>) => string[] = silentTools,
+  command = run
+): void {
+  const damaged = silent(tools);
+  if (!damaged.length) return;
+  console.error(`Installed, but does not run: ${damaged.join(', ')}.`);
   command(
-    [
-      'mise',
-      'exec',
-      '--locked',
-      'bun',
-      '--',
-      'bun',
-      'install',
-      '--frozen-lockfile',
-    ],
+    ['mise', 'install', '--locked', '--force', ...damaged],
+    RETRY_PAUSES_SECONDS
+  );
+  command(['mise', 'reshim']);
+}
+
+/** Installs this checkout's packages. A worker fetches all of them again, to
+ * an empty cache.
+ */
+function installPackages(worker: boolean): void {
+  const home = homedir();
+  if (worker) rmSync(workerPackages(home), { recursive: true, force: true });
+  run(
+    worker
+      ? [...installWorkerPackages(home), '--force']
+      : [
+          'mise',
+          'exec',
+          '--locked',
+          'bun',
+          '--',
+          'bun',
+          'install',
+          '--frozen-lockfile',
+        ],
     RETRY_PAUSES_SECONDS
   );
 }
@@ -77,19 +158,27 @@ export async function syncTools(
   observe('mise');
   const config = Bun.TOML.parse(
     readFileSync(join(workspaceRoot, 'mise.toml'), 'utf8')
-  ) as { tools: Record<string, unknown>; vars: Record<string, unknown> };
+  ) as { tools: Record<string, Tool>; vars: Record<string, unknown> };
   const selected = worker
-    ? Object.keys(workerToolset(config.tools, config.vars, selection))
+    ? installed(workerToolset(config.tools, config.vars, selection))
     : process.platform === 'darwin'
-      ? Object.keys(config.tools).filter((tool) => tool !== 'docker-cli')
-      : [];
-  run(['mise', 'install', '--locked', ...selected], RETRY_PAUSES_SECONDS);
+      ? Object.fromEntries(
+          Object.entries(config.tools).filter(([tool]) => tool !== 'docker-cli')
+        )
+      : {};
+  redoInterrupted(Object.keys(selected), installNote());
+  run(
+    ['mise', 'install', '--locked', ...Object.keys(selected)],
+    RETRY_PAUSES_SECONDS
+  );
   observe('aws');
   observe('t3');
   await installNativeT3();
   observe('global-config');
   publishGlobalConfig(dir);
   run(['mise', 'reshim']);
+  observe('mise');
+  repairTools(selected);
   observe('shell');
   configureShellPath();
 }
@@ -115,8 +204,10 @@ if (import.meta.main) {
     if (!process.argv.includes('--tools-only')) {
       phase = 'dependencies';
       report(phase, 'running');
-      installPackages();
+      installPackages(worker);
     }
+    // Whoever ran this records the toolchain as ready next.
+    finishInstall(installNote());
     report(phase, 'passed');
   } catch (error) {
     report(phase, 'failed', setupFailureCode(error));
