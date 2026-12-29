@@ -78,9 +78,10 @@ setup and use a new artifact directory instead of retrying that guest.
 
 The tracked test covers:
 
-- Real Ansible baseline application, a second no-change application, validated
-  sudoers, sleep masks, lingering, fresh SSH after reboot, and preserved work.
-- Injected owned SSH/power drift repaired by the unchanged source baseline,
+- Real Ansible baseline application, validated sudoers, sleep masks, lingering,
+  fresh SSH after reboot, and preserved work.
+- Injected owned SSH/power drift and the overrides of an old resource policy,
+  repaired and migrated by one more run of the unchanged source baseline,
   followed by a no-change run. A capacity-policy fault refuses changes without
   filling the disk or killing user work.
 - A tailnet-only port (`exposure.tailnetOnlyPorts`) declared to the baseline
