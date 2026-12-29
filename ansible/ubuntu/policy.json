@@ -4,7 +4,12 @@
     {
       "release": "26.04",
       "codename": "resolute",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["amd64", "arm64"],
+      "nvidia": {
+        "branch": "620",
+        "driver": "620.73.04-0ubuntu0.26.04.1",
+        "headers": "7.0.0-48.48"
+      }
     },
     {
       "release": "24.04",

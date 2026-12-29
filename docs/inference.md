@@ -688,3 +688,32 @@ under representative load before changing device placement. A single RTX
 5090 also served streamed vLLM requests and function calls through the
 public gateway. External dock acceleration and multi-GPU placement still
 need validation on physical devices.
+
+## Muse Glimmer on an NVIDIA worker
+
+[The Muse Glimmer example](../examples/muse-glimmer.json) is a
+`services.inference` fragment for a Cloudflare Worker origin. Merge its
+catalog entry and model into the consumer fleet, replacing `worker-one` with
+the declared worker ID. Keep the gateway hostname, other models, and secret
+references. Set that node's backend to `cuda` and allow space for both GGUF
+files (19,894,843,104 bytes) in addition to any other models. CPU placements
+can still use `device: "cpu"`. The example reserves 28 GiB per running
+instance and uses one 32K slot. The public model ID is `muse-glimmer`.
+
+On an amd64 Ubuntu 26.04 generic kernel, `managedNvidiaDriver: true` installs
+the pinned open NVIDIA kernel driver and headless tools from the worker
+snapshot. Start with the running kernel's headers installed for DKMS.
+Existing signed generic modules stay in place. If Secure Boot requires
+enrollment, complete it at the console. Reboot after the first driver install
+if Nouveau owns the card. Homelab never forcibly unbinds an active GPU.
+Omit this option on workers with an independently managed CUDA driver.
+
+Run `homelab converge` with the updated fleet. The worker verifies the
+target and DFlash-2 files against their pinned sizes and SHA-256 digests.
+Both files must come from one revision. Use an explicit `llama.cpp` CUDA
+placement with one slot and `speculativeTokens` (seven in the example).
+The node’s `preload` setting requests a load after the downloads finish.
+The origin retires the old standalone Muse service when the placement
+takes over. Its previous files remain available for rollback. Allow time
+for the downloads and health checks before expecting the model in
+`GET /v1/models`. T3 Code and OpenCode client preferences remain separate.

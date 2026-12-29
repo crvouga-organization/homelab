@@ -295,6 +295,15 @@ class InferenceEngine(unittest.TestCase):
             for flag in ("--batch-size", "--ubatch-size"):
                 self.assertEqual(args[args.index(flag) + 1] if flag in args else None, expected)
 
+    def test_cuda_dflash_uses_a_separate_draft_model(self):
+        spec = dict(MODEL, device="CUDA0", drafter=Path("draft.gguf"), speculativeTokens=7)
+        args = engine.Engine(spec, Path("target.gguf"))._llama()
+        for flag, value in (("--model-draft", "draft.gguf"), ("--spec-type", "draft-dflash2"),
+                            ("--device-draft", "CUDA0"), ("--spec-draft-n-max", "7"),
+                            ("--flash-attn", "on")):
+            self.assertEqual(args[args.index(flag) + 1], value)
+        self.assertNotIn("--shard", args)
+
     def test_only_a_placement_that_asks_drafts(self):
         args = engine.Engine(dict(MODEL, draft="mtp"), Path("12"))._llama()
         self.assertEqual(args[args.index("--spec-type") + 1], "draft-mtp")

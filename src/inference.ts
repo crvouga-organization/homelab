@@ -76,13 +76,18 @@ const huggingface = z.strictObject({
 const artifact = z.union([
   gguf
     .extend({
+      dflash2: gguf.optional(),
       // The other files of a model that is published in several.
       shards: z.array(gguf).min(1).max(31).optional(),
       variants: variants.optional(),
       huggingface: huggingface.optional(),
     })
     .refine((pin) => {
-      const files = [pin, ...(pin.shards ?? [])];
+      const files = [
+        pin,
+        ...(pin.shards ?? []),
+        ...(pin.dflash2 ? [pin.dflash2] : []),
+      ];
       return (
         new Set(files.map((file) => file.sha256)).size === files.length &&
         new Set(files.map((file) => file.url.match(revision)?.[0])).size === 1
@@ -151,6 +156,8 @@ const node = z.strictObject({
   reserveMiB: z.int().min(0).max(16777216),
   cacheMiB: z.int().min(1).max(16777216).optional(),
   budgetMiB: z.int().min(1).max(16777216),
+  preload: alias.optional(),
+  managedNvidiaDriver: z.boolean().optional(),
   keepOneLoaded: z.boolean().optional(),
   models: z.array(model).max(128),
 });
@@ -290,14 +297,37 @@ function downloads(
   pin: Inference['catalog'][string]
 ): [string, number][] {
   const files: [string, number][] = [];
-  if ('url' in pin && runsGguf(instance, backend))
+  if ('url' in pin && runsGguf(instance, backend)) {
     for (const { sha256, bytes } of [pin, ...(pin.shards ?? [])])
       files.push([sha256, bytes]);
+    if (pin.dflash2) files.push([pin.dflash2.sha256, pin.dflash2.bytes]);
+  }
   const nativeFile = nativeDownload(instance, backend, pin);
   if (nativeFile) files.push(nativeFile);
   const cudaFile = cudaDownload(instance, backend, pin);
   if (cudaFile) files.push(cudaFile);
   return files;
+}
+
+function verifyDrafter(
+  id: string,
+  instance: z.infer<typeof model>,
+  backend: z.infer<typeof node>['backend'],
+  pin: Inference['catalog'][string]
+): void {
+  if (
+    'dflash2' in pin &&
+    pin.dflash2 &&
+    (instance.engine !== 'llama.cpp' ||
+      backend !== 'cuda' ||
+      !instance.device.startsWith('CUDA') ||
+      instance.draft ||
+      instance.slots !== 1 ||
+      !instance.speculativeTokens)
+  )
+    throw new Error(
+      `single-slot CUDA llama.cpp with speculativeTokens and no MTP for DFlash-2 on ${id}`
+    );
 }
 
 function verifyCudaPlacement(
@@ -306,6 +336,7 @@ function verifyCudaPlacement(
   backend: z.infer<typeof node>['backend'],
   pin: Inference['catalog'][string]
 ): void {
+  verifyDrafter(id, instance, backend, pin);
   if (instance.computeDtype && instance.engine !== 'vllm')
     throw new Error(`an explicit vllm engine for computeDtype on ${id}`);
   if (
@@ -414,6 +445,21 @@ function validatePlacements(settings: Inference, managerId: string) {
   }
 }
 
+function verifyOrigin(
+  settings: z.infer<typeof node>,
+  gateway: Inference['gateway']
+) {
+  if (settings.managedNvidiaDriver && (!gateway || settings.backend !== 'cuda'))
+    throw new Error('a CUDA Cloudflare Worker origin for managedNvidiaDriver');
+  if (
+    settings.preload &&
+    !settings.models.some(
+      (m) => m.model === settings.preload && m.state === 'serve'
+    )
+  )
+    throw new Error('a served model on this worker for preload');
+}
+
 export function parseInference(
   value: unknown,
   ids: ReadonlySet<string>,
@@ -431,6 +477,7 @@ export function parseInference(
   for (const [id, settings] of Object.entries(nodes)) {
     if (!ids.has(id))
       throw new Error('an inference node declared in this fleet');
+    verifyOrigin(settings, parsed.gateway);
     const assigned = new Set<string>();
     for (const { model, device } of settings.models) {
       if (!Object.hasOwn(catalog, model))

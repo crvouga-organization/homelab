@@ -507,6 +507,10 @@ class Engine:
             args.extend(["--load-mode", "mmap", "--lazy-mode", "auto"] if shards else
                         ["--load-mode", "none", "--lazy-mode", "off"])
             args.extend(["--no-repack", "--no-warmup"])
+        if s.get("drafter"):
+            args.extend(["--model-draft", str(s["drafter"]), "--spec-type", "draft-dflash2",
+                         "--spec-draft-n-max", str(s["speculativeTokens"]), "--flash-attn", "on",
+                         "--device-draft", device, "--gpu-layers-draft", "all", "--jinja"])
         if s.get("draft") == "mtp":
             # The model's own extra layers guess the next tokens, and it keeps
             # those it would have written itself.

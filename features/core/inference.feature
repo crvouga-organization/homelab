@@ -168,3 +168,31 @@ Feature: A fleet can declare immutable models and where to run them
       | originPort | 11435                     |
       | tunnelId   | "invalid"                 |
       | token      | "secret"                  |
+
+  Rule: A CUDA worker can draft with a second pinned GGUF
+    Background:
+      Given the fleet configuration sets "services.inference.gateway" to "cloudflare-worker"
+      And the fleet configuration sets "services.inference.nodes.worker-one.backend" to "cuda"
+      And the fleet configuration sets "services.inference.nodes.worker-one.preload" to "tiny"
+      And the fleet configuration sets "services.inference.nodes.worker-one.managedNvidiaDriver" to true
+      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.device" to "CUDA0"
+      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.engine" to "llama.cpp"
+      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.speculativeTokens" to 7
+      And the fleet configuration sets "services.inference.catalog.tiny.dflash2" to {"url":"https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/draft.gguf","sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","bytes":1048576}
+
+    Scenario: The origin provisions the driver and both downloads
+      When the fleet configuration is judged by the schema and by the parser
+      Then both accept it
+
+    Scenario Outline: The placement must fit both weights and use one CUDA slot
+      Given the fleet configuration sets "services.inference.nodes.worker-one.<field>" to <value>
+      When the fleet configuration is read
+      Then it is refused
+
+      Examples:
+        | field           | value |
+        | cacheMiB        | 1     |
+        | preload         | "absent" |
+        | models.0.slots  | 2     |
+        | models.0.device | "cpu" |
+        | models.0.draft  | "mtp" |
