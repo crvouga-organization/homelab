@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { nativeT3Artifact } from '../../../bootstrap/native-t3';
 import { runCommand } from '../../../src/runner';
 import { readHashed, writeHashed } from './download-cache';
-import { agentBox, must, on } from './agent-box';
+import { agentBox, must, on, until } from './agent-box';
 import { monitoring, type MonitoringWorld } from './world';
 
 const { Given, When, Then } = monitoring;
@@ -62,18 +62,6 @@ const asUser = (container: string, command: string, timeoutMs = 120_000) =>
     ],
     { timeoutMs }
   );
-
-async function until(
-  what: string,
-  done: () => Promise<boolean>,
-  seconds = 90
-): Promise<void> {
-  for (let waited = 0; waited < seconds * 2; waited += 1) {
-    if (await done()) return;
-    await Bun.sleep(500);
-  }
-  throw new Error(`Timed out waiting for ${what}.`);
-}
 
 /** The pinned T3 server archive, checked against its pin before it is used. */
 async function pinnedServer(container: string): Promise<void> {
