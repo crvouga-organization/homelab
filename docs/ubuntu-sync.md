@@ -526,8 +526,10 @@ the fleet, mise and package stores. pnpm, npm, Bun and uv prune their own
 stores when over budget or under pressure. Bun's and npm's commands empty the
 whole cache, so under budget they run only when free space or inodes are low,
 not when the disk is merely above `storage.targetUsedPercent`. `mise prune --configs` forgets
-stale config records and preserves installed tools, including any harness
-installation still awaiting handoff. GC keeps two homelab checkouts under
+the records of deleted projects and preserves installed tools, including any harness
+installation still awaiting handoff. It runs outside the service's private `/tmp` and
+`/var/tmp`: from there mise would find no project of the machine's own and forget that it
+trusts them. GC keeps two homelab checkouts under
 `revisions/` and `manager-runs/` (`diskGcCheckoutsKept`): the one
 `fleet/current` points at and the most recently used other, never one a
 process runs in. Entries of `~/.t3/scratch` nothing was written in for 24

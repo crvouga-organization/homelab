@@ -1767,7 +1767,10 @@ def main(argv):
         # An unused mise version may still be the only copy of a retired harness.
         prune = [args.mise, 'prune', '--configs', '--yes']
         if args.user:
-            prune = ['runuser', '-u', args.user, '--', 'env', f'HOME={home}'] + prune
+            # The service has a /tmp and /var/tmp of its own. Seen from there every
+            # project below the machine's is gone, and mise would stop trusting it.
+            prune = ['nsenter', '--target', '1', '--mount', '--',
+                     'runuser', '-u', args.user, '--', 'env', f'HOME={home}'] + prune
         command(prune, args.dry_run, 'mise_prune')
     if not args.home_only and not args.no_docker:
         before_docker = free_bytes('/')

@@ -402,6 +402,10 @@ ssh_keys:
                 assert run(ssh + [evidence]).stdout == before, f'{phase} replaced a healthy service, tool, key or managed file'
                 run(ssh + [f'test "$(git config user.name)" = Fixture && {answers(SERVER)}'])
             print('production bootstrap, second apply, repair and post-repair apply preserved the T3 process, tool and identities', flush=True)
+            run(ssh + ['mkdir /var/tmp/project && touch /var/tmp/project/mise.toml && ~/.local/bin/mise trust --quiet /var/tmp/project && '
+                       'sudo systemctl start personal-fleet-disk-gc.service && '
+                       'cd /var/tmp/project && ~/.local/bin/mise trust --show | grep -q ": trusted$"'])
+            print('the disk GC, which has a /var/tmp of its own, left the trust in a project there alone', flush=True)
             return
         # The baseline-only run applies Ansible directly, which first boot
         # installs (packages above): it waits for first boot itself.
