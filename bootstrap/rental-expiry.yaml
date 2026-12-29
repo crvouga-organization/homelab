@@ -9,6 +9,7 @@ write_files:
 
       [Service]
       Type=oneshot
+      TimeoutStartSec=30s
       ExecStart=/bin/sh -c 'if [ "$(date +%s)" -ge ${EXPIRES_EPOCH} ]; then /sbin/poweroff; fi'
   - path: /etc/systemd/system/homelab-rental-expiry.timer
     owner: root:root
