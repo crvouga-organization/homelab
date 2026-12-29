@@ -197,26 +197,20 @@ Then('there are more than {int} services', (world, count: number) => {
   expect(world.services.length).toBeGreaterThan(count);
 });
 
-Then(
-  'every oneshot service that runs again sets {string}',
-  (world, setting: string) => {
-    const sets = (lines: string[], name: string): boolean =>
-      lines.some((line) => line.startsWith(`${name}=`));
-    const jobs = world.services.filter(
-      ({ lines }) =>
-        lines.includes('Type=oneshot') && !sets(lines, 'RemainAfterExit')
-    );
-    expect(jobs.length).toBeGreaterThan(5);
-    expect(
-      jobs
-        .filter(({ lines }) => !sets(lines, setting))
-        .map(
-          ({ path, lines }) =>
-            `${path}: ${lines.find((line) => line.startsWith('Description='))}`
-        )
-    ).toEqual([]);
-  }
-);
+Then('every oneshot service sets {string}', (world, setting: string) => {
+  const jobs = world.services.filter(({ lines }) =>
+    lines.includes('Type=oneshot')
+  );
+  expect(jobs.length).toBeGreaterThan(10);
+  expect(
+    jobs
+      .filter(({ lines }) => !lines.some((l) => l.startsWith(`${setting}=`)))
+      .map(
+        ({ path, lines }) =>
+          `${path}: ${lines.find((line) => line.startsWith('Description='))}`
+      )
+  ).toEqual([]);
+});
 
 Then('there are more than {int} tasks', (world, count: number) => {
   expect(world.tasks.length).toBeGreaterThan(count);

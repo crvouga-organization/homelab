@@ -22,14 +22,15 @@ Feature: Playbooks survive YAML and a move of the package
     When every ownership marker a playbook compares is read
     Then no marker is followed by a path
 
-  Scenario: A job a machine runs again and again is stopped when it hangs
-    systemd sets no limit for a oneshot service. One that never ends stays
-    "activating": its timer, and every other start of it, does nothing until
-    the machine is rebooted. A service that stays active after it ran once
-    (RemainAfterExit) runs at boot only and is not such a job.
+  Scenario: A job that hangs is stopped
+    systemd sets no limit for a oneshot service. A recurring one that never
+    ends stays "activating": its timer, and every other start of it, does
+    nothing until the machine is rebooted. One that runs at boot holds up
+    everything ordered after it, which can be the network and SSH, and a
+    converge that restarts it waits with it.
     When every systemd service a playbook declares is read
     Then there are more than 10 services
-    And every oneshot service that runs again sets "TimeoutStartSec"
+    And every oneshot service sets "TimeoutStartSec"
 
   Scenario: Every command says when it changes the machine
     Ansible cannot tell what a command did. One that does not say reports a
