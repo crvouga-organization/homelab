@@ -90,13 +90,20 @@ Feature: Workers automatically pull the approved deployment from the bucket
       When worker "worker-one" is forced to reconcile at "2026-12-01T10:08:00.000Z"
       Then the toolchain was not installed again
 
-    Scenario: A revision is the current one once the drives hold what it changed
+    Scenario: The drives hold a revision before it is the current one, and what it changed before it is the verified one
+      A converge starts by making its revision the current one, which every later
+      pull runs from. A power cut within a minute of that could leave empty files
+      there, and an empty program succeeds and does nothing: the worker would
+      never pull again.
       Given a pull bucket and a worker "worker-one"
       And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
       And worker "worker-one" has already reconciled at "2026-12-01T10:00:00.000Z"
       And the manager published revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" with config '{"version":3,"mark":"v1"}'
       When worker "worker-one" reconciles at "2026-12-01T10:02:00.000Z"
-      Then the drives of the system and the home were asked to hold it while revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" was current
+      Then the drives of the system and the home were asked to hold everything while these were the revisions:
+        | current                                  | verified                                 |
+        | aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa |
+        | bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb | aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa |
 
     Scenario: A periodic drift check runs once the drift interval elapses
       Given a pull bucket and a worker "worker-one"

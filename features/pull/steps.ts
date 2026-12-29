@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { World, steps, type DataTable } from '../support/gherkin';
 import { declareFleet, workersOf } from '../support/fleet';
 import { requested } from '../../src/node-converge';
+import { stableWorkspace } from '../../src/platform/t3-policy';
 import {
   publishDeployment,
   pullStore,
@@ -74,9 +75,9 @@ export class PullWorld extends World {
   cleanRevisions = new Set<string>();
   installFails = false;
   packagesDamaged = false;
-  /** Which revision was current each time the drives were asked to hold what
-   * was written, and whose drives. */
-  held: { files: string[]; current: string }[] = [];
+  /** Which drives were asked to hold what was written during the last pull,
+   * and which revisions were current and verified at that moment. */
+  held: { files: string[]; current: string; verified: string }[] = [];
   convergeFails = false;
   convergeLoadFails = false;
   schedule?: { kept: string; own: string };
@@ -152,10 +153,16 @@ export class PullWorld extends World {
         return ok();
       }
       if (command[0] === 'sync') {
-        const current = join(this.workerHome!, FLEET, 'current');
+        const at = join(this.workerHome!, FLEET);
+        const state = join(at, 'pull-state.json');
         this.held.push({
           files: command.slice(1),
-          current: existsSync(current) ? readlinkSync(current) : '',
+          current: existsSync(join(at, 'current'))
+            ? readlinkSync(join(at, 'current'))
+            : '',
+          verified: existsSync(state)
+            ? JSON.parse(readFileSync(state, 'utf8')).revision
+            : '',
         });
         return ok();
       }
@@ -175,6 +182,8 @@ export class PullWorld extends World {
         // Without its dependencies the revision cannot start.
         if (existsSync(modules) && !existsSync(join(modules, 'installed')))
           return { ...ok(), ok: false };
+        // As the baseline does before its tasks.
+        await stableWorkspace(options!.cwd!);
         return ok(
           JSON.stringify({
             version: 1,
@@ -407,6 +416,7 @@ Given(
     });
     expect(outcome.action).toBe('applied');
     world.commands = [];
+    world.held = [];
   }
 );
 
@@ -458,12 +468,15 @@ Then(
 );
 
 Then(
-  'the drives of the system and the home were asked to hold it while revision {string} was current',
-  (world, revision: string) => {
-    expect(world.held.at(-1)).toEqual({
-      files: ['--file-system', '/', world.workerHome!],
-      current: `revisions/${revision}`,
-    });
+  'the drives of the system and the home were asked to hold everything while these were the revisions:',
+  (world, table: DataTable) => {
+    expect(world.held).toEqual(
+      table.hashes().map(({ current, verified }) => ({
+        files: ['--file-system', '/', world.workerHome!],
+        current: `revisions/${current!}`,
+        verified: verified!,
+      }))
+    );
   }
 );
 
