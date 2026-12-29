@@ -30,6 +30,7 @@
       ManagedOOMPreference=omit
       CPUWeight=1000
       IOWeight=1000
+      MemoryLow={{ resourceSafety.remoteAccessReservedMiB }}M
       {% endif %}
   loop: '{{ worker_always_on_services | default(alwaysOnServices) }}'
   register: recovery_dropins

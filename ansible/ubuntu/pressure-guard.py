@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Cool busy agents, report sustained stalls and request settled worktree cleanup."""
+"""Cool busy agents, rank jobs for the kernel, report sustained stalls and request settled worktree cleanup."""
 import argparse
 import json
 import os
@@ -46,6 +46,29 @@ def largest_consumer(args):
         return None
     size, unit = max(sizes, key=lambda item: (item[0], item[1]))
     return dict(scope=unit.name, bytes=size, budgeted=args.agent_tree in unit.parents)
+
+
+def rank_jobs(args):
+    """Rank jobs started over SSH and in containers like those of the agents.
+
+    The kernel never ends sshd or tailscaled, and what they start inherits that:
+    out of memory, it would end T3 and the agents and leave the job that took it.
+    """
+    for jobs in (*args.user_tree.glob('user-*.slice/session-*.scope'),
+                 args.user_tree / 'user-docker.slice'):
+        for group in jobs.rglob('cgroup.procs'):
+            try:
+                processes = group.read_text().split()
+            except OSError:
+                continue
+            for process in processes:
+                adjustment = args.proc / process / 'oom_score_adj'
+                try:
+                    # Any other value was chosen for this job.
+                    if adjustment.read_text().strip() in ('-1000', '0'):
+                        adjustment.write_text(str(args.job_oom_score_adjust))
+                except OSError:
+                    continue
 
 
 RUNTIME = Path('/run/personal-fleet-pressure-guard')
@@ -330,9 +353,12 @@ def main():
     parser.add_argument('--cooldown', type=int, required=True)
     parser.add_argument('--interval', type=int, required=True)
     parser.add_argument('--marker', type=Path)
+    parser.add_argument('--user-tree', type=Path, default=Path('/sys/fs/cgroup/user.slice'))
+    parser.add_argument('--job-oom-score-adjust', type=int, required=True)
     args = parser.parse_args()
     guard = Guard(Cooling(args.cooling))
     while True:
+        rank_jobs(args)
         try:
             guard.sample(args, time.monotonic())
         except (OSError, KeyError, ValueError):
