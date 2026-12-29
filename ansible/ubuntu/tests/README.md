@@ -131,6 +131,15 @@ The tracked test covers:
   way after two starts to the last kernel that came up, and is skipped at the
   next power cut; the update after it is tried; and one GRUB cannot load gives
   way in the same start. A stand-in service replaces Tailscale.
+- With `boot`, before that (`ups_fixture.py`), a worker on a UPS, which NUT's own
+  driver simulates. A second converge changes nothing while no UPS is plugged
+  in. A low battery saves uncommitted work, then stops the user's services,
+  Docker, a CI job and every timer but the guard's own, the connectivity
+  watchdog's and a one-time timer, while SSH goes on. All of it starts again,
+  with the unit that systemd stops along with the user's services, although the
+  mains come back while the job still stops. A battery that then runs empty
+  leaves a guest that starts with all of its work. A UPS that is taken out of
+  the declaration during a pause ends it, and nothing of it stays.
 - With `FLEET_TEST_DESKTOP=1`, a worker from a Desktop image: the guest
   installs `ubuntu-desktop-minimal` and boots to its display manager with the
   T3 server answering. The baseline then boots it to `multi-user.target`,

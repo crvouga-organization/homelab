@@ -16,6 +16,7 @@ import urllib.request
 import boot_fixture
 import job_fixture
 import soak_fixture
+import ups_fixture
 from vm_fixture import memory_fixture_ready, validate_fixture_paths
 
 ROOT = Path('/artifacts')
@@ -449,7 +450,7 @@ ssh_keys:
         setup = run(ssh + [fixture_setup])
         (ROOT / 'fixture-setup.log').write_text(setup.stdout + setup.stderr)
         print('fixture setup ready: files installed; package timers disabled; existing transactions finished', flush=True)
-        command = "cd baseline && ansible-playbook baseline.yml --extra-vars '" + json.dumps({'development_user': 'fleettest', 'development_uid': 1000, 'development_home': HOME, 'tailscale_address': '100.64.0.2', 'ssh_port': 22, 'worker_exposure': EXPOSURE, 'worker_tool_profiles': ['web']}) + "'"
+        command = "cd baseline && ansible-playbook baseline.yml --extra-vars '" + json.dumps({'development_user': 'fleettest', 'development_uid': 1000, 'development_home': HOME, 'tailscale_address': '100.64.0.2', 'ssh_port': 22, 'worker_exposure': EXPOSURE, 'worker_tool_profiles': ['web'], **(ups_fixture.DECLARED if BOOT else {})}) + "'"
         # What a power cut can leave of the swap file while it is made.
         run(ssh + ['sudo touch /swap.fleet'])
         first = run(ssh + [command])
@@ -481,7 +482,7 @@ test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
                 nonlocal vm
                 vm = power_cycle(vm, log, *options)
             # The last one leaves kernels behind that do not start.
-            for test in (boot_fixture.test_missing_disks, boot_fixture.test_empty_clock_battery, boot_fixture.test_emergency_mode,
+            for test in (ups_fixture.test_ups, boot_fixture.test_missing_disks, boot_fixture.test_empty_clock_battery, boot_fixture.test_emergency_mode,
                          boot_fixture.test_late_home, boot_fixture.test_lost_root, boot_fixture.test_fallback_kernel):
                 test(ssh, run, wait_for, restart)
             assert 'To stay here: systemctl stop' in (ROOT / 'serial.log').read_text(errors='replace'), 'emergency mode does not say at its console that it restarts'

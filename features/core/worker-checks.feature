@@ -566,6 +566,7 @@ Feature: What is measured on a worker
         | worker:service-recovery     |
         | worker:power-loss-recovery  |
         | worker:clock-battery        |
+        | worker:ups                  |
         | worker:wifi-powersave       |
         | worker:egress               |
         | worker:unattended-recovery  |

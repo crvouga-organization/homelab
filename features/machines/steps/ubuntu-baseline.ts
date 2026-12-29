@@ -43,7 +43,7 @@ Then('the baseline report contains no {string}', (world, text: string) => {
 });
 
 Given(
-  'a worker with containers and for development, whose services all run',
+  'a worker with containers, a UPS and development, whose services all run',
   (world) => {
     world.commands.answer('docker image inspect', succeeded());
     // It has no actions runner.
@@ -61,13 +61,22 @@ Given(
 Given('the service {string} stopped', (world, unit: string) => {
   world.stopped.add(unit);
 });
+Given(
+  /^the worker has no (containers|UPS|development)$/,
+  (world, part: string) => {
+    world.lacks.add(part);
+  }
+);
 When('the worker looks whether its baseline still holds', async (world) => {
-  world.holds = await baselineServicesActive(
-    world.run,
-    DEFAULT_FEATURES,
-    false,
-    true
-  );
+  world.holds = await baselineServicesActive(world.run, {
+    features: {
+      ...DEFAULT_FEATURES,
+      containers: !world.lacks.has('containers'),
+    },
+    runners: false,
+    development: !world.lacks.has('development'),
+    ups: !world.lacks.has('UPS'),
+  });
 });
 Then(/^it does( not)?$/, (world, not?: string) => {
   expect(world.holds).toBe(!not);

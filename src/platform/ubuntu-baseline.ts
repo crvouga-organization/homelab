@@ -51,13 +51,19 @@ export async function ubuntuBaseline(
   };
 }
 
+/** What fleet.json gives a worker of what the baseline can install. */
+interface Declared {
+  features: WorkerFeatures;
+  runners: boolean;
+  development: boolean;
+  ups: boolean;
+}
+
 /** Cheap probe for what the baseline owns: system services and user timers. The
  * baseline is applied again when one of them stopped. */
 export async function baselineServicesActive(
   run: Runner,
-  features: WorkerFeatures,
-  runners: boolean,
-  development: boolean
+  { features, runners, development, ups }: Declared
 ): Promise<boolean> {
   const { helper, root } = policy.actionsRunner;
   const answers = async (...command: string[]) => (await run(command)).ok;
@@ -75,6 +81,7 @@ export async function baselineServicesActive(
     'tailscaled.service',
     'homelab-worker-pull.timer',
     ...(features.containers ? ['docker.service'] : []),
+    ...(ups ? ['homelab-ups.timer'] : []),
   ])
     if (!(await answers('systemctl', 'is-active', '--quiet', unit)))
       return false;

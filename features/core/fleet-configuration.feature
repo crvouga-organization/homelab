@@ -116,6 +116,26 @@ Feature: The fleet configuration
       When the fleet configuration is read
       Then it is refused with "DEFINITION_INVALID" at "$.anchor"
 
+    Scenario Outline: Refused: a UPS plugged into <worker>
+      The worker with the USB cable says so of itself, and the others ask it
+      over the tailnet.
+      Given the fleet configuration sets "workers.0.ups" to "<ups>"
+      And the fleet configuration sets "<field>" to <value>
+      When the fleet configuration is read
+      Then it is refused with "DEFINITION_INVALID" at "$.workers[0].ups"
+
+      Examples:
+        | worker                                | ups         | field             | value        |
+        | a machine that is no worker           | manager-mac | canary            | "worker-one" |
+        | a worker that knows of none           | worker-two  | canary            | "worker-one" |
+        | a worker that says it is elsewhere    | worker-two  | workers.1.ups     | "worker-one" |
+
+    Scenario: Refused: a UPS plugged into a worker the others cannot reach
+      Given the fleet configuration sets "workers.0.ups" to "worker-two"
+      And the fleet configuration sets "workers.1" to {"id":"worker-two","ssh":"worker-two","os":"linux","ups":"worker-two"}
+      When the fleet configuration is read
+      Then it is refused with "DEFINITION_INVALID" at "$.workers[0].ups"
+
     Scenario: Refused: a worker listed twice
       Given the fleet configuration lists the worker "worker-one" a second time
       When the fleet configuration is read
@@ -157,6 +177,7 @@ Feature: The fleet configuration
         | a worker carries labels           | accept  | workers.0.labels | {"pool":"rented"} |
         | a power-loss test is recorded     | accept  | workers.0.powerLossTest | {"date":"2026-12-28","firmware":"1.03"} |
         | a test names no firmware          | accept  | workers.0.powerLossTest | {"date":"2026-12-28"} |
+        | a UPS is plugged into a worker    | accept  | workers.0.ups | "worker-one" |
 
       Examples: Refused
         | change                           | verdict | field                       | value                                                          |
@@ -171,6 +192,7 @@ Feature: The fleet configuration
         | a power-loss test has no day     | refuse  | workers.0.powerLossTest     | {"firmware":"1.03"}                                            |
         | a power-loss test has no such day | refuse | workers.0.powerLossTest     | {"date":"28-12-2026"}                                          |
         | a test says more than it may     | refuse  | workers.0.powerLossTest     | {"date":"2026-12-28","by":"somebody"}                          |
+        | a UPS is on or off               | refuse  | workers.0.ups               | true                                                           |
         | the CLI proxy is named           | refuse  | services.proxy              | {"endpoint":"https://proxy.example"}                           |
         | the hub port is another          | refuse  | services.monitoring.hubPort | 8080                                                           |
         | the release is not a version     | refuse  | ubuntu.release              | "latest"                                                       |

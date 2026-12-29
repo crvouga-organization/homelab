@@ -22,6 +22,7 @@ import './steps/ubuntu-baseline';
 import './steps/unattended-recovery';
 import './steps/worker-performance';
 import './steps/worker-units';
+import './steps/ups';
 
 runFeatures({
   directory: import.meta.dir,

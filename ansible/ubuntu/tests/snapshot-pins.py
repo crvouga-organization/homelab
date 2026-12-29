@@ -141,7 +141,8 @@ def advance(policy):
     for release in policy['releases']:
         offers = [versions(snapshot, release['codename'], arch) for arch in release['architectures']]
         groups = (release.get('packages', policy['packages']),
-                  release.get('browserPackages', policy['browser']['packages']))
+                  release.get('browserPackages', policy['browser']['packages']),
+                  release['upsPackages'])
         for group in groups:
             for name, previous in group.items():
                 common = set.intersection(*(offered.get(name, set()) for offered in offers))
@@ -183,6 +184,7 @@ def main():
         baseline = {
             **policy['packages'], **release.get('packages', {}),
             **policy['browser']['packages'], **release.get('browserPackages', {}),
+            **release['upsPackages'],
         }
         for architecture in release['architectures']:
             pins = dict(baseline)

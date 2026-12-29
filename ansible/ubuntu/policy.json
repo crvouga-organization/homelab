@@ -5,6 +5,9 @@
       "release": "26.04",
       "codename": "resolute",
       "architectures": ["amd64", "arm64"],
+      "upsPackages": {
+        "nut-server": "2.8.4+really-2"
+      },
       "nvidia": {
         "branch": "620",
         "driver": "620.73.04-0ubuntu0.26.04.1",
@@ -15,6 +18,9 @@
       "release": "24.04",
       "codename": "noble",
       "architectures": ["amd64", "arm64"],
+      "upsPackages": {
+        "nut-server": "2.8.1-3.1ubuntu2"
+      },
       "packages": {
         "sudo": "1.9.15p5-3ubuntu5.24.04.5",
         "openssh-server": "1:9.6p1-3ubuntu13.20",
@@ -634,6 +640,19 @@
     "bbr": {
       "qdisc": "fq",
       "congestionControl": "bbr"
+    }
+  },
+  "ups": {
+    "port": 3493,
+    "silentMinutes": 10,
+    "limits": {
+      "settleSeconds": 30,
+      "pausePercent": 50,
+      "pauseMinutes": 10,
+      "installMinutes": 5,
+      "resumeMinutes": 5,
+      "unseenMinutes": 60,
+      "distrustHours": 24
     }
   },
   "longevity": {

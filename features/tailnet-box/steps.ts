@@ -685,7 +685,7 @@ async function tailscale(name: string, change: string): Promise<void> {
     if (attempt > 0) await Bun.sleep(1000);
     const ran = await on(
       box,
-      'python3 -I -B /u/connectivity-watchdog.py --state /run/watchdog.json --restart-after-minutes 5 --reboots /run/reboots.json --reboot-after-minutes 30 --reboot-backoff-max-minutes 1440 --min-uptime-minutes 60 --lan-ssh-minutes 0.25'
+      'python3 -I -B /u/connectivity-watchdog.py --state /run/watchdog.json --restart-after-minutes 5 --reboots /run/reboots.json --reboot-after-minutes 30 --reboot-backoff-max-minutes 1440 --min-uptime-minutes 60 --lan-ssh-minutes 0.25 --ups-silent-minutes 10'
     );
     said = ran.stdout;
   }
