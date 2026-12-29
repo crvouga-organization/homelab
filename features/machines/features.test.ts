@@ -20,6 +20,7 @@ import './steps/gpu-access';
 import './steps/ubuntu-baseline';
 import './steps/unattended-recovery';
 import './steps/worker-performance';
+import './steps/worker-units';
 
 runFeatures({
   directory: import.meta.dir,

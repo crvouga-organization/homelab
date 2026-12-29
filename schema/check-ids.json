@@ -2463,6 +2463,14 @@
       }
     },
     {
+      "id": "worker:units",
+      "meaning": "No systemd unit of the worker or of the user who runs the agents failed, and no service restarts again and again.",
+      "severity": "required",
+      "repair": {
+        "manual": "A unit that failed or never stays up is the operator’s to repair or to disable; converge starts only the units homelab installs."
+      }
+    },
+    {
       "id": "worker:updates-pending",
       "meaning": "APT refreshed its package lists recently and unattended-upgrades ran recently if Ubuntu updates are pending.",
       "severity": "required",

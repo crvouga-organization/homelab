@@ -527,6 +527,45 @@ Feature: What is measured on a worker
       Then the check "workstation:configuration" fails
       And nothing reported contains "PRIVATE_SENTINEL"
 
+  Rule: A worker is measured as a whole, however little of it answers
+
+    Scenario: A worker whose every command fails still gets each check
+      A check that nobody runs looks like one that passes.
+      Given every command fails
+      When the host of a worker with the features {} is checked
+      Then besides its packages these checks are reported:
+        | worker:ubuntu               |
+        | worker:sudo                 |
+        | worker:service:ssh          |
+        | worker:service:tailscaled   |
+        | worker:service:docker       |
+        | worker:service:beszel-agent |
+        | worker:reboot-pending       |
+        | worker:updates-pending      |
+        | worker:features             |
+        | worker:headless             |
+        | worker:t3-recovery          |
+        | worker:t3-health            |
+        | worker:wip-guard            |
+        | worker:t3-stability         |
+        | t3:running-version          |
+        | worker:t3-deadline-restarts |
+        | worker:credential-renewal   |
+        | worker:service-recovery     |
+        | worker:power-loss-recovery  |
+        | worker:wifi-powersave       |
+        | worker:egress               |
+        | worker:unattended-recovery  |
+        | worker:kernel               |
+        | worker:performance          |
+        | worker:mounts               |
+        | worker:units                |
+        | worker:drive-health         |
+        | worker:hardware-health      |
+        | ubuntu:boot-policy          |
+        | ubuntu:resource-safety      |
+        | ubuntu:disk-gc              |
+
   Rule: A failed service check names what was observed
 
     Scenario: A service with no unit file is reported as not installed
