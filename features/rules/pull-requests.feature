@@ -50,6 +50,37 @@ Feature: A pull request reaches a release with nobody attending
     And the "Pins" workflow's "catch-up" job uses "./.github/workflows/catch-up.yml"
     And the "Renovate" workflow's "catch-up" job uses "./.github/workflows/catch-up.yml"
 
+  Scenario Outline: With <runs> on main's newest commit, catching up starts <started>
+    GitHub can accept a run and never start it, with nothing in front of it.
+    Another run starts at once, so one that has not started within 20 minutes
+    counts as none. A run that failed waits for a fix, not for another run.
+    Given main's newest commit has <runs>
+    When the "Catch up main" workflow starts what main is missing
+    Then it starts <started>
+
+    Examples:
+      | runs                                       | started |
+      | no run of CI                               | CI      |
+      | a run of CI that has waited for 5 minutes  | nothing |
+      | a run of CI that has waited for 25 minutes | CI      |
+      | a run of CI that started 25 minutes ago    | nothing |
+      | a run of CI that failed 25 minutes ago     | nothing |
+
+  Scenario Outline: With CI passed and <release>, catching up starts <started>
+    The release of a commit can be left waiting in the same way.
+    Given main's newest commit has a run of CI that passed 30 minutes ago
+    And there is <release>
+    When the "Catch up main" workflow starts what main is missing
+    Then it starts <started>
+
+    Examples:
+      | release                                         | started     |
+      | no run of Release                               | the release |
+      | a run of Release that has waited for 5 minutes  | nothing     |
+      | a run of Release that has waited for 25 minutes | the release |
+      | a run of Release that started 1 minute ago      | nothing     |
+      | a release of that commit                        | nothing     |
+
   Scenario: The issues a merged pull request fixes are closed
     A merge made with a workflow's own token does not close the issues its
     pull request names with "Fixes".

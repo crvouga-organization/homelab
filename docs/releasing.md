@@ -79,9 +79,11 @@ own token starts no CI on `main`. [`catch-up.yml`](../.github/workflows/catch-up
 starts it when the newest commit on `main` has no run: each time a pull
 request opens (called by `auto-merge.yml`), on a half-hour schedule, after
 the hourly Pins and Renovate workflows, and after a release. GitHub does not
-keep to a half-hour schedule, so those other runs start catch-up as well. A
-commit that has had no CI run for more than 45 minutes is reported as
-`MAIN_CI_STALE` when catch-up starts that run. A run started that
+keep to a half-hour schedule, so those other runs start catch-up as well.
+GitHub can also accept a run and never start it. A run of CI or Release that
+has not started within 20 minutes therefore counts as none, and catch-up
+starts another. A commit that has had no CI run for more than 45 minutes is
+reported as `MAIN_CI_STALE` when catch-up starts that run. A run started that
 way starts no workflow when it ends either, so its last job starts the
 release once every job passed. With an `AUTO_MERGE_TOKEN` secret (a
 maintainer's token) the merge itself starts CI and the release at once.
