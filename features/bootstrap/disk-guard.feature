@@ -68,6 +68,22 @@ Feature: The disk guard stops a runaway writer before a worker's disk is full
     When the guard looks
     Then "personal-fleet-disk-gc.service" is chosen, having written 10 MiB
 
+  Scenario Outline: Of what Docker runs, <what> <verdict> stopped when the disk is below its floor
+    Every container ends with the engine.
+    Given these services have written to disk since they started:
+      | service                          | written |
+      | user-docker.slice/docker.service | 5 MiB   |
+      | user-docker.slice/docker-1.scope | 5 MiB   |
+    And the disk is below its floor of free space
+    And since the guard last looked, "<writer>" wrote 50 MiB and every other service 0 MiB
+    When the guard looks
+    Then <choice>
+
+    Examples:
+      | what        | verdict  | writer         | choice                                           |
+      | a container | is       | docker-1.scope | "docker-1.scope" is chosen, having written 50 MiB |
+      | the engine  | is never | docker.service | no service is chosen                             |
+
   Scenario: An interactive SSH session is never stopped when the disk is below its floor
     Given these services have written to disk since they started:
       | service                          | written |

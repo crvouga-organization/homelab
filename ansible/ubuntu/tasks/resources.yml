@@ -181,8 +181,12 @@
   loop:
     - /etc/systemd/oomd.conf.d
     - /etc/systemd/system/-.slice.d
+    - /etc/systemd/system/system.slice.d
     - /etc/systemd/system/user.slice.d
     - /etc/systemd/system/user-.slice.d
+    - /etc/systemd/system/user-docker.slice.d
+    - /etc/systemd/system/session-.scope.d
+    - /etc/systemd/system/docker-.scope.d
     - '/etc/systemd/system/user-{{ development_uid }}.slice.d'
     - '/etc/systemd/system/user@{{ development_uid }}.service.d'
     - /etc/systemd/user/app.slice.d
@@ -218,6 +222,13 @@
         # Managed by personal converge: when swap is exhausted, oomd kills the largest swap user.
         [Slice]
         ManagedOOMSwap=kill
+    - dest: /etc/systemd/system/system.slice.d/60-personal-fleet.conf
+      content: |
+        # Managed by personal converge. The system services keep this much while
+        # the rest of the worker gives memory back. SSH and Tailscale claim
+        # their part of it (tasks/services.yml).
+        [Slice]
+        MemoryLow={{ resourceSafety.systemReservedMiB }}M
     - dest: /etc/systemd/system/user.slice.d/60-personal-fleet.conf
       content: |
         # Managed by personal converge: user workloads can never take the memory SSH, Tailscale and system services need.
@@ -239,6 +250,34 @@
         # session, so an agent cannot answer thread/resume.
         [Slice]
         TasksMax={{ resourceSafety.agentSlice.userTasksMax }}
+    - dest: /etc/systemd/system/session-.scope.d/60-personal-fleet.conf
+      content: |
+        # Managed by personal converge. A job started over SSH gets as much as all
+        # agents together. The pressure guard lets the kernel end it: a job
+        # inherits from sshd and tailscaled that it never does.
+        [Scope]
+        MemoryMax={{ resourceSafety.agentSlice.maxPercent }}%
+        MemorySwapMax={{ resourceSafety.agentSlice.swapMiB }}M
+    - dest: /etc/systemd/system/user-docker.slice.d/60-personal-fleet.conf
+      content: |
+        # Managed by personal converge. The Docker engine, its containers
+        # (tasks/docker.yml) and its builds get as much as all agents together.
+        [Unit]
+        # Unlike the slice of a user it stays when it is empty.
+        StopWhenUnneeded=no
+        [Slice]
+        MemoryMax={{ resourceSafety.agentSlice.maxPercent }}%
+        MemorySwapMax={{ resourceSafety.agentSlice.swapMiB }}M
+        TasksMax={{ resourceSafety.agentSlice.userTasksMax }}
+    # Sorts before the 50-MemoryMax.conf of a container somebody gave a limit,
+    # which systemd would replace with this one whenever it reloads.
+    - dest: /etc/systemd/system/docker-.scope.d/10-personal-fleet.conf
+      content: |
+        # Managed by personal converge. One container gets less than the slice.
+        # At its own limit only its own memory goes. At the limit of the slice
+        # the others lose theirs too, and the kernel may end one of them.
+        [Scope]
+        MemoryMax={{ resourceSafety.containerMemoryMax }}
     - dest: '/etc/systemd/system/user@{{ development_uid }}.service.d/60-personal-fleet.conf'
       content: |
         # Managed by personal converge. The user manager takes this on its next start.
@@ -910,12 +949,12 @@
     content: |
       # Managed by personal converge.
       [Unit]
-      Description=Cool busy agents, report worker pressure and request settled worktree cleanup
+      Description=Cool busy agents, rank jobs, report worker pressure and request settled worktree cleanup
       [Service]
       RuntimeDirectory=personal-fleet-pressure-guard
       # The asynchronous stop helper needs the saved quota until it restores it.
       RuntimeDirectoryPreserve=yes
-      ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet-pressure-guard.py --marker /run/personal-fleet-pressure-guard/active --agent-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice/app-t3code.slice/app-t3code-agents.slice --app-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice --threshold {{ resourceSafety.pressureGuard.threshold }} --cpu-threshold {{ resourceSafety.pressureGuard.cpuThreshold }} --duration {{ resourceSafety.pressureGuard.duration }} --cooldown {{ resourceSafety.pressureGuard.cooldown }} --interval {{ resourceSafety.pressureGuard.interval }} --cooling '{{ resourceSafety.pressureGuard.cooling | to_json }}'
+      ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet-pressure-guard.py --marker /run/personal-fleet-pressure-guard/active --agent-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice/app-t3code.slice/app-t3code-agents.slice --app-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice --threshold {{ resourceSafety.pressureGuard.threshold }} --cpu-threshold {{ resourceSafety.pressureGuard.cpuThreshold }} --duration {{ resourceSafety.pressureGuard.duration }} --cooldown {{ resourceSafety.pressureGuard.cooldown }} --interval {{ resourceSafety.pressureGuard.interval }} --job-oom-score-adjust {{ resourceSafety.jobOomScoreAdjust }} --cooling '{{ resourceSafety.pressureGuard.cooling | to_json }}'
       ExecStopPost=/usr/bin/rm -f /run/personal-fleet-pressure-guard/target /run/personal-fleet-pressure-guard/active
       ExecStopPost=-/usr/bin/systemctl --no-block restart personal-fleet-agent-cooling.service
       Restart=always

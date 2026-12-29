@@ -30,6 +30,18 @@
       ManagedOOMPreference=omit
       CPUWeight=1000
       IOWeight=1000
+      MemoryLow={{ resourceSafety.remoteAccessReservedMiB }}M
+      {% endif %}
+      {% if item == 'docker' %}
+      # A build runs beside the engine, in the slice the engine is in. A job
+      # that fills the slice would push the engine's own pages out. The engine
+      # reads them in again, the kernel takes them back, and as long as it finds
+      # something to take it ends no job. While the memory of one it ended is
+      # not free yet, it looks for the next: never the engine, and every
+      # container with it.
+      Slice=user-docker.slice
+      MemoryMin={{ resourceSafety.dockerReservedMiB }}M
+      OOMScoreAdjust=-1000
       {% endif %}
   loop: '{{ worker_always_on_services | default(alwaysOnServices) }}'
   register: recovery_dropins
@@ -37,6 +49,28 @@
   ansible.builtin.systemd_service:
     daemon_reload: true
   when: recovery_dropins.changed
+# The engine moves to its slice, and reads its settings (tasks/docker.yml), when
+# it starts. A restart would end what it runs, so it waits until that is nothing.
+- name: See where the Docker engine runs
+  ansible.builtin.command:
+    argv: [systemctl, show, docker.service, --property=ControlGroup, --value]
+  changed_when: false
+  check_mode: false
+  register: docker_group
+  when: "'docker' in worker_always_on_services | default(alwaysOnServices)"
+- name: Look for running containers and builds
+  ansible.builtin.find:
+    paths: /sys/fs/cgroup
+    patterns: ['docker-*.scope', '*:docker:*']
+    file_type: directory
+    recurse: true
+  register: docker_work
+  when: docker_group.stdout | default('') is match('/system\\.slice/')
+- name: Move the Docker engine to its slice while it runs nothing
+  ansible.builtin.systemd_service:
+    name: docker.service
+    state: restarted
+  when: docker_work.matched | default(1) == 0
 # A skewed clock breaks TLS, tokens, apt signatures and Vault logins with
 # errors that never mention time. Ubuntu ships one time service (chrony on
 # newer releases, systemd-timesyncd before); whichever is installed stays

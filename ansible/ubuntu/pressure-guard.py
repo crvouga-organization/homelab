@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Cool busy agents, report sustained stalls and request settled worktree cleanup."""
+"""Cool busy agents, rank jobs for the kernel, report sustained stalls and request settled worktree cleanup."""
 import argparse
 import json
 import os
@@ -46,6 +46,31 @@ def largest_consumer(args):
         return None
     size, unit = max(sizes, key=lambda item: (item[0], item[1]))
     return dict(scope=unit.name, bytes=size, budgeted=args.agent_tree in unit.parents)
+
+
+def rank_jobs(args):
+    """Let the kernel end jobs from SSH and Docker before T3, like agents.
+
+    It never ends sshd, tailscaled or the Docker engine, and what they start
+    inherits that: out of memory, T3 and the agents would go first.
+    """
+    for folder, _, files in os.walk(args.user_tree):
+        if 'cgroup.procs' not in files or folder.endswith('/docker.service'):
+            continue
+        contained = '/user-docker.slice/' in folder
+        try:
+            processes = Path(folder, 'cgroup.procs').read_text().split()
+        except OSError:
+            continue
+        for process in processes:
+            adjustment = args.proc / process / 'oom_score_adj'
+            try:
+                value = int(adjustment.read_text())
+                # Outside Docker any other value was chosen for the process.
+                if value == -1000 or contained and value < args.job_oom_score_adjust:
+                    adjustment.write_text(str(args.job_oom_score_adjust))
+            except (OSError, ValueError):
+                continue
 
 
 RUNTIME = Path('/run/personal-fleet-pressure-guard')
@@ -335,9 +360,12 @@ def main():
     parser.add_argument('--cooldown', type=int, required=True)
     parser.add_argument('--interval', type=int, required=True)
     parser.add_argument('--marker', type=Path)
+    parser.add_argument('--user-tree', type=Path, default=Path('/sys/fs/cgroup/user.slice'))
+    parser.add_argument('--job-oom-score-adjust', type=int, required=True)
     args = parser.parse_args()
     guard = Guard(Cooling(args.cooling))
     while True:
+        rank_jobs(args)
         try:
             guard.sample(args, time.monotonic())
         except (OSError, KeyError, ValueError):

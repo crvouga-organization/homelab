@@ -493,8 +493,9 @@ Confirm the device and both read limits in the kernel's `io.max` after
 converge, especially on workers with layered storage.
 
 The application slice adds a shared memory and swap ceiling for the agents
-slice, ACP children and the T3 backend. SSH login scopes and system
-services such as Tailscale sit outside it. The verified T3 backend creates ACP
+slice, ACP children and the T3 backend. SSH sessions and Docker sit outside
+it with [limits of their own](ubuntu-sync.md), and system services such as
+Tailscale have none. The verified T3 backend creates ACP
 groups inside its own cgroup. ACP therefore shares the application ceiling
 with the backend and its relay client. Independent ACP disk limits and
 per-session OOM isolation require T3 to launch ACP under a separate workload
