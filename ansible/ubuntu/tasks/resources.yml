@@ -23,11 +23,13 @@
     that: (swap_capacity.stdout_lines | last | trim | regex_replace('M$', '') | int) >= worker_swap_file_mib | int + worker_minimum_free_disk_mib | int
     fail_msg: SWAP_CAPACITY_REQUIRED; free disk space so a swap file can be created. No swap is active.
   when: active_swap.stdout | trim == ''
+# Also when the file is there: a power cut can leave it empty, and mkswap
+# refuses that at every later converge. One of full size stays as it is.
 - name: Create a swap file when the node has no swap
   ansible.builtin.command:
     argv: [fallocate, -l, '{{ worker_swap_file_mib }}M', /swap.fleet]
-    creates: /swap.fleet
   when: active_swap.stdout | trim == ''
+  changed_when: true
 - name: Restrict the fleet swap file
   ansible.builtin.file:
     path: /swap.fleet

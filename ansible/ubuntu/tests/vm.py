@@ -450,8 +450,11 @@ ssh_keys:
         (ROOT / 'fixture-setup.log').write_text(setup.stdout + setup.stderr)
         print('fixture setup ready: files installed; package timers disabled; existing transactions finished', flush=True)
         command = "cd baseline && ansible-playbook baseline.yml --extra-vars '" + json.dumps({'development_user': 'fleettest', 'development_uid': 1000, 'development_home': HOME, 'tailscale_address': '100.64.0.2', 'ssh_port': 22, 'worker_exposure': EXPOSURE, 'worker_tool_profiles': ['web']}) + "'"
+        # What a power cut can leave of the swap file while it is made.
+        run(ssh + ['sudo touch /swap.fleet'])
         first = run(ssh + [command])
         (ROOT / 'first-apply.log').write_text(first.stdout + first.stderr)
+        run(ssh + ['swapon --show=NAME --noheadings | grep -qx /swap.fleet'])
         # Leave the timers as configured until the last apply. The fixture
         # prevents apt.systemd.daily from acting when they fire.
         run(ssh + ["""set -eu
@@ -985,7 +988,7 @@ def test_drift(ssh, command):
     (ROOT / 'drift-repeat.log').write_text(repeated.stdout + repeated.stderr)
     assert 'changed=0' in repeated.stdout, 'repaired baseline did not converge'
     # Simulate a resource-policy rejection without filling a disk or killing work.
-    low_disk = subprocess.run(ssh + [command + ' --extra-vars \'{"worker_minimum_free_disk_mib":1000000000}\''], capture_output=True, text=True, timeout=120)
+    low_disk = subprocess.run(ssh + [command + ' --extra-vars \'{"worker_minimum_free_disk_mib":1000000000}\''], capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
     (ROOT / 'capacity-refusal.log').write_text(low_disk.stdout + low_disk.stderr)
     assert low_disk.returncode != 0 and 'RESOURCE_CAPACITY_REQUIRED' in low_disk.stdout
     print('source-owned sleep/SSH drift repaired; injected capacity refusal preserved work', flush=True)
