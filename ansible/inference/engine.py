@@ -605,8 +605,7 @@ class Engine:
                 env = _environment()
                 if self.spec.get("engine") in ("vllm", "sglang", "tensorrt-llm"):
                     import cuda_engine
-                    # The home cache sweeper can remove a multi-GB download mid-write.
-                    env["HF_HOME"] = str(Path(__file__).resolve().parent / "hf-cache")
+                    env["HF_HOME"] = str(cuda_engine.CACHE)
                     env["CUDA_VISIBLE_DEVICES"] = cuda_engine.gpu_index(self.spec["device"])
                 if self._router:
                     env["LLAMA_CACHE"] = self._directory.name

@@ -1,6 +1,9 @@
 """Offline unit tests for strict single-GPU CUDA inference adapters."""
+import hashlib
 import importlib.util
+import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -60,6 +63,70 @@ ABLITERATED_SPEC = {
     "reasoningParser": "muse_glimmer",
     "toolCallParser": "muse_glimmer",
 }
+
+
+class DamagedCheckpoint(unittest.TestCase):
+    """A cache as the Hugging Face library fills it: links under the names the
+    repository gives, to files named by their hash. Its version 2 keeps large
+    files once for all repositories, and links from there to them."""
+
+    def setUp(self):
+        self.cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.shared = False
+
+    def download(self, pin, name, content):
+        repository = self.cache / "hub" / ("models--" + pin["repo"].replace("/", "--"))
+        large = name.endswith(".safetensors")
+        digest = hashlib.sha256(content) if large else hashlib.sha1(b"blob %d\0" % len(content) + content)
+        blob = repository / "blobs" / digest.hexdigest()
+        link = repository / "snapshots" / pin["revision"] / name
+        other = hashlib.sha256(b"another hash" + content).hexdigest()
+        file = self.cache / "hub/blobs" / other[:2] / other if self.shared and large else blob
+        for path in (blob, link, file):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
+        for source, target in ((blob, file), (link, blob)):
+            if source != target:
+                source.symlink_to(os.path.relpath(target, source.parent))
+        return link
+
+    def damage(self, link, content):
+        link.resolve().write_bytes(content)
+
+    def test_only_files_that_do_not_hold_what_they_should_are_deleted(self):
+        self.check_each_file()
+
+    def test_large_files_shared_by_all_repositories_are_checked_too(self):
+        self.shared = True
+        self.check_each_file()
+        kept = [path for path in (self.cache / "hub/blobs").rglob("*") if path.is_file()]
+        self.assertEqual(len(kept), 2)  # What this checkpoint and the earlier one hold.
+
+    def check_each_file(self):
+        weights = b"weights" * 1000
+        files = {name: self.download(MUSE_CHECKPOINT, name, content) for name, content in {
+            "config.json": b"{}", "tokenizer.json": b'{"a": 1}', "assets/notes.txt": b"notes",
+            "model-1.safetensors": weights + b"1", "model-2.safetensors": weights + b"2",
+            "model-3.safetensors": weights + b"3"}.items()}
+        files["drafter"] = self.download(MUSE_CHECKPOINT["assistant"], "model.safetensors", weights)
+        earlier = self.download(dict(MUSE_CHECKPOINT, revision="0" * 40), "model.safetensors", weights + b"0")
+        under_way = files["config.json"].resolve().with_name("a" * 64 + ".incomplete")
+        under_way.write_bytes(weights)
+
+        self.damage(files["tokenizer.json"], b"")
+        self.damage(files["model-2.safetensors"], weights)  # Cut short.
+        self.damage(files["model-3.safetensors"], weights + b"\0")  # As long as before.
+        self.damage(files["drafter"], b"")
+        self.damage(earlier, b"")
+        cuda_engine.discard_damaged(MUSE_CHECKPOINT, self.cache)
+        self.assertEqual({name for name, link in files.items() if link.exists()},
+                         {"config.json", "assets/notes.txt", "model-1.safetensors"})
+        # Neither is part of this checkpoint: the engine resumes a download.
+        self.assertTrue(earlier.exists() and under_way.exists())
+
+    def test_a_checkpoint_that_was_never_downloaded_is_no_error(self):
+        cuda_engine.discard_damaged(ABLITERATED_CHECKPOINT, self.cache)
+        self.assertEqual(list(self.cache.iterdir()), [])
 
 
 class CudaEngineTests(unittest.TestCase):

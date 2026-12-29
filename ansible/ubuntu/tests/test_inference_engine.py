@@ -184,9 +184,7 @@ class InferenceEngine(unittest.TestCase):
     def test_cuda_downloads_live_with_the_origin_outside_home_cache(self):
         instance = self.instance(device="CUDA0")
         instance.spec["engine"] = "vllm"
-        cuda = Mock()
-        cuda.gpu_index.return_value = "0"
-        with (patch.dict(sys.modules, cuda_engine=cuda),
+        with (patch.object(sys, "path", [str(Path(engine.__file__).parent), *sys.path]),
               patch.dict(os.environ, HF_HOME="/tmp/other", HF_TOKEN="private"),
               patch.object(instance, "_command", return_value=["fixture"]),
               patch.object(subprocess, "Popen", side_effect=OSError) as spawn):

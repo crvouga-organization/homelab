@@ -9,6 +9,7 @@ hard GPU-residency constraints enforced:
 - Explicit max-model-len (no silent context truncation)
 - Actual GPU residency and memory allocation verified via nvidia-smi + /proc
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,8 @@ import subprocess
 import sys
 
 ENGINES = ("vllm", "sglang", "tensorrt-llm")
+# The home cache sweeper can remove a multi-GB download mid-write.
+CACHE = Path(__file__).resolve().parent / "hf-cache"
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 REVISION = re.compile(r"^[0-9a-f]{40}$")
 DEVICE = re.compile(r"^CUDA([0-9]+)$")
@@ -79,6 +82,39 @@ def validate_checkpoint(checkpoint):
         if assistant.get("method") not in ("dflash", "mtp"):
             raise ValueError("unsupported speculative drafting method")
     return checkpoint
+
+
+def discard_damaged(checkpoint, cache=CACHE):
+    """Delete cached files of a checkpoint that do not hold what they should.
+
+    The engine downloads them on its first start. The library never compares a
+    file it has with its hash, so one that a power cut left cut short would
+    fail every start from then on. The next start downloads what is missing.
+    """
+    for pin in (checkpoint, checkpoint.get("assistant")):
+        if not pin:
+            continue
+        repository = cache / "hub" / ("models--" + pin["repo"].replace("/", "--"))
+        for link in (repository / "snapshots" / pin["revision"]).rglob("*"):
+            if not link.is_symlink() or not link.is_file():
+                continue
+            # Named by the hash, and since version 2 of the library itself a
+            # link for a large file, to what all repositories share.
+            blob = repository / "blobs" / link.readlink().name
+            if blob.is_file() and not _whole(blob):
+                blob.resolve().unlink()
+                blob.unlink(missing_ok=True)
+
+
+def _whole(blob):
+    """Large files are named by their SHA-256, small ones by Git's hash."""
+    if re.fullmatch("[0-9a-f]{64}", blob.name):
+        with blob.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == blob.name
+    if re.fullmatch("[0-9a-f]{40}", blob.name):
+        data = blob.read_bytes()
+        return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest() == blob.name
+    return True
 
 
 def gpu_index(device):

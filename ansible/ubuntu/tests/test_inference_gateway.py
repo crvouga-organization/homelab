@@ -200,6 +200,19 @@ class Nodes(unittest.TestCase):
         self.assertEqual(self.node.active["small"], 0)
         self.assertNotIn("small", self.node.engines)
 
+    def test_a_cuda_checkpoint_is_offered_once_its_files_were_checked(self):
+        checkpoint = dict(repo="example/model", revision="a" * 40, quantization="FP8")
+        spec = dict(self.node.specs["small"], model="gpu", device="CUDA0", engine="vllm")
+        worker = node.Node(dict(settings(), backend="cuda", models=[spec]), {"gpu": {"huggingface": checkpoint}})
+        offered = []
+        with patch.object(node.cuda_engine, "available", side_effect=lambda name: name == "vllm"), \
+                patch.object(node.cuda_engine, "discard_damaged",
+                             side_effect=lambda found: offered.append((found, dict(worker.paths)))):
+            worker.reconcile()
+            worker.reconcile()
+        self.assertEqual(offered, [(checkpoint, {})])
+        self.assertEqual(worker.paths, {"gpu": {"vllm": checkpoint}})
+
     def test_shared_cache_and_download_failure(self):
         self.node.specs["small"]["state"] = "absent"
         self.node.catalog["large"] = self.node.catalog["small"]
