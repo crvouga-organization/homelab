@@ -54,7 +54,7 @@ export async function recordFaults(
     .filter((fault) => !ran.some((id) => fault.startsWith(id)));
   const found: z.infer<typeof Kinds> = {
     converge:
-      attempts >= failedAttempts || (attempts > 0 && converge.length > 0)
+      attempts >= failedAttempts || converge.length > 0
         ? checks.filter(deploymentBlocking).map(({ id }) => id)
         : [],
   };

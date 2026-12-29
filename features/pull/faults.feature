@@ -88,6 +88,13 @@ Feature: A worker shows what is wrong with it as failed services
       When worker "worker-one" is forced to reconcile
       Then the service of a fault in the converge fails with "worker:pull-sync"
 
+    Scenario: So is the third in a row to get the release
+      Given worker "worker-one" can converge again
+      And the bucket lost the bundle of the revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      And worker "worker-one" failed to converge 2 times in a row
+      When worker "worker-one" is forced to reconcile
+      Then the service of a fault in the converge fails with "worker:pull-sync"
+
     Scenario: The next deployment, which fails as well, does not end it
       Given worker "worker-one" failed to converge 3 times in a row
       And the manager published revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" with config '{"version":3,"mark":"v1"}'
