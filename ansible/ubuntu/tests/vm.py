@@ -445,7 +445,7 @@ test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
                 nonlocal vm
                 vm = power_cycle(vm, log)
             # The last one leaves kernels behind that do not start.
-            for test in (boot_fixture.test_missing_disks, boot_fixture.test_emergency_mode,
+            for test in (boot_fixture.test_missing_disks, boot_fixture.test_emergency_mode, boot_fixture.test_late_home,
                          boot_fixture.test_lost_root, boot_fixture.test_fallback_kernel):
                 test(ssh, run, wait_for, restart)
             assert 'To stay here: systemctl stop' in (ROOT / 'serial.log').read_text(errors='replace'), 'emergency mode does not say at its console that it restarts'

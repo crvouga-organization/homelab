@@ -133,6 +133,23 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | with swap and a disk on call  | passes  | Every filesystem of /etc/fstab is mounted.                        | prints {"filesystems":[{"target":"/"}]}                                           | {"filesystems":[{"target":"/","options":"defaults"},{"target":"none","options":"sw"},{"target":"/backup","options":"noauto"}]}  |
         | whose mounts are not listed   | warns   | WORKER_MOUNTS_UNMEASURED                                          | fails                                                                             | {"filesystems":[{"target":"/","options":"defaults"}]}                                                                           |
 
+  Rule: What runs for the user waits for the drive of its home
+
+    T3 would start in the empty directory under the mount, without its
+    threads, and stay there once the drive came.
+
+    Scenario: The user's services start on the home and never beside it
+      Given the units converge writes on a worker
+      Then what runs for the user starts once these are mounted:
+        | ~/.t3/userdata  |
+        | ~/.t3/worktrees |
+
+    Scenario: A drive that comes late is found without a restart
+      systemd tries a mount once. The pull starts again and again and needs
+      the user's services, so each time it asks for the drive.
+      Given the units converge writes on a worker
+      Then "homelab-worker-pull.timer" starts a service that needs what runs for the user
+
   Rule: The connectivity watchdog self-heals wedged networking without reboot loops
 
     Scenario: An online worker clears any prior outage and takes no action
