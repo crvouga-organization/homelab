@@ -144,7 +144,7 @@ class Node:
             keep = {digest for model, spec in self.specs.items() if spec["state"] != "absent"
                     for digest in artifacts.digests(self.catalog[model])}
             # Under the lock, or a model added now could lose a file it shares.
-            artifacts.remove({k: v for k, v in pin.items() if k != "variants"}, keep)
+            artifacts.remove({k: v for k, v in pin.items() if k not in ("variants", "huggingface")}, keep)
 
     def progress(self, model, pin):
         def report(done):
@@ -185,7 +185,7 @@ class Node:
             if model in self.paths and model not in self.partial:
                 continue
             pin = catalog[model]
-            base = {k: v for k, v in pin.items() if k != "variants"}
+            base = {k: v for k, v in pin.items() if k not in ("variants", "huggingface")}
             try:
                 if spec["state"] == "absent":
                     if base:
@@ -228,6 +228,14 @@ class Node:
                         else:
                             self.partial.discard(model)
                 self.failures.discard(model)
+                if (model == self.config.get("preload") and spec["state"] == "serve"
+                        and not self.config.get("draining") and model not in self.engines):
+                    # Admission may be busy. Keep verified weights ready for
+                    # ordinary requests and let the gateway recover failures.
+                    try:
+                        list(self.run("load", model, None))
+                    except (Busy, RuntimeError):
+                        pass
             except Removed:
                 # What arrived after the removal has no owner.
                 try:
@@ -291,8 +299,11 @@ class Node:
             raise Busy()
         pin = self.catalog[spec["model"]]
         simple = bool(pin.get("variants")) and not spec["tools"]
-        shards = artifacts.locations({k: v for k, v in pin.items() if k != "variants"})[1:] if "shards" in pin else []
-        engine = Engine(dict(spec, engine=name, simple=simple, shards=shards), paths[name])
+        shards = [artifacts.locations(file)[0] for file in pin.get("shards", [])]
+        options = dict(spec, engine=name, simple=simple, shards=shards)
+        if "dflash2" in pin:
+            options["drafter"] = artifacts.locations(pin["dflash2"])[0]
+        engine = Engine(options, paths[name])
         # Startup owns the scheduling lock and can take minutes. Publish a
         # stable inventory for the status thread until the engine is ready.
         self.starting = self.model_states(starting=True)

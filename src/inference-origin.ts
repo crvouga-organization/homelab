@@ -82,7 +82,17 @@ export async function convergeInferenceOrigin(
     },
     {
       name: 'inference-origin',
-      sources: [sources],
+      sources: [
+        sources,
+        ...(placement.managedNvidiaDriver
+          ? [
+              'policy.json',
+              'tasks/release.yml',
+              'tasks/install.yml',
+              'tasks/snapshot.yml',
+            ].map((file) => resolve(root, 'ansible/ubuntu', file))
+          : []),
+      ],
       // A stopped origin or connector applies the playbook again.
       verify: () => running(run),
       ...(receipts ? { directory: receipts } : {}),

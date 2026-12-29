@@ -112,6 +112,28 @@ def versions(snapshot, codename, architecture):
     return found
 
 
+def nvidia_packages(release):
+    pins = release['nvidia']
+    branch = pins['branch']
+    return {
+        'driver': [f'nvidia-headless-no-dkms-{branch}-open', f'nvidia-utils-{branch}',
+                   f'nvidia-dkms-{branch}-open'],
+        'headers': ['linux-headers-generic'],
+    }
+
+
+def newest(name, previous, common):
+    if not common:
+        raise ValueError('No common version of ' + name)
+    version = next(iter(common))
+    for candidate in common:
+        if subprocess.run(['dpkg', '--compare-versions', candidate, 'gt', version]).returncode == 0:
+            version = candidate
+    if subprocess.run(['dpkg', '--compare-versions', version, 'lt', previous]).returncode == 0:
+        raise ValueError('Refusing a package downgrade for ' + name)
+    return version
+
+
 def advance(policy):
     # Yesterday's immutable UTC snapshot, once for all suites and architectures.
     snapshot = (datetime.now(timezone.utc) - timedelta(days=1)).strftime('%Y%m%dT000000Z')
@@ -123,16 +145,18 @@ def advance(policy):
         for group in groups:
             for name, previous in group.items():
                 common = set.intersection(*(offered.get(name, set()) for offered in offers))
-                if not common:
-                    raise ValueError('No common version of ' + name + ' for Ubuntu ' + release['release'])
-                newest = next(iter(common))
-                for candidate in common:
-                    if subprocess.run(['dpkg', '--compare-versions', candidate, 'gt', newest]).returncode == 0:
-                        newest = candidate
-                if subprocess.run(['dpkg', '--compare-versions', newest, 'lt', previous]).returncode == 0:
-                    raise ValueError('Refusing a package downgrade for ' + name)
-                if newest != previous:
-                    group[name] = newest
+                version = newest(name, previous, common)
+                if version != previous:
+                    group[name] = version
+                    changed += 1
+        if 'nvidia' in release:
+            amd64 = offers[release['architectures'].index('amd64')]
+            for field, names in nvidia_packages(release).items():
+                previous = release['nvidia'][field]
+                version = newest(', '.join(names), previous,
+                                 set.intersection(*(amd64.get(name, set()) for name in names)))
+                if version != previous:
+                    release['nvidia'][field] = version
                     changed += 1
     examples = AUDIT_FEATURE.read_text()
     updated_examples = synchronize_snapshot_examples(examples, policy)
@@ -156,11 +180,15 @@ def main():
     missing = []
     for release in policy['releases']:
         # The same merge src/platform/ubuntu-release.ts makes.
-        pins = {
+        baseline = {
             **policy['packages'], **release.get('packages', {}),
             **policy['browser']['packages'], **release.get('browserPackages', {}),
         }
         for architecture in release['architectures']:
+            pins = dict(baseline)
+            if architecture == 'amd64' and 'nvidia' in release:
+                for field, names in nvidia_packages(release).items():
+                    pins.update(dict.fromkeys(names, release['nvidia'][field]))
             offered = versions(policy['snapshot'], release['codename'], architecture)
             absent = [(name, version) for name, version in pins.items() if version not in offered.get(name, ())]
             for name, version in absent:

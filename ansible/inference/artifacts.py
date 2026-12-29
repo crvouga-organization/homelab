@@ -101,7 +101,9 @@ def pieces(spec):
     shards = spec.get("shards", []) if isinstance(spec, dict) else None
     if not isinstance(shards, list) or ("shards" in spec and not 1 <= len(shards) <= 31):
         raise ValueError("invalid GGUF shards")
-    files = [{k: v for k, v in spec.items() if k != "shards"}, *shards]
+    files = [{k: v for k, v in spec.items() if k not in ("shards", "dflash2")}, *shards]
+    if "dflash2" in spec:
+        files.append(spec["dflash2"])
     for file in files:
         _model(file)
     if len({f["sha256"] for f in files}) != len(files) or len({f["url"].split("/")[6] for f in files}) != 1:
@@ -110,7 +112,7 @@ def pieces(spec):
 
 
 def digests(spec):
-    return {f["sha256"] for f in [spec, *spec.get("shards", [])] if "sha256" in f}
+    return {f["sha256"] for f in [spec, *spec.get("shards", []), spec.get("dflash2", {})] if "sha256" in f}
 
 
 def locations(spec):

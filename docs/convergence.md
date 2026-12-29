@@ -40,6 +40,7 @@ is missing from it.
 | `ansible/monitoring/hub-route-darwin.yml`    | The hub's private tailnet route                                                  |
 | `ansible/inference/tasks.yml`                | Optional inference runtimes and the authenticated manager gateway                |
 | `ansible/inference/edge/origins.yml`         | A worker's inference origin and its outbound tunnel, by the worker itself        |
+| `ansible/inference/edge/retire-muse.yml`     | Replace the standalone Muse service with a declared origin placement             |
 | `ansible/inference/edge/origins-retire.yml`  | The origin and tunnel of a worker without a placement, stopped                   |
 | `ansible/macos/manager.yml`                  | The manager's power settings, network time and notify job, unattended            |
 | `ansible/macos/t3-desktop.yml`               | The verified manager desktop, staged alongside earlier releases                  |

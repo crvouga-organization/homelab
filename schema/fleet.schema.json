@@ -662,6 +662,27 @@
                         }
                       }
                     }
+                  },
+                  "dflash2": {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "pattern": "^https://huggingface\\.co/[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*/resolve/[0-9a-f]{40}/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.gguf$"
+                      },
+                      "sha256": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": 4,
+                        "maximum": 137438953472
+                      }
+                    },
+                    "required": ["url", "sha256", "bytes"],
+                    "additionalProperties": false
                   }
                 },
                 "additionalProperties": false,
@@ -797,6 +818,12 @@
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  "preload": {
+                    "$ref": "#/$defs/modelFields/properties/model"
+                  },
+                  "managedNvidiaDriver": {
+                    "type": "boolean"
                   }
                 },
                 "required": ["backend", "reserveMiB", "budgetMiB", "models"],

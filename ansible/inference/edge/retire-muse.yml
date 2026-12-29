@@ -1,0 +1,44 @@
+---
+# The previous installation attached a second server to the origin using a
+# user generator. Leave the large weight files intact for rollback.
+- name: Inspect the standalone Muse installation
+  ansible.builtin.stat:
+    path: '{{ item.path }}'
+  loop:
+    - path: /etc/systemd/user-generators/homelab-muse
+      marker: '# Managed by homelab: Muse origin integration'
+    - path: /etc/systemd/user/homelab-muse.service
+      marker: '# Managed by homelab: Muse inference'
+    - path: /etc/modules-load.d/homelab-muse.conf
+      marker: '# Managed by homelab: Muse CUDA'
+  register: edge_muse_files
+- name: Read the standalone ownership markers
+  ansible.builtin.slurp:
+    src: '{{ item.stat.path }}'
+  loop: '{{ edge_muse_files.results | selectattr("stat.exists") | list }}'
+  register: edge_muse_units
+  no_log: true
+- name: Refuse to replace unrelated services
+  ansible.builtin.assert:
+    that:
+      - item.item.item.marker in (item.content | b64decode).splitlines()
+  loop: '{{ edge_muse_units.results }}'
+  no_log: true
+- name: Drain the old origin and its dependent GPU service
+  become: true
+  become_user: '{{ edge_user }}'
+  environment:
+    XDG_RUNTIME_DIR: '/run/user/{{ edge_uid }}'
+    DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/{{ edge_uid }}/bus'
+  ansible.builtin.systemd_service:
+    scope: user
+    name: homelab-inference-origin
+    state: stopped
+  when: edge_muse_units.results | length > 0
+- name: Remove only the superseded service configuration
+  ansible.builtin.file:
+    path: '{{ item.item.stat.path }}'
+    state: absent
+  loop: '{{ edge_muse_units.results }}'
+  register: edge_muse_removed
+  no_log: true

@@ -56,6 +56,19 @@ class Artifacts(unittest.TestCase):
 
         self.network.side_effect = response
 
+    def test_drafter_is_verified_cached_and_retained_while_shared(self):
+        draft = dict(url=self.model["url"].replace(".gguf", "-draft.gguf"), **pin(b"GGUFdraft"))
+        combined = dict(self.model, dflash2=draft)
+        with self.assertRaises(ValueError):
+            artifacts.fetch(combined)
+        self.payload = b"GGUFdraft"
+        target = artifacts.fetch(combined)
+        self.assertEqual(target.read_bytes(), b"GGUFmodel")
+        self.assertEqual(artifacts.digests(combined), {self.model["sha256"], draft["sha256"]})
+        artifacts.remove(combined, artifacts.digests(draft))
+        self.assertFalse(target.exists())
+        self.assertEqual(artifacts.locations(draft)[0].read_bytes(), self.payload)
+
     def test_validation_precedes_download_or_removal(self):
         url = self.model["url"]
         commit = url.split("/")[-2]

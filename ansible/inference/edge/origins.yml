@@ -13,6 +13,7 @@
     edge_arch: '{{ {"x86_64": "amd64", "aarch64": "arm64"}[ansible_facts.architecture] }}'
   vars_files:
     - ../policy.json
+    - ../../ubuntu/policy.json
   tasks:
     - name: Require a declared Ubuntu worker
       ansible.builtin.assert:
@@ -57,6 +58,44 @@
           - item.item.item.marker in (item.content | b64decode).splitlines()
       loop: '{{ edge_units.results }}'
       no_log: true
+    - name: Provision the requested Ubuntu NVIDIA driver
+      when: edge_node.managedNvidiaDriver | default(false)
+      block:
+        - name: Select the worker release and snapshot
+          ansible.builtin.import_tasks: ../../ubuntu/tasks/release.yml
+        - name: Require a supported x86 Ubuntu CUDA worker
+          ansible.builtin.assert:
+            that:
+              - edge_arch == 'amd64'
+              - edge_node.backend == 'cuda'
+              - ubuntu_release.nvidia is defined
+              - ansible_facts.kernel.endswith('-generic')
+        - name: Detect existing signed modules before selecting DKMS
+          ansible.builtin.package_facts:
+            manager: apt
+        - name: Select the NVIDIA packages without replacing signed modules
+          ansible.builtin.set_fact:
+            edge_driver_pins: '{{ edge_userspace | combine({} if edge_signed in ansible_facts.packages else edge_dkms) }}'
+          vars:
+            edge_signed: 'linux-modules-nvidia-{{ ubuntu_release.nvidia.branch }}-open-generic'
+            edge_userspace: >-
+              {{ {'nvidia-headless-no-dkms-' ~ ubuntu_release.nvidia.branch ~ '-open': ubuntu_release.nvidia.driver,
+                  'nvidia-utils-' ~ ubuntu_release.nvidia.branch: ubuntu_release.nvidia.driver} }}
+            edge_dkms: >-
+              {{ {'linux-headers-generic': ubuntu_release.nvidia.headers,
+                  'nvidia-dkms-' ~ ubuntu_release.nvidia.branch ~ '-open': ubuntu_release.nvidia.driver} }}
+        - name: Install pinned NVIDIA packages from the Ubuntu snapshot
+          ansible.builtin.include_tasks: ../../ubuntu/tasks/install.yml
+          vars:
+            install_pins: '{{ edge_driver_pins }}'
+        - name: Load NVIDIA unified memory at boot
+          ansible.builtin.copy:
+            dest: /etc/modules-load.d/homelab-inference.conf
+            mode: '0644'
+            content: |
+              # Managed by homelab: CUDA inference
+              nvidia
+              nvidia_uvm
     - name: Prepare the private runtime directory
       ansible.builtin.file:
         path: '{{ edge_root }}'
@@ -184,6 +223,9 @@
         owner: root
         mode: '0644'
       register: edge_tunnel_unit
+    - name: Retire the standalone Muse adapter when its managed placement takes over
+      ansible.builtin.include_tasks: retire-muse.yml
+      when: "'muse-glimmer' in (edge_node.models | map(attribute='model') | list)"
     - name: Start or update the inference origin
       become: true
       become_user: '{{ edge_user }}'
@@ -194,8 +236,8 @@
         name: homelab-inference-origin
         scope: user
         enabled: true
-        daemon_reload: '{{ edge_origin_unit.changed }}'
-        state: "{{ (edge_runtime.changed or (edge_config.changed and edge_replacement.stdout | default('replace') == 'replace') or edge_engines.changed or edge_origin_credential.changed or edge_origin_unit.changed) | ternary('restarted', 'started') }}"
+        daemon_reload: '{{ edge_origin_unit.changed or edge_muse_removed.changed | default(false) }}'
+        state: "{{ (edge_muse_removed.changed | default(false) or edge_runtime.changed or (edge_config.changed and edge_replacement.stdout | default('replace') == 'replace') or edge_engines.changed or edge_origin_credential.changed or edge_origin_unit.changed) | ternary('restarted', 'started') }}"
     - name: Verify the local origin requires authentication
       ansible.builtin.uri:
         url: 'http://127.0.0.1:{{ edge_origin_port }}/status'
