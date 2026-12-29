@@ -398,16 +398,12 @@ async function switchCurrentAndPrune(
   }
 }
 
-/** Makes a revision the one the next pull starts from. The drives get
- * everything it changed first: a power cut within a minute could otherwise
- * leave the worker with empty files it takes for the new revision.
+/** Has the drives hold everything written so far. A power cut within a minute
+ * could otherwise leave empty files where the worker looks for a revision, and
+ * an empty program succeeds and does nothing: no later pull would run.
  */
-async function applyRevision(
-  { home, run }: ReconcileOptions,
-  revision: string
-): Promise<void> {
+async function settle({ home, run }: ReconcileOptions): Promise<void> {
   await run(['sync', '--file-system', '/', home], { timeoutMs: 120_000 });
-  await switchCurrentAndPrune(home, revision);
 }
 
 async function ensureToolchain(
@@ -674,8 +670,11 @@ async function runLocalConverge(
         finishedAt
       )
     : null;
-  if (converged) await applyRevision(options, manifest.revision);
-  else await recordConvergeFailure(options, manifest.id, finishedAt, !evidence);
+  if (converged) {
+    await settle(options);
+    await switchCurrentAndPrune(options.home, manifest.revision);
+  } else
+    await recordConvergeFailure(options, manifest.id, finishedAt, !evidence);
   const firstFail = checks.find(deploymentBlocking);
   const status = buildStatus({
     node: options.node,
@@ -724,6 +723,9 @@ async function applyManifest(
   if (toolchainError)
     return finishFailure(options, manifest, timing, [toolchainError]);
 
+  // The converge starts by making this revision the current one
+  // (`stableWorkspace`), which the next pull and the units run from.
+  await settle(options);
   return runLocalConverge(options, fetched.checkout, manifest, timing);
 }
 
