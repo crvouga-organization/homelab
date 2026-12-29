@@ -93,9 +93,13 @@
       Wants=network-pre.target
       Before=network-pre.target shutdown.target
       Conflicts=shutdown.target
+      # The network waits for this unit, so a load that hangs is given up. The
+      # rules are then missing until the next converge loads them.
       [Service]
       Type=oneshot
       RemainAfterExit=yes
+      TimeoutStartSec=30s
+      TimeoutStopSec=10s
       ExecStart=/usr/sbin/nft -f /etc/personal-fleet/firewall.nft
       ExecReload=/usr/sbin/nft -f /etc/personal-fleet/firewall.nft
       [Install]

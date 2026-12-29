@@ -121,6 +121,7 @@
                   ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference
                   [Service]
                   Type=oneshot
+                  TimeoutStartSec=30s
                   ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py amd
                   RemainAfterExit=yes
                   [Install]
@@ -190,6 +191,7 @@
                   ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference
                   [Service]
                   Type=oneshot
+                  TimeoutStartSec=30s
                   ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py amd-generic
                   RemainAfterExit=yes
                   [Install]
@@ -260,6 +262,7 @@
                   ConditionPathExists=/sys/devices/system/cpu/intel_pstate/max_perf_pct
                   [Service]
                   Type=oneshot
+                  TimeoutStartSec=30s
                   ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py intel
                   RemainAfterExit=yes
                   [Install]
@@ -321,6 +324,7 @@
                   ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/scaling_driver
                   [Service]
                   Type=oneshot
+                  TimeoutStartSec=30s
                   ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-quiet-cpu.py apple
                   RemainAfterExit=yes
                   [Install]
@@ -368,8 +372,11 @@
                   [Unit]
                   Description=GPU power limit policy for a long hardware life
                   After=systemd-modules-load.service
+                  # nvidia-smi can hang inside the driver, where no signal reaches it.
                   [Service]
                   Type=oneshot
+                  TimeoutStartSec=2min
+                  TimeoutStopSec=10s
                   ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py
                   RemainAfterExit=yes
                   [Install]

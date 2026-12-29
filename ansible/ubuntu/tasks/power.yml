@@ -403,9 +403,12 @@
       After=systemd-modules-load.service
       Before=sysinit.target
       ConditionPathExists=!/dev/watchdog0
+      # The whole boot waits for this unit, and a driver can hang.
       [Service]
       Type=oneshot
       RemainAfterExit=yes
+      TimeoutStartSec=30s
+      TimeoutStopSec=10s
       ExecStart=/usr/sbin/modprobe {{ hardware_watchdog_driver }}
       [Install]
       WantedBy=sysinit.target
