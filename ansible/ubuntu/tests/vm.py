@@ -344,7 +344,11 @@ rm dpkg.yml ../stopped
 
 
 def test_reapply(ssh, command):
-    """What applying the baseline again does: migrate, change nothing, repair."""
+    """What applying the baseline again does: repair and migrate, then change
+    nothing. Each converge takes minutes here, so one does both."""
+    # Disposable guest fault injection only. Repair uses the unchanged tracked
+    # baseline, never a production one-off edit.
+    run(ssh + ["sudo systemctl unmask sleep.target && printf '# Managed by personal Fleet; injected fixture drift\\nAllowTcpForwarding no\\n' | sudo tee /etc/ssh/sshd_config.d/60-personal-fleet.conf >/dev/null"])
     # Simulate an installed old policy and both persistent and runtime
     # overrides on existing slices; converge must migrate them live.
     run(ssh + [f"""set -eu
@@ -369,7 +373,8 @@ done
 """])
     second = run(ssh + [command])
     (ROOT / 'repeat-apply.log').write_text(second.stdout + second.stderr)
-    assert 'changed=0' not in second.stdout, 'migration did not remove old overrides'
+    assert 'changed=0' not in second.stdout, 'the repeated run repaired and migrated nothing'
+    run(ssh + ['test "$(systemctl is-enabled sleep.target)" = masked && sudo sshd -T | grep -qx "allowtcpforwarding yes"'])
     check_slice_policy(ssh, check_io=False)
     run(ssh + ["""set -eu
 systemctl --user is-active --quiet homelab-tool-migration.scope
@@ -381,9 +386,9 @@ test "$(systemctl show personal-fleet-pressure-guard.service -p ProtectControlGr
     run(ssh + ['test "$(cat migration-user-service.pid)" = "$(systemctl show user@$(id -u).service -p MainPID --value)"'])
     third = run(ssh + [command])
     (ROOT / 'post-migration.log').write_text(third.stdout + third.stderr)
-    assert 'changed=0' in third.stdout, 'post-migration run changed configuration'
+    assert 'changed=0' in third.stdout, 'a run after the repair and the migration changed configuration'
     check_admission(ssh)
-    test_drift(ssh, command)
+    test_capacity(ssh, command)
 
 
 def main():
@@ -1008,21 +1013,12 @@ def test_exposure(ssh):
     print('tailnet-only port: rule loaded at boot, worker:exposure passes for a listener on every address, closed on the network interface', flush=True)
 
 
-def test_drift(ssh, command):
-    # Disposable guest fault injection only. Repair uses the unchanged tracked
-    # baseline, never a production one-off edit.
-    run(ssh + ["sudo systemctl unmask sleep.target && printf '# Managed by personal Fleet; injected fixture drift\\nAllowTcpForwarding no\\n' | sudo tee /etc/ssh/sshd_config.d/60-personal-fleet.conf >/dev/null"])
-    repaired = run(ssh + [command])
-    (ROOT / 'drift-repair.log').write_text(repaired.stdout)
-    run(ssh + ['test "$(systemctl is-enabled sleep.target)" = masked && sudo sshd -T | grep -qx "allowtcpforwarding yes"'])
-    repeated = run(ssh + [command])
-    (ROOT / 'drift-repeat.log').write_text(repeated.stdout + repeated.stderr)
-    assert 'changed=0' in repeated.stdout, 'repaired baseline did not converge'
+def test_capacity(ssh, command):
     # Simulate a resource-policy rejection without filling a disk or killing work.
     low_disk = subprocess.run(ssh + [command + ' --extra-vars \'{"worker_minimum_free_disk_mib":1000000000}\''], capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
     (ROOT / 'capacity-refusal.log').write_text(low_disk.stdout + low_disk.stderr)
     assert low_disk.returncode != 0 and 'RESOURCE_CAPACITY_REQUIRED' in low_disk.stdout
-    print('source-owned sleep/SSH drift repaired; injected capacity refusal preserved work', flush=True)
+    print('sleep/SSH drift repaired and old overrides migrated in one run; injected capacity refusal preserved work', flush=True)
 
 
 def test_agent(ssh):
