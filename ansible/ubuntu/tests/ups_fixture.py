@@ -20,6 +20,11 @@ ExecStop=/usr/bin/sleep 20
 [Install]
 WantedBy=multi-user.target
 '''
+# Stands in for what saves uncommitted work, which only a whole converge installs.
+SAVER = '''[Service]
+Type=oneshot
+ExecStart=/usr/bin/touch %h/saved
+'''
 # `work` names what a pause stops, `missing` what worked before the first outage
 # and does not now.
 SHELL = '''set -eu
@@ -61,6 +66,7 @@ def test_ups(ssh, run, wait_for, power_cycle):
     run(ssh + ['cat > ups.sh'], input=SHELL)
     run(ssh + ['sudo tee /etc/systemd/system/homelab-actions-runner@slow.service >/dev/null && sudo systemctl daemon-reload && '
                'sudo systemctl enable --now homelab-actions-runner@slow.service'], input=RUNNER)
+    run(ssh + ['mkdir -p .config/systemd/user && cat > .config/systemd/user/personal-worker-wip-guard.service && systemctl --user daemon-reload'], input=SAVER)
     assert apply() == 0, 'a second converge of a worker whose UPS is not plugged in changed something'
     unplugged = report()
     assert unplugged['ups'] is None and list(unplugged['state']) == ['unseen'], f'without a UPS the guard says {unplugged}'
@@ -78,6 +84,7 @@ within 90 'test "$(systemctl is-active homelab-actions-runner@slow.service)" = d
 says OL 40
 within 60 'test -z "$(work)"'
 systemctl is-active --quiet rollback.timer
+test -e saved
 within 180 'test -z "$(missing)"'
 ''')
     assert report()['state'] == {}, 'the work goes on and the pause is still recorded'

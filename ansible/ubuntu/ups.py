@@ -157,15 +157,13 @@ def installing(path):
     return False
 
 
-def stop_work(given, since):
+def stop_work(busy, given, since):
     """Runs again while the pause lasts: a login or an update that was under
     way starts some of it anew."""
     if since < given.limits['installMinutes'] * 60 and installing(given.dpkg_lock):
         return say('waiting', reason='packages are being installed')
-    busy = working()
-    if busy:
-        call('systemctl', 'stop', *busy, seconds=120)
-        os.sync()
+    call('systemctl', 'stop', *busy, seconds=120)
+    os.sync()
 
 
 def load(path):
@@ -201,13 +199,15 @@ def main():
     paused, was = 'paused' in state, 'paused' in before
     ups = said and dict(flags=sorted(flags(said)), charge=number(said, 'battery.charge'),
                         seconds=number(said, 'battery.runtime'), load=number(said, 'ups.load'))
+    busy = working() if paused else []
     if paused and not was:
-        units = working()
-        if units is None:
+        if busy is None:
             # Nobody would know what to start again. The next run tries.
             return
-        state['paused']['units'] = units
-        say('paused', ups=ups, units=len(units))
+        say('paused', ups=ups, units=len(busy))
+    if paused:
+        # What only starts now, because the machine still boots, belongs to them.
+        state['paused']['units'] = sorted({*state['paused'].get('units', []), *(busy or [])})
     if was and not paused:
         units = before['paused'].get('units', [])
         say('resumed', ups=ups, units=len(units))
@@ -216,12 +216,13 @@ def main():
     # Before the work stops: a run that is cut short is finished by the next.
     save(given.status, dict(sampledAt=int(time.time()), ups=ups,
                             unseenSeconds=int(now - state.get('unseen', now)), state=state))
-    if paused and not was:
-        # Uncommitted work leaves this machine while the network still can.
+    if paused and not was and ups and 'LB' not in ups['flags']:
+        # Uncommitted work leaves this machine while the battery and the network
+        # last. It left anyway some minutes ago, so it is not worth the battery's end.
         call('runuser', '-u', given.user, '--', 'env', f'XDG_RUNTIME_DIR=/run/user/{given.uid}',
-             'systemctl', '--user', 'start', 'personal-worker-wip-guard.service', seconds=30)
-    if paused:
-        stop_work(given, now - state['paused'].get('since', now))
+             'systemctl', '--user', 'start', 'personal-worker-wip-guard.service', seconds=120)
+    if busy:
+        stop_work(busy, given, now - state['paused'].get('since', now))
 
 
 if __name__ == '__main__':

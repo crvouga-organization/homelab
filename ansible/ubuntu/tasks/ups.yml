@@ -103,7 +103,7 @@
         RuntimeDirectory=homelab-ups
         RuntimeDirectoryPreserve=yes
         ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-ups.py --host {{ worker_ups_host }} --port {{ ups.port }} --user {{ development_user }} --uid {{ development_uid }} --limits '{{ ups.limits | to_json }}'
-        TimeoutStartSec=5min
+        TimeoutStartSec=8min
         ProtectSystem=strict
         PrivateTmp=yes
         NoNewPrivileges=yes

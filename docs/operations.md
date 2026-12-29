@@ -312,11 +312,11 @@ so unplug a Mac while it runs instead of shutting it down first.
 
 A UPS carries the machines through a short power cut. In a long one each
 worker pauses its work before the battery is empty. It saves uncommitted work
-off the machine, then stops the agents, the CI jobs, the containers and every
-timer. An idle machine draws less, so the battery lasts longer, and one that
-does run empty cuts a machine that is not writing. Once the mains have been
-back for `ups.limits.resumeMinutes`, what worked before goes on by itself. SSH
-and Tailscale stay up all the time.
+off the machine while the battery allows it, then stops the agents, the CI
+jobs, the containers and every timer. An idle machine draws less, so the
+battery lasts longer, and one that does run empty cuts a machine that is not
+writing. Once the mains have been back for `ups.limits.resumeMinutes`, what
+worked before goes on by itself. SSH and Tailscale stay up all the time.
 
 No worker switches itself off. Not every UPS turns its outlets off and on again
 when the mains return at the wrong moment, and a machine that is off then waits

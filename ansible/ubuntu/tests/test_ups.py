@@ -120,7 +120,7 @@ class Conversation(socketserver.StreamRequestHandler):
 class Reading(unittest.TestCase):
     def read(self, answer):
         with Server(answer) as server:
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+            threading.Thread(target=server.serve_forever, args=[0.01], daemon=True).start()
             try:
                 got = ups.read('127.0.0.1', server.server_address[1], seconds=2)
             finally:
@@ -197,6 +197,10 @@ else:
         path = patch.dict(os.environ, {'PATH': f'{self.root}:/usr/bin:/bin'})
         path.start()
         self.addCleanup(path.stop)
+        # The real one writes out all this machine has in memory.
+        sync = patch.object(ups.os, 'sync')
+        self.sync = sync.start()
+        self.addCleanup(sync.stop)
 
     def executable(self, name, text):
         (self.root / name).write_text(text)
@@ -227,6 +231,7 @@ else:
         self.pause()
         self.assertEqual(self.did(), ['save the work of developer', 'stop ' + ' '.join(self.STOPPED)])
         self.assertEqual(self.active.read_text().split(), self.GOES_ON)
+        self.sync.assert_called_once()
         self.run_once(LOW)
         self.assertEqual(len(self.did()), 2, 'nothing is left to stop')
         self.run_once(MAINS)
@@ -235,14 +240,34 @@ else:
         self.run_once(MAINS)
         self.assertEqual(len(self.did()), 3, 'and it is started once')
 
-    def test_what_a_login_starts_during_a_pause_stops_again(self):
+    def test_what_starts_during_a_pause_stops_too_and_goes_on_after_it(self):
+        """By a login, an update, or a machine that still boots."""
         self.pause()
-        self.activate(*self.GOES_ON, 'user@1000.service', 'user@0.service')
+        self.activate(*self.GOES_ON, 'late.timer', 'user@1000.service')
         self.run_once(LOW)
-        self.assertEqual(self.did()[-1], 'stop user@0.service user@1000.service')
+        self.assertEqual(self.did()[-1], 'stop late.timer user@1000.service')
         self.run_once(MAINS)
         self.run_once(MAINS, 5 * MINUTE)
-        self.assertNotIn('user@0.service', self.active.read_text(), 'only what worked before the pause goes on')
+        self.assertEqual(self.active.read_text().split(), sorted([*self.ACTIVE, 'late.timer']))
+
+    def test_the_end_of_a_battery_is_not_spent_on_saving(self):
+        """Nor the time in which nobody knows whether there is still a network."""
+        for answer in [said('OB LB', 90, 3000), None]:
+            with self.subTest(answer=answer):
+                self.log.write_text('')
+                self.activate(*self.ACTIVE)
+                self.run_once(FULL)
+                self.run_once(answer)
+                self.assertEqual(self.run_once(answer, 30), ['paused'])
+                self.assertEqual(self.did(), ['stop ' + ' '.join(self.STOPPED)])
+                self.status.unlink()
+
+    def test_a_pause_ends_although_systemd_did_not_answer_during_it(self):
+        self.pause()
+        (self.root / 'silent').write_text('list-units')
+        self.assertEqual(self.run_once(MAINS), ['failed'])
+        self.assertEqual(self.run_once(MAINS, 5 * MINUTE), ['resumed'])
+        self.assertEqual(self.active.read_text().split(), self.ACTIVE)
 
     def install_packages(self):
         """Locks of one process never conflict: another one holds this."""

@@ -33,6 +33,7 @@
         path: '/etc/systemd/system/{{ item }}'
         state: absent
       loop:
+        - nut-driver@.service.d
         - nut-driver@ups.service.d
         - nut-monitor.service
     - name: Forget the units of the UPS server

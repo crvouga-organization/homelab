@@ -1132,7 +1132,7 @@ Then(
       const domain = value(entry).split('@')[1]!;
       return (
         !domains.includes(domain) &&
-        !/^(\d[\d.]*|X\.Y\.Z|[a-z0-9]+\.(service|timer))$/.test(domain)
+        !/^(\d[\d.]*|X\.Y\.Z|[a-z0-9]+\.(service|timer)(\.d)?)$/.test(domain)
       );
     });
     expect(real).toEqual([]);
