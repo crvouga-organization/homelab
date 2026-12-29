@@ -666,6 +666,9 @@
     "smartd": {
       "schedule": "(S/../../7/02|L/../01/./03)"
     },
+    "pcie": {
+      "repeatedWarnPerDay": 24
+    },
     "thermal": {
       "cpuWarnC": 80,
       "cpuFailC": 85,

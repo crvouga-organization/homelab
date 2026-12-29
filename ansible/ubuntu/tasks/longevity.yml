@@ -47,3 +47,19 @@
     state: started
     daemon_reload: '{{ longevity_timer.changed or longevity_service.changed }}'
   when: not ansible_check_mode
+- name: Keep the drives awake that make transfer errors when they save power
+  ansible.builtin.copy:
+    src: drives.rules
+    dest: /etc/udev/rules.d/60-homelab-drives.rules
+    owner: root
+    group: root
+    mode: '0644'
+  register: drive_rules
+- name: Apply the rules to the drives that are there already
+  ansible.builtin.command:
+    argv: '{{ item }}'
+  loop:
+    - [/usr/bin/udevadm, control, --reload]
+    - [/usr/bin/udevadm, trigger, --action=change, --subsystem-match=nvme]
+  when: drive_rules is changed
+  changed_when: true

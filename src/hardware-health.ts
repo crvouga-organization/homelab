@@ -2,13 +2,14 @@ import { z } from 'zod';
 import policy from '../ansible/ubuntu/policy.json';
 import { gpuFindings, GpuReading } from './gpu-health';
 import type { MachineClass } from './machine/machine-class';
+import { pcieFindings, PcieReading } from './pcie-health';
 import { notApplicable } from './worker-features';
 import type { Check, Runner } from './types';
 
 const id = 'worker:hardware-health';
 const { cooling, thermal } = policy.longevity;
 
-const Reading = GpuReading.extend({
+const Reading = GpuReading.extend(PcieReading.shape).extend({
   guardStale: z.boolean().optional(),
   overBudget: z.boolean().optional(),
   unsafeDelta: z.number().int().nonnegative().optional(),
@@ -106,20 +107,20 @@ function addTrendWarnings(reading: Telemetry, warning: string[]) {
     );
 }
 
-/** What is wrong with a GPU is a warning: the rest of the worker does its work
- * without it, and still takes new deployments. */
+/** What is wrong with a GPU or a link of PCI Express is a warning: the worker
+ * does its work all the same, and still takes new deployments. */
 function verdict(
   reading: Telemetry,
   failing: string[],
   warning: string[]
 ): Check {
-  const gpu = gpuFindings(reading);
+  const devices = [...gpuFindings(reading), ...pcieFindings(reading)];
   const others = [...failing, ...warning];
   const writes =
     reading.dailyGB == null
       ? ''
       : ` NVMe writes average ${reading.dailyGB.toFixed(1)} GB/day.`;
-  const findings = [...others, ...gpu.map(({ summary }) => summary)];
+  const findings = [...others, ...devices.map(({ summary }) => summary)];
   if (findings.length === 0) {
     const parts = sensorParts(reading);
     return {
@@ -144,7 +145,7 @@ function verdict(
         ]
       : []),
     ...(others.length > 0 ? [REMEDY] : []),
-    ...gpu.map(({ remedy }) => remedy),
+    ...devices.map(({ remedy }) => remedy),
   ];
   return {
     id,
@@ -155,8 +156,8 @@ function verdict(
 }
 
 /** Read CPU, GPU, DIMM and NVMe temperatures, CPU thermal throttle counts,
- * EDAC memory error counters and what the NVIDIA GPUs report of themselves
- * from a physical worker. */
+ * EDAC memory error counters, PCI Express errors and what the NVIDIA GPUs
+ * report of themselves from a physical worker. */
 export async function hardwareHealthCheck(
   run: Runner,
   machine: MachineClass

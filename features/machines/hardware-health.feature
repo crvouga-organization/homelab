@@ -80,6 +80,33 @@ Feature: A physical worker's temperatures, throttling and memory errors are meas
         | Overheating CPU        | {"cpuMaxC":90.0,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null} | fails   | HARDWARE_OVERHEATING            |
         | Uncorrectable ECC      | {"cpuMaxC":60.0,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":0,"edacUncorrectable":1,"cpuThrottleCount":0}          | fails   | HARDWARE_MEMORY_ERRORS          |
 
+  Rule: Errors on a link of PCI Express are told before a drive, a cable or a contact fails
+
+    Scenario Outline: A link that <condition> is named
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":64.5,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null,<reading>}
+      When the hardware health of a physical worker is checked
+      Then the check warns
+      And the summary of the check contains "<finding>"
+      And the remedy of the check contains "<remedy>"
+
+      Examples:
+        | condition                         | reading                                                                                                                                 | finding                                                                         | remedy           |
+        | repeats a transfer an hour        | "pcieErrors":[{"device":"A drive at 0000:08:00.0","repeatedPerDay":24,"lost":0}]                                                        | HARDWARE_PCIE_ERRORS (A drive at 0000:08:00.0 repeated 24 transfers a day)      | reseat           |
+        | lost a transfer                   | "pcieErrors":[{"device":"nvidia at 0000:07:00.0","repeatedPerDay":0,"lost":2}]                                                          | (nvidia at 0000:07:00.0 repeated 0 transfers a day and lost 2)                  | external GPU     |
+        | is bad next to one that is well   | "pcieErrors":[{"device":"igc at 0000:04:00.0","repeatedPerDay":23,"lost":0},{"device":"A at 08","repeatedPerDay":113,"lost":0}]         | HARDWARE_PCIE_ERRORS (A at 08 repeated 113 transfers a day)                     | drives.rules     |
+        | is bad next to another bad one    | "pcieErrors":[{"device":"B at 04","repeatedPerDay":30,"lost":0},{"device":"A at 08","repeatedPerDay":113,"lost":0}]                     | (B at 04 repeated 30 transfers a day; A at 08 repeated 113 transfers a day)     | contact          |
+        | the kernel was told not to report | "pcieErrors":[],"pcieUnseen":true                                                                                                       | HARDWARE_PCIE_UNSEEN (the kernel was started with pcie_aspm=off or pci=noaer    | update-grub      |
+
+    Scenario Outline: A worker whose links <condition> has nothing to report
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":64.5,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null,<reading>}
+      When the hardware health of a physical worker is checked
+      Then the check passes
+
+      Examples:
+        | condition                              | reading                                                                                                 |
+        | made no error                          | "pcieErrors":[],"pcieUnseen":false                                                                      |
+        | repeat less than one transfer an hour  | "pcieErrors":[{"device":"A drive at 0000:08:00.0","repeatedPerDay":23,"lost":0}],"pcieUnseen":false     |
+
   Rule: What is wrong with a GPU is a warning, for the worker does the rest of its work without it
 
     Scenario Outline: A GPU reported as "<fault>" is named with what brings it back

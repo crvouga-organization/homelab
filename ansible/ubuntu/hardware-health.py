@@ -1,7 +1,8 @@
 #!/usr/bin/python3
-"""Read-only CPU, GPU, DIMM, NVMe thermal, memory error and throttle telemetry."""
+"""Read-only CPU, GPU, DIMM, NVMe thermal, memory error, PCI Express and throttle telemetry."""
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -11,6 +12,7 @@ CPU_CHIPS = {'k10temp', 'zenpower', 'coretemp', 'cpu_thermal', 'soc_thermal'}
 GPU_CHIPS = {'amdgpu', 'nouveau'}
 DIMM_CHIPS = {'spd5118', 'jc42'}
 APPLE_SMC_CHIPS = {'macsmc_hwmon', 'macsmc-hwmon'}
+PCI_ADDRESS = re.compile(r'[0-9a-f]+:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]')
 
 
 def _read_text(path):
@@ -110,6 +112,40 @@ def _cpu_throttle_count():
     return sum(buckets.values()) if buckets else None
 
 
+def _called(device):
+    """The model of a drive, and the driver of any other PCI device."""
+    for model in device.glob('nvme/nvme*/model'):
+        return _read_text(model)
+    driver = device / 'driver'
+    return driver.resolve().name if driver.exists() else 'device'
+
+
+def _pcie_errors():
+    """The links of PCI Express that made errors since the start, each named
+    after the device at its end: transfers repeated a day, and those lost."""
+    uptime = _read_text(Path('/proc/uptime'))
+    days = max(1, float(uptime.split()[0]) / 86400) if uptime else 1
+    links = {}
+    for device in sorted(Path('/sys/bus/pci/devices').glob('*')):
+        repeated, *lost = [int((_read_text(device / f'aer_dev_{kind}') or '0').split()[-1])
+                           for kind in ('correctable', 'nonfatal', 'fatal')]
+        if repeated or any(lost):
+            # A port counts what came in from the device behind it.
+            behind = [child for child in sorted(device.glob('*')) if PCI_ADDRESS.fullmatch(child.name)]
+            end = behind[0] if behind else device
+            counted = links.setdefault(f'{_called(end)} at {end.name}', [0, 0])
+            counted[0] += repeated
+            counted[1] += sum(lost)
+    return [dict(device=device, repeatedPerDay=round(repeated / days), lost=lost)
+            for device, (repeated, lost) in links.items()]
+
+
+def _pcie_unseen():
+    """Whether the kernel was told to leave the errors of PCI Express alone."""
+    options = _read_text(Path('/proc/cmdline')) or ''
+    return re.search(r'(^|\s)(pcie_aspm=off|pci=(\S+,)?noaer)(,|\s|$)', options) is not None
+
+
 def collect():
     cpu_temps = []
     gpu = _nvidia()
@@ -161,6 +197,8 @@ def collect():
         'edacCorrectable': edac_ce,
         'edacUncorrectable': edac_ue,
         'cpuThrottleCount': throttle_count,
+        'pcieErrors': _pcie_errors(),
+        'pcieUnseen': _pcie_unseen(),
     }
 
 
