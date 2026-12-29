@@ -1,7 +1,8 @@
 # Quiet worker operation and hardware longevity mode
 
-The Ubuntu baseline imports `tasks/quiet.yml`. `ansible/ubuntu/quiet.yml`
-applies only this policy to existing workers. Containers are skipped and
+The Ubuntu baseline imports `tasks/quiet.yml` and, as its last step,
+`tasks/gpu.yml`. `ansible/ubuntu/quiet.yml` applies only this policy to
+existing workers. Containers are skipped and
 physical-only CPU/GPU controls are skipped inside virtual machines. Each
 adapter reads its targets from `/usr/local/lib/homelab-longevity-policy.json`
 (rendered from `longevity` in `ansible/ubuntu/policy.json`) and validates all
@@ -43,6 +44,26 @@ Studio idles near 28°C at 1000 RPM. The MS-A2s have no OS fan interface; their
 fan mode stays in firmware. Discrete GPUs expose no fan override here; only
 writable power limits with defaults (NVIDIA `nvidia-smi -pl`, discrete AMD
 `power1_cap`) are capped at 75% to cut VRM heat and connector load.
+
+### A GPU that hangs, refuses or is gone
+
+A worker does the rest of its work without its GPU, so a GPU fault stays with
+the GPU:
+
+- `nvidia-smi` can get stuck in the driver, where not even `SIGKILL` reaches
+  it. Only `longevity-gpu.py` asks the driver, for converge and the checks. It
+  gives up after 10 seconds, waits for nothing it had to kill, and starts no
+  second `nvidia-smi` next to a stuck one. Each runs in a scope of its own, so
+  a stuck one does not keep the pull that asked from ending.
+- A GPU that refuses its power limit is a warning (`gpu-power-policy` in
+  `worker:performance`). It fails no converge and holds up no deployment.
+- At boot the unit waits up to 45 seconds for a driver that is still loading.
+- Where NVIDIA's tools are installed, a GPU that is not on the PCI bus or does
+  not answer is a warning of `worker:hardware-health`. The worker also asks its
+  idle reboot for **one** reboot: an external GPU that had no power yet while
+  the worker started is usually found by the next start. If the GPU stays away,
+  no other reboot follows. A GPU that did come back and is lost again gets the
+  next one a day later at the earliest.
 
 ## Worker-wide performance, cooling and longevity policy
 
@@ -131,7 +152,7 @@ apply and measure the same baseline across every non-container Ubuntu worker:
 `homelab check --workers` measures live kernel sysctls, TCP BBR, system and
 user open-file drop-ins, `fstrim.timer`, and physical CPU/GPU longevity policies
 and cooling state under the required `worker:performance` check (repaired by
-`power`, which applies both `tasks/power.yml` and `tasks/quiet.yml`).
+`power`, which applies `tasks/power.yml`, `tasks/quiet.yml` and `tasks/gpu.yml`).
 
 ## Measurements and limits
 

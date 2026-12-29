@@ -147,3 +147,6 @@
     - name: Retire owned Actions runners when this worker no longer takes CI
       ansible.builtin.import_tasks: tasks/actions-runner-off.yml
       when: not (actions_runners | default(false) | bool)
+    - name: Limit GPU power, last because a GPU fault must hold up nothing else
+      ansible.builtin.import_tasks: tasks/gpu.yml
+      tags: [quiet, power]

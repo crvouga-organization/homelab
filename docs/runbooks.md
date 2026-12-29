@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 619 codes; 138 need a person.
+There are 621 codes; 140 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -54,6 +54,8 @@ There are 619 codes; 138 need a person.
 - `HARDWARE_OVERHEATING`: a physical worker's CPU, GPU, DIMM or NVMe composite temperature reached the `longevity.thermal` failure threshold. Move active work off the worker and inspect cooling, heatsinks and thermal paste immediately. **Needs a person.**
 - `HARDWARE_THERMAL_THROTTLED`: a warning: the kernel recorded CPU thermal throttle events on a physical worker. Inspect cooling, airflow and dust buildup, and review the worker's longevity power/frequency settings (`docs/quiet-operation.md`). **Needs a person.**
 - `HARDWARE_MEMORY_ECC_CORRECTED`: a warning: EDAC recorded correctable memory errors. Monitor trends and schedule a maintenance window to inspect or replace the affected DIMM. **Needs a person.**
+- `HARDWARE_GPU_MISSING`: a warning: NVIDIA's tools are installed on a physical worker, and no NVIDIA GPU is on its PCI bus. An external GPU without power while the worker started looks like this. The worker reboots itself once, when it runs no agent turn. If the GPU stays away: switch off the worker and the GPU's own power supply, check the power and data cables (OCuLink, riser), switch the GPU's supply on first, then the worker. After taking a GPU out for good, remove NVIDIA's packages (`apt list --installed '*nvidia*'`). **Needs a person.**
+- `HARDWARE_GPU_UNRESPONSIVE`: a warning: an NVIDIA GPU is on the PCI bus, and `nvidia-smi` fails or does not come back. The worker reboots itself once, when it runs no agent turn. If that does not help, read `journalctl -k -b -g 'NVRM|Xid|nouveau'`: another driver holding the card, a kernel without NVIDIA's module, or a fault of the card. **Needs a person.**
 - `HARDWARE_MEMORY_ERRORS`: EDAC recorded uncorrectable memory errors on a physical worker. Drain workloads and replace the failing memory module. **Needs a person.**
 - `SMARTD_UNMANAGED_CONFIG_CONFLICT`: `/etc/smartd.conf` contains custom unmanaged directives that differ from the distribution default. Review and reconcile `/etc/smartd.conf` before letting `homelab converge` schedule periodic SMART self-tests. **Needs a person.**
 - `WORKER_DEFAULT_ROUTE_MISSING`: the worker has no IPv4 default route, so outbound internet traffic, T3 Connect tunnels and provider APIs cannot leave the host. Restore the worker's network configuration and rerun `homelab check --workers`. **Needs a person.**

@@ -41,26 +41,27 @@ def read(path, limit=4096):
 
 
 def command(*args):
-    """Bound both output and elapsed time, including engine.hardware's children."""
+    """Bound both output and elapsed time, including engine.hardware's children.
+    One that is stuck in a GPU driver outlives SIGKILL, so nothing waits for it."""
     env = {k: os.environ[k] for k in ("HOME", "PATH", "XDG_RUNTIME_DIR") if k in os.environ}
     try:
-        with subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, start_new_session=True) as proc:
-            end = time.monotonic() + 3
-            output = bytearray()
-            try:
-                while len(output) <= 65536:
-                    if not select.select([proc.stdout], [], [], max(0, end - time.monotonic()))[0]:
-                        break
-                    chunk = os.read(proc.stdout.fileno(), 8192)
-                    if not chunk:
-                        if proc.wait(timeout=max(0, end - time.monotonic())) == 0:
-                            return output.decode()
-                        break
-                    output.extend(chunk)
-            finally:
-                if proc.returncode is None:
-                    os.killpg(proc.pid, signal.SIGKILL)
+        proc = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        end = time.monotonic() + 3
+        output = bytearray()
+        try:
+            while len(output) <= 65536:
+                if not select.select([proc.stdout], [], [], max(0, end - time.monotonic()))[0]:
+                    break
+                chunk = os.read(proc.stdout.fileno(), 8192)
+                if not chunk:
+                    if proc.wait(timeout=max(0, end - time.monotonic())) == 0:
+                        return output.decode()
+                    break
+                output.extend(chunk)
+        finally:
+            if proc.returncode is None:
+                os.killpg(proc.pid, signal.SIGKILL)
     except (OSError, subprocess.SubprocessError, UnicodeError):
         pass
     return ""

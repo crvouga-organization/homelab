@@ -498,7 +498,8 @@
       "idleMinutes": 30,
       "minUptimeMinutes": 60,
       "intervalMinutes": 15,
-      "deadlineDays": 7
+      "deadlineDays": 7,
+      "hardwareRequest": "/run/homelab-hardware-reboot"
     }
   },
   "exposure": {

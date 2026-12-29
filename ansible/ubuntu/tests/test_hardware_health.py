@@ -1,5 +1,6 @@
 """Unit tests for the read-only hardware health telemetry reader."""
 import importlib.util
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +22,13 @@ class HardwareHealthTelemetry(unittest.TestCase):
         self.patch = patch.object(hh, 'Path', lambda p: self.root / str(p).lstrip('/'))
         self.patch.start()
         self.addCleanup(self.patch.stop)
+        self.adapter = patch.object(hh.subprocess, 'run', side_effect=FileNotFoundError)
+        self.adapter.start()
+        self.addCleanup(self.adapter.stop)
+
+    def nvidia(self, answer):
+        """What homelab-longevity-gpu.py --health prints."""
+        return patch.object(hh.subprocess, 'run', return_value=SimpleNamespace(stdout=answer))
 
     def put(self, name, value):
         p = self.root / name.lstrip('/')
@@ -29,11 +37,11 @@ class HardwareHealthTelemetry(unittest.TestCase):
         return p
 
     def test_empty_sysfs_returns_nulls(self):
-        with patch.object(hh.shutil, 'which', return_value=None):
-            data = hh.collect()
+        data = hh.collect()
         self.assertEqual(data, {
             'cpuMaxC': None,
             'gpuMaxC': None,
+            'gpuFault': None,
             'dimmMaxC': None,
             'driveMaxC': None,
             'edacCorrectable': None,
@@ -60,20 +68,30 @@ class HardwareHealthTelemetry(unittest.TestCase):
         self.put('/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_count', '4')
         self.put('/sys/devices/system/cpu/cpu1/thermal_throttle/core_throttle_count', '1')
 
-        fake_smi = SimpleNamespace(returncode=0, stdout='74.5\n')
-        with patch.object(hh.shutil, 'which', return_value='/usr/bin/nvidia-smi'), \
-                patch.object(hh.subprocess, 'run', return_value=fake_smi):
+        with self.nvidia('{"fault": null, "temperaturesC": [0.0, 74.5]}'):
             data = hh.collect()
 
         self.assertEqual(data, {
             'cpuMaxC': 71.2,
             'gpuMaxC': 74.5,
+            'gpuFault': None,
             'dimmMaxC': 55.2,
             'driveMaxC': 48.0,
             'edacCorrectable': 5,
             'edacUncorrectable': 1,
             'cpuThrottleCount': 5,
         })
+
+    def test_a_gpu_fault_leaves_the_other_sensors_readable(self):
+        self.put('/sys/class/hwmon/hwmon0/name', 'k10temp')
+        self.put('/sys/class/hwmon/hwmon0/temp1_input', '65875')
+        with self.nvidia('{"fault": "unresponsive", "temperaturesC": []}'):
+            data = hh.collect()
+        self.assertEqual((data['gpuFault'], data['gpuMaxC'], data['cpuMaxC']), ('unresponsive', None, 65.9))
+        # An adapter of an earlier release does not know the question.
+        with patch.object(hh.subprocess, 'run', side_effect=subprocess.CalledProcessError(2, 'python3')):
+            data = hh.collect()
+        self.assertEqual((data['gpuFault'], data['cpuMaxC']), (None, 65.9))
 
     def test_deduplicates_package_and_core_throttle_counters_across_smt_siblings(self):
         for cpu, core_id, core_count in (
@@ -87,8 +105,7 @@ class HardwareHealthTelemetry(unittest.TestCase):
             self.put(f'/sys/devices/system/cpu/{cpu}/thermal_throttle/package_throttle_count', '4')
             self.put(f'/sys/devices/system/cpu/{cpu}/thermal_throttle/core_throttle_count', core_count)
 
-        with patch.object(hh.shutil, 'which', return_value=None):
-            data = hh.collect()
+        data = hh.collect()
 
         self.assertEqual(data['cpuThrottleCount'], 7)
 
@@ -107,8 +124,7 @@ class HardwareHealthTelemetry(unittest.TestCase):
             self.put(f'/sys/class/hwmon/hwmon0/temp{idx}_input', value)
         self.put('/sys/class/hwmon/hwmon0/temp7_input', '95000')
 
-        with patch.object(hh.shutil, 'which', return_value=None):
-            data = hh.collect()
+        data = hh.collect()
 
         self.assertEqual(data['cpuMaxC'], 61.5)
         self.assertEqual(data['gpuMaxC'], 58.0)
@@ -121,8 +137,7 @@ class HardwareHealthTelemetry(unittest.TestCase):
         self.put('/sys/class/hwmon/hwmon0/temp1_label', 'NAND')
         self.put('/sys/class/hwmon/hwmon0/temp1_input', '44000')
 
-        with patch.object(hh.shutil, 'which', return_value=None):
-            nand_only = hh.collect()
+        nand_only = hh.collect()
 
         self.assertEqual(nand_only['driveMaxC'], 44.0)
         self.assertIsNone(nand_only['cpuMaxC'])

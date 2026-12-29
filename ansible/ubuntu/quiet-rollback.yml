@@ -236,8 +236,11 @@
       when: longevity_gpu_installed.stat.exists
     - name: Remove GPU longevity policy
       ansible.builtin.file:
-        path: /etc/systemd/system/homelab-longevity-gpu.service
+        path: '{{ item }}'
         state: absent
+      loop:
+        - /etc/systemd/system/homelab-longevity-gpu.service
+        - /var/lib/homelab-longevity-gpu
     - name: Inspect the installed GPU longevity adapter
       ansible.builtin.stat:
         path: /usr/local/lib/homelab-longevity-gpu.py

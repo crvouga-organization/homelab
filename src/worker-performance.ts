@@ -256,7 +256,8 @@ async function gpuPowerTuning(
     '--inspect',
   ]);
   const state = inspect.ok ? inspect.stdout.trim() : '';
-  if (!inspect.ok || state === 'not-applicable') return { missing: [] };
+  // worker:hardware-health reports a GPU that is missing or does not answer.
+  if (!['converged', 'drift'].includes(state)) return { missing: [] };
   const unitOk = await unitActiveAndEnabled(
     run,
     'homelab-longevity-gpu.service'
@@ -352,15 +353,16 @@ export async function workerPerformanceCheck(
     ...nofile,
     ...fstrim,
     ...hardware.missing,
-    ...gpu.missing,
     ...smartd.missing,
   ];
 
-  if (missing.length > 0)
+  // A GPU that refuses its limit runs warmer. That must not hold up the
+  // deployment of everything else, so on its own it is a warning.
+  if (missing.length + gpu.missing.length > 0)
     return {
       id,
-      status: 'fail',
-      summary: `WORKER_PERFORMANCE_DRIFT: ${missing.join(', ')}.`,
+      status: missing.length > 0 ? 'fail' : 'warn',
+      summary: `WORKER_PERFORMANCE_DRIFT: ${[...missing, ...gpu.missing].join(', ')}.`,
       remedy: REMEDY,
     };
 

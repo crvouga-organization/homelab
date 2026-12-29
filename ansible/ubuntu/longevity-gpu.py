@@ -3,17 +3,39 @@
 
 Reads percentages from the fleet longevity policy JSON. Leaves fan curves,
 clocks and GPUs without exposed power-limit defaults untouched.
+
+On a worker with NVIDIA's tools, a GPU that is gone from the PCI bus is
+`missing`, and one whose driver does not answer is `unresponsive`. A reboot
+often brings either back: after a power cut, an external GPU can get its power
+later than the worker does. So this leaves a request for the idle reboot
+(ansible/ubuntu/idle-reboot.py), once: the next one takes a GPU that worked in
+the meantime, and a day.
+
+Usage: longevity-gpu.py --inspect    says what it would do, and changes nothing
+       longevity-gpu.py --health     the fault and temperatures, as JSON
+       longevity-gpu.py --rollback   restores the default limits
+       longevity-gpu.py [--reboot-request PATH --reboots PATH]
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
+import sys
+import time
 
 DEFAULT_POLICY = '/usr/local/lib/homelab-longevity-policy.json'
 DEFAULT_NVIDIA_PERCENT = 75
 DEFAULT_AMD_PERCENT = 75
 MICRO_WATTS_TOLERANCE = 1_000_000
+# A check has 15 seconds. Applying has the two minutes of its unit: the wait
+# for the driver, one more answer and two changes.
+ANSWER_SECONDS = 10
+APPLY_SECONDS = 20
+DRIVER_START_SECONDS = 45
+REBOOT_EVERY_SECONDS = 24 * 3600
 
 
 def load_gpu_policy(policy_path=DEFAULT_POLICY):
@@ -57,50 +79,116 @@ def _nvidia_binary():
     return str(fallback) if fallback.is_file() else None
 
 
-def inspect_nvidia(percent, rollback=False):
-    binary = _nvidia_binary()
-    if not binary:
-        return []
-    try:
-        result = subprocess.run(
-            [
-                binary,
-                '--query-gpu=index,persistence_mode,power.limit,power.default_limit,power.min_limit,power.max_limit',
-                '--format=csv,noheader,nounits',
-            ],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if result.returncode != 0:
-        return []
-    items = []
-    for line in result.stdout.splitlines():
-        parts = [part.strip() for part in line.split(',')]
-        if len(parts) < 6 or not parts[0].isdigit():
+def driver_hangs():
+    """True while an nvidia-smi has not taken its SIGKILL: it is stuck in the
+    driver. The next would be too, and each adds to the load until a reboot."""
+    for status in Path('/proc').glob('[0-9]*/status'):
+        try:
+            fields = dict(line.split(':', 1) for line in status.read_text().splitlines())
+            if fields['Name'].strip() == 'nvidia-smi' and int(fields['SigPnd'], 16) >> (signal.SIGKILL - 1) & 1:
+                return True
+        except (OSError, ValueError, KeyError):
             continue
-        current = _parse_positive_float(parts[2])
-        default = _parse_positive_float(parts[3])
-        minimum = _parse_positive_float(parts[4])
+    return False
+
+
+def own_scope():
+    """The start of a command line that runs the rest in a scope of its own.
+
+    systemd waits minutes for a stuck process that is still in the service or
+    login it was started from, and then calls that failed. The checks run as
+    the development user, whose systemd makes the scope then.
+    """
+    user = os.getuid()
+    if user and not Path(f'/run/user/{user}/systemd/private').exists():
+        return []
+    return [
+        '/usr/bin/systemd-run',
+        *(['--user'] if user else []),
+        '--scope',
+        '--quiet',
+        '--collect',
+        '--property=TimeoutStopSec=5s',
+        '--',
+    ]
+
+
+def nvidia_smi(*arguments, seconds=ANSWER_SECONDS):
+    """What nvidia-smi prints, or None when it fails or does not come back.
+
+    One that is stuck in the driver outlives SIGKILL. subprocess.run() waits
+    for it without end once its timeout is over, so nothing here waits again.
+    """
+    if driver_hangs():
+        return None
+    try:
+        process = subprocess.Popen(
+            [*own_scope(), _nvidia_binary(), *arguments],
+            env={**os.environ, 'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}'},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except OSError:
+        return None
+    try:
+        failed = process.wait(seconds)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        return None
+    return None if failed else process.stdout.read()
+
+
+def nvidia_on_bus():
+    """True while the kernel lists an NVIDIA display controller (PCI class 03)."""
+    for device in Path('/sys/bus/pci/devices').glob('*'):
+        try:
+            if (
+                (device / 'vendor').read_text().strip() == '0x10de'
+                and (device / 'class').read_text().startswith('0x03')
+            ):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def ask_nvidia(*fields, seconds=ANSWER_SECONDS):
+    """(fault, rows): the fields of each GPU after its index, or why there are none."""
+    if not _nvidia_binary():
+        return None, []
+    answer = nvidia_smi(
+        '--query-gpu=' + ','.join(('index', *fields)), '--format=csv,noheader,nounits', seconds=seconds
+    )
+    rows = [[part.strip() for part in line.split(',')] for line in (answer or '').splitlines()]
+    rows = [row for row in rows if len(row) == len(fields) + 1 and row[0].isdigit()]
+    if rows:
+        return None, rows
+    return 'unresponsive' if nvidia_on_bus() else 'missing', []
+
+
+def inspect_nvidia(percent, rollback=False, seconds=ANSWER_SECONDS):
+    fault, rows = ask_nvidia(
+        'persistence_mode', 'power.limit', 'power.default_limit', 'power.min_limit', seconds=seconds
+    )
+    items = []
+    for index, persistence, *limits in rows:
+        current, default, minimum = map(_parse_positive_float, limits)
         if current is None or default is None or minimum is None:
             continue
-        persistence = parts[1]
         target = round(default, 1) if rollback else round(max(minimum, min(default, default * percent / 100.0)), 1)
         need_pm = not rollback and persistence != 'Enabled'
         need_pl = abs(current - target) > 1.0
         items.append({
             'kind': 'nvidia',
-            'binary': binary,
-            'index': parts[0],
+            'index': index,
             'target': target,
             'need_pm': need_pm,
             'need_pl': need_pl,
             'drift': need_pm or need_pl,
         })
-    return items
+    return fault, items
 
 
 def inspect_amd(percent, rollback=False):
@@ -134,50 +222,114 @@ def inspect_amd(percent, rollback=False):
     return items
 
 
-def apply_items(items, rollback=False):
+def apply_items(items):
+    """True when every GPU took its limit. One that refuses keeps its own, and
+    the others still get theirs."""
+    taken = True
     for item in items:
         if item['kind'] == 'nvidia':
-            if not rollback and item['need_pm']:
-                subprocess.run(
-                    [item['binary'], '-i', item['index'], '-pm', '1'],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=True,
-                )
-            if item['need_pl']:
-                subprocess.run(
-                    [item['binary'], '-i', item['index'], '-pl', f"{item['target']:.1f}"],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=True,
-                )
+            changes = [
+                *([['-pm', '1']] if item['need_pm'] else []),
+                *([['-pl', f"{item['target']:.1f}"]] if item['need_pl'] else []),
+            ]
+            for change in changes:
+                if nvidia_smi('-i', item['index'], *change, seconds=APPLY_SECONDS) is None:
+                    taken = False
         elif item['drift']:
-            item['path'].write_text(str(item['target']))
+            try:
+                item['path'].write_text(str(item['target']))
+            except OSError:
+                taken = False
+    return taken
+
+
+def read_reboots(path):
+    try:
+        reboots = json.loads(Path(path).read_text())
+        return {'askedAt': float(reboots['askedAt']), 'worked': reboots['worked'] is True}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def write_reboots(path, reboots):
+    new = Path(f'{path}.new')
+    with new.open('w') as handle:
+        json.dump(reboots, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    new.replace(Path(path))
+
+
+def ask_for_reboot(request, path, now):
+    """True when the idle reboot is asked for. Never without a record
+    of it: a GPU that is gone for good would reboot the worker again and again."""
+    last = read_reboots(path)
+    if last and (not last['worked'] or 0 <= now - last['askedAt'] < REBOOT_EVERY_SECONDS):
+        return False
+    try:
+        write_reboots(path, {'askedAt': now, 'worked': False})
+        Path(request).write_text('gpu\n')
+    except OSError:
+        return False
+    return True
+
+
+def note_working(request, path):
+    last = read_reboots(path)
+    try:
+        if last and not last['worked']:
+            write_reboots(path, {**last, 'worked': True})
+        Path(request).unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--inspect', action='store_true')
+    mode.add_argument('--health', action='store_true')
     mode.add_argument('--rollback', action='store_true')
     parser.add_argument('--policy', default=DEFAULT_POLICY)
+    parser.add_argument('--reboot-request')
+    parser.add_argument('--reboots')
     args = parser.parse_args()
+    if args.health:
+        fault, rows = ask_nvidia('temperature.gpu')
+        temperatures = [_parse_positive_float(row[1]) for row in rows]
+        print(json.dumps({'fault': fault, 'temperaturesC': [value for value in temperatures if value]}))
+        return 0
     cfg = load_gpu_policy(args.policy)
     nvidia_pct = int(cfg['nvidiaPowerLimitPercent'])
     amd_pct = int(cfg['amdPowerCapPercent'])
     if not (1 <= nvidia_pct <= 100 and 1 <= amd_pct <= 100):
         raise ValueError('GPU power limit percentage outside valid range')
-    items = inspect_nvidia(nvidia_pct, rollback=args.rollback) + inspect_amd(amd_pct, rollback=args.rollback)
-    if not items:
-        print('not-applicable')
-        return
+
+    applying = not (args.inspect or args.rollback)
+    seconds = APPLY_SECONDS if applying else ANSWER_SECONDS
+    # While the worker starts, the driver can still be loading.
+    end = time.monotonic() + DRIVER_START_SECONDS
+    fault, items = inspect_nvidia(nvidia_pct, rollback=args.rollback, seconds=seconds)
+    while applying and fault == 'unresponsive' and time.monotonic() < end and not driver_hangs():
+        time.sleep(3)
+        fault, items = inspect_nvidia(nvidia_pct, seconds=seconds)
+    items += inspect_amd(amd_pct, rollback=args.rollback)
+
     drift = any(item['drift'] for item in items)
-    if not args.inspect:
-        apply_items(items, rollback=args.rollback)
-    print('drift' if drift else 'converged')
+    state = fault or ('drift' if drift else 'converged' if items else 'not-applicable')
+    if args.inspect:
+        print(state)
+        return 0
+    taken = apply_items(items)
+    asked = False
+    if applying and args.reboot_request and args.reboots:
+        if fault:
+            asked = ask_for_reboot(args.reboot_request, args.reboots, time.time())
+        else:
+            note_working(args.reboot_request, args.reboots)
+    print(state + ('' if taken else ', and the driver refused a limit') + (', asked for a reboot' if asked else ''))
+    return 0 if taken and not fault else 1
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

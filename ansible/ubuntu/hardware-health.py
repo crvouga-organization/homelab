@@ -2,9 +2,10 @@
 """Read-only CPU, GPU, DIMM, NVMe thermal, EDAC memory and throttle telemetry."""
 import json
 from pathlib import Path
-import shutil
 import subprocess
+import sys
 
+NVIDIA_ADAPTER = '/usr/local/lib/homelab-longevity-gpu.py'
 CPU_CHIPS = {'k10temp', 'zenpower', 'coretemp', 'cpu_thermal', 'soc_thermal'}
 GPU_CHIPS = {'amdgpu', 'nouveau'}
 DIMM_CHIPS = {'spd5118', 'jc42'}
@@ -39,34 +40,21 @@ def _max_c(values):
     return round(max(values), 1) if values else None
 
 
-def _nvidia_temps_c():
-    binary = shutil.which('nvidia-smi')
-    if not binary:
-        fallback = Path('/usr/bin/nvidia-smi')
-        binary = str(fallback) if fallback.is_file() else None
-    if not binary:
-        return []
+def _nvidia():
+    """(fault, temperatures). Only the adapter asks the NVIDIA driver: it comes
+    back even from one that hangs."""
     try:
-        result = subprocess.run(
-            [binary, '--query-gpu=temperature.gpu', '--format=csv,noheader,nounits'],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
+        answer = subprocess.run(
+            [sys.executable, '-I', '-B', NVIDIA_ADAPTER, '--health'],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=13,
+            check=True,
         )
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if result.returncode != 0:
-        return []
-    temps = []
-    for line in result.stdout.splitlines():
-        try:
-            temp = float(line.strip())
-        except ValueError:
-            continue
-        if 0 < temp < 150:
-            temps.append(temp)
-    return temps
+        health = json.loads(answer.stdout)
+        return health['fault'], [temp for temp in health['temperaturesC'] if 0 < temp < 150]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return None, []
 
 
 def _sum_nonneg(paths):
@@ -124,7 +112,7 @@ def _cpu_throttle_count():
 
 def collect():
     cpu_temps = []
-    gpu_temps = _nvidia_temps_c()
+    gpu_fault, gpu_temps = _nvidia()
     dimm_temps = []
     drive_temps = []
 
@@ -161,6 +149,7 @@ def collect():
     return {
         'cpuMaxC': _max_c(cpu_temps),
         'gpuMaxC': _max_c(gpu_temps),
+        'gpuFault': gpu_fault,
         'dimmMaxC': _max_c(dimm_temps),
         'driveMaxC': _max_c(drive_temps),
         'edacCorrectable': edac_ce,

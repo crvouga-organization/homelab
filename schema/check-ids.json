@@ -2014,7 +2014,7 @@
     },
     {
       "id": "worker:hardware-health",
-      "meaning": "CPU, GPU, DIMM and NVMe temperatures, CPU thermal throttle counters and EDAC memory error counters on a physical worker stay within longevity limits.",
+      "meaning": "CPU, GPU, DIMM and NVMe temperatures, CPU thermal throttle counters and EDAC memory error counters on a physical worker stay within longevity limits, and an NVIDIA GPU whose tools are installed is there and answers.",
       "severity": "required",
       "repair": {
         "manual": "Thermal stress, throttling and memory errors reflect cooling, airflow or hardware faults that require physical inspection or replacement."

@@ -184,7 +184,8 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
       Then the check passes
       And the summary of the check contains "GPU power limit"
 
-    Scenario Outline: Controllable GPU power limits with <fault> fail naming <finding>
+    Scenario Outline: Controllable GPU power limits with <fault> warn naming <finding>
+      The GPU runs warmer, and the rest of the worker still takes deployments.
       Given these commands answer:
         | command                                                               | answer           |
         | /usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --inspect | prints converged |
@@ -192,13 +193,35 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
         | systemctl is-enabled homelab-longevity-gpu.service                    | prints enabled   |
       And the command "<command>" <answer>
       When the performance of the worker is checked
-      Then the check fails
+      Then the check warns
       And the summary of the check contains "<finding>"
 
       Examples:
         | fault             | command                                                               | answer                  | finding          |
         | Missing GPU unit  | systemctl is-active homelab-longevity-gpu.service                     | fails printing inactive | gpu-power-unit   |
         | Power limit drift | /usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --inspect | prints drift            | gpu-power-policy |
+
+    Scenario: A GPU above its limit does not soften another finding
+      Given these commands answer:
+        | command                                                                  | answer                   |
+        | /usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --inspect | prints drift             |
+        | systemctl is-active homelab-longevity-gpu.service                        | prints active            |
+        | systemctl is-enabled homelab-longevity-gpu.service                       | prints enabled           |
+        | systemctl is-enabled fstrim.timer                                        | fails printing disabled  |
+      When the performance of the worker is checked
+      Then the check fails
+      And the summary of the check contains "fstrim-timer, gpu-power-policy"
+
+    Scenario Outline: A GPU that is <fault> has no limit to check
+      The hardware health check reports it (features/machines/hardware-health.feature).
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --inspect" prints <fault>
+      When the performance of the worker is checked
+      Then the check passes
+
+      Examples:
+        | fault        |
+        | missing      |
+        | unresponsive |
 
     Scenario: Scheduled SMART self-tests pass when managed config and daemon are active
       Given these commands answer:

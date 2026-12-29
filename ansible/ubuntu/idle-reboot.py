@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""Reboot the worker to finish updates, but only while it is idle.
+"""Reboot the worker to finish updates or recover hardware, but only while it
+is idle.
 
 Managed by homelab converge: ansible/ubuntu/tasks/updates.yml installs it as
 personal-fleet-idle-reboot.service, started by personal-fleet-idle-reboot.timer.
@@ -8,7 +9,8 @@ updates apply after a reboot. A worker is cattle: nobody should have to reboot
 it. A reboot ends every running agent turn, so this reboots only when all of
 these hold, and otherwise leaves the worker as it is until the next run:
 
-  * Ubuntu says a reboot is required (/var/run/reboot-required);
+  * Ubuntu says a reboot is required (/var/run/reboot-required), or a script
+    that found hardware missing asks for one (--hardware-request);
   * the worker has been up for --min-uptime-minutes, so a worker that keeps
     asking for a reboot is never rebooted in a loop;
   * no apt or dpkg process holds the package lock, so an upgrade is not cut off;
@@ -23,11 +25,12 @@ the reboot became required it still waits, unless --reboot-while-busy
 (updates.rebootWhileBusy in fleet.json) is given: then the last condition no
 longer holds it back. The others always do. --since is a file whose time is
 when the reboot became required: Ubuntu writes its own file again with every
-further update. It must not survive a reboot.
+further update. It must not survive a reboot. Missing hardware has no deadline:
+it is no reason to end an agent turn.
 
 Usage: idle-reboot.py --t3-idle PATH --state DB --idle-minutes N
          --min-uptime-minutes N --since PATH --deadline-days N
-         [--reboot-while-busy]
+         [--reboot-while-busy] [--hardware-request PATH]
 The remaining options name the files it reads and the command it runs, so a
 scenario can use stand-ins (features/machines/worker-updates.feature).
 """
@@ -165,6 +168,7 @@ def main():
     parser.add_argument('--since', required=True)
     parser.add_argument('--deadline-days', type=float, required=True)
     parser.add_argument('--reboot-while-busy', action='store_true')
+    parser.add_argument('--hardware-request')
     parser.add_argument('--reboot-required', default=REBOOT_REQUIRED)
     parser.add_argument('--uptime', default=UPTIME)
     parser.add_argument('--dpkg-lock', default=DPKG_LOCK)
@@ -173,11 +177,14 @@ def main():
     parser.add_argument('--reboot-command', nargs='+', default=['/usr/bin/systemctl', 'reboot'])
     arguments = parser.parse_args()
 
-    if not os.path.exists(arguments.reboot_required):
+    if os.path.exists(arguments.reboot_required):
+        waited = (time.time() - required_since(arguments.reboot_required, arguments.since)) / 86400
+    else:
         forget(arguments.since)
-        say('No reboot is pending.')
-        return 0
-    waited = (time.time() - required_since(arguments.reboot_required, arguments.since)) / 86400
+        if not (arguments.hardware_request and os.path.exists(arguments.hardware_request)):
+            say('No reboot is pending.')
+            return 0
+        waited = 0
     late = waited >= arguments.deadline_days
     up = uptime_minutes(arguments.uptime)
     if up < arguments.min_uptime_minutes:

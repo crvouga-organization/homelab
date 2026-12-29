@@ -120,3 +120,24 @@ Feature: An idle worker reboots itself to finish its updates
         | the package manager is busy           | the package manager is busy  |
         | a fleet operation holds its lock      | a fleet operation is running |
         | the worker has been up for 20 minutes | up 20 minutes                |
+
+  Rule: Missing hardware asks for a reboot too, and is no reason to end an agent turn
+
+    After a power cut an external GPU can get its power later than the worker.
+    A reboot then finds it (ansible/ubuntu/longevity-gpu.py asks for one, once).
+
+    Background:
+      Given no reboot is pending any more
+      And a missing GPU asked for a reboot 30 days ago
+
+    Scenario: An idle worker reboots for it
+      When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
+      Then the worker reboots
+
+    Scenario: A worker that is never idle keeps waiting
+      Given T3 keeps its runs in a database
+      And T3 recorded an agent turn that is still running 5 minutes ago
+      And the fleet lets an overdue worker reboot while busy
+      When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
+      Then the worker is not rebooted
+      And the idle reboot says "an agent turn is running"

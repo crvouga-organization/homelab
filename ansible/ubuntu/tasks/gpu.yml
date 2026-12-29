@@ -1,0 +1,68 @@
+---
+# A GPU can hang its driver, refuse a limit or be gone after a power cut. So
+# this comes last in the baseline and never fails it: the rest of the worker
+# does not depend on its GPU. What is wrong is in worker:hardware-health (a GPU
+# that is missing or does not answer) and worker:performance (its power limit).
+- name: Limit GPU power on physical machines
+  when:
+    - ansible_facts.virtualization_type | default('') not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']
+    - ansible_facts.virtualization_role | default('NA') != 'guest'
+  block:
+    - name: Inspect the installed GPU power-limit adapter
+      ansible.builtin.stat:
+        path: /usr/local/lib/homelab-longevity-gpu.py
+      register: longevity_gpu_adapter_available
+    - name: Inspect controllable GPU power limits
+      ansible.builtin.command:
+        argv:
+          [
+            /usr/bin/python3,
+            -I,
+            -B,
+            /usr/local/lib/homelab-longevity-gpu.py,
+            --inspect,
+          ]
+      register: longevity_gpu_state
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      when: not ansible_check_mode or longevity_gpu_adapter_available.stat.exists
+    - name: Manage GPU longevity power limits where a GPU is or should be
+      when:
+        - longevity_gpu_state.rc | default(1) == 0
+        - (longevity_gpu_state.stdout | default('') | trim) != 'not-applicable'
+      block:
+        - name: Inspect the existing GPU longevity unit
+          ansible.builtin.stat:
+            path: /etc/systemd/system/homelab-longevity-gpu.service
+          register: longevity_gpu_existing
+        - name: Install the GPU longevity power-limit policy
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/homelab-longevity-gpu.service
+            owner: root
+            group: root
+            mode: '0644'
+            content: |
+              # Managed by homelab: cap controllable GPU power limits; fans stay with firmware.
+              [Unit]
+              Description=GPU power limit policy for a long hardware life
+              After=systemd-modules-load.service nvidia-persistenced.service
+              # nvidia-smi can hang inside the driver, where no signal reaches it.
+              [Service]
+              Type=oneshot
+              TimeoutStartSec=2min
+              TimeoutStopSec=10s
+              StateDirectory=homelab-longevity-gpu
+              ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --reboot-request {{ updates.idleReboot.hardwareRequest }} --reboots /var/lib/homelab-longevity-gpu/reboots.json
+              RemainAfterExit=yes
+              [Install]
+              WantedBy=multi-user.target
+          register: longevity_gpu_unit
+        - name: Enable the GPU longevity power-limit policy
+          ansible.builtin.systemd_service:
+            name: homelab-longevity-gpu.service
+            daemon_reload: '{{ longevity_gpu_unit is changed }}'
+            enabled: true
+            state: "{{ 'started' if longevity_gpu_unit is not changed and longevity_gpu_adapter is not changed and longevity_policy_file is not changed and (longevity_gpu_state.stdout | trim) == 'converged' else 'restarted' }}"
+          failed_when: false
+          when: not ansible_check_mode or longevity_gpu_existing.stat.exists
