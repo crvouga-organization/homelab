@@ -178,7 +178,8 @@ units, names = active.read_text().split(), [name for name in names if not name.s
 if (root / 'silent').exists() and verb in (root / 'silent').read_text():
     sys.exit(1)
 if verb == 'list-units':
-    print(''.join(f'{{unit}} loaded active running Some words\\n' for unit in units if any(fnmatch(unit, name) for name in names)), end='')
+    # Without a name it lists them all.
+    print(''.join(f'{{unit}} loaded active running Some words\\n' for unit in units if not names or any(fnmatch(unit, name) for name in names)), end='')
 elif verb == 'show':
     for name in names:
         print(f'Id={{name}}', 'Transient=' + ('yes' if name == 'rollback.timer' else 'no'), sep='\\n')
