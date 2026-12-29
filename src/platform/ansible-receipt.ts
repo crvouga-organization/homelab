@@ -38,6 +38,11 @@ export function receiptDirectory(home = homedir()): string {
   return join(home, '.local/state/personal/fleet/receipts');
 }
 
+/** The next run of the playbook applies it in full. */
+export async function forgetApply(name: string, home?: string): Promise<void> {
+  await rm(join(receiptDirectory(home), `${name}.json`), { force: true });
+}
+
 /** Ansible is idempotent but slow (fact gathering, package and service
  * inspection). A successful apply records a digest of its exact inputs
  * (playbook sources and variables, never the variables themselves). A later

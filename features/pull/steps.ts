@@ -16,11 +16,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { World, steps, type DataTable } from '../support/gherkin';
 import { declareFleet, workersOf } from '../support/fleet';
 import { requested } from '../../src/node-converge';
+import { receiptDirectory } from '../../src/platform/ansible-receipt';
 import { stableWorkspace } from '../../src/platform/t3-policy';
+import { BASELINE_RECEIPT } from '../../src/platform/ubuntu-baseline';
 import {
   publishDeployment,
   pullStore,
@@ -496,6 +498,25 @@ Given('worker {string} can converge again', (world, id: string) => {
   world.ensureWorker(id);
   world.convergeFails = false;
 });
+
+const baselineReceipt = (world: PullWorld, id: string): string =>
+  join(receiptDirectory(world.ensureWorker(id)), `${BASELINE_RECEIPT}.json`);
+
+Given(
+  'the baseline of worker {string} was applied within the last day',
+  (world, id: string) => {
+    const receipt = baselineReceipt(world, id);
+    mkdirSync(dirname(receipt), { recursive: true });
+    writeFileSync(receipt, '{"version":1}');
+  }
+);
+
+Then(
+  /^the next converge of worker "([^"]+)" (applies the baseline in full|may skip the baseline)$/,
+  (world, id: string, what: string) => {
+    expect(existsSync(baselineReceipt(world, id))).toBe(what.includes('skip'));
+  }
+);
 
 Given(
   'worker {string} failed to converge {int} time(s) in a row, the last at {string}',

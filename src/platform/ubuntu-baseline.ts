@@ -1,5 +1,10 @@
+import policy from '../../ansible/ubuntu/policy.json';
 import type { Check, CommandOptions, Runner } from '../types';
+import type { WorkerFeatures } from '../worker-features';
 import { runAnsibleWithReceipt, type Receipt } from './ansible-receipt';
+
+/** The name of the receipt a worker's baseline leaves. */
+export const BASELINE_RECEIPT = 'ubuntu-baseline';
 
 /** Cold snapshot indexes and packages can exceed fifteen minutes. Keep the
  * installation bounded without cutting it off at the old cold-start deadline.
@@ -44,4 +49,45 @@ export async function ubuntuBaseline(
       },
     ],
   };
+}
+
+/** Cheap probe for what the baseline owns: system services and user timers. The
+ * baseline is applied again when one of them stopped. */
+export async function baselineServicesActive(
+  run: Runner,
+  features: WorkerFeatures,
+  runners: boolean,
+  development: boolean
+): Promise<boolean> {
+  const { helper, root } = policy.actionsRunner;
+  const answers = async (...command: string[]) => (await run(command)).ok;
+  if ((await answers('test', '-x', helper)) !== runners) return false;
+  if ((await answers('test', '-x', `${root}/install/run.sh`)) !== runners)
+    return false;
+  if (
+    runners &&
+    !(await answers('test', '-f', '/etc/systemd/system/homelabci.slice'))
+  )
+    return false;
+  // Asked for several at once, systemctl says yes when one of them is active.
+  for (const unit of [
+    'ssh.service',
+    'tailscaled.service',
+    'homelab-worker-pull.timer',
+    ...(features.containers ? ['docker.service'] : []),
+  ])
+    if (!(await answers('systemctl', 'is-active', '--quiet', unit)))
+      return false;
+  const { image } = policy.dockerSmokeTest;
+  if (
+    features.containers &&
+    !(await answers('docker', 'image', 'inspect', '--format', '{{.Id}}', image))
+  )
+    return false;
+  const timerActive = (name: string) =>
+    answers('systemctl', '--user', 'is-active', '--quiet', name);
+  return (
+    (await timerActive('personal-worker-auth.timer')) &&
+    (await timerActive('personal-worker-github.timer')) === development
+  );
 }
