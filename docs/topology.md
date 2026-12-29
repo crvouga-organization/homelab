@@ -56,8 +56,9 @@ your project's `fleet.json` (version 3, checked by [the schema](../schema/fleet.
 - The anchor never goes back: when GitHub names a release earlier than the
   newest one the anchor has dealt with, nothing is published.
 - The canary of a release it publishes is the declared canary, else the first
-  worker, that has reported lately. A worker that is switched off and not
-  parked never holds the others back.
+  worker, that has reported lately and does not fail by itself. A worker that
+  is switched off and not parked never holds the others back, nor does one
+  that fails a deployment the fleet is known to run well.
 - Looks that fail for hours fail `anchor:releases`, and the watch reports the
   anchor as degraded.
 - The manager is not part of this and does not update itself. The next

@@ -42,7 +42,10 @@ import {
   writeWorkerStatus,
   type PullStore,
 } from '../../src/pull/store';
-import type { WorkerDeploymentManifest } from '../../src/pull/types';
+import type {
+  WorkerDeploymentManifest,
+  WorkerPullStatus,
+} from '../../src/pull/types';
 import type { ScheduleRecord } from '../../src/state/history';
 import type { Platform } from '../../src/platform/types';
 import type { Check, CommandResult, NodeReport, Runner } from '../../src/types';
@@ -455,7 +458,8 @@ async function report(
   {
     status,
     checks,
-  }: { status: 'converged' | 'failed' | 'parked'; checks: Check[] }
+    ...rest
+  }: Pick<WorkerPullStatus, 'status' | 'checks'> & Partial<WorkerPullStatus>
 ): Promise<void> {
   const manifest = await deployment(world);
   await writeWorkerStatus(world.store, {
@@ -469,8 +473,36 @@ async function report(
     verifiedAt: at,
     durationMs: 1,
     checks,
+    ...rest,
   });
 }
+
+const EARLIER_DEPLOYMENT = 'e'.repeat(64);
+Given(
+  /^"([^"]+)" failed the deployment(, new to it,| it had converged on,) at "([^"]+)"$/,
+  async (world, node: string, before: string, at: string) =>
+    report(world, node, at, {
+      status: 'failed',
+      checks: [{ id: 'inference:origin', status: 'fail', summary: 'BROKEN' }],
+      lastVerifiedDeploymentId: before.includes('new')
+        ? EARLIER_DEPLOYMENT
+        : (await deployment(world)).id,
+    })
+);
+Given(
+  '{string} waits for it on an earlier deployment since {string}',
+  async (world, node: string, at: string) =>
+    report(world, node, at, {
+      status: 'converged',
+      checks: [],
+      deploymentId: EARLIER_DEPLOYMENT,
+      waiting: {
+        deploymentId: (await deployment(world)).id,
+        canary: 'worker-one',
+        at: '2026-12-20T11:30:00.000Z',
+      },
+    })
+);
 
 Given(
   /^"([^"]+)" reported the deployment (converged|parked) at "([^"]+)"$/,

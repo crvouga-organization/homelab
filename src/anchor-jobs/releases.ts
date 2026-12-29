@@ -19,6 +19,7 @@ import {
   staleVerification,
   type CurrentDeploymentPointer,
   type WorkerDeploymentManifest,
+  type WorkerPullStatus,
 } from '../pull/types';
 import { installRelease, sourceRepository } from '../release-install';
 import {
@@ -165,9 +166,10 @@ async function publish(
 }
 
 /** The worker converge would send a new revision to first: the declared
- * canary, else the first worker, that has reported lately. One that is
- * switched off would hold every other worker back for good. When none has
- * reported, the first choice stands.
+ * canary, else the first worker, that has reported lately and does not fail
+ * by itself. One that is switched off, or that has a fault no release can
+ * mend, would hold every other worker back for good. When no worker is left,
+ * the first choice stands.
  */
 async function canaryOf(
   store: PullStore,
@@ -180,14 +182,34 @@ async function canaryOf(
     .map((worker) => worker.id)
     .filter((id) => !manifest.parkedWorkers.includes(id));
   const order = canary && awake.includes(canary) ? [canary, ...awake] : awake;
-  for (const id of order) {
-    const report = await readWorkerReport(store, id, definition).catch(
-      () => null
-    );
-    if (report && !staleVerification(report.verifiedAt, now)) return id;
-  }
-  return order[0];
+  const reports = (
+    await Promise.all(
+      order.map((id) =>
+        readWorkerReport(store, id, definition).catch(() => null)
+      )
+    )
+  ).filter((report) => report !== null);
+  const lately = reports.filter((report) => seen(report, now));
+  const proven = new Set(reports.flatMap(converged));
+  const able = lately.find(
+    ({ status, deploymentId }) =>
+      status !== 'failed' || !proven.has(deploymentId)
+  );
+  return (able ?? lately[0])?.node ?? order[0];
 }
+
+/** Whether a worker has shown itself lately: by a verification, or by saying
+ * that it waits for the canary, when its last verification grows old. */
+const seen = ({ verifiedAt, waiting }: WorkerPullStatus, now: Date): boolean =>
+  !staleVerification(verifiedAt, now) ||
+  (waiting !== undefined && !staleVerification(waiting.at, now));
+
+/** The deployments a worker is known to have converged on. A worker that
+ * fails one of them has a fault of its own: the deployment is good. */
+const converged = (report: WorkerPullStatus): string[] => [
+  ...(report.status === 'converged' ? [report.deploymentId] : []),
+  ...(report.lastVerifiedDeploymentId ? [report.lastVerifiedDeploymentId] : []),
+];
 
 /** The published revision when it comes after `revision` in the source
  * repository's history, or null: what the fleet runs is never taken back by
