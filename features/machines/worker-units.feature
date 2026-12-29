@@ -78,9 +78,10 @@ Feature: A worker names the units that failed and the services that never stay u
 
     Scenario: A unit that fails to show the verdict of another check is left to it
       Given systemd lists these units of the worker:
-        | unit                          | state  | restarts | became active |
-        | personal-t3-stability.service | failed | 0        | never         |
-        | homelab-longevity-gpu.service | failed | 0        | never         |
+        | unit                           | state  | restarts | became active |
+        | personal-t3-stability.service  | failed | 0        | never         |
+        | homelab-longevity-gpu.service  | failed | 0        | never         |
+        | homelab-fault@services.service | failed | 0        | never         |
       When the units of a physical worker are checked
       Then the check passes
 

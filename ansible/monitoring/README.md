@@ -178,8 +178,10 @@ longer declared stays until a person removes it.
 - `abovePerThread` is multiplied by the CPU threads the agent reports, because
   the hub compares a load average with an absolute number.
 - The temperature alert is silent on a machine whose agent reports no sensor.
-- Drive wear is not a hub alert. The agent stays unprivileged and `smartctl`
-  runs as root in the worker check `worker:drive-health`.
+- `SystemdFailed` is on while a service of `SERVICE_PATTERNS`
+  (`beszel-agent.service`) has failed. It has no threshold and never waits. This
+  is how drives, GPUs and services reach the hub: see
+  [Failed services of a worker](#failed-services-of-a-worker).
 
 ## Settings kept only in the hub's UI
 
@@ -202,9 +204,6 @@ are preserved by the hub's backups. Set them once, as the fleet account:
 degraded` above what `worker:t3-stability` allows), and the check fails
   on the worker. The exact count in the hub is tracked in [#528](https://github.com/crvouga/homelab/issues/528)
   and depends on [Beszel custom metrics](https://github.com/henrygd/beszel/issues/2562).
-- **Service alerts are not promised.** Alerting on a failed systemd service has
-  not been verified against the pinned release; the agent watches only the
-  services in `SERVICE_PATTERNS`, and none of them is relied on for alerting.
 
 ## Stock backup and restore
 
@@ -275,14 +274,42 @@ References: [agent](https://beszel.dev/guide/agent-installation),
 [network monitors](https://beszel.dev/guide/network-monitors),
 [backup API](https://pocketbase.io/docs/api-backups/).
 
-### Worker T3 stability
+### Failed services of a worker
 
-In a worker's **Systemd Services** panel, a failed `personal-t3-stability`
-means the watchdog crossed the restart or slow-probe limits in
-`ansible/ubuntu/policy.json`, or its log could not be read. The worker
-recomputes the verdict every minute from the latest 24 hours. Beszel
-refreshes service data every ten minutes. A successful measurement clears
-the failure, and Beszel may hide the successful oneshot.
+The hub takes no finding from a machine but its failed services. So a worker has
+a service for each kind of fault, which fails while one stands. In the
+**Systemd Services** panel, a failed
+
+| Service                  | Means                                                                                              |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `homelab-fault@drives`   | A drive fails or wears out: a `DRIVE_*` code                                                       |
+| `homelab-fault@gpu`      | A GPU is missing, slowed, badly connected or has errors: `HARDWARE_GPU_*`                          |
+| `homelab-fault@hardware` | Memory errors, a CPU slowed by heat, or no hardware readings: another `HARDWARE_*`                 |
+| `homelab-fault@services` | A service failed, or restarts again and again: `WORKER_UNITS_*`                                    |
+| `homelab-fault@converge` | The worker failed to converge three times in a row, or none of its pulls has ended for three hours |
+| `personal-t3-stability`  | T3 restarted or answered slowly too often within 24 hours, or its log could not be read            |
+
+`homelab check --workers` says more about each, and
+[docs/runbooks.md](../../docs/runbooks.md) what to do about its code. Heat is not
+among them: it has the temperature alert, and comes and goes with the work.
+
+The worker records what its checks found at the end of each converge
+(`src/pull/faults.ts`), and the services read that every quarter of an hour. The
+agent looks at them every ten minutes. So the hub has a fault within half an hour
+of the converge that found it, and drops it as long after the one that no longer
+does. The kinds and limits are `faultUnits` in `ansible/ubuntu/policy.json`.
+
+The alert is one for all services of a machine. A second one that fails gets a
+row in the panel and no alert of its own. `homelab fleet --watch` tells of each
+fault by itself, and of the manager's, which has no such services
+([docs/operations.md](../../docs/operations.md)).
+
+#### T3 stability
+
+The worker recomputes the verdict of `personal-t3-stability` every minute from
+the latest 24 hours, against the limits in `ansible/ubuntu/policy.json`. A
+successful measurement clears the failure, and Beszel may hide the successful
+oneshot.
 
 Use `homelab check --workers --json` for the per-worker restart count and
 `worker:t3-stability` for the reason and available hang snapshots. Beszel's

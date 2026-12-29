@@ -4,7 +4,7 @@ Feature: No fleet's identity is in this repository
 
   Scenario: The tracked files name no real email address
     When every tracked text file is searched for email addresses
-    Then each one found is a tool version such as "name@1.2.3", or is at one of these placeholder domains:
+    Then each one found is a tool version such as "name@1.2.3", a systemd unit such as "name@instance.service", or is at one of these placeholder domains:
       | example.com              |
       | example.org              |
       | example.test             |

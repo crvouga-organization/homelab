@@ -4,15 +4,16 @@ import type { Check } from '../types';
 import type { HubRequest } from './enroll';
 
 /** What `ansible/monitoring/policy.json` declares for one alert: a fixed
- * threshold, one that grows with the machine's CPU threads, or none (Status).
+ * threshold, one that grows with the machine's CPU threads, or none (Status
+ * and SystemdFailed).
  */
 const Declared = z.record(
   z.string(),
   z.strictObject({
     above: z.number().positive().optional(),
     abovePerThread: z.number().positive().optional(),
-    // The hub stores at most 60 minutes.
-    minutes: z.int().min(1).max(60),
+    // The hub stores at most 60 minutes, and 0 for an alert that never waits.
+    minutes: z.int().min(0).max(60),
   })
 );
 

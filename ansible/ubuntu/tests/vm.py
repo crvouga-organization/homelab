@@ -287,6 +287,31 @@ sudo systemctl start "$unit"
     print('Worker pull system service reached the development user manager', flush=True)
 
 
+def test_fault_services(ssh):
+    """A recorded fault fails the service of its kind, which logs nothing else."""
+    run(ssh + ["""set -eu
+service() { sudo systemctl "$1" "homelab-fault@$2.service"; }
+said() { sudo journalctl -q -o cat -u "homelab-fault@$1.service"; }
+for kind in drives gpu hardware services converge; do
+  test "$(systemctl is-enabled "homelab-fault@$kind.timer")" = enabled
+  systemctl is-active --quiet "homelab-fault@$kind.timer"
+  service start "$kind"
+done
+record=~/.local/share/personal/fleet/faults.json
+mkdir -p "$(dirname "$record")"
+printf '{"version":1,"faults":{"drives":["worker:drive-health DRIVE_FAILING"]}}' > "$record"
+! service start drives
+service is-failed drives
+said drives | grep -qx 'worker:drive-health DRIVE_FAILING'
+service start gpu
+test -z "$(said gpu)"
+rm "$record"
+service start drives
+! service is-failed drives
+"""])
+    print('A recorded fault failed the service of its kind until the record was gone', flush=True)
+
+
 def test_reapply(ssh, command):
     """What applying the baseline again does: migrate, change nothing, repair."""
     # Simulate an installed old policy and both persistent and runtime
@@ -436,6 +461,7 @@ test "$(systemctl show ssh.service -p RestartSteps --value)" = 4
 test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
 """])
         test_pull_user_bus(ssh)
+        test_fault_services(ssh)
         check_admission(ssh)
         if DESKTOP and not SOAK_SECONDS:
             setup = run(ssh + [fixture_setup])
