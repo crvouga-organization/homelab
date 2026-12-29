@@ -1,13 +1,16 @@
 """The connectivity watchdog restarts the network, then reboots, and never invents a clock."""
 import fcntl
+import importlib.util
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'connectivity-watchdog.py'
 ONLINE = '{"BackendState":"Running","Self":{"Online":true}}\n'
@@ -174,6 +177,35 @@ class ConnectivityWatchdog(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         self.assertIn('reboot\n', self.actions())
         self.assertFalse(self.state.exists())
+
+    def test_its_unit_outlasts_the_slowest_run(self):
+        # systemd ends a longer run before it noted the restart of the network
+        # manager. The next one would do the same, and never reach tailscaled.
+        spec = importlib.util.spec_from_file_location('watchdog', SCRIPT)
+        watchdog = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(watchdog)
+        self.state.write_text('{"firstOfflineAt": 0}')
+        spent = []
+
+        def slowest(command, timeout, **_):
+            # Every command answers in its last second, and with the answer
+            # that asks for the most further commands.
+            spent.append(timeout)
+            failed = command[0] == 'tailscale' or 'is-active' in command or (
+                'is-enabled' in command and 'NetworkManager.service' in command)
+            return subprocess.CompletedProcess(command, int(failed), '', '')
+
+        arguments = ['watchdog', '--state', str(self.state), '--restart-after-minutes', '5',
+                     '--reboot-after-minutes', '30', '--reboots', str(self.root / 'reboots.json'),
+                     '--reboot-backoff-max-minutes', '1440', '--min-uptime-minutes', '60',
+                     '--lan-ssh-minutes', '5', '--now', '600', '--tailscale-status-command', 'tailscale',
+                     '--systemctl', 'systemctl', '--ip-command', 'ip', '--nft', 'nft']
+        with patch.object(watchdog.subprocess, 'run', slowest), patch.object(watchdog.sys, 'argv', arguments):
+            self.assertEqual(watchdog.main(), 0)
+        self.assertIsNotNone(json.loads(self.state.read_text())['lastRestartAt'])
+        unit = (SCRIPT.parent / 'tasks/services.yml').read_text().split('connectivityWatchdog.lanSshMinutes', 1)[1]
+        limit = int(re.search(r'TimeoutStartSec=(\d+)s', unit)[1])
+        self.assertGreater(limit, sum(spent) + 10)
 
     def test_a_boolean_timestamp_does_not_reboot_immediately(self):
         self.state.write_text('{"firstOfflineAt": true}')

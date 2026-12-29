@@ -285,7 +285,9 @@ route lookup or loss of the Tailscale coordination server alone leaves
 working connections intact. The watchdog measures elapsed time independently
 of clock corrections and defers a network reboot while the package manager
 holds its lock. Each reboot that fails to restore connectivity doubles the
-wait from `rebootAfterMinutes` up to `rebootBackoffMaxMinutes`. Inspect
+wait from `rebootAfterMinutes` up to `rebootBackoffMaxMinutes`. A worker that
+still has no default route after one reboot waits the longest time at once: the
+router is down, and more reboots do not repair it. Inspect
 `journalctl -u personal-fleet-connectivity-watchdog.service` for decisions.
 
 `homelab converge --maintenance-reboot` reboots each worker that has one
