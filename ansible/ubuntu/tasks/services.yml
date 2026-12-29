@@ -154,7 +154,7 @@
         RuntimeDirectory=personal-fleet-connectivity-watchdog
         RuntimeDirectoryPreserve=yes
         StateDirectory=personal-fleet-connectivity-watchdog
-        ExecStart=/usr/bin/python3 -I -B {{ unattendedRecovery.connectivityWatchdog.script }} --state /run/personal-fleet-connectivity-watchdog/state.json --restart-after-minutes {{ unattendedRecovery.connectivityWatchdog.restartAfterMinutes }} --reboots /var/lib/personal-fleet-connectivity-watchdog/reboots.json --reboot-after-minutes {{ unattendedRecovery.connectivityWatchdog.rebootAfterMinutes }} --reboot-backoff-max-minutes {{ unattendedRecovery.connectivityWatchdog.rebootBackoffMaxMinutes }} --min-uptime-minutes {{ unattendedRecovery.connectivityWatchdog.minUptimeMinutes }} --lan-ssh-minutes {{ unattendedRecovery.connectivityWatchdog.lanSshMinutes }}
+        ExecStart=/usr/bin/python3 -I -B {{ unattendedRecovery.connectivityWatchdog.script }} --state /run/personal-fleet-connectivity-watchdog/state.json --restart-after-minutes {{ unattendedRecovery.connectivityWatchdog.restartAfterMinutes }} --reboots /var/lib/personal-fleet-connectivity-watchdog/reboots.json --reboot-after-minutes {{ unattendedRecovery.connectivityWatchdog.rebootAfterMinutes }} --reboot-backoff-max-minutes {{ unattendedRecovery.connectivityWatchdog.rebootBackoffMaxMinutes }} --min-uptime-minutes {{ unattendedRecovery.connectivityWatchdog.minUptimeMinutes }} --lan-ssh-minutes {{ unattendedRecovery.connectivityWatchdog.lanSshMinutes }} --ups-silent-minutes {{ ups.silentMinutes }}
         TimeoutStartSec=150s
         MemoryMax=64M
         MemorySwapMax=0

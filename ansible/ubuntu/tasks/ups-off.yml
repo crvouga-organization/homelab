@@ -1,6 +1,51 @@
 ---
-# What a worker no longer needs of tasks/ups.yml: the UPS server once the
-# cable is plugged in elsewhere, and the guard once fleet.json names no UPS.
+# What a worker no longer needs of tasks/ups.yml: the guard once fleet.json
+# names no UPS, and the UPS server once the cable is plugged in elsewhere.
+# Before anything that needs the user's own services: while the work is
+# paused, the guard stops them again and again.
+- name: Look for the UPS guard
+  ansible.builtin.stat:
+    path: /etc/systemd/system/homelab-ups.timer
+  register: ups_guard_ours
+- name: Remove the UPS guard
+  when: worker_ups_host | default('') == '' and ups_guard_ours.stat.exists
+  block:
+    - name: Stop the UPS guard
+      ansible.builtin.systemd_service:
+        name: homelab-ups.timer
+        enabled: false
+        state: stopped
+    - name: Stop its run that is under way
+      ansible.builtin.systemd_service:
+        name: homelab-ups.service
+        state: stopped
+    - name: Read what it paused
+      ansible.builtin.slurp:
+        src: /run/homelab-ups/status.json
+      register: ups_last
+      # It has not run yet.
+      failed_when: false
+    - name: Let the paused work go on
+      ansible.builtin.command:
+        argv: "{{ ['systemctl', 'start', '--no-block'] + ups_paused }}"
+      vars:
+        ups_paused: "{{ (ups_last.content | default('e30=') | b64decode | from_json).state.paused.units | default([]) }}"
+      changed_when: true
+      # One unit that is gone fails the call, and the others start all the same.
+      failed_when: false
+      when: ups_paused | length > 0
+    - name: Remove the files of the UPS guard
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: absent
+      loop:
+        - /etc/systemd/system/homelab-ups.timer
+        - /etc/systemd/system/homelab-ups.service
+        - /usr/local/lib/homelab-ups.py
+        - /run/homelab-ups
+    - name: Forget its units
+      ansible.builtin.systemd_service:
+        daemon_reload: true
 - name: Look for a UPS server homelab set up on this worker
   ansible.builtin.find:
     paths: /etc/nut
@@ -37,28 +82,5 @@
         - nut-driver@ups.service.d
         - nut-monitor.service
     - name: Forget the units of the UPS server
-      ansible.builtin.systemd_service:
-        daemon_reload: true
-- name: Look for the UPS guard
-  ansible.builtin.stat:
-    path: /etc/systemd/system/homelab-ups.timer
-  register: ups_guard_ours
-- name: Remove the UPS guard
-  when: worker_ups_host | default('') == '' and ups_guard_ours.stat.exists
-  block:
-    - name: Stop the UPS guard
-      ansible.builtin.systemd_service:
-        name: homelab-ups.timer
-        enabled: false
-        state: stopped
-    - name: Remove the files of the UPS guard
-      ansible.builtin.file:
-        path: '{{ item }}'
-        state: absent
-      loop:
-        - /etc/systemd/system/homelab-ups.timer
-        - /etc/systemd/system/homelab-ups.service
-        - /usr/local/lib/homelab-ups.py
-    - name: Forget its units
       ansible.builtin.systemd_service:
         daemon_reload: true

@@ -26,12 +26,12 @@ Type=oneshot
 ExecStart=/usr/bin/touch %h/saved
 '''
 # `work` names what a pause stops, `missing` what worked before the first outage
-# and does not now.
+# and does not now, but for the guard, which goes with its UPS.
 SHELL = '''set -eu
 units() { systemctl list-units --plain --no-legend --state=active "$@" | cut -d' ' -f1 | sort; }
-work() { units '*.timer' 'homelab-actions-runner@*' 'user@*' 'docker.*' | grep -vxE '(homelab-ups|rollback).timer' || true; }
+work() { units '*.timer' 'homelab-actions-runner@*' 'user@*' 'docker.*' | grep -vxE '(homelab-ups|personal-fleet-connectivity-watchdog|rollback).timer' || true; }
 before() { units '*.timer' '*.path' 'homelab-actions-runner@*' 'user@*' 'docker.*'; }
-missing() { comm -23 ups-before <(before); }
+missing() { comm -23 ups-before <(before) | grep -vx homelab-ups.timer || true; }
 says() { printf '%s\\n' "ups.status: $1" "battery.charge: $2" | sudo tee /etc/nut/simulated.dev >/dev/null; }
 within() {
   for _ in $(seq "$1"); do
@@ -48,8 +48,8 @@ within() {
 
 
 def test_ups(ssh, run, wait_for, power_cycle):
-    """Two outages. In the first the mains are back before everything has
-    stopped, the second empties the battery."""
+    """Three outages. In the first the mains are back before everything has
+    stopped, the second empties the battery, and the UPS is gone in the third."""
 
     def shell(script):
         return run(ssh + ['. ./ups.sh\n' + script])
@@ -84,6 +84,7 @@ within 90 'test "$(systemctl is-active homelab-actions-runner@slow.service)" = d
 says OL 40
 within 60 'test -z "$(work)"'
 systemctl is-active --quiet rollback.timer
+systemctl is-active --quiet personal-fleet-connectivity-watchdog.timer
 test -e saved
 within 180 'test -z "$(missing)"'
 ''')
@@ -99,11 +100,15 @@ within 90 'test -z "$(work)"'
     wait_for(ssh, '. ./ups.sh && test -z "$(missing)"', 300, 'the work did not start again after the battery had run empty')
     wait_for(ssh, 'grep -q CHRG /run/homelab-ups/status.json', 180, 'the guest does not read its UPS after a start')
     assert report()['state'] == {}, 'a UPS that charges on the mains paused the work'
-    run(ssh + ['sudo rm /etc/nut/simulated.dev && sudo systemctl disable --now homelab-actions-runner@slow.service && '
-               'sudo rm /etc/systemd/system/homelab-actions-runner@slow.service'])
+    shell('''says OB 40
+within 90 'test -z "$(work)"'
+sudo rm /etc/nut/simulated.dev
+''')
     assert apply(worker_ups_host='') > 0, 'a worker that has no UPS any more kept its server and its guard'
+    wait_for(ssh, '. ./ups.sh && test -z "$(missing)"', 60, 'the pause outlasted the UPS')
+    run(ssh + ['sudo systemctl disable --now homelab-actions-runner@slow.service && sudo rm /etc/systemd/system/homelab-actions-runner@slow.service'])
     left = run(ssh + ["systemctl list-unit-files --no-legend 'nut*' 'homelab-ups*'; "
-                      "ls -d /etc/nut* /usr/local/lib/homelab-ups* /etc/systemd/system/nut* /etc/systemd/system/*/nut* /etc/systemd/system/*homelab-ups* 2>/dev/null || true"]).stdout
+                      "ls -d /etc/nut* /run/homelab-ups* /usr/local/lib/homelab-ups* /etc/systemd/system/nut* /etc/systemd/system/*/nut* /etc/systemd/system/*homelab-ups* 2>/dev/null || true"]).stdout
     assert left == '', f'a worker that has no UPS any more still has {left}'
     assert apply(worker_ups_host='') == 0, 'a second converge of a worker without a UPS changed something'
-    print(json.dumps({'passed': ['a UPS battery that runs empty during the pause: the guest starts with all of its work', 'a worker whose UPS is gone keeps nothing of its server and its guard']}), flush=True)
+    print(json.dumps({'passed': ['a UPS battery that runs empty during the pause: the guest starts with all of its work', 'a worker whose UPS is gone works on, and keeps nothing of its server and its guard']}), flush=True)

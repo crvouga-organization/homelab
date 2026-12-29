@@ -34,6 +34,8 @@
       tags: [always]
     - name: Recover or refuse a broken package database
       ansible.builtin.import_tasks: tasks/dpkg.yml
+    - name: Remove what this worker no longer needs of a UPS
+      ansible.builtin.import_tasks: tasks/ups-off.yml
     # Memory and disk safety must land even when the disk is nearly full.
     # repair re-applies them alone (--tags disk) for worker:capacity:*.
     - name: Apply memory and disk safety
@@ -147,8 +149,6 @@
     - name: Retire owned Actions runners when this worker no longer takes CI
       ansible.builtin.import_tasks: tasks/actions-runner-off.yml
       when: not (actions_runners | default(false) | bool)
-    - name: Remove what this worker no longer needs of a UPS
-      ansible.builtin.import_tasks: tasks/ups-off.yml
     - name: Pause the work of this worker while its UPS runs low
       ansible.builtin.import_tasks: tasks/ups.yml
       when: worker_ups_host | default('') != ''

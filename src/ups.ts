@@ -62,7 +62,7 @@ const ACTION = {
   UPS_UNMEASURED:
     'Read journalctl -u homelab-ups.service on the worker, then run homelab converge, which installs the guard again.',
   UPS_WORK_PAUSED:
-    'Nothing to do: the work goes on once the mains have been back for some minutes. To work on the battery all the same, run sudo systemctl stop homelab-ups.timer and start what you need.',
+    'Nothing to do: the work goes on once the mains have been back for some minutes. To work on the battery all the same, run sudo systemctl stop homelab-ups.timer, start what you need, and start that timer again when you are done.',
   UPS_ON_BATTERY: 'Nothing to do: the work pauses before the battery is empty.',
   HARDWARE_UPS_UNREACHABLE:
     'Check the USB cable between the UPS and the worker it is plugged into, and that this worker is up and reachable over the tailnet. On that worker, journalctl -u nut-driver@ups.service names the fault.',
@@ -81,7 +81,7 @@ function findings({ ups, unseenSeconds, state }: Report) {
       'UPS_WORK_PAUSED',
       'the battery ran low, so the agents, CI jobs and containers stand still',
     ]);
-  else if (says('OB'))
+  else if (says('OB') || says('DISCHRG'))
     found.push(['UPS_ON_BATTERY', 'the mains are out and the work goes on']);
   if (!ups && unseenSeconds >= silentSeconds)
     found.push([

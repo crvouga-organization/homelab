@@ -43,6 +43,7 @@ class ConnectivityWatchdog(unittest.TestCase):
         self.uptime.write_text('3600 0\n')
         self.dpkg_lock = self.root / 'lock-frontend'
         self.dpkg_lock.touch()
+        self.ups = self.root / 'ups.json'
 
     def executable(self, name, text):
         path = self.root / name
@@ -66,6 +67,8 @@ class ConnectivityWatchdog(unittest.TestCase):
                 '--lan-ssh-minutes', '5',
                 '--nft', str(self.nft),
                 '--uptime', str(self.uptime),
+                '--ups-status', str(self.ups),
+                '--ups-silent-minutes', '10',
                 '--dpkg-lock', str(self.dpkg_lock),
                 *([] if now is None else ['--now', str(now)]),
                 '--tailscale-status-command', str(self.tailscale),
@@ -161,6 +164,28 @@ class ConnectivityWatchdog(unittest.TestCase):
         self.invoke(OFFLINE, now=2_860)
         self.assertEqual(self.actions(), 'reboot\n')
 
+    def test_a_worker_on_the_battery_of_its_ups_is_not_rebooted(self):
+        """The router is out too, and a start would run all the work once more."""
+        for state in [{'battery': 1}, {'paused': {'since': 1}, 'mains': 2}]:
+            with self.subTest(state=state):
+                self.state.write_text('{"firstOfflineAt": 0}')
+                self.ups.write_text(json.dumps({'sampledAt': time.time(), 'state': state}))
+                result = self.invoke(OFFLINE, now=2_000)
+                self.assertIn('running on a UPS battery, deferring reboot', result.stdout)
+                self.assertNotIn('reboot', self.actions())
+
+    def test_a_ups_on_the_mains_or_a_guard_that_no_longer_runs_defers_nothing(self):
+        now = time.time()
+        for said in [{'sampledAt': now, 'state': {}}, {'sampledAt': now, 'state': {'unseen': 1}},
+                     {'sampledAt': now - 601, 'state': {'battery': 1}}, {'state': {'battery': 1}}, {'sampledAt': now}, None]:
+            with self.subTest(said=said):
+                self.log.unlink(missing_ok=True)
+                self.state.write_text('{"firstOfflineAt": 0}')
+                self.ups.write_text(json.dumps(said))
+                self.invoke(OFFLINE, now=2_000)
+                self.assertIn('reboot', self.actions())
+                (self.root / 'reboots.json').unlink()
+
     def test_reboot_waits_for_minimum_uptime_and_skips_a_container(self):
         self.invoke(OFFLINE, now=1_000)
         self.uptime.write_text('60 0\n')
@@ -198,7 +223,7 @@ class ConnectivityWatchdog(unittest.TestCase):
         arguments = ['watchdog', '--state', str(self.state), '--restart-after-minutes', '5',
                      '--reboot-after-minutes', '30', '--reboots', str(self.root / 'reboots.json'),
                      '--reboot-backoff-max-minutes', '1440', '--min-uptime-minutes', '60',
-                     '--lan-ssh-minutes', '5', '--now', '600', '--tailscale-status-command', 'tailscale',
+                     '--lan-ssh-minutes', '5', '--ups-silent-minutes', '10', '--now', '600', '--tailscale-status-command', 'tailscale',
                      '--systemctl', 'systemctl', '--ip-command', 'ip', '--nft', 'nft']
         with patch.object(watchdog.subprocess, 'run', slowest), patch.object(watchdog.sys, 'argv', arguments):
             self.assertEqual(watchdog.main(), 0)

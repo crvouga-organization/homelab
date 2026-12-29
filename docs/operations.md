@@ -353,7 +353,11 @@ its battery. A package installation that is under way gets `installMinutes` to
 finish before the work stops.
 
 To work during a pause, run `sudo systemctl stop homelab-ups.timer` on the
-worker and start what you need. The next converge starts the guard again.
+worker and start what you need. When you are done, run `sudo systemctl start
+homelab-ups.timer`: only this guard starts the rest of the work again. A UPS
+that claims an outage while there is none ends its pause the same way as one
+that is gone: take `ups` off the workers in `fleet.json` and run `homelab
+converge`.
 
 ### Maintenance reboots
 

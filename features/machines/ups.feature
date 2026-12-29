@@ -51,6 +51,7 @@ Feature: A worker that runs on a UPS
       Examples:
         | case                         | says                                           | summary                                                                                               | remedy                             |
         | carries the worker           | OB DISCHRG, battery 80%, 1500 s left, load 31% | UPS_ON_BATTERY: the mains are out and the work goes on (battery 80%, 25 min left, load 31%)           | the work pauses before             |
+        | calls an outage discharging  | OL DISCHRG, battery 80%                        | UPS_ON_BATTERY: the mains are out and the work goes on (battery 80%)                                  | the work pauses before             |
         | wants a new battery          | OL RB, battery 100%                            | HARDWARE_UPS_BATTERY_WORN: it asks for a new battery (battery 100%)                                   | Replace the battery of the UPS     |
         | is overloaded                | OL OVER, load 108%                             | HARDWARE_UPS_OVERLOADED: it carries more than it can (load 108%)                                      | Plug machines into another outlet  |
         | does not answer any more     | nothing for 600 seconds                        | HARDWARE_UPS_UNREACHABLE: it has not answered for 10 minutes.                                         | Check the USB cable                |
