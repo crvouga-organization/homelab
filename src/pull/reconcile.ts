@@ -15,6 +15,8 @@ import { randomUUID } from 'node:crypto';
 import { atomicWriteFile } from './atomic-write';
 import { recordFaults, renewFaults } from './faults';
 import { z } from 'zod';
+import { forgetApply } from '../platform/ansible-receipt';
+import { BASELINE_RECEIPT } from '../platform/ubuntu-baseline';
 import { installWorkerPackages } from '../../bootstrap/worker-packages';
 import { idsOf } from '../../bootstrap/worker-renames';
 import { CheckSchema, cleanCheck, MAX_CONVERGENCE_CHECKS } from '../protocol';
@@ -620,9 +622,10 @@ const CONVERGE_FAILED: Check = {
   },
 };
 
-/** A converge that stopped before it could report may run on damaged tools or
- * packages, and nothing else looks at those again. So the next try installs
- * them anew, once for a deployment.
+/** What a converge failed on may be what a skipped baseline leaves broken, so
+ * the next try applies it in full. One that stopped before it could report may
+ * run on damaged tools or packages, and nothing else looks at those again: the
+ * next try installs them anew, once for a deployment.
  */
 async function recordConvergeFailure(
   { home }: ReconcileOptions,
@@ -631,6 +634,7 @@ async function recordConvergeFailure(
   silent: boolean
 ): Promise<number> {
   const attempts = await recordFailure(home, deploymentId, failedAt);
+  await forgetApply(BASELINE_RECEIPT, home);
   if (silent && attempts === 1)
     await rm(toolchainReadyPath(home), { force: true });
   return attempts;

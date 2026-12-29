@@ -50,6 +50,10 @@ export class MachinesWorld extends CommandWorld {
   verified = true;
   applied: ReceiptResult | undefined;
 
+  // The services of a worker's baseline that stopped, and whether it holds.
+  stopped = new Set<string>();
+  holds: boolean | undefined;
+
   // Tailscale on a worker: how its play ended, and whether it is logged in.
   tailscalePlay = { ok: true, stdout: '' };
   tailscaleRunning = true;

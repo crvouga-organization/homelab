@@ -67,6 +67,23 @@ Feature: Workers automatically pull the approved deployment from the bucket
       When worker "worker-one" reconciles at "2026-12-01T10:04:00.000Z"
       Then worker "worker-one" reported status "converged" for the current deployment
 
+    Scenario: After a converge that failed the next one applies the baseline in full
+      A baseline is skipped for up to a day while nothing it depends on changed.
+      What the converge failed on may be what that leaves broken.
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
+      And the baseline of worker "worker-one" was applied within the last day
+      And worker "worker-one" cannot converge
+      When worker "worker-one" reconciles
+      Then the next converge of worker "worker-one" applies the baseline in full
+
+    Scenario: After a converge that went well the baseline may be skipped
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
+      And the baseline of worker "worker-one" was applied within the last day
+      When worker "worker-one" reconciles
+      Then the next converge of worker "worker-one" may skip the baseline
+
     Scenario: A converge that stops before it reports has its tools and packages installed again, once
       A package that a power cut left empty stops the converge of every later
       revision, and bun links it from its cache without looking at it again.

@@ -4,11 +4,14 @@ import { convergeInferenceOrigin } from './inference-origin';
 import { workerVersion } from './t3/version';
 import { workerClientSettings } from './t3/client-settings';
 import { existsSync } from 'node:fs';
-import ubuntuPolicy from '../ansible/ubuntu/policy.json';
 import { workerReadiness } from './worker-readiness';
 import { runAnsible } from './platform/ansible';
 import { runAnsibleWithReceipt } from './platform/ansible-receipt';
-import { ubuntuBaseline } from './platform/ubuntu-baseline';
+import {
+  BASELINE_RECEIPT,
+  baselineServicesActive,
+  ubuntuBaseline,
+} from './platform/ubuntu-baseline';
 import {
   loadedT3Policy,
   stageT3Policy,
@@ -32,12 +35,7 @@ import {
   t3StartedAt,
   t3Unit,
 } from './platform/t3-service';
-import {
-  featuresCheck,
-  presentParts,
-  workerFeatures,
-  type WorkerFeatures,
-} from './worker-features';
+import { featuresCheck, presentParts, workerFeatures } from './worker-features';
 import { headlessCheck } from './platform/headless';
 import { toolchainChecks } from './toolchain-checks';
 import { userInfo } from 'node:os';
@@ -257,59 +255,11 @@ async function applyBaseline(
       }),
     },
     {
-      name: 'ubuntu-baseline',
+      name: BASELINE_RECEIPT,
       sources: [ubuntu, resolve(root, 'ansible/github')],
       force,
       verify: () => baselineServicesActive(run, features, runners, development),
     }
-  );
-}
-
-/** Cheap probe for what the baseline owns: system services and user timers. */
-async function baselineServicesActive(
-  run: Runner,
-  features: WorkerFeatures,
-  runners: boolean,
-  development: boolean
-): Promise<boolean> {
-  const helper = await run(['test', '-x', ubuntuPolicy.actionsRunner.helper]);
-  const runner = await run([
-    'test',
-    '-x',
-    `${ubuntuPolicy.actionsRunner.root}/install/run.sh`,
-  ]);
-  if (helper.ok !== runners || runner.ok !== runners) return false;
-  if (
-    runners &&
-    !(await run(['test', '-f', '/etc/systemd/system/homelabci.slice'])).ok
-  )
-    return false;
-  const system = await run([
-    'systemctl',
-    'is-active',
-    '--quiet',
-    'ssh.service',
-    'tailscaled.service',
-    'homelab-worker-pull.timer',
-    ...(features.containers ? ['docker.service'] : []),
-  ]);
-  if (!system.ok) return false;
-  if (features.containers) {
-    const image = await run([
-      'docker',
-      'image',
-      'inspect',
-      '--format',
-      '{{.Id}}',
-      ubuntuPolicy.dockerSmokeTest.image,
-    ]);
-    if (!image.ok) return false;
-  }
-  const timerActive = async (name: string) =>
-    (await run(['systemctl', '--user', 'is-active', '--quiet', name])).ok;
-  return (
-    (await timerActive('personal-worker-auth.timer')) &&
-    (await timerActive('personal-worker-github.timer')) === development
   );
 }
 

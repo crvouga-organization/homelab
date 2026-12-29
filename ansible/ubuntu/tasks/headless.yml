@@ -18,6 +18,7 @@
 # or pinned is marked manually installed and stays; apt simulates the rest
 # and the same refusal applies before anything is removed.
 # worker:headless measures the result.
+# One of the two is enough, and that is what systemctl answers for several.
 - name: Require the routes that reach the worker before removing the desktop
   ansible.builtin.command:
     argv: [systemctl, is-active, --quiet, ssh.service, tailscaled.service]
