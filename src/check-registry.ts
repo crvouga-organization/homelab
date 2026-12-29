@@ -494,6 +494,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'worker:capacity:*':
     'A worker meets one capacity floor (load, memory, disk, inodes).',
   'worker:clock': 'The worker keeps its clock on network time.',
+  'worker:clock-battery':
+    'The battery of a physical worker keeps its clock while there is no power.',
   'worker:clock-offset':
     "The worker's clock is within the offset the Ubuntu policy allows of the manager's.",
   'worker:credential-renewal': 'Worker credential renewal timer is active.',
@@ -629,6 +631,7 @@ export const ADVISORY_CHECKS = [
   'tailscale:leftover',
   'ubuntu:disk-gc',
   'worker:auto-park',
+  'worker:clock-battery',
   'worker:idle',
   'worker:kernel',
   'worker:outbound-dns',

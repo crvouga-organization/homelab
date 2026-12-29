@@ -112,6 +112,18 @@ Feature: What is measured on a worker
       And the summary of the check "worker:power-loss-recovery" mentions "It runs 1.04 now"
       And the remedy of the check "worker:power-loss-recovery" mentions '"firmware":"1.04"'
 
+    Scenario: A recorded test is known to the checks of the recovery and of the clock battery
+      Given the firmware of the worker is version "1.03" of "Example Megatrends"
+      And fleet.json records a power-loss test of the worker on "2026-12-28" with firmware "1.03"
+      And the command "sudo -n journalctl --quiet --output=cat" prints:
+        """
+        rtc_cmos 00:01: setting system clock to 1970-01-01T00:07:41 UTC (461)
+        rtc_cmos 00:01: setting system clock to 2026-12-28T08:00:00 UTC (1798444800)
+        """
+      When the host of that worker is checked
+      Then the check "worker:power-loss-recovery" passes
+      And the check "worker:clock-battery" passes
+
     Scenario: The boot loader of a Mac is not its firmware, and its updates ask for no other test
       Given the firmware of the worker is version "2026.10-1" of "U-Boot"
       And fleet.json records a power-loss test of the worker on "2026-12-28" with firmware "2025.10-1"
@@ -553,6 +565,7 @@ Feature: What is measured on a worker
         | worker:credential-renewal   |
         | worker:service-recovery     |
         | worker:power-loss-recovery  |
+        | worker:clock-battery        |
         | worker:wifi-powersave       |
         | worker:egress               |
         | worker:unattended-recovery  |

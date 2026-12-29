@@ -111,6 +111,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
       'A unit that failed or never stays up is the operator’s to repair or to disable; converge starts only the units homelab installs.',
   },
   { pattern: 'worker:power-loss-recovery', repair: 'power' },
+  {
+    pattern: 'worker:clock-battery',
+    manual:
+      'Only hands replace the battery on a mainboard. A test then shows that the worker comes back after an outage.',
+  },
   { pattern: 'worker:wifi-powersave', repair: 'power' },
   { pattern: 'worker:performance', repair: 'power' },
   {
