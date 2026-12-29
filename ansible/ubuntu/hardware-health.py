@@ -172,6 +172,7 @@ def main():
             status = json.loads(path.read_text())
             reading['guardStale'] = not 0 <= time.time() - status['sampledAt'] <= 90
             reading['overBudget'] = status['overBudget']
+            reading['coolingRiseC'] = status.get('coolingRiseC')
             disks = list(status['drives'].values())
             reading['unsafeDelta'] = sum(d.get('unsafeDelta', 0) for d in disks)
             reading['dailyGB'] = sum(d.get('gbPerDay', 0) for d in disks) if any(

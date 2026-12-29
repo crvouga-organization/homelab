@@ -6,12 +6,13 @@ import { notApplicable } from './worker-features';
 import type { Check, Runner } from './types';
 
 const id = 'worker:hardware-health';
-const thermal = policy.longevity.thermal;
+const { cooling, thermal } = policy.longevity;
 
 const Reading = GpuReading.extend({
   guardStale: z.boolean().optional(),
   overBudget: z.boolean().optional(),
   unsafeDelta: z.number().int().nonnegative().optional(),
+  coolingRiseC: z.number().finite().nullish(),
   dailyGB: z.number().nonnegative().nullish(),
   wearDays: z.number().int().nonnegative().nullish(),
   cpuMaxC: z.number().finite().nullable(),
@@ -83,12 +84,17 @@ function evaluateHardware(reading: Telemetry): Check {
       `HARDWARE_MEMORY_ECC_CORRECTED (${reading.edacCorrectable} correctable)`
     );
 
-  addStorageWarnings(reading, warning);
+  addTrendWarnings(reading, warning);
   return verdict(reading, failing, warning);
 }
 
-function addStorageWarnings(reading: Telemetry, warning: string[]) {
+/** What the longevity service sees over days and weeks. */
+function addTrendWarnings(reading: Telemetry, warning: string[]) {
   if (reading.guardStale) warning.push('HARDWARE_GUARD_STALE');
+  if (reading.coolingRiseC != null && reading.coolingRiseC >= cooling.warmerC)
+    warning.push(
+      `HARDWARE_COOLING_WORSE (CPU ${reading.coolingRiseC}°C warmer than in its best week, at the same power)`
+    );
   if (reading.overBudget) warning.push('DRIVE_WRITE_BUDGET_EXCEEDED');
   if (reading.unsafeDelta)
     warning.push(

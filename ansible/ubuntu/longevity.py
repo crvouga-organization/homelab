@@ -5,12 +5,17 @@ import os
 from pathlib import Path
 import re
 import runpy
+import statistics
 import subprocess
 import time
 
 STATE = Path('/var/lib/homelab-longevity')
 REPORT = Path('/run/homelab-longevity/status.json')
+# The energy the processor has used, on AMD as well. Only root may read it.
+ENERGY = Path('/sys/class/powercap/intel-rapl:0')
+HOUR = 3600
 DAY = 86400
+WEEK = 7 * DAY
 
 
 def save(path, data, mode):
@@ -63,6 +68,60 @@ def trend(history, now, log):
     return rows, summary
 
 
+def energy():
+    """The counter of the CPU's energy in microjoules, and where it starts over."""
+    try:
+        return [int((ENERGY / name).read_text()) for name in ('energy_uj', 'max_energy_range_uj')]
+    except (OSError, ValueError):
+        return None
+
+
+def measure(before, now, counter, celsius):
+    """Adds the time since the last sample to its hour.
+
+    Returns what the next sample needs, and the hour that ended with this one:
+    its average watts and degrees, once it was measured for fifty minutes.
+    """
+    used, span = counter
+    hour = {k: before.get(k, 0) for k in ('seconds', 'joules', 'degrees')}
+    ended = None
+    if before.get('hour') != now // HOUR:
+        if hour['seconds'] >= 3000:
+            ended = hour['joules'] / hour['seconds'], hour['degrees'] / hour['seconds']
+        hour = dict.fromkeys(hour, 0)
+    passed = now - before.get('at', 0)
+    if 0 < passed <= 120:
+        hour['seconds'] += passed
+        hour['joules'] += (used - before['used']) % span / 1e6
+        hour['degrees'] += celsius * passed
+    return dict(hour, hour=now // HOUR, at=now, used=used), ended
+
+
+def remember(weeks, now, watts, celsius):
+    """Keeps an hour's temperature by week and by power, in steps of two watts."""
+    for week in [week for week in weeks if int(week) < now // WEEK - 53]:
+        del weeks[week]
+    powers = weeks.setdefault(str(now // WEEK), {})
+    powers.setdefault(str(round(watts / 2) * 2), []).append(round(celsius, 1))
+
+
+def warmer(weeks, now, needed):
+    """How much warmer than in its best week half of last week's hours were at least.
+
+    Work makes a CPU warmer too, so an hour is only held against those at the
+    same power, in the earlier week in which that was coolest for six hours.
+    None when fewer than `needed` hours have something to compare with.
+    """
+    last = now // WEEK - 1
+    rises = []
+    for step, hours in weeks.get(str(last), {}).items():
+        before = [statistics.median(powers[step]) for week, powers in weeks.items()
+                  if int(week) < last and len(powers.get(step, [])) >= 6]
+        if before:
+            rises += [celsius - min(before) for celsius in hours]
+    return round(statistics.median(rises), 1) if len(rises) >= needed else None
+
+
 def drives(now, history):
     summaries = {}
     for device in Path('/dev').glob('nvme*'):
@@ -106,7 +165,14 @@ def main():
         last = now
     over = any(d.get('days', 0) >= 7 and d.get('gbPerDay', 0) > d.get('budgetGbPerDay', float('inf'))
                for d in disks.values())
+    cooling, weeks, counter = {}, read(STATE / 'cooling.json'), energy()
+    if counter and reading['cpuMaxC'] is not None:
+        cooling, ended = measure(previous.get('cooling', {}), now, counter, reading['cpuMaxC'])
+        if ended:
+            remember(weeks, now, *ended)
+            save(STATE / 'cooling.json', weeks, 0o600)
     report = dict(levels=levels, drives=disks, overBudget=over, smartAt=last,
+                  cooling=cooling, coolingRiseC=warmer(weeks, now, policy['cooling']['comparedHours']),
                   sampledAt=now, temperatures={k: v for k, v in reading.items() if k.endswith('MaxC')})
     save(REPORT, report, 0o644)
     if levels != previous.get('levels', {}) or over != previous.get('overBudget', False):
