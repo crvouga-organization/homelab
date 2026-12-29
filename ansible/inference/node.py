@@ -227,7 +227,9 @@ class Node:
                             if name in GGUF:
                                 paths[name] = artifacts.fetch(base, self.progress(model, pin))
                             elif name in cuda_engine.ENGINES:
-                                paths[name] = cuda_engine.validate_checkpoint(pin["huggingface"])
+                                checkpoint = cuda_engine.validate_checkpoint(pin["huggingface"])
+                                cuda_engine.discard_damaged(checkpoint)
+                                paths[name] = checkpoint
                             else:
                                 paths[name] = variants.fetch(pin["variants"][name])
                         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
