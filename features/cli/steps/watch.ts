@@ -36,6 +36,8 @@ const watch = part(() => ({
   /** What the receiver took: it answered 200. */
   taken: [] as Received[],
   answer: 200,
+  /** What it answers a warning, when that is something else. */
+  warningAnswer: undefined as number | undefined,
   store: undefined as WatchStore | null | undefined,
   nodes: [] as NodeReport[],
   revision: null as WatchedRevision | null | 'unreadable',
@@ -76,10 +78,11 @@ Given(
           body: await request.text(),
         };
         state.received.push(entry);
-        if (state.answer === 200) state.taken.push(entry);
-        return new Response('PRIVATE receiver answer', {
-          status: state.answer,
-        });
+        const status = entry.body.includes('"event":"warning"')
+          ? (state.warningAnswer ?? state.answer)
+          : state.answer;
+        if (status === 200) state.taken.push(entry);
+        return new Response('PRIVATE receiver answer', { status });
       },
     });
     world.defer(() => server.stop(true));
@@ -171,13 +174,31 @@ Given('check sees every worker ready', (world) => {
   watch(world).nodes = nodes({ 'worker-a': '', 'worker-b': '' });
 });
 
-function sent(text: string): { event: string; node: string; checks: string } {
-  const { event, node, checks } = JSON.parse(text) as {
+function sent(text: string) {
+  const { event, node, checks, codes } = JSON.parse(text) as {
     event: string;
     node: string;
     checks: string[];
+    codes?: string[];
   };
-  return { event, node, checks: checks.join(', ') };
+  return {
+    event,
+    node,
+    checks: checks.join(', '),
+    codes: (codes ?? []).join(', '),
+  };
+}
+
+/** Compares what was sent in the columns the table has. */
+function expectSent(entries: Received[], table: DataTable): void {
+  const rows = table.hashes();
+  const columns = Object.keys(rows[0]!) as (keyof ReturnType<typeof sent>)[];
+  expect(
+    entries.map(({ body }) => {
+      const entry = sent(body);
+      return Object.fromEntries(columns.map((name) => [name, entry[name]]));
+    })
+  ).toEqual(rows);
 }
 
 async function run(world: CliWorld, test: boolean, at: string) {
@@ -232,6 +253,65 @@ When(
 Given('the webhook receiver answers {int}', (world, answer: number) => {
   watch(world).answer = answer;
 });
+
+Given(
+  'the webhook receiver answers a warning with {int}',
+  (world, answer: number) => {
+    watch(world).warningAnswer = answer;
+  }
+);
+
+/** Checks with what they say, as `check CODE, CODE; check CODE`. */
+const saying = (written: string, status: Check['status']): Check[] =>
+  written
+    .split(';')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const [id, ...codes] = entry.split(' ');
+      return {
+        id: id!,
+        status,
+        summary: codes.map((code) => `${code} PRIVATE detail`).join('; '),
+      };
+    });
+
+const condition = (node: string, fails: string, warns: string): NodeReport => ({
+  node,
+  checks: [...saying(fails, 'fail'), ...saying(warns, 'warn')],
+});
+
+Given(
+  'the optional check {string} fails on {string}',
+  (world, id: string, node: string) => {
+    const checks: Check[] = [
+      { id, status: 'fail', required: false, summary: 'too large' },
+    ];
+    watch(world).nodes = [{ node, checks }];
+  }
+);
+
+When(
+  'the watcher runs at these times, while {string} is as follows:',
+  async (world, node: string, table: DataTable) => {
+    for (const { time, warns, fails } of table.hashes()) {
+      watch(world).nodes = [condition(node, fails!, warns!)];
+      await run(world, false, time!);
+    }
+  }
+);
+
+Given(
+  'the watcher ran while {string} failed {string} and warned {string}',
+  async (world, node: string, fails: string, warns: string) => {
+    watch(world).nodes = [condition(node, fails, warns)];
+    await run(world, false, '2026-11-11T00:00:00Z');
+  }
+);
+
+When('the watcher runs again', (world) =>
+  run(world, false, '2026-11-11T00:15:00Z')
+);
 Then(/^the webhook took (\d+) notifications?$/, (world, count: string) => {
   expect(watch(world).taken).toHaveLength(Number(count));
 });
@@ -245,7 +325,7 @@ Then(
       checks: string;
     }[];
     const took = watch(world).taken.map((entry) => sent(entry.body));
-    expect(took.slice(-rows.length)).toEqual(rows);
+    expectSent(watch(world).taken.slice(-rows.length), table);
     expect(took.filter(({ event }) => event === rows[0]!.event)).toHaveLength(
       1
     );
@@ -256,11 +336,13 @@ Then(/^the receiver got (\d+) notifications?$/, (world, count: string) => {
   expect(watch(world).received).toHaveLength(Number(count));
 });
 
-Then('the webhook receiver got, in order:', (world, table: DataTable) => {
-  expect(watch(world).received.map((entry) => sent(entry.body))).toEqual(
-    table.hashes() as { event: string; node: string; checks: string }[]
-  );
-});
+Then('the webhook receiver got, in order:', (world, table: DataTable) =>
+  expectSent(watch(world).received, table)
+);
+
+Then('the webhook took, in order:', (world, table: DataTable) =>
+  expectSent(watch(world).taken, table)
+);
 
 Then('the ntfy receiver got the text {string}', (world, text: string) => {
   expect(watch(world).received.map((entry) => entry.body)).toEqual([text]);
