@@ -20,9 +20,16 @@ Feature: A cold worker has a bounded installation budget and a clear timeout
     And the remedy of the check contains "snapshot connectivity"
     And the baseline report contains no "PRIVATE_SENTINEL"
 
-  Scenario: A playbook error remains distinct from a deadline
-    Given every other command fails saying PRIVATE_SENTINEL
+  Scenario Outline: A playbook that stopped on <stop> is reported as <code>
+    Given every other command fails printing FAILED! msg: <stop>; PRIVATE_SENTINEL
     When the Ubuntu baseline is applied
     Then the check fails
-    And the summary of the check is "UBUNTU_BASELINE_INCOMPLETE"
+    And the summary of the check is "<code>"
+    And the remedy of the check contains "<remedy>"
     And the baseline report contains no "PRIVATE_SENTINEL"
+
+    Examples:
+      | stop               | code                       | remedy                                    |
+      | APT_LOCK_CONTENDED | APT_LOCK_CONTENDED         | the first update of a new machine         |
+      | APT_STATE_BROKEN   | APT_STATE_BROKEN           | sudo dpkg --audit                         |
+      | a failed task      | UBUNTU_BASELINE_INCOMPLETE | to see the task that stops                |

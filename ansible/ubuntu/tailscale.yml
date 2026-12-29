@@ -14,6 +14,8 @@
       ansible.builtin.import_tasks: tasks/release.yml
     - name: Repair any interrupted dpkg state before inspecting or upgrading Tailscale
       ansible.builtin.import_tasks: tasks/dpkg.yml
+      vars:
+        apt_idle_seconds: '{{ aptLockTimeoutSeconds }}'
     - name: Inspect installed packages before possible network interruption
       ansible.builtin.package_facts:
         manager: apt

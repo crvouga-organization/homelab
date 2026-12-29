@@ -115,6 +115,9 @@ The tracked test covers:
   server's state database. After an unclean power cycle on the same disk,
   the loopback API answers on a new boot, the production readiness probe
   records a time within the declared boot limit, and T3 state is preserved.
+- With `runtime`, a package installation of somebody else, which holds the lock.
+  The package step of the baseline goes on once it ends, and stops with
+  `APT_LOCK_CONTENDED` when it does not, without ending it.
 - With `runtime` (`job_fixture.py`), jobs no agent started. The kernel ends one
   over SSH that outgrows its limit, and its session goes on. A container and a
   step of `docker build` run in the slice of the Docker engine, with the score

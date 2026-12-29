@@ -1,10 +1,13 @@
+import {
+  PACKAGE_STOPS,
+  stoppedOn,
+  type PlayStops,
+} from './platform/play-stops';
 import type { Check } from './types';
 
-/** The codes ansible/ubuntu/tailscale.yml stops on in its own assertions,
- * with what the operator does about each. The play's output is read for
- * these codes only, never reported.
- */
-const PLAY_STOPS: Record<string, string> = {
+/** What ansible/ubuntu/tailscale.yml stops on. */
+const PLAY_STOPS: PlayStops = {
+  ...PACKAGE_STOPS,
   TAILSCALE_UPGRADE_PENDING:
     'Tailscale on this worker is older than its pin, and a converge never upgrades an active VPN. Run homelab converge --maintenance-reboot: it upgrades Tailscale to the pin in a detached unit on the worker and waits for the worker to answer again.',
   TAILSCALE_SOURCE_OWNER_CONFLICT:
@@ -25,16 +28,8 @@ export async function tailscaleConfiguration(
 ): Promise<Check> {
   const id = 'tailscale:configuration';
   if (play.ok) return { id, status: 'pass', summary: PASSED };
-  const code = Object.keys(PLAY_STOPS).find((name) =>
-    play.stdout.includes(name)
-  );
-  if (code)
-    return {
-      id,
-      status: 'fail',
-      summary: code,
-      remedy: { action: PLAY_STOPS[code]! },
-    };
+  const stop = stoppedOn(PLAY_STOPS, id, play);
+  if (stop) return stop;
   if (!(await running().catch(() => false)))
     return {
       id,

@@ -1,7 +1,12 @@
 import policy from '../../ansible/ubuntu/policy.json';
 import type { Check, CommandOptions, Runner } from '../types';
 import type { WorkerFeatures } from '../worker-features';
-import { runAnsibleWithReceipt, type Receipt } from './ansible-receipt';
+import {
+  runAnsibleWithReceipt,
+  type Receipt,
+  type ReceiptResult,
+} from './ansible-receipt';
+import { PACKAGE_STOPS, stoppedOn } from './play-stops';
 
 /** The name of the receipt a worker's baseline leaves. */
 export const BASELINE_RECEIPT = 'ubuntu-baseline';
@@ -22,33 +27,47 @@ export async function ubuntuBaseline(
     { ...options, timeoutMs: 30 * 60_000 },
     receipt
   );
-  const summary = result.ok
-    ? result.cached
-      ? 'Ubuntu baseline unchanged since its last successful apply and its services are active (re-applied in full at least daily).'
-      : 'Ubuntu baseline tasks completed, including always-on service recovery; effective boot/session policies require separate verification.'
-    : result.reason === 'timeout'
-      ? 'UBUNTU_BASELINE_TIMEOUT'
-      : 'UBUNTU_BASELINE_INCOMPLETE';
   return {
     cached: result.cached,
-    checks: [
-      {
-        id: 'ubuntu:baseline',
-        status: result.ok ? 'pass' : 'fail',
-        summary,
-        ...(result.ok && result.cached ? { reused: 'receipt' as const } : {}),
-        ...(result.reason === 'timeout'
-          ? {
-              remedy: {
-                action:
-                  'The Ubuntu baseline reached its bounded installation deadline. Check snapshot connectivity and package-manager activity, then run homelab converge.',
-                command: 'homelab converge',
-              },
-            }
-          : {}),
-      },
-    ],
+    checks: [result.ok ? applied(result) : stopped(result)],
   };
+}
+
+const id = 'ubuntu:baseline';
+
+const applied = ({ cached }: ReceiptResult): Check => ({
+  id,
+  status: 'pass',
+  summary: cached
+    ? 'Ubuntu baseline unchanged since its last successful apply and its services are active (re-applied in full at least daily).'
+    : 'Ubuntu baseline tasks completed, including always-on service recovery; effective boot/session policies require separate verification.',
+  ...(cached ? { reused: 'receipt' as const } : {}),
+});
+
+function stopped(result: ReceiptResult): Check {
+  if (result.reason === 'timeout')
+    return {
+      id,
+      status: 'fail',
+      summary: 'UBUNTU_BASELINE_TIMEOUT',
+      remedy: {
+        action:
+          'The Ubuntu baseline reached its bounded installation deadline. Check snapshot connectivity and package-manager activity, then run homelab converge.',
+        command: 'homelab converge',
+      },
+    };
+  return (
+    stoppedOn(PACKAGE_STOPS, id, result) ?? {
+      id,
+      status: 'fail',
+      summary: 'UBUNTU_BASELINE_INCOMPLETE',
+      remedy: {
+        action:
+          'The Ubuntu baseline stopped before its end. Run homelab converge again; when it repeats, apply ansible/ubuntu/baseline.yml of the approved revision on the worker to see the task that stops.',
+        command: 'homelab converge',
+      },
+    }
+  );
 }
 
 /** Cheap probe for what the baseline owns: system services and user timers. The
