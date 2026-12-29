@@ -337,6 +337,9 @@ outage](#test-that-a-worker-comes-back-after-an-outage) matters with a UPS too.
    { "id": "worker-two", "ups": "worker-one" }
    ```
 
+   The others ask it over the tailnet on TCP port 3493, which the access rules
+   of the tailnet have to allow between the workers.
+
 4. `worker:ups` now says what the battery holds. Pull the plug of the UPS out of
    the wall: the check warns with `UPS_ON_BATTERY`, and with `UPS_WORK_PAUSED`
    once the battery is low. Plug it in again and see the work go on.

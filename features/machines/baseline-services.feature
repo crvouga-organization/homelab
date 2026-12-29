@@ -25,3 +25,15 @@ Feature: A worker starts a service of its own that stopped
       | homelab-ups.timer            |
       | personal-worker-auth.timer   |
       | personal-worker-github.timer |
+
+  Scenario Outline: A worker without <part> does not miss <service>
+    Given the worker has no <part>
+    And the service "<service>" stopped
+    When the worker looks whether its baseline still holds
+    Then it does
+
+    Examples:
+      | part        | service                      |
+      | containers  | docker.service               |
+      | UPS         | homelab-ups.timer            |
+      | development | personal-worker-github.timer |
