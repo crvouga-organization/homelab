@@ -1084,11 +1084,13 @@ def cache_children(directory, cap, excluded, pressure, idle, now, dry_run):
     return freed
 
 
+# Each store with the tool that empties it and how. Without the tool's name,
+# `mise exec` would install every tool of the configuration first.
 STORES = {
-    'pnpm': ('.local/share/pnpm/store', ['pnpm', 'store', 'prune']),
-    'npm': ('.npm/_cacache', ['npm', 'cache', 'clean', '--force']),
-    'bun': ('.bun/install/cache', ['bun', 'pm', 'cache', 'rm']),
-    'uv': ('.cache/uv', ['uv', 'cache', 'prune']),
+    'pnpm': ('.local/share/pnpm/store', 'pnpm', ['pnpm', 'store', 'prune']),
+    'npm': ('.npm/_cacache', 'node', ['npm', 'cache', 'clean', '--force']),
+    'bun': ('.bun/install/cache', 'bun', ['bun', 'pm', 'cache', 'rm']),
+    'uv': ('.cache/uv', 'uv', ['uv', 'cache', 'prune']),
 }
 
 
@@ -1120,7 +1122,7 @@ def pnpm_stores(args, home, root, prune):
     if package_operation_active():
         return dict.fromkeys(generations, 'busy')
     generations = dict.fromkeys(generations, 'unsupported')
-    candidates = [[args.mise, 'exec', '--', 'pnpm']] if args.mise else []
+    candidates = [[args.mise, 'exec', 'pnpm', '--', 'pnpm']] if args.mise else []
     for folder in sorted(Path(home, '.local/share/mise/installs/pnpm').glob('*')):
         if not folder.is_symlink() and re.fullmatch(r'[0-9]+(?:\.[0-9]+){2}', folder.name):
             candidates.extend([[str(exe)] for exe in [folder / 'pnpm', folder / 'bin/pnpm']
@@ -1264,7 +1266,8 @@ def prune_stores(args, home, pressure, short):
                 prefix = 'Library/pnpm/store/' if path.endswith('/Library/pnpm/store') else ''
                 generations.update({prefix + version: state for version, state in states.items()})
             elif (short if name in EMPTIED_STORES else pressure) or before > cap * MIB:
-                command([args.mise, 'exec', '--'] + STORES[name][1], args.dry_run, name + '_store')
+                _, tool, argv = STORES[name]
+                command([args.mise, 'exec', tool, '--'] + argv, args.dry_run, name + '_store')
             else:
                 continue
             freed += max(0, before - size_of(path))

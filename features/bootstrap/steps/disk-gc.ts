@@ -746,7 +746,9 @@ Then(
     const lines = readFileSync(collector(world).mise + '.log', 'utf8')
       .trim()
       .split('\n');
-    expect(lines.includes('exec -- ' + args)).toBe(verdict === 'ran');
+    expect(lines.some((line) => line.endsWith(' -- ' + args))).toBe(
+      verdict === 'ran'
+    );
   }
 );
 

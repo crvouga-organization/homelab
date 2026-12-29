@@ -46,6 +46,23 @@ export function run(args: string[], pauses: readonly number[] = []): void {
   }
 }
 
+/** Installs this checkout's packages. */
+export function installPackages(command = run): void {
+  command(
+    [
+      'mise',
+      'exec',
+      '--locked',
+      'bun',
+      '--',
+      'bun',
+      'install',
+      '--frozen-lockfile',
+    ],
+    RETRY_PAUSES_SECONDS
+  );
+}
+
 export async function syncTools(
   observe: (phase: SetupPhase) => void = () => {},
   worker = false,
@@ -98,18 +115,7 @@ if (import.meta.main) {
     if (!process.argv.includes('--tools-only')) {
       phase = 'dependencies';
       report(phase, 'running');
-      run(
-        [
-          'mise',
-          'exec',
-          '--locked',
-          '--',
-          'bun',
-          'install',
-          '--frozen-lockfile',
-        ],
-        RETRY_PAUSES_SECONDS
-      );
+      installPackages();
     }
     report(phase, 'passed');
   } catch (error) {
@@ -124,6 +130,6 @@ if (import.meta.main) {
     'Shared toolchain installed globally. Reopen terminals/editors, or refresh this terminal with: exec "$SHELL" -l (Unix).'
   );
   console.log(
-    'Verify: mise exec -- bun bootstrap/doctor.ts (add --docker to require a running Docker engine).'
+    'Verify: mise exec bun -- bun bootstrap/doctor.ts (add --docker to require a running Docker engine).'
   );
 }

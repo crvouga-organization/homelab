@@ -420,6 +420,22 @@ Then('only these files run such a command:', (world, table: DataTable) => {
   expect(world.found).toEqual(table.list().sort());
 });
 
+/** `mise exec -- COMMAND` in a script, or its arguments in a list. */
+const NAMELESS =
+  /\bmise\b['"]?,?\s+['"]?exec['"]?,?\s+(?:['"]?--locked['"]?,?\s+)?['"]?--['"]?[\s,\]]/;
+
+When(
+  'every tracked file is searched for a "mise exec" that names no tool',
+  async (world) => {
+    const sources = (await tracked()).filter(
+      ([path]) => !path.startsWith('features/')
+    );
+    world.found = sources
+      .filter(([, text]) => NAMELESS.test(text))
+      .map(([path]) => path);
+  }
+);
+
 // ── Pins ─────────────────────────────────────────────────────────────────
 
 const pin = (name: string): string | undefined =>
