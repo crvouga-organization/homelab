@@ -23,12 +23,17 @@ class QuietPolicySafety(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.patch = patch.object(quiet, 'Path', lambda p: self.root / str(p).lstrip('/'))
+        self.patch = patch.object(quiet, 'Path', self.inside)
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.put('/sys/class/dmi/id/product_name', 'MS-A2')
         self.put('/proc/cpuinfo', 'AMD Ryzen 9 9955HX')
+        self.inside(quiet.HELD).parent.mkdir(parents=True)
         self.domain(0)
+
+    def inside(self, name):
+        path = Path(name)
+        return path if path.is_relative_to(self.root) else self.root / str(name).lstrip('/')
 
     def put(self, name, value, mode=None):
         p = self.root / name.lstrip('/')
@@ -171,6 +176,10 @@ class QuietPolicySafety(unittest.TestCase):
         self.put(base + 'scaling_governor', 'ondemand')
         self.put(base + 'boost', boost, mode=0o644)
         self.put(base + 'scaling_boost_frequencies', '3504000')
+        # The performance cores of an M2 Max.
+        self.put(base + 'scaling_available_frequencies', '702000 1788000 2184000 2388000 2592000 2988000 3264000 ')
+        self.put(base + 'cpuinfo_min_freq', '702000')
+        self.put(base + 'scaling_max_freq', '3264000')
 
     def test_apple_uses_schedutil_disables_boost_and_leaves_fans_to_firmware(self):
         self.apple_domain(boost='1')
@@ -179,22 +188,96 @@ class QuietPolicySafety(unittest.TestCase):
         self.put('/sys/class/hwmon/hwmon2/fan1_max', '3500')
         writes = quiet.desired('apple')
         self.assertEqual([(path.name, value) for path, value, _ in writes],
-                         [('scaling_governor', 'schedutil'), ('boost', '0')])
+                         [('scaling_governor', 'schedutil'), ('boost', '0'), ('scaling_max_freq', '3264000')])
+
+    def main(self, *arguments):
+        with patch.object(sys, 'argv', ['quiet-cpu.py', *arguments]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            quiet.main()
+        return out.getvalue().strip()
+
+    def clock(self, index=0):
+        return int((self.root / f'sys/devices/system/cpu/cpufreq/policy{index}/scaling_max_freq').read_text())
 
     def test_apple_main_inspect_detects_drift_and_convergence(self):
         self.apple_domain(boost='1')
-        with patch.object(sys, 'argv', ['quiet-cpu.py', 'apple', '--inspect']), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            quiet.main()
-        self.assertEqual(out.getvalue().strip(), 'drift')
-        with patch.object(sys, 'argv', ['quiet-cpu.py', 'apple']), \
-                contextlib.redirect_stdout(io.StringIO()):
-            quiet.main()
-        with patch.object(sys, 'argv', ['quiet-cpu.py', 'apple', '--inspect']), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            quiet.main()
-        self.assertEqual(out.getvalue().strip(), 'converged')
+        self.assertEqual(self.main('apple', '--inspect'), 'drift')
+        self.main('apple')
+        self.assertEqual(self.main('apple', '--inspect'), 'converged')
         self.assertEqual((self.root / 'sys/devices/system/cpu/cpufreq/policy0/boost').read_text(), '0')
+
+    def test_a_hot_worker_is_held_below_its_ceiling_and_gets_all_of_it_back(self):
+        self.domain(1)
+        self.main('amd')
+        for percent, clock in ((90, 2340000), (75, 1950000), (100, 2600000)):
+            self.assertTrue(quiet.hold(percent))
+            self.assertEqual((self.clock(), self.clock(1)), (clock, clock))
+        self.assertFalse(self.inside(quiet.HELD).exists())
+
+    def test_the_ceiling_of_a_hold_is_the_declared_one_however_often_it_is_set(self):
+        # Measured from the present clock, each restart of the guard would
+        # lower it further, and a crash would leave it there for good.
+        self.main('amd')
+        for _ in range(3):
+            quiet.hold(80)
+            self.main('amd')
+            self.assertEqual(self.clock(), 2080000)
+        quiet.hold(100)
+        self.assertEqual(self.clock(), 2600000)
+
+    def test_a_held_clock_is_no_drift_but_any_other_setting_is(self):
+        self.main('amd')
+        quiet.hold(80)
+        self.assertEqual(self.main('amd', '--inspect'), 'converged')
+        # The guard is just moving it.
+        clock = self.put('/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq', '2132000')
+        self.assertEqual(self.main('amd', '--inspect'), 'converged')
+        clock.write_text('3000000')
+        self.assertEqual(self.main('amd', '--inspect'), 'drift')
+        clock.write_text('2080000')
+        self.put('/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference', 'performance')
+        self.assertEqual(self.main('amd', '--inspect'), 'drift')
+        self.main('amd')
+        quiet.hold(100)
+        clock.write_text('2080000')
+        self.assertEqual(self.main('amd', '--inspect'), 'drift')
+
+    def test_a_hold_stops_at_the_lowest_clock_of_the_hardware(self):
+        self.main('amd')
+        quiet.hold(5)
+        self.assertEqual(self.clock(), 1219513)
+
+    def test_a_hold_takes_the_steps_of_the_hardware(self):
+        self.apple_domain(boost='0')
+        self.main('apple')
+        # 75% is 2448 MHz. The driver would take the step below by itself, and
+        # the check would then see a clock nobody asked for.
+        for percent, clock in ((75, 2388000), (5, 702000), (100, 3264000)):
+            quiet.hold(percent)
+            self.assertEqual(self.clock(), clock)
+
+    def test_intel_is_held_by_its_share_of_the_highest_performance(self):
+        self.intel_domain(min_perf='20')
+        self.main('intel')
+        share = self.root / 'sys/devices/system/cpu/intel_pstate/max_perf_pct'
+        for percent, expected in ((80, '60'), (10, '20'), (100, '75')):
+            quiet.hold(percent)
+            self.assertEqual(share.read_text(), expected)
+
+    def test_without_a_declared_ceiling_nothing_is_held(self):
+        # A virtual machine, or a worker after quiet-rollback.yml.
+        before = self.tree()
+        self.assertFalse(quiet.hold(80))
+        self.assertEqual(self.tree(), before)
+        # Nor does an old hold wait for the next ceiling.
+        self.put(quiet.HELD, '80')
+        self.assertFalse(quiet.hold(100))
+        self.assertFalse(self.inside(quiet.HELD).exists())
+
+    def test_the_guard_may_write_where_the_hold_is_recorded(self):
+        # Its unit leaves it this folder and no other one under /run.
+        guard = (SCRIPT.parent / 'pressure-guard.py').read_text()
+        self.assertIn(f"RUNTIME = Path('{Path(quiet.HELD).parent}')", guard)
 
 
 if __name__ == '__main__':

@@ -949,12 +949,13 @@
     content: |
       # Managed by personal converge.
       [Unit]
-      Description=Cool busy agents, rank jobs, report worker pressure and request settled worktree cleanup
+      Description=Slow a hot worker, rank jobs, report worker pressure and request settled worktree cleanup
       [Service]
       RuntimeDirectory=personal-fleet-pressure-guard
       # The asynchronous stop helper needs the saved quota until it restores it.
       RuntimeDirectoryPreserve=yes
       ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet-pressure-guard.py --marker /run/personal-fleet-pressure-guard/active --agent-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice/app-t3code.slice/app-t3code-agents.slice --app-tree /sys/fs/cgroup/user.slice/user-{{ development_uid }}.slice/user@{{ development_uid }}.service/app.slice --threshold {{ resourceSafety.pressureGuard.threshold }} --cpu-threshold {{ resourceSafety.pressureGuard.cpuThreshold }} --duration {{ resourceSafety.pressureGuard.duration }} --cooldown {{ resourceSafety.pressureGuard.cooldown }} --interval {{ resourceSafety.pressureGuard.interval }} --job-oom-score-adjust {{ resourceSafety.jobOomScoreAdjust }} --cooling '{{ resourceSafety.pressureGuard.cooling | to_json }}'
+      ExecStopPost=-/usr/bin/python3 -I -B /usr/local/lib/personal-fleet-pressure-guard.py --full-clock
       ExecStopPost=/usr/bin/rm -f /run/personal-fleet-pressure-guard/target /run/personal-fleet-pressure-guard/active
       ExecStopPost=-/usr/bin/systemctl --no-block restart personal-fleet-agent-cooling.service
       Restart=always

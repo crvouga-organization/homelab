@@ -25,6 +25,11 @@
       register: quiet_cpu_model
     - name: Inspect existing service owners
       ansible.builtin.service_facts:
+    # Without these the pressure guard leaves the clock of a hot worker alone.
+    - name: Forget the quiet frequency ceilings
+      ansible.builtin.file:
+        path: /run/homelab-quiet-cpu.json
+        state: absent
     - name: Restore MS-A2 policy ownership
       when:
         - quiet_driver.content is defined
