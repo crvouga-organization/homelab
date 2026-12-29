@@ -147,7 +147,7 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         with patch.object(A, 'capacity', return_value=hot):
             result = A.attempt(self.directory, POLICY, DEMAND, 'build', True, 0)
             self.assertFalse(self.directory.exists())
-            self.assertEqual(result['reasons'], ['cgroupPSI.cpu', 'cgroupPSI.memory', 'cgroupPSI.io'])
+            self.assertEqual(result['reasons'], ['cgroupPSI.memory', 'cgroupPSI.io'])
             full = A.attempt(self.directory, dict(POLICY, maxWaiting=0), DEMAND, 'test', False, 1)
             self.assertEqual(full['reasons'], ['queueFull'])
             with patch.object(A.time, 'monotonic', side_effect=[0, 0, 1]), \
@@ -194,6 +194,35 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         with self.assertRaises(ValueError):
             A.capacity(self.root, root, self.root / 'hwmon')
 
+    def test_slowed_agents_hold_back_only_jobs_under_their_limit_and_never_the_only_one(self):
+        # Read on a worker with 32 CPUs on 2026-12-28. It kept its agents at 8
+        # while it was warm, and they stalled 53% of the time. So did every
+        # cgroup above them, up to the one they share with a login over SSH.
+        root = self.root / 'groups'
+        for unit, limit, stall in (('user.slice', 'max', 53), ('user.slice/session-1.scope', 'max', 0),
+                                   ('user.slice/agents.slice', '800000', 53),
+                                   ('user.slice/agents.slice/tool.scope', 'max', 35)):
+            (root / unit).mkdir(parents=True)
+            for name, text in (('memory.high', 'max'), ('memory.max', 'max'), ('memory.current', '0'),
+                               ('memory.stat', 'active_file 0\ninactive_file 0\nslab_reclaimable 0'),
+                               ('cpu.max', limit + ' 100000'), ('cpu.pressure', f'some avg10=90\nfull avg10={stall}'),
+                               ('memory.pressure', 'some avg10=0'), ('io.pressure', 'some avg10=0 avg60=0')):
+                (root / unit / name).write_text(text)
+        (self.root / 'meminfo').write_text('MemAvailable: 8388608 kB')
+        (self.root / 'self').mkdir()
+        (self.root / 'pressure').mkdir()
+        for key in ('cpu', 'memory', 'io'):
+            (self.root / 'pressure' / key).write_text('some avg10=1 avg60=1')
+
+        def reasons(place, running):
+            (self.root / 'self/cgroup').write_text('0::/user.slice/' + place)
+            sample = dict(A.capacity(self.root, root, self.root / 'hwmon'), diskMiB=8192)
+            jobs = [dict(waiting=False, cpus=0, memoryMiB=0, diskMiB=0)] * running
+            return A.report(POLICY, sample, jobs, DEMAND)['reasons']
+
+        self.assertEqual(reasons('session-1.scope', running=1), [])
+        self.assertEqual(reasons('agents.slice/tool.scope', running=1), ['cgroupPSI.cpu'])
+        self.assertEqual(reasons('agents.slice/tool.scope', running=0), [])
 
     def test_ssh_job_protects_sibling_app_slice_and_recovers_despite_old_events(self):
         uid = os.getuid()
