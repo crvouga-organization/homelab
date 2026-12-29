@@ -122,19 +122,19 @@ apply and measure the same baseline across every non-container Ubuntu worker:
   to `driveHealth` and `longevity.thermal` in the policy. It surfaces non-zero
   NVMe unsafe shutdown counts, warns on fast projected NVMe wear
   (`warnDaysLeft`), high wear (`warnUsedPercent`), drive temperature at or above
-  65°C, or NVMe warning temperature time, and fails on critical warnings, failed
+  60°C, or NVMe warning temperature time, and fails on critical warnings, failed
   SMART status, media or sector errors, exhausted spare, critical temperature
-  time, temperature at or above 75°C, or worn-out drives.
+  time, temperature at or above 70°C, or worn-out drives.
 - **Hardware thermal, throttle and memory health (`worker:hardware-health`):**
   runs `/usr/local/lib/homelab-hardware-health.py` to read CPU, GPU, DIMM
   (`spd5118`/`jc42`), and NVMe composite (`temp1_input`) temperatures,
   Apple Silicon `macsmc_hwmon`/`macsmc-hwmon` temperatures mapped strictly by
   `temp*_label` (so NAND is never misclassified as CPU), deduplicated CPU
   thermal throttle counters (by `physical_package_id` / `core_id`), and EDAC
-  memory error counters. Warns at CPU 82°C, GPU 80°C, DIMM 70°C, NVMe 65°C,
+  memory error counters. Warns at CPU 80°C, GPU 80°C, DIMM 65°C, NVMe 60°C,
   thermal throttling, or correctable ECC errors (calibrated above steady 2.6 GHz
-  build peaks so alerts do not flap); fails at CPU 90°C, GPU 88°C, DIMM 80°C,
-  NVMe 75°C, or uncorrectable ECC errors.
+  build peaks so alerts do not flap); fails at CPU 85°C, GPU 85°C, DIMM 75°C,
+  NVMe 70°C, or uncorrectable ECC errors.
 - **CPU workload controls:** the manager's default placement limit and worker
   job admission defer new heavy work at 75°C. The [worker guard](ubuntu-sync.md#machine-policy-by-platform)
   throttles agent CPU at 75°C, tightens the limit at 82°C or after a minute
@@ -258,6 +258,32 @@ settings. On one MS-A2 memory reclaim flushed them within 5 s, and on the other
 the periodic flusher wrote them after about 30 s. It is not deployed, since it
 would only widen what a power loss takes. Output that need not survive belongs
 in the RAM-backed `/tmp`.
+
+## Temperature and write budgets
+
+Physical Ubuntu workers sample the existing sensors roughly every 15 seconds.
+Inspect `/run/homelab-longevity/status.json` for the latest readings, active
+limits and per-drive counters. Level 1 reduces agent CPU share, allows one
+automatic heavy job and halves inference slots (minimum one). Level 2 defers
+new cooperative jobs and inference, including targeted calls. Active requests
+can finish. A sensor must fall five degrees below its threshold to clear the
+level. The existing CPU and inference guards can intervene earlier.
+Uninstrumented processes still rely on platform protection.
+
+With fresh samples, cooperative reservations use up to three quarters of
+available CPUs and preserve at least a fifth of host memory and filesystem
+capacity. These are admission estimates, not process limits. A missing report
+or one older than 90 seconds leaves the original independent limits in place.
+The hardware check warns if an installed sampler stops reporting.
+
+Hourly SMART readings retain daily points for 30 days in a root-only worker
+directory. Drive identifiers are hashed. The ten-year write budget estimates
+remaining writes from lifetime bytes and reported wear once wear reaches 3%.
+After seven days over-budget averages reduce automatic job concurrency to one.
+A projection requires two wear percentage points of change. Counter resets
+restart the baseline. Neither projection predicts a failure date.
+Check backup restores and UPS shutdown signaling separately. Historical
+unsafe shutdowns alone never trigger a shutdown.
 
 ## Manual firmware and physical work
 

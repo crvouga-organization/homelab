@@ -311,6 +311,12 @@ class Routing(unittest.TestCase):
                               "models": {"small": {"cached": True}}}
             session.sampled = time.monotonic()
 
+    def test_thermal_pause_routes_to_a_cool_replica(self):
+        self.router.sessions["first"].status["models"]["small"]["thermalPause"] = True
+        self.assertEqual(self.router.capacity(("first", "small"), targeted=True), "unavailable")
+        with self.router.reserve("small", None, {}) as (key, _):
+            self.assertEqual(key[0], "second")
+
     def test_live_policy_reload_drains_without_retiring_active_work(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"

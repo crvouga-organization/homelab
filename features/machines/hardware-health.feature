@@ -25,10 +25,19 @@ Feature: A physical worker's temperatures, throttling and memory errors are meas
       And the summary of the check contains "CPU 64.5°C"
 
     Scenario: Normal sustained 2.6 GHz load stays below warning thresholds
-      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":78.0,"gpuMaxC":75.0,"dimmMaxC":65.0,"driveMaxC":59.9,"edacCorrectable":0,"edacUncorrectable":0,"cpuThrottleCount":0}
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":78.0,"gpuMaxC":75.0,"dimmMaxC":64.9,"driveMaxC":59.9,"edacCorrectable":0,"edacUncorrectable":0,"cpuThrottleCount":0}
       When the hardware health of a physical worker is checked
       Then the check is "worker:hardware-health"
       And the check passes
+
+    Scenario: Recent writes exceed a drive's ten-year budget
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":56,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":50,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null,"overBudget":true,"dailyGB":101.2,"unsafeDelta":2,"wearDays":890}
+      When the hardware health of a physical worker is checked
+      Then the check warns
+      And the summary of the check contains "DRIVE_WRITE_BUDGET_EXCEEDED"
+      And the summary of the check contains "101.2 GB/day"
+      And the summary of the check contains "890 days"
+      And the summary of the check contains "DRIVE_UNSAFE_SHUTDOWNS"
 
     Scenario: Unreadable hardware telemetry warns instead of passing
       Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" fails

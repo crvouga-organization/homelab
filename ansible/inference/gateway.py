@@ -256,7 +256,7 @@ class Router:
         free = hw.get("availableMiB", 0)
         headroom = hw.get("admissionMiB", free)
         native = state.get("stats", {}).get("vllm", {})
-        if (session.node.get("draining") or not state.get("cached") or state.get("failed")
+        if (state.get("thermalPause") or session.node.get("draining") or not state.get("cached") or state.get("failed")
                 or now - session.sampled >= STALE or (hw.get("gpuTemperatureC") or 0) >= HOT_C
                 or min(free, headroom) < max(1, session.node["reserveMiB"])
                 or (s["device"] != "cpu" and s["device"] not in hw.get("devices", []))):

@@ -1,0 +1,49 @@
+---
+- name: Install worker endurance sampling
+  ansible.builtin.copy:
+    src: longevity.py
+    dest: /usr/local/lib/homelab-longevity.py
+    owner: root
+    group: root
+    mode: '0644'
+- name: Install hardware protection service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/homelab-longevity.service
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Measure thermal pressure and storage endurance
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-longevity.py
+      StateDirectory=homelab-longevity
+      StateDirectoryMode=0700
+      RuntimeDirectory=homelab-longevity
+      RuntimeDirectoryPreserve=yes
+      ProtectHome=yes
+      ProtectSystem=strict
+      PrivateTmp=yes
+      NoNewPrivileges=yes
+      TimeoutStartSec=45
+  register: longevity_service
+- name: Install worker hardware sampling timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/homelab-longevity.timer
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Watch worker temperatures
+      [Timer]
+      OnBootSec=30s
+      OnUnitInactiveSec=15s
+      AccuracySec=2s
+      [Install]
+      WantedBy=timers.target
+  register: longevity_timer
+- name: Enable worker hardware sampling
+  ansible.builtin.systemd_service:
+    name: homelab-longevity.timer
+    enabled: true
+    state: started
+    daemon_reload: '{{ longevity_timer.changed or longevity_service.changed }}'
+  when: not ansible_check_mode

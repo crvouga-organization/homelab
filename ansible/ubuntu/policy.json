@@ -644,14 +644,14 @@
       "schedule": "(S/../../7/02|L/../01/./03)"
     },
     "thermal": {
-      "cpuWarnC": 82,
-      "cpuFailC": 90,
+      "cpuWarnC": 80,
+      "cpuFailC": 85,
       "gpuWarnC": 80,
-      "gpuFailC": 88,
-      "driveWarnC": 65,
-      "driveFailC": 75,
-      "dimmWarnC": 70,
-      "dimmFailC": 80
+      "gpuFailC": 85,
+      "driveWarnC": 60,
+      "driveFailC": 70,
+      "dimmWarnC": 65,
+      "dimmFailC": 75
     }
   },
   "actionsRunner": {
