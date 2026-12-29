@@ -23,6 +23,26 @@ def psi(path, kind='some', windows=('avg10',)):
     raise ValueError('missing pressure')
 
 
+def memory_use(unit):
+    """A cgroup's memory.current and how much of it is cache. The kernel takes
+    file cache and reclaimable slab back when memory runs short. A worker that
+    has run for a while fills its limit with them, and MemAvailable counts them
+    as free for the whole host."""
+    current = int((unit / 'memory.current').read_text())
+    stats = dict(line.split() for line in (unit / 'memory.stat').read_text().splitlines())
+    # "file" would also count shared memory, which nothing can drop.
+    cache = sum(int(stats[key]) for key in ('active_file', 'inactive_file', 'slab_reclaimable'))
+    return current, min(current, cache), stats
+
+
+def headroom(unit):
+    """MiB this cgroup can still use before a limit of its own, or None."""
+    current, cache, _ = memory_use(unit)
+    limits = [(unit / name).read_text().strip() for name in ('memory.high', 'memory.max')]
+    free = [max(0, int(limit) - current + cache) // MIB for limit in limits if limit != 'max']
+    return min(free, default=None)
+
+
 def app_slice(root):
     uid = os.getuid()
     app = root / 'user.slice' / f'user-{uid}.slice' / f'user@{uid}.service' / 'app.slice'
@@ -34,8 +54,8 @@ def app_slice(root):
     # Counters are cumulative. Expose them for comparing status snapshots,
     # never use historical events as a reason to defer.
     events = dict(line.split() for line in (app / 'memory.events.local').read_text().splitlines())
-    stats = dict(line.split() for line in (app / 'memory.stat').read_text().splitlines())
-    return dict(currentBytes=int((app / 'memory.current').read_text()),
+    current, cache, stats = memory_use(app)
+    return dict(currentBytes=current, cacheBytes=cache,
                 highBytes=None if high == 'max' else int(high),
                 highEvents=int(events['high']), refaultFilePages=int(stats['workingset_refault_file']),
                 pageBytes=os.sysconf('SC_PAGE_SIZE'), memory=psi(app / 'memory.pressure')[0],
@@ -76,14 +96,9 @@ def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup'), hwmon=Path('/sys/c
     if '..' in Path(path).parts:
         raise ValueError('unreachable cgroup')
     unit = root / path.lstrip('/')
-    headroom = None
+    rooms = []
     while unit != root:
-        current = int((unit / 'memory.current').read_text())
-        for name in ('memory.high', 'memory.max'):
-            limit = (unit / name).read_text().strip()
-            if limit != 'max':
-                free = max(0, int(limit) - current) // MIB
-                headroom = free if headroom is None else min(headroom, free)
+        rooms.append(headroom(unit))
         quota, period = (unit / 'cpu.max').read_text().split()
         if quota != 'max':
             cpus = min(cpus, int(quota) // int(period))
@@ -95,7 +110,8 @@ def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup'), hwmon=Path('/sys/c
             kind = 'full' if key == 'cpu' else 'some'
             group[key] = max(group[key], psi(unit / (key + '.pressure'), kind)[0])
         unit = unit.parent
-    return dict(cpuMaxC=cpu_temperature(hwmon), hostMiB=memory, cgroupMiB=headroom, cpus=cpus,
+    return dict(cpuMaxC=cpu_temperature(hwmon), hostMiB=memory, cpus=cpus,
+                cgroupMiB=min((room for room in rooms if room is not None), default=None),
                 diskMiB=disk.f_bavail * disk.f_frsize // MIB, hostPSI=host, cgroupPSI=group,
                 hostIOAvg60=host60, cgroupIOWindows=group_io, appSlice=app_slice(root))
 
@@ -164,7 +180,7 @@ def report(policy, sample, jobs, demand):
         reasons.append('cgroupPSI.io')
     app = sample['appSlice']
     if app:
-        if app['highBytes'] is not None and app['currentBytes'] >= app['highBytes']:
+        if app['highBytes'] is not None and app['currentBytes'] - app['cacheBytes'] >= app['highBytes']:
             reasons.append('appSlice.memoryHigh')
         if app['memory'] >= policy['pressurePercent']:
             reasons.append('appSlice.memory')

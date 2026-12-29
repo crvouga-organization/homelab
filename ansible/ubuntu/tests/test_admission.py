@@ -176,6 +176,7 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
             (unit / 'memory.high').write_text('max')
             (unit / 'memory.max').write_text('max')
             (unit / 'memory.current').write_text(str(1024 * A.MIB))
+            (unit / 'memory.stat').write_text('active_file 0\ninactive_file 0\nslab_reclaimable 0')
             (unit / 'cpu.max').write_text('max 100000')
             for key in ('cpu', 'memory', 'io'):
                 (unit / (key + '.pressure')).write_text('some avg10=7 avg60=0\nfull avg10=2')
@@ -206,7 +207,8 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         (app / 'memory.current').write_text(str(4096 * A.MIB))
         (app / 'memory.high').write_text(str(4096 * A.MIB))
         (app / 'memory.events.local').write_text('high 123')
-        (app / 'memory.stat').write_text('workingset_refault_file 456')
+        (app / 'memory.stat').write_text(
+            'active_file 0\ninactive_file 0\nslab_reclaimable 0\nworkingset_refault_file 456')
         (app / 'memory.pressure').write_text('some avg10=0')
         (app / 'io.pressure').write_text('some avg10=2 avg60=90')
 
@@ -215,6 +217,10 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
             return A.report(POLICY, sample, [], DEMAND)['reasons']
 
         self.assertEqual(reasons(), ['appSlice.memoryHigh'])
+        # At its limit with cache alone: the kernel frees that for the next job.
+        (app / 'memory.stat').write_text(f'active_file {512 * A.MIB}\ninactive_file {1024 * A.MIB}\n'
+                                         f'slab_reclaimable {256 * A.MIB}\nworkingset_refault_file 456')
+        self.assertEqual(reasons(), [])
         (app / 'memory.high').write_text('max')
         (app / 'memory.pressure').write_text('some avg10=20')
         (app / 'io.pressure').write_text('some avg10=10 avg60=20')
@@ -227,6 +233,31 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         (app / 'io.pressure').write_text('some avg10=0 avg60=nan')
         with self.assertRaises(ValueError):
             A.capacity(self.root, root, self.root / 'hwmon')
+
+    def test_file_cache_is_free_memory_for_the_next_job(self):
+        # Read on a worker of 31 GiB on 2026-12-28: memory.current said 16.0 of
+        # 24.9 GiB, of which programs held 2.2 GiB. The rest was cache.
+        unit = self.root / 'app.slice'
+        unit.mkdir()
+        gib = 1024 * A.MIB
+        (unit / 'memory.current').write_text(str(16 * gib))
+        (unit / 'memory.high').write_text(str(25 * gib))
+        (unit / 'memory.max').write_text('max')
+
+        def headroom(**stat):
+            stat = dict(active_file=0, inactive_file=0, slab_reclaimable=0) | stat
+            (unit / 'memory.stat').write_text('\n'.join(f'{key} {value}' for key, value in stat.items()))
+            return A.headroom(unit)
+
+        cache = dict(active_file=1 * gib, inactive_file=12 * gib, slab_reclaimable=1 * gib)
+        self.assertEqual(headroom(anon=2 * gib, **cache), 23 * 1024)
+        # Programs that hold the memory themselves still leave only the rest.
+        self.assertEqual(headroom(anon=16 * gib), 9 * 1024)
+        # Shared memory counts as a file in memory.stat's "file", yet nothing
+        # can be dropped from it: it must not be taken for cache.
+        self.assertEqual(headroom(anon=2 * gib, file=14 * gib, shmem=14 * gib), 9 * 1024)
+        # A counter read a moment later than the total never yields less than 0 used.
+        self.assertEqual(headroom(inactive_file=17 * gib), 25 * 1024)
 
     def test_sustained_io_requires_both_windows_on_one_scope(self):
         sample = dict(SAMPLE, hostPSI=dict(SAMPLE['hostPSI'], io=15), hostIOAvg60=20,

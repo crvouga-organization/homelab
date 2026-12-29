@@ -827,7 +827,9 @@ RSS and cumulative CPU seconds describe that process alone. The report
 excludes command lines, repository paths and environment values.
 
 - Memory is limited by host availability and the smallest remaining
-  `memory.high` or `memory.max` along the caller's cgroup ancestry. CPU
+  `memory.high` or `memory.max` along the caller's cgroup ancestry. File
+  cache and reclaimable kernel memory count as free, as they do in the host's
+  `MemAvailable`: the kernel takes them back when a job needs them. CPU
   capacity uses affinity and whole CPUs within ancestor quotas. Disk uses
   the working filesystem. Leave 1024 MiB RAM and 4096 MiB disk free, then
   subtract all running requests. This conservative estimate can count
@@ -842,8 +844,9 @@ excludes command lines, repository paths and environment values.
   and at least half that threshold over ten seconds. This holds back new
   jobs through brief dips and lets them resume once recent stalls subside.
 - The account's `app.slice`, when present, gets the same memory and I/O
-  pressure checks even for callers in separate SSH scopes. At or above
-  its finite `memory.high`, new jobs defer with `appSlice.memoryHigh`.
+  pressure checks even for callers in separate SSH scopes. When its programs
+  (`currentBytes` without `cacheBytes`) reach its finite `memory.high`, new
+  jobs defer with `appSlice.memoryHigh`.
   The slice does not consume a sibling's reservation budget. In `sample`,
   `appSlice.io` and each entry in `cgroupIOWindows` pair ten-second and
   sixty-second percentages. Compare `appSlice.highEvents` and
