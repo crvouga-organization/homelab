@@ -19,6 +19,8 @@ const checkout = resolve(import.meta.dir, '../../..');
 interface Node {
   home: string;
   scratch: string;
+  signing?: 'ssh';
+  key?: string;
   gitconfig?: string;
   play?: CommandResult;
 }
@@ -52,7 +54,7 @@ When(
     const at = await node(world);
     world.checks = await convergeGitIdentity(
       checkout,
-      { name, email },
+      { name, email, ...(at.signing ? { signing: at.signing } : {}) },
       async (command, options) => {
         const playbook = command.indexOf('ansible-playbook');
         at.play = await runCommand(
@@ -76,6 +78,66 @@ When(
     );
   }
 );
+
+Given('the fleet signs its commits', async (world) => {
+  (await node(world)).signing = 'ssh';
+});
+
+const signingKey = (at: Node) => join(at.home, '.ssh/homelab-git-signing');
+
+async function makeKey(at: Node, passphrase = '') {
+  await mkdir(join(at.home, '.ssh'), { recursive: true });
+  const made = await runCommand([
+    'ssh-keygen',
+    '-q',
+    ...['-t', 'ed25519', '-N', passphrase, '-C', 'key', '-f', signingKey(at)],
+  ]);
+  expect(made.ok).toBe(true);
+  at.key = await readFile(signingKey(at), 'utf8');
+}
+
+Given(
+  /^a power cut left (the whole|the public half of the) signing key of the node empty$/,
+  async (world, part: string) => {
+    const at = await node(world);
+    await makeKey(at);
+    if (part === 'the whole') await writeFile(signingKey(at), '');
+    await writeFile(`${signingKey(at)}.pub`, '');
+  }
+);
+
+Given(
+  'a person gave the signing key of the node a passphrase',
+  async (world) => {
+    await makeKey(await node(world), 'a passphrase');
+  }
+);
+
+Then('the node kept its signing key', async (world) => {
+  const at = await node(world);
+  expect(await readFile(signingKey(at), 'utf8')).toBe(at.key!);
+});
+
+Then('a commit on the node has a signature that verifies', async (world) => {
+  const { home } = await node(world);
+  const cwd = join(home, 'signed');
+  await mkdir(cwd);
+  for (const command of [
+    ['init', '--quiet'],
+    ['commit', '--quiet', '--allow-empty', '-m', 'signed'],
+    ['verify-commit', 'HEAD'],
+  ]) {
+    const result = await runCommand(['git', ...command], {
+      cwd,
+      env: {
+        HOME: home,
+        XDG_CONFIG_HOME: join(home, '.config'),
+        GIT_CONFIG_NOSYSTEM: '1',
+      },
+    });
+    expect(result).toMatchObject({ ok: true });
+  }
+});
 
 Then('the play stopped with {string}', async (world, code: string) => {
   const at = await node(world);

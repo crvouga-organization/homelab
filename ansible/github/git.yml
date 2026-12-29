@@ -100,6 +100,24 @@
         state: directory
         mode: '0700'
       when: git_signs | bool
+    # A power cut can leave a half empty that was just written. A key with a
+    # passphrase is one, and stays.
+    - name: Look whether both halves of the signing key are keys
+      ansible.builtin.command:
+        argv: [grep, -qs, '{{ item.holds }}', '{{ item.path }}']
+      loop:
+        - { path: '{{ git_signing_key }}', holds: PRIVATE KEY }
+        - { path: '{{ git_signing_key }}.pub', holds: ^ssh- }
+      register: git_signing_halves
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      when: git_signs | bool
+    - name: Remove a signing key that is none
+      ansible.builtin.file:
+        path: '{{ git_signing_key }}'
+        state: absent
+      when: git_signs | bool and git_signing_halves.results[0].rc != 0
     - name: Make this node's own commit signing key, once
       ansible.builtin.command:
         argv:
@@ -115,6 +133,22 @@
           - '{{ git_signing_key }}'
         creates: '{{ git_signing_key }}'
       when: git_signs | bool
+    - name: Read the public half from the key again when it is none
+      ansible.builtin.command:
+        argv: [ssh-keygen, -y, -P, '', -f, '{{ git_signing_key }}']
+      register: git_signing_public_again
+      check_mode: false
+      changed_when: false
+      when:
+        - git_signs | bool
+        - git_signing_halves.results[0].rc == 0
+        - git_signing_halves.results[1].rc != 0
+    - name: Write the public half next to the key again
+      ansible.builtin.copy:
+        dest: '{{ git_signing_key }}.pub'
+        content: "{{ git_signing_public_again.stdout }}\n"
+        mode: '0644'
+      when: git_signing_public_again is not skipped
     - name: Inspect the public half of the signing key
       ansible.builtin.stat:
         path: '{{ git_signing_key }}.pub'
