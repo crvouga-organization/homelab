@@ -147,6 +147,7 @@ tunnel, pair a worker or renew authorization.
 | `worker:mounts`              | Every filesystem of `/etc/fstab` against what is mounted: fails for one that is not, warns when it is marked `nofail`. See [below](#a-disk-that-cannot-be-mounted).                                                                                                                                                                                |
 | `worker:units`               | Every systemd unit of the worker and of the user who runs the agents: warns for one that failed, and for a service that restarted `restartLoop.restarts` times without staying up for an hour since. Its journal says why.                                                                                                                         |
 | `worker:power-loss-recovery` | The firmware's restore-after-AC-loss setting where Linux can read it. Elsewhere the power-loss test recorded in `fleet.json`: warns without one, and once the firmware was updated since. See [below](#test-that-a-worker-comes-back-after-an-outage).                                                                                             |
+| `worker:ups`                 | What the UPS said to the guard of the worker: warns when it runs on its battery, wants a new one, carries too much or does not answer, and while the work is paused. See [below](#a-ups).                                                                                                                                                          |
 | `worker:updates-pending`     | Checks the last scheduled package list refresh, even when `apt-get -s dist-upgrade` lists no Ubuntu updates. If updates are pending, also checks the last unattended upgrade. Both use `updates.pendingFailDays`.                                                                                                                                  |
 | `tailscale:key-expiry`       | The node key expiry Tailscale reports: warns 14 days ahead, fails 3 days ahead. See [Tailscale key expiry](#tailscale-key-expiry).                                                                                                                                                                                                                 |
 | `manager:release`            | `sw_vers` against `minimumMajorVersion` in `ansible/macos/policy.json`.                                                                                                                                                                                                                                                                            |
@@ -307,6 +308,57 @@ once the version differs. A Mac has the setting only in macOS
 battery](#a-clock-that-starts-in-1970) loses it. It is about a power failure,
 so unplug a Mac while it runs instead of shutting it down first.
 
+### A UPS
+
+A UPS carries the machines through a short power cut. In a long one each
+worker pauses its work before the battery is empty. It saves uncommitted work
+off the machine while the battery allows it, then stops the agents, the CI
+jobs, the containers and every timer. An idle machine draws less, so the
+battery lasts longer, and one that does run empty cuts a machine that is not
+writing. Once the mains have been back for `ups.limits.resumeMinutes`, what
+worked before goes on by itself. SSH and Tailscale stay up all the time.
+
+No worker switches itself off. Not every UPS turns its outlets off and on again
+when the mains return at the wrong moment, and a machine that is off then waits
+for its power button. So [the setting that powers it on after an
+outage](#test-that-a-worker-comes-back-after-an-outage) matters with a UPS too.
+
+1. Choose a UPS with a USB port that [NUT
+   lists](https://networkupstools.org/stable-hcl.html) with the driver
+   `usbhid-ups`, for more watts than everything on it draws at full work.
+2. Plug the workers into its outlets with a battery. The switch, the router and
+   the modem belong there too: the workers ask each other over the network, and
+   without it nobody can log in.
+3. Plug its USB cable into one worker. Name that worker on each worker the UPS
+   feeds, itself included, and run `homelab converge`:
+
+   ```json
+   { "id": "worker-one", "ups": "worker-one" },
+   { "id": "worker-two", "ups": "worker-one" }
+   ```
+
+   The others ask it over the tailnet on TCP port 3493, which the access rules
+   of the tailnet have to allow between the workers.
+
+4. `worker:ups` now says what the battery holds. Pull the plug of the UPS out of
+   the wall: the check warns with `UPS_ON_BATTERY`, and with `UPS_WORK_PAUSED`
+   once the battery is low. Plug it in again and see the work go on.
+
+The battery is low when it holds less than `ups.limits.pausePercent` or lasts
+less than `pauseMinutes`, or when the UPS says so. A worker also pauses when a
+UPS it last saw on its battery stops answering, because the network may have
+lost power first. No pause outlasts a battery: it ends after `unseenMinutes`
+without an answer, and after `distrustHours` in which the UPS claims to run on
+its battery. A package installation that is under way gets `installMinutes` to
+finish before the work stops.
+
+To work during a pause, run `sudo systemctl stop homelab-ups.timer` on the
+worker and start what you need. When you are done, run `sudo systemctl start
+homelab-ups.timer`: only this guard starts the rest of the work again. A UPS
+that claims an outage while there is none ends its pause the same way as one
+that is gone: take `ups` off the workers in `fleet.json` and run `homelab
+converge`.
+
 ### Maintenance reboots
 
 Kernel and library updates apply only after a reboot (`worker:reboot-pending`).
@@ -437,13 +489,13 @@ sync/repairs.
 `homelab notify` runs `check --workers`, compares the result with
 the previous run and tells what changed:
 
-| Event              | When                                                                                                                                                                                                                                                                                         |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `degraded`         | A worker fails a required check, or another one while it is degraded                                                                                                                                                                                                                         |
-| `recovered`        | It fails none any more                                                                                                                                                                                                                                                                       |
-| `still-degraded`   | It fails one still, `repeatHours` (default 24) after the last message                                                                                                                                                                                                                        |
-| `warning`          | It works, and somebody has to act: its disk fills up, or `worker:drive-health`, `worker:hardware-health`, `worker:units`, `worker:clock-battery` or `manager:battery-health` warns of something else than before. Told again every `repeatHours`; one that comes and goes is told once a day |
-| `revision-changed` | The approved revision of the fleet (the node `fleet`) is another one, with the one it replaced and what selected it                                                                                                                                                                          |
+| Event              | When                                                                                                                                                                                                                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `degraded`         | A worker fails a required check, or another one while it is degraded                                                                                                                                                                                                                                       |
+| `recovered`        | It fails none any more                                                                                                                                                                                                                                                                                     |
+| `still-degraded`   | It fails one still, `repeatHours` (default 24) after the last message                                                                                                                                                                                                                                      |
+| `warning`          | It works, and somebody has to act: its disk fills up, or `worker:drive-health`, `worker:hardware-health`, `worker:units`, `worker:clock-battery`, `worker:ups` or `manager:battery-health` warns of something else than before. Told again every `repeatHours`; one that comes and goes is told once a day |
+| `revision-changed` | The approved revision of the fleet (the node `fleet`) is another one, with the one it replaced and what selected it                                                                                                                                                                                        |
 
 A warning leaves the worker ready, so one that stands for months hides neither
 an outage nor its end. What could not be measured is not told.

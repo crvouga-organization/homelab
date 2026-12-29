@@ -378,6 +378,11 @@ Given(
       (entry['network'] as Record<string, unknown>)['tailscaleName'] = name;
     })
 );
+Given('both workers run on a UPS plugged into {string}', (world, id: string) =>
+  change(at(world), (configuration) => {
+    for (const entry of workersOf(configuration)) entry['ups'] = id;
+  })
+);
 Given(
   'the configuration is kept in the fleet state, with {string} as the anchor',
   (world, id: string) => {
@@ -595,6 +600,14 @@ Then('the roster reaches {string} at {string}', (world, id: string, ssh) => {
 Then('the anchor in the fleet state is {string}', (world, id: string) => {
   expect(document(at(world), 'definition')).toMatchObject({ anchor: id });
 });
+Then(
+  'both workers in the fleet state run on a UPS plugged into {string}',
+  (world, id: string) => {
+    expect(document(at(world), 'definition')).toMatchObject({
+      workers: [{ ups: id }, { ups: id }],
+    });
+  }
+);
 Then(
   'the worker is trusted by the same host key as {string}, and not as {string}',
   (_world, to: string, from: string) => {

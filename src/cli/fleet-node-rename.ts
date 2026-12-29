@@ -205,7 +205,7 @@ function undeclared(
     ? null
     : refused(
         'RENAME_NOT_DECLARED',
-        `Declare the rename first, in ${fleetJson()} (or in the record the worker comes from): on the worker ${from} set "id": "${to}" and "renamedFrom": "${from}", and write ${to} wherever else the file names ${from} (canary, anchor, manager.placement, services.inference.nodes). Then run the command again.`
+        `Declare the rename first, in ${fleetJson()} (or in the record the worker comes from): on the worker ${from} set "id": "${to}" and "renamedFrom": "${from}", and write ${to} wherever else the file names ${from} (canary, anchor, manager.placement, the ups of workers, services.inference.nodes). Then run the command again.`
       );
 }
 

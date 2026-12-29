@@ -61,11 +61,14 @@ export function renameWorker<T>(configuration: T, { from, to }: Rename): T {
     unknown
   >;
   const workers = Array.isArray(next['workers']) ? next['workers'] : [];
-  for (const worker of workers)
-    if (record(worker) && worker['id'] === from) {
+  for (const worker of workers) {
+    if (!record(worker)) continue;
+    if (worker['id'] === from) {
       worker['id'] = to;
       worker['renamedFrom'] = from;
     }
+    if (worker['ups'] === from) worker['ups'] = to;
+  }
   for (const part of ['canary', 'anchor'])
     if (next[part] === from) next[part] = to;
   const manager = next['manager'];

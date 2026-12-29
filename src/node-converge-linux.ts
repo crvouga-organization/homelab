@@ -35,6 +35,7 @@ import {
   t3StartedAt,
   t3Unit,
 } from './platform/t3-service';
+import { upsHost, upsShared } from './ups';
 import { featuresCheck, presentParts, workerFeatures } from './worker-features';
 import { headlessCheck } from './platform/headless';
 import { toolchainChecks } from './toolchain-checks';
@@ -224,6 +225,7 @@ async function applyBaseline(
   const features = workerFeatures(fleet, node);
   const runners = hasWorkerRunners(fleet, node);
   const development = allowsWorkload(fleet, node, 'development');
+  const ups = upsHost(fleet, node);
   const ubuntu = resolve(root, 'ansible/ubuntu');
   return ubuntuBaseline(
     run,
@@ -252,13 +254,22 @@ async function applyBaseline(
         fleet_reboot_while_busy: rebootsWhileBusy(fleet),
         actions_runners: runners,
         worker_development: development,
+        // Empty: this worker runs on no UPS (tasks/ups.yml).
+        worker_ups_host: ups ?? '',
+        worker_ups_shared: upsShared(fleet, node),
       }),
     },
     {
       name: BASELINE_RECEIPT,
       sources: [ubuntu, resolve(root, 'ansible/github')],
       force,
-      verify: () => baselineServicesActive(run, features, runners, development),
+      verify: () =>
+        baselineServicesActive(run, {
+          features,
+          runners,
+          development,
+          ups: ups !== null,
+        }),
     }
   );
 }

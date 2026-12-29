@@ -116,6 +116,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
     manual:
       'Only hands replace the battery on a mainboard. A test then shows that the worker comes back after an outage.',
   },
+  {
+    pattern: 'worker:ups',
+    manual:
+      'Only hands plug in a UPS, replace its battery or move a machine to another outlet. A pause ends by itself.',
+  },
   { pattern: 'worker:wifi-powersave', repair: 'power' },
   { pattern: 'worker:performance', repair: 'power' },
   {

@@ -37,6 +37,9 @@ unauthenticated node:
      wait applies after the first one: the router is down, and a reboot of the
      worker does not repair it. `--reboots` keeps that count, and must be a
      file that survives a reboot; `--state` must be one that does not.
+     While a UPS carries the worker (`--ups-status`), the mains are out and the
+     router may be too: no reboot, which would start the work again on what is
+     left of the battery.
 
 Whatever the state but online, each run lets the private networks around the
 worker reach SSH, which takes keys only, for the next `--lan-ssh-minutes`: a
@@ -189,6 +192,16 @@ def package_manager_busy(path):
         return True
 
 
+def on_battery(path, silent_minutes):
+    """Whether the guard of a worker on a UPS (ups.py) saw the mains fail. What
+    it said long ago does not count: then it does not run."""
+    said = load_state(path)
+    state, sampled = said.get('state'), said.get('sampledAt')
+    if not isinstance(state, dict) or not isinstance(sampled, (int, float)):
+        return False
+    return abs(time.time() - sampled) < silent_minutes * 60 and not {'battery', 'paused'}.isdisjoint(state)
+
+
 def read_reboots(path):
     """How many reboots in a row did not bring the worker online."""
     count = load_state(path).get('reboots')
@@ -260,6 +273,8 @@ def main():
     parser.add_argument('--reboot-backoff-max-minutes', type=float, required=True)
     parser.add_argument('--min-uptime-minutes', type=float, required=True)
     parser.add_argument('--lan-ssh-minutes', type=float, required=True)
+    parser.add_argument('--ups-status', default='/run/homelab-ups/status.json')
+    parser.add_argument('--ups-silent-minutes', type=float, required=True)
     parser.add_argument('--uptime', default=UPTIME_PATH)
     parser.add_argument('--dpkg-lock', default='/var/lib/dpkg/lock-frontend')
     parser.add_argument('--now', type=float, default=None)
@@ -332,6 +347,9 @@ def main():
             return 0
         if package_manager_busy(args.dpkg_lock):
             say(f'Offline for {int(offline_minutes)}m ({detail}); package manager busy, deferring reboot.')
+            return 0
+        if on_battery(args.ups_status, args.ups_silent_minutes):
+            say(f'Offline for {int(offline_minutes)}m ({detail}); running on a UPS battery, deferring reboot.')
             return 0
         clear_state(args.state)
         try:
