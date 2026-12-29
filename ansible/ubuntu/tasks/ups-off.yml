@@ -28,6 +28,16 @@
         purge: true
         autoremove: false
         lock_timeout: '{{ aptLockTimeoutSeconds }}'
+    - name: Remove what the packages leave of their units
+      ansible.builtin.file:
+        path: '/etc/systemd/system/{{ item }}'
+        state: absent
+      loop:
+        - nut-driver@ups.service.d
+        - nut-monitor.service
+    - name: Forget the units of the UPS server
+      ansible.builtin.systemd_service:
+        daemon_reload: true
 - name: Look for the UPS guard
   ansible.builtin.stat:
     path: /etc/systemd/system/homelab-ups.timer
