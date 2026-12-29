@@ -5,14 +5,19 @@ Reads percentages from the fleet longevity policy JSON. Leaves fan curves,
 clocks and GPUs without exposed power-limit defaults untouched.
 
 On a worker with NVIDIA's tools, a GPU that is gone from the PCI bus is
-`missing`, and one whose driver does not answer is `unresponsive`. A reboot
-often brings either back: after a power cut, an external GPU can get its power
-later than the worker does. So this leaves a request for the idle reboot
+`missing`, one whose driver does not answer is `unresponsive`, and one whose
+driver asks for a reset is `needs-reset`. A reboot often brings each of them
+back: after a power cut, an external GPU can get its power later than the
+worker does. So this leaves a request for the idle reboot
 (ansible/ubuntu/idle-reboot.py), once: the next one takes a GPU that worked in
 the meantime, and a day.
 
+It also remembers the most PCIe lanes each GPU was connected with. The kernel
+cannot tell how many to expect: an OCuLink cable has 4, while the card says 16
+and its port 8.
+
 Usage: longevity-gpu.py --inspect    says what it would do, and changes nothing
-       longevity-gpu.py --health     the fault and temperatures, as JSON
+       longevity-gpu.py --health     what the GPUs report of themselves, as JSON
        longevity-gpu.py --rollback   restores the default limits
        longevity-gpu.py [--reboot-request PATH --reboots PATH]
 """
@@ -27,6 +32,7 @@ import sys
 import time
 
 DEFAULT_POLICY = '/usr/local/lib/homelab-longevity-policy.json'
+LINKS = '/var/lib/homelab-longevity-gpu/links.json'
 DEFAULT_NVIDIA_PERCENT = 75
 DEFAULT_AMD_PERCENT = 75
 MICRO_WATTS_TOLERANCE = 1_000_000
@@ -36,6 +42,16 @@ ANSWER_SECONDS = 10
 APPLY_SECONDS = 20
 DRIVER_START_SECONDS = 45
 REBOOT_EVERY_SECONDS = 24 * 3600
+RECOVERY = 'gpu_recovery_action'
+MEMORY_ERRORS = 'ecc.errors.uncorrected.volatile.total'
+MEMORY_FAILING = 'remapped_rows.failure'
+TOO_HOT = (
+    'clocks_event_reasons_counters.sw_thermal_slowdown',
+    'clocks_event_reasons_counters.hw_thermal_slowdown',
+)
+POWER_BRAKE = 'clocks_event_reasons_counters.hw_power_brake_slowdown'
+# A link has one of these. A GPU that fell off the bus reads as 63 lanes.
+LANES = {1, 2, 4, 8, 12, 16, 32}
 
 
 def load_gpu_policy(policy_path=DEFAULT_POLICY):
@@ -141,48 +157,70 @@ def nvidia_smi(*arguments, seconds=ANSWER_SECONDS):
 
 
 def nvidia_on_bus():
-    """True while the kernel lists an NVIDIA display controller (PCI class 03)."""
-    for device in Path('/sys/bus/pci/devices').glob('*'):
+    """The NVIDIA display controllers (PCI class 03) the kernel lists."""
+    found = []
+    for device in sorted(Path('/sys/bus/pci/devices').glob('*')):
         try:
             if (
                 (device / 'vendor').read_text().strip() == '0x10de'
                 and (device / 'class').read_text().startswith('0x03')
             ):
-                return True
+                found.append(device)
         except OSError:
             continue
-    return False
+    return found
 
 
-def ask_nvidia(*fields, seconds=ANSWER_SECONDS):
-    """(fault, rows): the fields of each GPU after its index, or why there are none."""
+def query_nvidia(fields, seconds):
+    fields = ('index', *fields)
+    answer = nvidia_smi('--query-gpu=' + ','.join(fields), '--format=csv,noheader,nounits', seconds=seconds)
+    rows = [[part.strip() for part in line.split(',')] for line in (answer or '').splitlines()]
+    return [dict(zip(fields, row)) for row in rows if len(row) == len(fields) and row[0].isdigit()]
+
+
+def needs_reset(gpu):
+    """True when its driver says that only a reset or a reboot brings a GPU
+    back. The driver concludes that from every error it logs (Xid), so nothing
+    here reads the log. Brackets stand around what is no value."""
+    action = gpu.get(RECOVERY, 'None')
+    return (
+        not (action in ('None', 'N/A') or action.startswith('['))
+        or not {'[GPU requires reset]', '[GPU is lost]'}.isdisjoint(gpu.values())
+    )
+
+
+def ask_nvidia(*fields, newer=(), seconds=ANSWER_SECONDS):
+    """(fault, gpus): the fields of each GPU, or why there are none.
+
+    A driver refuses the whole question when it does not know one of the
+    fields. So the newer ones are left out of a second question then.
+    """
     if not _nvidia_binary():
         return None, []
-    answer = nvidia_smi(
-        '--query-gpu=' + ','.join(('index', *fields)), '--format=csv,noheader,nounits', seconds=seconds
-    )
-    rows = [[part.strip() for part in line.split(',')] for line in (answer or '').splitlines()]
-    rows = [row for row in rows if len(row) == len(fields) + 1 and row[0].isdigit()]
-    if rows:
-        return None, rows
+    end = time.monotonic() + seconds
+    gpus = query_nvidia((*fields, *newer), seconds)
+    left = end - time.monotonic()
+    if not gpus and newer and left > 1:
+        gpus = query_nvidia(fields, left)
+    if gpus:
+        return 'needs-reset' if any(map(needs_reset, gpus)) else None, gpus
     return 'unresponsive' if nvidia_on_bus() else 'missing', []
 
 
 def inspect_nvidia(percent, rollback=False, seconds=ANSWER_SECONDS):
-    fault, rows = ask_nvidia(
-        'persistence_mode', 'power.limit', 'power.default_limit', 'power.min_limit', seconds=seconds
-    )
+    limits = ('power.limit', 'power.default_limit', 'power.min_limit')
+    fault, gpus = ask_nvidia('persistence_mode', *limits, newer=(RECOVERY,), seconds=seconds)
     items = []
-    for index, persistence, *limits in rows:
-        current, default, minimum = map(_parse_positive_float, limits)
+    for gpu in gpus:
+        current, default, minimum = (_parse_positive_float(gpu[limit]) for limit in limits)
         if current is None or default is None or minimum is None:
             continue
         target = round(default, 1) if rollback else round(max(minimum, min(default, default * percent / 100.0)), 1)
-        need_pm = not rollback and persistence != 'Enabled'
+        need_pm = not rollback and gpu['persistence_mode'] != 'Enabled'
         need_pl = abs(current - target) > 1.0
         items.append({
             'kind': 'nvidia',
-            'index': index,
+            'index': gpu['index'],
             'target': target,
             'need_pm': need_pm,
             'need_pl': need_pl,
@@ -243,21 +281,85 @@ def apply_items(items):
     return taken
 
 
+def write_record(path, record):
+    """Replaces a file whole, also when the power goes in between."""
+    new = Path(f'{path}.new')
+    with new.open('w') as handle:
+        json.dump(record, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    new.replace(Path(path))
+
+
+def link_widths():
+    """The lanes each NVIDIA GPU is connected with now, by its place and model."""
+    widths = {}
+    for device in nvidia_on_bus():
+        try:
+            lanes = int((device / 'current_link_width').read_text())
+            if lanes in LANES:
+                widths[f"{device.name} {(device / 'device').read_text().strip()}"] = lanes
+        except (OSError, ValueError):
+            continue
+    return widths
+
+
+def widest_links():
+    """The most lanes each was seen with. A GPU that is not in it is not judged."""
+    try:
+        return {gpu: int(lanes) for gpu, lanes in json.loads(Path(LINKS).read_text()).items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def note_links():
+    before = widest_links()
+    widest = {**before, **{gpu: lanes for gpu, lanes in link_widths().items() if lanes > before.get(gpu, 0)}}
+    if widest != before:
+        try:
+            write_record(LINKS, widest)
+        except OSError:
+            pass
+
+
+def health():
+    """What the NVIDIA GPUs report of themselves: the worst over all of them.
+
+    None stands for what none of them has, such as memory errors with ECC
+    switched off. The counters start with the driver, so with the worker.
+    """
+    fault, gpus = ask_nvidia('temperature.gpu', newer=(RECOVERY, MEMORY_ERRORS, MEMORY_FAILING, *TOO_HOT, POWER_BRAKE))
+
+    def numbers(parse, *fields):
+        values = (parse(gpu.get(field, '')) for gpu in gpus for field in fields)
+        return [value for value in values if value is not None]
+
+    def seconds(*fields):
+        longest = max(numbers(_parse_int, *fields), default=None)
+        return None if longest is None else longest // 1_000_000
+
+    errors = numbers(_parse_int, MEMORY_ERRORS)
+    widest = widest_links()
+    return {
+        'fault': fault,
+        'temperaturesC': numbers(_parse_positive_float, 'temperature.gpu'),
+        'memoryErrors': sum(errors) if errors else None,
+        'memoryFailing': any(gpu.get(MEMORY_FAILING) == 'Yes' for gpu in gpus),
+        'hotSeconds': seconds(*TOO_HOT),
+        'powerBrakeSeconds': seconds(POWER_BRAKE),
+        'narrowLinks': [
+            {'lanes': lanes, 'widest': widest[gpu]}
+            for gpu, lanes in link_widths().items() if lanes < widest.get(gpu, 0)
+        ],
+    }
+
+
 def read_reboots(path):
     try:
         reboots = json.loads(Path(path).read_text())
         return {'askedAt': float(reboots['askedAt']), 'worked': reboots['worked'] is True}
     except (OSError, ValueError, KeyError, TypeError):
         return None
-
-
-def write_reboots(path, reboots):
-    new = Path(f'{path}.new')
-    with new.open('w') as handle:
-        json.dump(reboots, handle)
-        handle.flush()
-        os.fsync(handle.fileno())
-    new.replace(Path(path))
 
 
 def ask_for_reboot(request, path, now):
@@ -267,7 +369,7 @@ def ask_for_reboot(request, path, now):
     if last and (not last['worked'] or 0 <= now - last['askedAt'] < REBOOT_EVERY_SECONDS):
         return False
     try:
-        write_reboots(path, {'askedAt': now, 'worked': False})
+        write_record(path, {'askedAt': now, 'worked': False})
         Path(request).write_text('gpu\n')
     except OSError:
         return False
@@ -278,7 +380,7 @@ def note_working(request, path):
     last = read_reboots(path)
     try:
         if last and not last['worked']:
-            write_reboots(path, {**last, 'worked': True})
+            write_record(path, {**last, 'worked': True})
         Path(request).unlink(missing_ok=True)
     except OSError:
         pass
@@ -295,9 +397,7 @@ def main():
     parser.add_argument('--reboots')
     args = parser.parse_args()
     if args.health:
-        fault, rows = ask_nvidia('temperature.gpu')
-        temperatures = [_parse_positive_float(row[1]) for row in rows]
-        print(json.dumps({'fault': fault, 'temperaturesC': [value for value in temperatures if value]}))
+        print(json.dumps(health()))
         return 0
     cfg = load_gpu_policy(args.policy)
     nvidia_pct = int(cfg['nvidiaPowerLimitPercent'])
@@ -321,6 +421,8 @@ def main():
         print(state)
         return 0
     taken = apply_items(items)
+    if applying:
+        note_links()
     asked = False
     if applying and args.reboot_request and args.reboots:
         if fault:

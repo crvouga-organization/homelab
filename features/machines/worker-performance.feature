@@ -212,7 +212,7 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
       Then the check fails
       And the summary of the check contains "fstrim-timer, gpu-power-policy"
 
-    Scenario Outline: A GPU that is <fault> has no limit to check
+    Scenario Outline: A GPU reported as "<fault>" has no limit to check
       The hardware health check reports it (features/machines/hardware-health.feature).
       Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py --inspect" prints <fault>
       When the performance of the worker is checked
@@ -222,6 +222,7 @@ Feature: A worker applies and verifies performance, cooling and longevity tuning
         | fault        |
         | missing      |
         | unresponsive |
+        | needs-reset  |
 
     Scenario: Scheduled SMART self-tests pass when managed config and daemon are active
       Given these commands answer:

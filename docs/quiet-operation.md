@@ -61,12 +61,39 @@ the GPU:
 - A GPU that refuses its power limit is a warning (`gpu-power-policy` in
   `worker:performance`). It fails no converge and holds up no deployment.
 - At boot the unit waits up to 45 seconds for a driver that is still loading.
-- Where NVIDIA's tools are installed, a GPU that is not on the PCI bus or does
-  not answer is a warning of `worker:hardware-health`. The worker also asks its
-  idle reboot for **one** reboot: an external GPU that had no power yet while
-  the worker started is usually found by the next start. If the GPU stays away,
-  no other reboot follows. A GPU that did come back and is lost again gets the
-  next one a day later at the earliest.
+- Where NVIDIA's tools are installed, a GPU that is not on the PCI bus, does not
+  answer or asks for a reset is a warning of `worker:hardware-health`. The
+  worker also asks its idle reboot for **one** reboot: an external GPU that had
+  no power yet while the worker started is usually found by the next start. If
+  that does not help, no other reboot follows. A GPU that did come back and is
+  lost again gets the next one a day later at the earliest.
+
+### What a GPU reports about itself
+
+`worker:hardware-health` also reads what the driver of an NVIDIA GPU counted
+since the worker started. Each finding is a warning and holds up no deployment:
+
+| Finding                       | What the driver or the kernel says                                                                              | From which value on                    |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `HARDWARE_GPU_NEEDS_RESET`    | The recovery action the driver concludes from every error it logs (Xid)                                         | any action                             |
+| `HARDWARE_GPU_MEMORY_ERRORS`  | Uncorrectable ECC errors                                                                                        | the first                              |
+| `HARDWARE_GPU_MEMORY_FAILING` | Spare memory could not take the place of a faulty part                                                          | once in the life of the card           |
+| `HARDWARE_GPU_THROTTLED`      | How long it slowed itself because its core or its memory was too hot                                            | `longevity.gpu.slowedWarnSeconds` (60) |
+| `HARDWARE_GPU_POWER_BRAKE`    | How long its power supply made it slow down                                                                     | `longevity.gpu.slowedWarnSeconds` (60) |
+| `HARDWARE_GPU_LINK_NARROW`    | Its PCIe lanes, held against the most this card had in this place (`/var/lib/homelab-longevity-gpu/links.json`) | fewer                                  |
+
+Slowing down to stay within the power limit is not a finding: the limit is set
+to do that. Corrected memory errors are none either, for they did no harm. Some
+things cannot be measured, so nothing here vouches for them:
+
+- **The temperature of GDDR7 memory.** The driver gives none for an RTX PRO 6000
+  Blackwell. Memory that is too hot shows as `HARDWARE_GPU_THROTTLED` only.
+- **Memory errors with ECC switched off.** A card without ECC counts none.
+- **Whether the fan turns.** The driver gives the speed the fan was told to run
+  at.
+- **The speed of the PCIe link.** An idle GPU lowers it on purpose.
+- **Most of this with an older driver.** One that does not know every field is
+  asked for the temperature alone.
 
 ## Worker-wide performance, cooling and longevity policy
 
@@ -133,8 +160,9 @@ apply and measure the same baseline across every non-container Ubuntu worker:
   (`spd5118`/`jc42`), and NVMe composite (`temp1_input`) temperatures,
   Apple Silicon `macsmc_hwmon`/`macsmc-hwmon` temperatures mapped strictly by
   `temp*_label` (so NAND is never misclassified as CPU), deduplicated CPU
-  thermal throttle counters (by `physical_package_id` / `core_id`), and EDAC
-  memory error counters. Warns at CPU 80°C, GPU 80°C, DIMM 65°C, NVMe 60°C,
+  thermal throttle counters (by `physical_package_id` / `core_id`), EDAC
+  memory error counters and [what a GPU reports about
+  itself](#what-a-gpu-reports-about-itself). Warns at CPU 80°C, GPU 80°C, DIMM 65°C, NVMe 60°C,
   thermal throttling, or correctable ECC errors (calibrated above steady 2.6 GHz
   build peaks so alerts do not flap); fails at CPU 85°C, GPU 85°C, DIMM 75°C,
   NVMe 70°C, or uncorrectable ECC errors.

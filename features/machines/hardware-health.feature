@@ -62,9 +62,9 @@ Feature: A physical worker's temperatures, throttling and memory errors are meas
         | Overheating CPU        | {"cpuMaxC":90.0,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null} | fails   | HARDWARE_OVERHEATING            |
         | Uncorrectable ECC      | {"cpuMaxC":60.0,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":0,"edacUncorrectable":1,"cpuThrottleCount":0}          | fails   | HARDWARE_MEMORY_ERRORS          |
 
-  Rule: A GPU that is gone or silent is a warning, for the worker does the rest of its work without it
+  Rule: What is wrong with a GPU is a warning, for the worker does the rest of its work without it
 
-    Scenario Outline: A GPU that is <fault> is named with what brings it back
+    Scenario Outline: A GPU reported as "<fault>" is named with what brings it back
       Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":64.5,"gpuMaxC":null,"gpuFault":"<fault>","dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null}
       When the hardware health of a physical worker is checked
       Then the check warns
@@ -75,6 +75,44 @@ Feature: A physical worker's temperatures, throttling and memory errors are meas
         | fault        | code                      |
         | missing      | HARDWARE_GPU_MISSING      |
         | unresponsive | HARDWARE_GPU_UNRESPONSIVE |
+        | needs-reset  | HARDWARE_GPU_NEEDS_RESET  |
+
+    Scenario Outline: A GPU <condition> is reported with what to do about it
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":64.5,"gpuMaxC":52.0,"gpuFault":null,<reading>,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null}
+      When the hardware health of a physical worker is checked
+      Then the check warns
+      And the summary of the check contains "<finding>"
+      And the remedy of the check contains "<remedy>"
+
+      Examples:
+        | condition                                    | reading                                                           | finding                                                                                  | remedy              |
+        | whose memory returned wrong data             | "gpuMemoryErrors":2                                               | HARDWARE_GPU_MEMORY_ERRORS (2 uncorrectable since the worker started)                    | replace the card if |
+        | whose faulty memory could not be replaced    | "gpuMemoryFailing":true                                           | HARDWARE_GPU_MEMORY_FAILING                                                              | replace the card.   |
+        | that was too hot for a minute                | "gpuHotSeconds":60                                                | HARDWARE_GPU_THROTTLED (too hot for 1 min since the worker started)                      | airflow             |
+        | that its power supply slowed for two minutes | "gpuPowerBrakeSeconds":125                                        | HARDWARE_GPU_POWER_BRAKE (slowed by its power supply for 2 min since the worker started) | power cables        |
+        | whose cable carries one lane of four         | "gpuNarrowLinks":[{"lanes":1,"widest":4}]                         | HARDWARE_GPU_LINK_NARROW (x1, and x4 before)                                             | OCuLink             |
+        | and a second one, each with fewer lanes      | "gpuNarrowLinks":[{"lanes":1,"widest":4},{"lanes":8,"widest":16}] | HARDWARE_GPU_LINK_NARROW (x1, and x4 before; x8, and x16 before)                         | links.json          |
+
+    Scenario Outline: A GPU that <condition> has nothing to report
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":64.5,"gpuMaxC":39.5,"gpuFault":null,<reading>,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null}
+      When the hardware health of a physical worker is checked
+      Then the check passes
+
+      Examples:
+        | condition                                   | reading                                                                                                              |
+        | works without ECC                           | "gpuMemoryErrors":null,"gpuMemoryFailing":false,"gpuHotSeconds":0,"gpuPowerBrakeSeconds":0,"gpuNarrowLinks":[]       |
+        | slowed down for less than a minute          | "gpuMemoryErrors":0,"gpuMemoryFailing":false,"gpuHotSeconds":59,"gpuPowerBrakeSeconds":59,"gpuNarrowLinks":[]        |
+        | has a driver that says only its temperature | "gpuMemoryErrors":null,"gpuMemoryFailing":false,"gpuHotSeconds":null,"gpuPowerBrakeSeconds":null,"gpuNarrowLinks":[] |
+
+    Scenario: Everything wrong with a GPU is named at once
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":64.5,"gpuMaxC":null,"gpuFault":"needs-reset","gpuMemoryErrors":1,"gpuMemoryFailing":true,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null}
+      When the hardware health of a physical worker is checked
+      Then the check warns
+      And the summary of the check contains "HARDWARE_GPU_NEEDS_RESET"
+      And the summary of the check contains "HARDWARE_GPU_MEMORY_ERRORS"
+      And the summary of the check contains "HARDWARE_GPU_MEMORY_FAILING"
+      And the remedy of the check contains "reboots itself once"
+      And the remedy of the check contains "replace the card"
 
     Scenario: A missing GPU does not soften an overheating CPU
       Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":90.0,"gpuMaxC":null,"gpuFault":"missing","dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null}

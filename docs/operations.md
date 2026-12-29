@@ -313,8 +313,9 @@ With `"updates": { "rebootWhileBusy": true }` in `fleet.json` (off by default)
 an overdue worker reboots even while a turn runs or T3 cannot say whether one
 does, and never during a package transaction or a fleet operation.
 
-The same timer reboots a worker once when its NVIDIA GPU is gone or does not
-answer ([quiet-operation.md](quiet-operation.md#a-gpu-that-hangs-refuses-or-is-gone)),
+The same timer reboots a worker once when its NVIDIA GPU is gone, does not
+answer or asks for a reset
+([quiet-operation.md](quiet-operation.md#a-gpu-that-hangs-refuses-or-is-gone)),
 under the same conditions. That reboot has no deadline and never ends an agent
 turn.
 

@@ -2,7 +2,8 @@
 # A GPU can hang its driver, refuse a limit or be gone after a power cut. So
 # this comes last in the baseline and never fails it: the rest of the worker
 # does not depend on its GPU. What is wrong is in worker:hardware-health (a GPU
-# that is missing or does not answer) and worker:performance (its power limit).
+# that is missing, does not answer or needs a reset) and worker:performance (its
+# power limit).
 - name: Limit GPU power on physical machines
   when:
     - ansible_facts.virtualization_type | default('') not in ['docker', 'container', 'podman', 'lxc', 'systemd-nspawn']

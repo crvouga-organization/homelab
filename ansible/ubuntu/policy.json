@@ -646,7 +646,8 @@
     },
     "gpu": {
       "nvidiaPowerLimitPercent": 75,
-      "amdPowerCapPercent": 75
+      "amdPowerCapPercent": 75,
+      "slowedWarnSeconds": 60
     },
     "smartd": {
       "schedule": "(S/../../7/02|L/../01/./03)"

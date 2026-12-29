@@ -19,11 +19,30 @@ gpu = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gpu)
 
 
+# An idle RTX PRO 6000 Blackwell Max-Q with ECC switched off, as driver
+# 620.85.02 describes it. Only its power limits are made up.
+HEALTHY = {
+    'persistence_mode': 'Disabled',
+    'power.limit': '400.00',
+    'power.default_limit': '400.00',
+    'power.min_limit': '320.00',
+    'temperature.gpu': '39.45',
+    'gpu_recovery_action': 'None',
+    'ecc.errors.uncorrected.volatile.total': '[N/A]',
+    'remapped_rows.failure': 'No',
+    'clocks_event_reasons_counters.sw_thermal_slowdown': '0',
+    'clocks_event_reasons_counters.hw_thermal_slowdown': '0',
+    'clocks_event_reasons_counters.hw_power_brake_slowdown': '0',
+}
+
+
 class Driver:
     """An nvidia-smi for the adapter to start, and the driver behind it."""
 
-    def __init__(self):
-        self.gpus = {'0': {'pm': 'Disabled', 'limit': '400.00'}}
+    def __init__(self, pass_time):
+        self.pass_time = pass_time
+        self.gpus = {'0': {}}  # what differs from a healthy one
+        self.unknown = ()  # fields a later driver has
         self.starts_after = 0  # questions it fails while the driver loads
         self.refuses = ()
         self.hangs = False
@@ -41,23 +60,17 @@ class Driver:
             self.starts_after -= 1
             if self.starts_after >= 0 or not self.gpus:
                 return 9, ''
-            columns = {
-                'index': lambda index, _gpu: index,
-                'persistence_mode': lambda _index, gpu: gpu['pm'],
-                'power.limit': lambda _index, gpu: gpu['limit'],
-                'power.default_limit': lambda _index, gpu: gpu.get('default', '400.00'),
-                'power.min_limit': lambda _index, gpu: gpu.get('minimum', '320.00'),
-                'temperature.gpu': lambda _index, gpu: gpu.get('temperature', '41'),
-            }
             fields = arguments[0].removeprefix('--query-gpu=').split(',')
+            if any(field in self.unknown for field in fields):
+                return 2, 'Field "gpu_recovery_action" is not a valid field to query.\n'
             return 0, ''.join(
-                ', '.join(columns[field](index, gpu) for field in fields) + '\n'
+                ', '.join({'index': index, **HEALTHY, **gpu}[field] for field in fields) + '\n'
                 for index, gpu in self.gpus.items()
             )
         _, index, change, value = arguments
         if index in self.refuses:
             return 4, ''
-        self.gpus[index]['pm' if change == '-pm' else 'limit'] = 'Enabled' if change == '-pm' else value
+        self.gpus[index].update({'persistence_mode': 'Enabled'} if change == '-pm' else {'power.limit': value})
         return 0, ''
 
 
@@ -74,6 +87,7 @@ class Asked:
         if self.driver.hangs:
             if timeout is None or self.killed:
                 raise AssertionError('This would wait for ever.')
+            self.driver.pass_time(timeout)
             raise subprocess.TimeoutExpired('nvidia-smi', timeout)
         code, printed = self.driver.answer(self.arguments)
         self.stdout = io.StringIO(printed)
@@ -150,7 +164,7 @@ class LongevityGpuSafety(unittest.TestCase):
 
     def nvidia(self, on_bus=True):
         """A worker with NVIDIA's tools, and by default with a GPU."""
-        driver = Driver()
+        driver = Driver(self.pass_time)
         if on_bus:
             self.put('/sys/bus/pci/devices/0000:07:00.0/vendor', '0x10de\n')
             self.put('/sys/bus/pci/devices/0000:07:00.0/class', '0x030000\n')
@@ -192,7 +206,7 @@ class LongevityGpuSafety(unittest.TestCase):
 
     def test_nvidia_clamps_skips_na_enables_persistence_and_rolls_back(self):
         driver = self.nvidia()
-        driver.gpus['1'] = {'pm': 'Enabled', 'limit': '[N/A]', 'default': '[N/A]', 'minimum': '[N/A]'}
+        driver.gpus['1'] = {'power.limit': '[N/A]', 'power.default_limit': '[N/A]', 'power.min_limit': '[N/A]'}
 
         self.assertEqual(self.run_gpu('--inspect'), (0, 'drift'))
         self.assertEqual(len(driver.calls), 1)
@@ -205,13 +219,18 @@ class LongevityGpuSafety(unittest.TestCase):
         driver.calls.clear()
         self.assertEqual(self.run_gpu('--rollback'), (0, 'drift'))
         self.assertIn(['-i', '0', '-pl', '400.0'], driver.calls)
-        self.assertEqual(driver.gpus['0']['limit'], '400.0')
+        self.assertEqual(driver.gpus['0']['power.limit'], '400.0')
 
     def test_a_driver_that_hangs_is_left_alone_and_the_worker_goes_on(self):
         driver = self.nvidia()
         driver.hangs = True
         self.assertEqual(self.run_gpu('--inspect'), (0, 'unresponsive'))
-        self.assertEqual(self.run_gpu('--health'), (0, '{"fault": "unresponsive", "temperaturesC": []}'))
+        began = self.clock
+        driver.calls.clear()
+        self.assertEqual(self.health()['fault'], 'unresponsive')
+        self.assertEqual(len(driver.calls), 1, 'it did not refuse the question')
+        # hardware-health.py gives it 13 seconds.
+        self.assertLessEqual(self.clock - began, 11)
         self.assertEqual(self.boot(), (1, 'unresponsive, asked for a reboot'))
 
     def test_no_second_nvidia_smi_joins_one_that_is_stuck(self):
@@ -236,17 +255,17 @@ class LongevityGpuSafety(unittest.TestCase):
             self.assertEqual(driver.scopes[-1][:len(words) + 1], ['/usr/bin/systemd-run', *words])
             self.assertEqual(driver.scopes[-1][-1], '--')
         with patch.object(gpu.os, 'getuid', return_value=1001):
-            self.assertEqual(self.run_gpu('--health')[1], '{"fault": null, "temperaturesC": [41.0]}')
+            self.assertEqual(self.health()['temperaturesC'], [39.45])
         self.assertEqual(driver.scopes[-1], [], 'a user without a systemd of their own asks without one')
 
     def test_a_gpu_that_refuses_its_limit_keeps_no_other_from_theirs(self):
         driver = self.nvidia()
-        driver.gpus['1'] = {'pm': 'Enabled', 'limit': '400.00'}
+        driver.gpus['1'] = {'persistence_mode': 'Enabled'}
         driver.refuses = ('0',)
         cap = self.amd_gpu()
         code, said = self.boot()
         self.assertEqual((code, said), (1, 'drift, and the driver refused a limit'))
-        self.assertEqual(driver.gpus['1']['limit'], '320.0')
+        self.assertEqual(driver.gpus['1']['power.limit'], '320.0')
         self.assertEqual(cap.read_text(), '250000000')
         self.assertFalse(self.reboot_asked(), 'a reboot does not change what a GPU accepts')
 
@@ -254,7 +273,7 @@ class LongevityGpuSafety(unittest.TestCase):
         driver = self.nvidia()
         driver.starts_after = 5
         self.assertEqual(self.boot(), (0, 'drift'))
-        self.assertEqual(driver.gpus['0']['limit'], '320.0')
+        self.assertEqual(driver.gpus['0']['power.limit'], '320.0')
         self.assertFalse(self.reboot_asked())
 
     def test_the_wait_for_the_driver_ends_before_the_unit_is_stopped(self):
@@ -314,13 +333,131 @@ class LongevityGpuSafety(unittest.TestCase):
         with patch.object(gpu, '_nvidia_binary', return_value=None):
             self.assertEqual(self.run_gpu('--inspect'), (0, 'not-applicable'))
             self.assertEqual(self.boot(), (0, 'not-applicable'))
-            self.assertEqual(self.run_gpu('--health'), (0, '{"fault": null, "temperaturesC": []}'))
+            self.assertEqual(self.health()['fault'], None)
 
-    def test_health_reads_every_gpu(self):
+    def health(self):
+        code, said = self.run_gpu('--health')
+        self.assertEqual(code, 0)
+        return json.loads(said)
+
+    def test_a_healthy_gpu_reports_nothing_wrong(self):
+        self.nvidia()
+        self.assertEqual(self.health(), {
+            'fault': None,
+            'temperaturesC': [39.45],
+            'memoryErrors': None,
+            'memoryFailing': False,
+            'hotSeconds': 0,
+            'powerBrakeSeconds': 0,
+            'narrowLinks': [],
+        })
+
+    def test_health_is_the_worst_of_all_gpus(self):
         driver = self.nvidia()
-        driver.gpus['1'] = {'temperature': '[N/A]'}
-        driver.gpus['2'] = {'temperature': '74.5'}
-        self.assertEqual(self.run_gpu('--health'), (0, '{"fault": null, "temperaturesC": [41.0, 74.5]}'))
+        driver.gpus['1'] = {
+            'temperature.gpu': '[N/A]',
+            'ecc.errors.uncorrected.volatile.total': '2',
+            'clocks_event_reasons_counters.sw_thermal_slowdown': '59999999',
+            'clocks_event_reasons_counters.hw_power_brake_slowdown': '61000000',
+        }
+        driver.gpus['2'] = {
+            'temperature.gpu': '74.5',
+            'ecc.errors.uncorrected.volatile.total': '1',
+            'remapped_rows.failure': 'Yes',
+            'clocks_event_reasons_counters.hw_thermal_slowdown': '125000000',
+        }
+        self.assertEqual(self.health(), {
+            'fault': None,
+            'temperaturesC': [39.45, 74.5],
+            'memoryErrors': 3,
+            'memoryFailing': True,
+            'hotSeconds': 125,
+            'powerBrakeSeconds': 61,
+            'narrowLinks': [],
+        })
+        del driver.gpus['2']
+        self.assertEqual(self.health()['hotSeconds'], 59)
+
+    def test_a_driver_that_does_not_know_a_field_still_answers_the_rest(self):
+        driver = self.nvidia()
+        driver.unknown = ('gpu_recovery_action',)
+        self.assertEqual(self.health(), {
+            'fault': None,
+            'temperaturesC': [39.45],
+            'memoryErrors': None,
+            'memoryFailing': False,
+            'hotSeconds': None,
+            'powerBrakeSeconds': None,
+            'narrowLinks': [],
+        })
+        self.assertEqual(self.boot(), (0, 'drift'))
+        self.assertEqual(self.run_gpu('--inspect'), (0, 'converged'))
+
+    def test_a_gpu_whose_driver_asks_for_a_reset_gets_one_reboot(self):
+        driver = self.nvidia()
+        for action in (
+            'Reset', 'Reboot', 'Drain P2P', 'Drain and Reset', 'Bus Reset', 'System Reboot', 'Recover IMEX Domain',
+        ):
+            driver.gpus['0'] = {'gpu_recovery_action': action}
+            self.assertEqual(self.run_gpu('--inspect'), (0, 'needs-reset'), action)
+            self.assertEqual(self.health()['fault'], 'needs-reset', action)
+        self.assertEqual(self.boot(), (1, 'needs-reset, asked for a reboot'))
+        self.assertEqual(driver.gpus['0']['power.limit'], '320.0', 'it keeps its limit until then')
+        self.assertEqual(self.reboot(), (1, 'needs-reset'))
+        self.assertFalse(self.reboot_asked())
+
+    def test_one_gpu_that_needs_a_reset_among_others_is_enough(self):
+        driver = self.nvidia()
+        for words in ('[GPU requires reset]', '[GPU is lost]'):
+            driver.gpus['1'] = dict.fromkeys(HEALTHY, words)
+            self.assertEqual(self.run_gpu('--inspect'), (0, 'needs-reset'), words)
+            health = self.health()
+            self.assertEqual((health['fault'], health['temperaturesC']), ('needs-reset', [39.45]), words)
+
+    def test_a_driver_that_names_no_action_asks_for_none(self):
+        driver = self.nvidia()
+        for action in ('None', 'N/A', '[N/A]', '[Not Supported]', '[Unknown Error]'):
+            driver.gpus['0'] = {'gpu_recovery_action': action}
+            self.assertEqual(self.run_gpu('--inspect'), (0, 'drift'), action)
+            self.assertEqual(self.health()['fault'], None, action)
+
+    def link(self, lanes, model='0x2bb4'):
+        self.put('/sys/bus/pci/devices/0000:07:00.0/device', f'{model}\n')
+        self.put('/sys/bus/pci/devices/0000:07:00.0/current_link_width', f'{lanes}\n')
+        return self.health()['narrowLinks']
+
+    def test_a_link_with_fewer_lanes_than_before_is_reported(self):
+        self.nvidia()
+        (self.root / 'var/lib/homelab-longevity-gpu').mkdir(parents=True)
+        self.assertEqual(self.link(2), [], 'there is nothing to compare it with yet')
+        self.link(4)
+        self.boot()
+        self.assertEqual(self.link(4), [])
+        self.assertEqual(self.link(1), [{'lanes': 1, 'widest': 4}])
+        self.boot()
+        self.assertEqual(self.link(1), [{'lanes': 1, 'widest': 4}], 'a start does not make it normal')
+        self.assertEqual(self.link(1, model='0x2b85'), [], 'another card has a link of its own')
+        self.link(8)
+        self.run_gpu('--inspect')
+        self.assertEqual(self.link(4), [], 'looking remembers nothing')
+        self.link(8)
+        self.boot()
+        self.assertEqual(self.link(4), [{'lanes': 4, 'widest': 8}])
+
+    def test_a_link_nobody_can_judge_is_not_reported(self):
+        self.nvidia()
+        self.link(4)
+        self.assertEqual(self.boot(), (0, 'drift'), 'without its directory it remembers nothing')
+        self.assertEqual(self.link(1), [])
+        (self.root / 'var/lib/homelab-longevity-gpu').mkdir(parents=True)
+        for unreadable in ('', '[]', '{"0000:07:00.0 0x2bb4": null}'):
+            self.put('/var/lib/homelab-longevity-gpu/links.json', unreadable)
+            self.assertEqual(self.link(1), [], unreadable)
+        self.link(63)
+        self.boot()
+        self.assertEqual(self.link(4), [], 'a GPU that fell off the bus reads as 63 lanes')
+        self.boot()
+        self.assertEqual(self.link(0), [], 'and one without a link as none')
 
 
 if __name__ == '__main__':

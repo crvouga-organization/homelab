@@ -545,7 +545,7 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'worker:drive-health':
     'The NVMe and SATA drives of a physical worker report no failure or overheating, and at their average wear so far NVMe endurance lasts at least the year the policy asks for.',
   'worker:hardware-health':
-    'CPU, GPU, DIMM and NVMe temperatures, CPU thermal throttle counters and EDAC memory error counters on a physical worker stay within longevity limits, and an NVIDIA GPU whose tools are installed is there and answers.',
+    'CPU, GPU, DIMM and NVMe temperatures, CPU thermal throttle counters and EDAC memory error counters on a physical worker stay within longevity limits, and an NVIDIA GPU whose tools are installed is there, answers, and reports no memory errors, no slowdown by heat or its power supply and no fewer PCIe lanes than before.',
   'worker:egress':
     'Outbound internet HTTPS and DNS resolution work over the worker’s active default route, and no dead lower-metric default route blackholes traffic.',
   'workload-store':
