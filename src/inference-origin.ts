@@ -141,7 +141,7 @@ const INCOMPLETE: Check = {
   status: 'fail',
   summary: 'INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE',
   remedy: {
-    action: `Inspect ${ORIGIN} (a user service), ${TUNNEL} and free disk on this worker, then run converge.`,
+    action: `Inspect ${ORIGIN} (a user service), ${TUNNEL} and free disk on this worker, then run converge. A program put in the origin's place has to refuse a caller without a credential, with 401 or 403.`,
   },
 };
 

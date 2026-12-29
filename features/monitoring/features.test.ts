@@ -1,4 +1,5 @@
 import { afterAll } from 'bun:test';
+import { ansibleAvailable } from '../support/ansible';
 import { runFeatures } from '../support/gherkin';
 import { MonitoringWorld, monitoring } from './steps/world';
 import { discardAgentBox } from './steps/agent-box';
@@ -25,6 +26,7 @@ runFeatures({
   skip: (tags) =>
     // Takes a real flock(1), which macOS does not have.
     (tags.includes('@linux') && process.platform !== 'linux') ||
+    (tags.includes('@ansible') && !ansibleAvailable) ||
     (tags.includes('@agent-box') && !process.env['HOMELAB_TEST_AGENT_BOX']),
 });
 
