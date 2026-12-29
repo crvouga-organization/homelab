@@ -65,9 +65,36 @@ class CoolingTests(unittest.TestCase):
         self.guard.sample(self.args, second)
         return self.limit.read_text()
 
+    def levels(self, **levels):
+        guard.longevity_status.return_value = {'levels': levels}
+
     def test_drive_heat_reduces_agent_quota_even_without_cpu_sensor(self):
-        with patch.object(guard, 'longevity_status', return_value={'levels': {'drive': 2}}):
-            self.assertEqual(self.sample(0), '384000 100000')
+        self.levels(drive=2)
+        self.assertEqual(self.sample(0), '384000 100000')
+
+    def test_a_warm_drive_takes_one_step_for_as_long_as_it_is_warm(self):
+        # Measured: a drive at 57 °C kept the agents of a worker at 12% for
+        # hours. It cools far slower than a CPU.
+        self.levels(drive=1, dimm=1)
+        self.assertEqual({self.sample(second, 60) for second in range(0, 7200, 5)}, {'800000 100000'})
+        self.levels()
+        self.assertEqual({self.sample(second, 60) for second in range(7265, 7300, 5)}, {'max 100000'})
+
+    def test_beside_a_warm_drive_the_cpu_takes_and_returns_its_own_step(self):
+        self.levels(drive=1)
+        self.assertEqual(self.sample(0, 76), '800000 100000')
+        self.assertEqual(self.sample(60, 76), '384000 100000')
+        self.sample(65, 60)
+        self.assertEqual(self.sample(120, 60), '384000 100000')
+        self.assertEqual({self.sample(second, 60) for second in range(125, 3600, 5)}, {'800000 100000'})
+
+    def test_a_drive_at_its_limit_takes_both_steps_until_it_is_only_warm(self):
+        self.levels(drive=2)
+        self.assertEqual({self.sample(second, 60) for second in range(0, 3600, 5)}, {'384000 100000'})
+        self.levels(drive=1)
+        self.sample(3600, 60)
+        self.assertEqual(self.sample(3655, 60), '384000 100000')
+        self.assertEqual({self.sample(second, 60) for second in range(3660, 7200, 5)}, {'800000 100000'})
 
     def test_heat_reacts_immediately_and_recovers_one_step_per_cool_minute(self):
         self.assertEqual(self.sample(0, 74.9), 'max 100000')

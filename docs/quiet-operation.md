@@ -263,11 +263,13 @@ in the RAM-backed `/tmp`.
 
 Physical Ubuntu workers sample the existing sensors roughly every 15 seconds.
 Inspect `/run/homelab-longevity/status.json` for the latest readings, active
-limits and per-drive counters. Level 1 reduces agent CPU share, allows one
-automatic heavy job and halves inference slots (minimum one). Level 2 defers
-new cooperative jobs and inference, including targeted calls. Active requests
-can finish. A sensor must fall five degrees below its threshold to clear the
-level. The existing CPU and inference guards can intervene earlier.
+limits and per-drive counters. Level 1 holds agents at a quarter of the CPUs,
+allows one automatic heavy job and halves inference slots (minimum one). Level
+2 leaves agents an eighth and defers new cooperative jobs and inference,
+including targeted calls. Active requests can finish. A sensor must fall five
+degrees below its threshold to clear the level, which takes a drive many
+minutes. The existing CPU and inference guards can intervene earlier: a CPU
+that stays hot at a quarter leaves agents an eighth too, until it has cooled.
 Uninstrumented processes still rely on platform protection.
 
 With fresh samples, cooperative reservations use up to three quarters of
