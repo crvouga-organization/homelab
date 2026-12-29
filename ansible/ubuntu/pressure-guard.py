@@ -184,8 +184,9 @@ class Cooling:
     def sample(self, args, now, sustained, clear):
         p = self.policy
         temp = cpu_temperature()
-        external = max(longevity_status().get('levels', {}).values(), default=0)
-        hot = external > 0 or (temp is not None and temp >= p['hotC'])
+        hot = temp is not None and temp >= p['hotC']
+        # Of all sensors: 1 is warm, 2 is at its limit (longevity.py).
+        level = max(longevity_status().get('levels', {}).values(), default=0)
         blind = temp is None and not fans_at_rest()
         usage = self.utilization(args.agent_tree, now)
         if usage is not None and usage >= p['busyPercent'] and (blind or temp is not None):
@@ -201,10 +202,12 @@ class Cooling:
             self.hot_since = None
         elif self.hot_since is None:
             self.hot_since = now
-        if hot or sustained:
-            self.heat_triggered |= hot and temp is not None
+        if hot or level > 1 or sustained:
+            self.heat_triggered |= hot
             self.recovering = self.cool_since = None
-            if hot and (external >= 2 or (temp is not None and temp >= p['criticalC']) or now - self.hot_since >= p['recoverSeconds']):
+            # A minute shows whether the first step cools the CPU. A drive or a
+            # memory module takes far longer, so being warm takes no second one.
+            if level > 1 or hot and (temp >= p['criticalC'] or now - self.hot_since >= p['recoverSeconds']):
                 self.percent = p['criticalCpuPercent']
             elif not self.percent:
                 self.percent = p['cpuPercent']
@@ -228,6 +231,8 @@ class Cooling:
                     self.cool_since = now if cool else None
                     if not self.percent:
                         self.heat_triggered = False
+        if level and not self.percent:
+            self.percent = p['cpuPercent']
         try:
             self.reconcile(args, temp)
         except (OSError, ValueError, KeyError):
