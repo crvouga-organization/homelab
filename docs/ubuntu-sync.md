@@ -213,7 +213,10 @@ limits all agents together to 25% of worker CPU capacity at 75 °C and 12%
 at 82 °C or after a minute continuously at or above 75 °C. The first
 limit also applies after 30 seconds of agents using 65% of total CPU,
 host memory or I/O full stalls at 20%, or agent CPU full stalls at 50%.
-On machines without a CPU sensor, recovery also waits for measured
+Linux gets no CPU temperature from a Mac, but Apple's controller does and
+sets the fans by it. While it asks them for no more than their lowest speed,
+busy agents alone do not set the limit. On other machines without a CPU
+sensor, and once a Mac's fans speed up, recovery also waits for measured
 agent CPU use to fall below 15% of the machine. Each minute at or below
 65 °C with memory and I/O stalls below threshold releases one step, from
 12% to 25% and then to the previous budget. So does every ten minutes below

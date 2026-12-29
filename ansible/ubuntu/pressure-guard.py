@@ -70,6 +70,25 @@ def cpu_temperature(hwmon=Path('/sys/class/hwmon')):
     return hottest
 
 
+def fans_at_rest(hwmon=Path('/sys/class/hwmon')):
+    """Whether a Mac's own controller asks its fans for no more than their lowest
+    speed. It reads the CPU sensors Linux does not get, so it sees no heat then.
+    False when it asks for more, and when no fan tells."""
+    told = False
+    for chip in hwmon.glob('hwmon*'):
+        try:
+            if (chip / 'name').read_text().strip() not in {'macsmc_hwmon', 'macsmc-hwmon'}:
+                continue
+            for target in chip.glob('fan*_target'):
+                lowest = target.with_name(target.name.replace('_target', '_min'))
+                if int(target.read_text()) > int(lowest.read_text()):
+                    return False
+                told = True
+        except (OSError, ValueError):
+            return False
+    return told
+
+
 def quota_plan(tree, saved, percent):
     if not 0 <= percent < 100:
         raise ValueError('invalid CPU target')
@@ -155,15 +174,16 @@ class Cooling:
         p = self.policy
         temp = cpu_temperature()
         hot = temp is not None and temp >= p['hotC']
+        blind = temp is None and not fans_at_rest()
         usage = self.utilization(args.agent_tree, now)
-        if usage is not None and usage >= p['busyPercent']:
+        if usage is not None and usage >= p['busyPercent'] and (blind or temp is not None):
             if self.busy_since is None:
                 self.busy_since = now
             sustained |= now - self.busy_since >= args.duration
         else:
             self.busy_since = None
         # On sensorless hosts avoid cycling back to full speed under load.
-        if temp is None and usage is not None and usage >= p['idlePercent']:
+        if blind and usage is not None and usage >= p['idlePercent']:
             clear = False
         if not hot:
             self.hot_since = None

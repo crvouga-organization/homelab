@@ -38,9 +38,10 @@ class CoolingTests(unittest.TestCase):
                                     duration=POLICY['duration'], cpu_threshold=POLICY['cpuThreshold'],
                                     cooldown=POLICY['cooldown'], interval=POLICY['interval'])
         self.guard = guard.Guard(guard.Cooling(POLICY['cooling'], self.root))
-        temperature = guard.cpu_temperature
+        temperature, fans = guard.cpu_temperature, guard.fans_at_rest
         for mock in (patch.object(guard.os, 'sched_getaffinity', return_value=set(range(32))),
                      patch.object(guard, 'cpu_temperature', side_effect=lambda: temperature(self.root)),
+                     patch.object(guard, 'fans_at_rest', side_effect=lambda: fans(self.root)),
                      patch.object(guard.subprocess, 'run', side_effect=self.systemctl),
                      patch('builtins.print')):
             mock.start()
@@ -145,6 +146,56 @@ class CoolingTests(unittest.TestCase):
             self.assertEqual(self.sample(second), '800000 100000')
         self.sample(110)
         self.assertEqual(self.sample(170), 'max 100000')
+
+    def fan(self, target, number=1):
+        # As a Mac Studio (M2 Max) shows its two fans, and no CPU sensor.
+        chip = self.root / 'hwmon1'
+        chip.mkdir(exist_ok=True)
+        (chip / 'name').write_text('macsmc_hwmon')
+        (chip / f'fan{number}_min').write_text('1000')
+        (chip / f'fan{number}_target').write_text(str(target))
+
+    def work(self, seconds, cpus):
+        """Agents keep this many of the 32 CPUs busy. The limits seen meanwhile."""
+        stat, seen = self.tree / 'cpu.stat', set()
+        for _ in range(0, seconds, 5):
+            self.clock, self.used = getattr(self, 'clock', 0) + 5, getattr(self, 'used', 0) + cpus * 5000000
+            stat.write_text(f'usage_usec {self.used}')
+            seen.add(self.sample(self.clock))
+        return seen
+
+    def test_a_busy_mac_works_at_full_speed_while_its_fans_rest(self):
+        self.fan(1000), self.fan(1000, 2)
+        self.assertEqual(self.work(3600, cpus=30), {'max 100000'})
+        # One fan speeds up: its controller sees heat, and busy work waits.
+        self.fan(1400, 2)
+        self.work(35, cpus=30)
+        self.assertEqual(self.work(600, cpus=8), {'800000 100000'})
+        # Both rest again: the limit goes although agents still use all of it.
+        self.fan(1000, 2)
+        self.assertEqual(self.work(55, cpus=8), {'800000 100000'})
+        self.work(10, cpus=8)
+        self.assertEqual(self.work(600, cpus=30), {'max 100000'})
+
+    def test_stalls_still_slow_a_mac_with_resting_fans_and_no_longer_than_they_last(self):
+        self.fan(1000)
+        self.memory.write_text('full avg10=25')
+        self.work(40, cpus=20)
+        self.assertEqual(self.work(300, cpus=8), {'800000 100000'})
+        self.memory.write_text('full avg10=0')
+        self.work(65, cpus=8)
+        self.assertEqual(self.work(300, cpus=20), {'max 100000'})
+
+    def test_a_fan_that_cannot_be_read_proves_nothing(self):
+        for broken in (lambda: (self.root / 'hwmon1/fan1_min').unlink(),
+                       lambda: (self.root / 'hwmon1/fan1_target').write_text('none'),
+                       lambda: (self.root / 'hwmon1/name').write_text('nct6775')):
+            self.fan(1000)
+            self.assertTrue(guard.fans_at_rest())
+            broken()
+            self.assertFalse(guard.fans_at_rest())
+        self.work(40, cpus=30)
+        self.assertEqual(self.limit.read_text(), '800000 100000')
 
     def test_cooling_intervenes_before_cleanup_at_moderate_stalls(self):
         self.memory.write_text('full avg10=25')
