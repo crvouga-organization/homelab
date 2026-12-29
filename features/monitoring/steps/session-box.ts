@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nativeT3Artifact } from '../../../bootstrap/native-t3';
 import { runCommand } from '../../../src/runner';
-import { readHashed, writeHashed } from './download-cache';
-import { agentBox, must, on } from './agent-box';
+import { pinnedBytes } from './download-cache';
+import { agentBox, must, on, until } from './agent-box';
 import { monitoring, type MonitoringWorld } from './world';
 
 const { Given, When, Then } = monitoring;
@@ -63,18 +63,6 @@ const asUser = (container: string, command: string, timeoutMs = 120_000) =>
     { timeoutMs }
   );
 
-async function until(
-  what: string,
-  done: () => Promise<boolean>,
-  seconds = 90
-): Promise<void> {
-  for (let waited = 0; waited < seconds * 2; waited += 1) {
-    if (await done()) return;
-    await Bun.sleep(500);
-  }
-  throw new Error(`Timed out waiting for ${what}.`);
-}
-
 /** The pinned T3 server archive, checked against its pin before it is used. */
 async function pinnedServer(container: string): Promise<void> {
   const config = await latestT3();
@@ -98,18 +86,6 @@ async function pinnedServer(container: string): Promise<void> {
     `mkdir -p /opt/t3 && tar --same-permissions --strip-components=1 -xzf /opt/t3.tar.gz -C /opt/t3 && rm /opt/t3.tar.gz && ${T3} --version`
   );
   expect(unpacked.stdout.trim()).toBe(`t3 v${artifact.version}`);
-}
-
-/** The pinned archive, from the download cache when one is configured. */
-async function pinnedBytes(url: string, sha256: string): Promise<Buffer> {
-  const cached = await readHashed(sha256);
-  if (cached) return cached;
-  const response = await fetch(url, { signal: AbortSignal.timeout(300_000) });
-  if (!response.ok) throw new Error('The pinned T3 server is unavailable.');
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (createHash('sha256').update(bytes).digest('hex') === sha256)
-    await writeHashed(sha256, bytes);
-  return bytes;
 }
 
 /** The machine as a worker with a T3 server: the user's lingering manager,

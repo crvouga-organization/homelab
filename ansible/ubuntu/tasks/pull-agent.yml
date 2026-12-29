@@ -8,6 +8,13 @@
     owner: root
     group: root
     mode: '0755'
+- name: Install what turns a recorded fault into a failed service
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/fault-verdict.py'
+    dest: /usr/local/lib/personal-fleet/fault-verdict.py
+    owner: root
+    group: root
+    mode: '0644'
 - name: Declare the worker pull service and timer
   ansible.builtin.copy:
     dest: '{{ item.dest }}'
@@ -78,6 +85,36 @@
         OnActiveSec=1min
         OnUnitInactiveSec={{ pullAgent.driftCheckMinutes }}min
         RandomizedDelaySec={{ pullAgent.jitterSeconds }}s
+    # One instance for each kind of fault. The hub lists failed services and
+    # alerts on them, and takes no other finding from a machine.
+    - dest: /etc/systemd/system/homelab-fault@.service
+      content: |
+        # Managed by homelab converge: ansible/ubuntu/fault-verdict.py
+        [Unit]
+        Description=Fail while homelab knows of a fault (%i)
+        [Service]
+        Type=oneshot
+        User={{ development_user }}
+        ExecStart=/usr/bin/python3 -I -B /usr/local/lib/personal-fleet/fault-verdict.py "{{ development_home }}/.local/share/personal/fleet/faults.json" {{ faultUnits.silentMinutes }} %i
+        TimeoutStartSec=15s
+        MemoryMax=64M
+        NoNewPrivileges=true
+        ProtectSystem=strict
+        ProtectHome=read-only
+        PrivateTmp=true
+        # A run that finds nothing leaves no line in the journal.
+        LogLevelMax=notice
+    - dest: /etc/systemd/system/homelab-fault@.timer
+      content: |
+        # Managed by homelab converge: ansible/ubuntu/fault-verdict.py
+        [Unit]
+        Description=Look for a fault homelab knows of (%i)
+        [Timer]
+        # Also at once after a boot: the hub would take the fault for mended.
+        OnBootSec=0
+        OnCalendar=*:0/15
+        [Install]
+        WantedBy=timers.target
   loop_control:
     label: '{{ item.dest }}'
   register: worker_pull_units
@@ -87,3 +124,9 @@
     daemon_reload: '{{ worker_pull_units.changed }}'
     enabled: true
     state: started
+- name: Enable the timer of each kind of fault
+  ansible.builtin.systemd_service:
+    name: 'homelab-fault@{{ item }}.timer'
+    enabled: true
+    state: started
+  loop: "{{ (faultUnits.codes | list) + ['converge'] }}"

@@ -19,11 +19,13 @@ const KINDS = [
 ];
 const NAME = new RegExp(`^[\\w:.\\\\@-]{1,255}\\.(?:${KINDS.join('|')})$`);
 
-/** These fail to show a verdict another check gives with its reason. */
-const EXPLAINED = new Set([
-  'homelab-longevity-gpu.service', // worker:hardware-health
-  'personal-t3-stability.service', // worker:t3-stability
-]);
+/** These fail to show a verdict another check gives with its reason. The unit
+ * of a fault (`ansible/ubuntu/fault-verdict.py`) may repeat this very check. */
+const EXPLAINED = [
+  /^homelab-fault@/,
+  /^homelab-longevity-gpu\.service$/, // worker:hardware-health
+  /^personal-t3-stability\.service$/, // worker:t3-stability
+];
 
 interface Unit {
   name: string;
@@ -38,7 +40,7 @@ function parseUnits(text: string, suffix: string): Unit[] {
     const field = (key: string) =>
       new RegExp(`^${key}=(.*)$`, 'm').exec(block)?.[1] ?? '';
     const name = field('Id');
-    return NAME.test(name) && !EXPLAINED.has(name)
+    return NAME.test(name) && !EXPLAINED.some((unit) => unit.test(name))
       ? [
           {
             name: `${name}${suffix}`,

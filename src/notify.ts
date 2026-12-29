@@ -3,6 +3,7 @@ import { record } from './config';
 import type { SecretName, SecretsProvider } from './secrets';
 import type { Check, NodeReport } from './types';
 import { unreadSecret } from './secrets-blocked';
+import { warnedFaults } from './faults';
 
 /** Where notify sends a notification. The address of each target is a
  * secret, read by purpose: a webhook or ntfy URL often carries its own token.
@@ -109,31 +110,13 @@ export function revisionChange(
   ];
 }
 
-/** The machine does its work while these stand, and a person has to act all the
- * same. Each code is a warning of its own, also when one check gives several. */
-const WARNING_CODE =
-  /\b(?:DRIVE|HARDWARE|MANAGER_BATTERY|WORKER_UNITS)_[A-Z0-9_]+\b/g;
-
-/** Nothing to act on: what was not measured, and a counter that one power cut
- * keeps up for a month. All else is told, so nobody has to add a new code. */
-const actionable = (code: string): boolean =>
-  !code.endsWith('_UNMEASURED') && code !== 'DRIVE_UNSAFE_SHUTDOWNS';
-
-/** What a check warns of that a person has to act on, as `check CODE`. */
-export function actionableWarnings({ id, status, summary }: Check): string[] {
-  if (status !== 'warn') return [];
-  if (id === 'worker:capacity:disk') return [id];
-  const codes = summary.match(WARNING_CODE)?.filter(actionable) ?? [];
-  return [...new Set(codes)].map((code) => `${id} ${code}`);
-}
-
 export function observe(nodes: NodeReport[]): Observation[] {
   return nodes.map(({ node, checks }) => ({
     node,
     failing: checks
       .filter((check) => check.status === 'fail' && check.required !== false)
       .map((check) => check.id),
-    warnings: checks.flatMap(actionableWarnings),
+    warnings: checks.flatMap(warnedFaults),
   }));
 }
 

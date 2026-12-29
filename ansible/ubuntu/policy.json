@@ -598,6 +598,16 @@
     "jitterSeconds": 20,
     "driftCheckMinutes": 60
   },
+  "faultUnits": {
+    "codes": {
+      "drives": "DRIVE_",
+      "gpu": "HARDWARE_GPU_",
+      "hardware": "HARDWARE_",
+      "services": "WORKER_UNITS_"
+    },
+    "failedAttempts": 3,
+    "silentMinutes": 180
+  },
   "performance": {
     "nofileLimit": 1048576,
     "sysctl": {

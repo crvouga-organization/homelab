@@ -51,7 +51,7 @@ import {
 import type { Check, CommandResult, Runner } from '../../src/types';
 import { succeeded } from '../support/commands';
 
-const FLEET = '.local/share/personal/fleet';
+export const FLEET = '.local/share/personal/fleet';
 
 export class PullWorld extends World {
   bucketDir?: string;
@@ -79,7 +79,10 @@ export class PullWorld extends World {
    * and which revisions were current and verified at that moment. */
   held: { files: string[]; current: string; verified: string }[] = [];
   convergeFails = false;
-  convergeLoadFails = false;
+  /** What the checks of a converge say, beside the baseline that passes. */
+  found: Check[] = [];
+  /** The kind of fault whose service the scenario looked at last. */
+  faultSeen?: string;
   schedule?: { kept: string; own: string };
   tick?: { installed: string[]; converged: string[] };
   hung?: { port: number; deadlineMs: number };
@@ -193,15 +196,7 @@ export class PullWorld extends World {
                 status: 'pass',
                 summary: 'Ubuntu baseline converged.',
               },
-              ...(this.convergeLoadFails
-                ? [
-                    {
-                      id: 'worker:capacity:load',
-                      status: 'fail',
-                      summary: 'overloaded, load 16 on 4 cores (4.0x).',
-                    },
-                  ]
-                : []),
+              ...this.found,
             ],
           })
         );
@@ -489,7 +484,11 @@ Given(
   'worker {string} is overloaded while it converges',
   (world, id: string) => {
     world.ensureWorker(id);
-    world.convergeLoadFails = true;
+    world.found.push({
+      id: 'worker:capacity:load',
+      status: 'fail',
+      summary: 'overloaded, load 16 on 4 cores (4.0x).',
+    });
   }
 );
 

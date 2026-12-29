@@ -439,6 +439,9 @@ the previous run and tells what changed:
 A warning leaves the worker ready, so one that stands for months hides neither
 an outage nor its end. What could not be measured is not told.
 
+The Beszel hub shows the same faults of a worker as failed services, and has one
+alert for all of them ([monitoring](../ansible/monitoring/README.md#failed-services-of-a-worker)).
+
 Name the targets in `fleet.json`; the address of each is a secret, read through
 the secret provider like any other:
 
@@ -446,10 +449,10 @@ the secret provider like any other:
 "notify": { "targets": ["webhook", "ntfy"], "repeatHours": 24 }
 ```
 
-| Target    | Secret               | What is sent                                                         |
-| --------- | -------------------- | -------------------------------------------------------------------- |
-| `webhook` | `notify-webhook-url` | A JSON POST: `source`, `event`, `node`, `checks` (check IDs), `text` |
-| `ntfy`    | `notify-ntfy-url`    | A text POST to the topic URL                                         |
+| Target    | Secret               | What is sent                                                                                                                                   |
+| --------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webhook` | `notify-webhook-url` | A JSON POST: `source`, `event`, `node`, `checks` (check IDs), `text`, and for a `warning` its `codes`, for a `revision-changed` its `revision` |
+| `ntfy`    | `notify-ntfy-url`    | A text POST to the topic URL                                                                                                                   |
 
 A notification that no target took is sent again by the next run. When one
 target took it and another did not, the failing check says so and nothing is

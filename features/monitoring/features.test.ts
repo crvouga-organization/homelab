@@ -3,6 +3,7 @@ import { ansibleAvailable } from '../support/ansible';
 import { runFeatures } from '../support/gherkin';
 import { MonitoringWorld, monitoring } from './steps/world';
 import { discardAgentBox } from './steps/agent-box';
+import { discardFaultBox } from './steps/fault-box';
 import './steps/agents';
 import './steps/session-box';
 import './steps/origin-box';
@@ -30,5 +31,5 @@ runFeatures({
     (tags.includes('@agent-box') && !process.env['HOMELAB_TEST_AGENT_BOX']),
 });
 
-// Removing the machine can take longer than a hook's default five seconds.
-afterAll(discardAgentBox, 120_000);
+// Removing the machines can take longer than a hook's default five seconds.
+afterAll(() => Promise.all([discardAgentBox(), discardFaultBox()]), 120_000);

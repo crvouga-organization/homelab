@@ -1124,13 +1124,16 @@ When(
 const value = (entry: string): string => entry.slice(entry.indexOf(': ') + 2);
 
 Then(
-  'each one found is a tool version such as {string}, or is at one of these placeholder domains:',
-  (world, _example: string, table: DataTable) => {
+  'each one found is a tool version such as {string}, a systemd unit such as {string}, or is at one of these placeholder domains:',
+  (world, _version: string, _unit: string, table: DataTable) => {
     expect(world.searched).toBeGreaterThan(0);
     const domains = table.list();
     const real = world.found.filter((entry) => {
       const domain = value(entry).split('@')[1]!;
-      return !domains.includes(domain) && !/^(\d[\d.]*|X\.Y\.Z)$/.test(domain);
+      return (
+        !domains.includes(domain) &&
+        !/^(\d[\d.]*|X\.Y\.Z|[a-z]+\.(service|timer))$/.test(domain)
+      );
     });
     expect(real).toEqual([]);
   }

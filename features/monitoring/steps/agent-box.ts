@@ -50,9 +50,25 @@ export const on = (container: string, command: string) =>
     timeoutMs: 600_000,
   });
 
+export async function until(
+  what: string,
+  done: () => Promise<boolean>,
+  seconds = 90
+): Promise<void> {
+  for (let waited = 0; waited < seconds * 2; waited += 1) {
+    if (await done()) return;
+    await Bun.sleep(500);
+  }
+  throw new Error(`Timed out waiting for ${what}.`);
+}
+
 const AGENT_DOCKERFILE = 'features/monitoring/support/agent-box.Dockerfile';
 
-async function createBox(): Promise<Box> {
+/** Another one than the feature's is told apart by its name. */
+export async function createBox(
+  name = '',
+  options: string[] = []
+): Promise<Box> {
   if (!(await loadImageTar(AGENT_DOCKERFILE, root))) {
     await must([
       'docker',
@@ -66,7 +82,7 @@ async function createBox(): Promise<Box> {
     ]);
     await saveImageTar(AGENT_DOCKERFILE, image, root);
   }
-  const container = `fleet-agent-box-${process.pid}`;
+  const container = `fleet-agent-box-${process.pid}${name}`;
   // systemd as PID 1 needs the host's cgroups.
   await must([
     'docker',
@@ -78,6 +94,7 @@ async function createBox(): Promise<Box> {
     '--cgroupns=host',
     '-v',
     '/sys/fs/cgroup:/sys/fs/cgroup:rw',
+    ...options,
     image,
   ]);
   await booted(container);

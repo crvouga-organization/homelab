@@ -18,18 +18,19 @@ Feature: Every enrolled machine has the declared alerts on the hub
     When the alerts of the machine "devbox" are converged
     Then the check "beszel:alerts" passes
     And the hub holds exactly these alerts:
-      | name        | value | min |
-      | Disk        | 75    | 10  |
-      | LoadAvg15   | 12    | 15  |
-      | Memory      | 90    | 10  |
-      | Status      | 0     | 10  |
-      | Temperature | 78    | 2   |
+      | name          | value | min |
+      | Disk          | 75    | 10  |
+      | LoadAvg15     | 12    | 15  |
+      | Memory        | 90    | 10  |
+      | Status        | 0     | 10  |
+      | SystemdFailed | 0     | 0   |
+      | Temperature   | 78    | 2   |
 
   Scenario: Converging again writes nothing
     Given the alerts of the machine "devbox" were converged
     When the alerts of the machine "devbox" are converged
     Then the check "beszel:alerts" passes
-    And 5 alerts were written to the hub in all
+    And 6 alerts were written to the hub in all
 
   Scenario: Only a declared alert that differs is written, and a person's own stays
     Given the alerts of the machine "devbox" were converged
@@ -39,14 +40,15 @@ Feature: Every enrolled machine has the declared alerts on the hub
       | Battery | 20    | 5   |
     When the alerts of the machine "devbox" are converged
     Then the hub holds exactly these alerts:
-      | name        | value | min |
-      | Battery     | 20    | 5   |
-      | Disk        | 75    | 10  |
-      | LoadAvg15   | 12    | 15  |
-      | Memory      | 90    | 10  |
-      | Status      | 0     | 10  |
-      | Temperature | 78    | 2   |
-    And 6 alerts were written to the hub in all
+      | name          | value | min |
+      | Battery       | 20    | 5   |
+      | Disk          | 75    | 10  |
+      | LoadAvg15     | 12    | 15  |
+      | Memory        | 90    | 10  |
+      | Status        | 0     | 10  |
+      | SystemdFailed | 0     | 0   |
+      | Temperature   | 78    | 2   |
+    And 7 alerts were written to the hub in all
     And nothing was deleted from the hub
 
   Scenario: Before the first sample only the alert relative to the threads waits
@@ -57,11 +59,12 @@ Feature: Every enrolled machine has the declared alerts on the hub
     When the alerts of the machine "devbox" are converged
     Then the check "beszel:alerts" warns with "BESZEL_ALERTS_PENDING"
     And the hub holds exactly these alerts:
-      | name        | value | min |
-      | Disk        | 75    | 10  |
-      | Memory      | 90    | 10  |
-      | Status      | 0     | 10  |
-      | Temperature | 78    | 2   |
+      | name          | value | min |
+      | Disk          | 75    | 10  |
+      | Memory        | 90    | 10  |
+      | Status        | 0     | 10  |
+      | SystemdFailed | 0     | 0   |
+      | Temperature   | 78    | 2   |
 
   Scenario: An alert the hub accepts and does not keep is reported
     The hub answers success for a system the account may not access.
