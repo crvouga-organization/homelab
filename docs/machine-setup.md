@@ -119,10 +119,10 @@ After reopening the shell:
 
 ```sh
 cd ~/workspace
-mise exec -- bun bootstrap/doctor.ts
-mise exec -- bun bootstrap/doctor.ts --json
+mise exec bun -- bun bootstrap/doctor.ts
+mise exec bun -- bun bootstrap/doctor.ts --json
 # Require a working container runtime and both plugins:
-mise exec -- bun bootstrap/doctor.ts --docker
+mise exec bun -- bun bootstrap/doctor.ts --docker
 ```
 
 Doctor fails missing/wrong required tool versions and missing Git/npm. Missing
@@ -277,7 +277,7 @@ Review the sync plan before applying. SSH must already work and nodes must be in
 your local fleet roster; bootstrap does not create accounts, pair T3, authorize
 SSH keys or copy credentials. Remote Bash sessions depend on sshd sourcing
 `.bashrc`; shells launched with startup files disabled need an explicit PATH or
-the absolute `~/.local/bin/mise exec --locked -- COMMAND` entry point.
+the absolute `~/.local/bin/mise exec --locked TOOL -- COMMAND` entry point.
 
 To change versions: edit pins with `mise use --pin <tool>@<version>` (or edit
 `mise.toml`), run `mise lock`, review `mise.toml`, `mise.lock` and any `.mise/locks/`

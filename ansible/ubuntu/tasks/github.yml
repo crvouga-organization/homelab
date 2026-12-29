@@ -19,7 +19,7 @@
       [Service]
       Type=oneshot
       WorkingDirectory={{ development_source }}
-      ExecStart={{ development_home }}/.local/bin/mise exec -- bun bootstrap/worker-github.ts
+      ExecStart={{ development_home }}/.local/bin/mise exec --locked bun -- bun bootstrap/worker-github.ts
       Environment="PATH={{ development_home }}/.local/share/mise/shims:{{ development_home }}/.local/bin:/usr/local/bin:/usr/bin:/bin"
       UMask=0077
       TimeoutStartSec={{ github_step_timeout_seconds * github_job_steps + github_job_start_seconds }}

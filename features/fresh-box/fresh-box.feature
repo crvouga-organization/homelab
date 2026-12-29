@@ -47,6 +47,8 @@ Feature: A fresh Ubuntu machine becomes a worker over SSH
       | vault  | vault version    |
       | tmux   | tmux -V          |
       | go     | go version       |
+    And mise installed these tools on the machine and no others:
+      | bun | docker-cli | gh | go | jq | node | python | tmux | uv | vault |
     And these packages are installed at the version the Ubuntu policy pins for the release or newer:
       | git             |
       | curl            |

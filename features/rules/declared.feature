@@ -32,6 +32,14 @@ Feature: What a machine becomes is declared, once
         | src/platform/launchd.ts        |
         | src/platform/systemd-user.ts   |
 
+    Scenario: A command run through mise names the tool it needs
+      Without a name, `mise exec` first installs every tool its configuration
+      pins. A worker is declared a few of them. One of the others that could
+      not be downloaded would stop its bootstrap, and a cleanup of a full
+      disk would fill it.
+      When every tracked file is searched for a "mise exec" that names no tool
+      Then none is found
+
   Rule: A version or digest is written in one place
 
     Scenario Outline: mise is pinned with the digest of its archive for <platform>

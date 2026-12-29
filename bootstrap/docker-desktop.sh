@@ -11,7 +11,7 @@ Darwin/x86_64) docker_arch=amd64 ;;
   ;;
 esac
 if [[ ! -d /Applications/Docker.app ]]; then
-  read -r docker_build docker_hash < <(mise exec -- bun -e '
+  read -r docker_build docker_hash < <(mise exec --locked bun -- bun -e '
     const {vars}=Bun.TOML.parse(await Bun.file("mise.toml").text());
     console.log(vars.docker_desktop_build,vars["docker_desktop_"+process.argv[1]+"_sha256"]);
   ' "$docker_arch")

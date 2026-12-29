@@ -197,6 +197,18 @@ Then(
 );
 
 Then(
+  'mise installed these tools on the machine and no others:',
+  async (world, table: DataTable) => {
+    const installed = await world.remote(
+      'ls "$HOME/.local/share/mise/installs"'
+    );
+    expect(installed.stdout.split('\n').sort()).toEqual(
+      table.raw().flat().sort()
+    );
+  }
+);
+
+Then(
   'these packages are installed at the version the Ubuntu policy pins for the release or newer:',
   // A pin is a floor, as worker:package:<name> reads it (PACKAGE_BELOW_PIN):
   // the bootstrap installs its prerequisites from the live archive before the
