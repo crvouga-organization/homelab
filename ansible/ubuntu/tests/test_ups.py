@@ -151,9 +151,11 @@ class Pause(unittest.TestCase):
               'rollback.timer', 'site-check.service', 'site.service', 'ssh.service', 'user@1000.service']
     GOES_ON = ['homelab-ups.timer', 'rollback.timer', 'ssh.service']
     STOPPED = sorted({*ACTIVE} - {*GOES_ON})
-    # What systemd stops with another unit, and does not start with it.
-    NEEDS = {'agent-limits.path': 'user@1000.service', 'site.service': 'docker.service', 'site-check.service': 'site.service',
-             'docker.service': 'docker.socket', 'broken.service': 'docker.service'}
+    # What systemd stops with another unit and does not start with it, and the
+    # property of the other that names it.
+    ALONG = {'agent-limits.path': ('RequiredBy', 'user@1000.service'), 'docker.service': ('RequiredBy', 'docker.socket'),
+             'site.service': ('BoundBy', 'docker.service'), 'site-check.service': ('ConsistsOf', 'site.service'),
+             'broken.service': ('RequiredBy', 'docker.service')}
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -170,7 +172,7 @@ class Pause(unittest.TestCase):
 from fnmatch import fnmatch
 import sys
 from pathlib import Path
-root, needs = Path({str(self.root)!r}), {self.NEEDS!r}
+root, along = Path({str(self.root)!r}), {self.ALONG!r}
 active, (verb, *names) = root / 'active', sys.argv[1:]
 units, names = active.read_text().split(), [name for name in names if not name.startswith('--')]
 if (root / 'silent').exists() and verb in (root / 'silent').read_text():
@@ -178,13 +180,16 @@ if (root / 'silent').exists() and verb in (root / 'silent').read_text():
 if verb == 'list-units':
     print(''.join(f'{{unit}} loaded active running Some words\\n' for unit in units if any(fnmatch(unit, name) for name in names)), end='')
 elif verb == 'show':
-    print('\\n\\n'.join(f'Id={{name}}\\nRequiredBy={{" ".join(unit for unit in needs if needs[unit] == name)}}\\nBoundBy=\\nConsistsOf=\\n'
-                        f'Transient={{"yes" if name == "rollback.timer" else "no"}}' for name in names))
+    for name in names:
+        print(f'Id={{name}}', 'Transient=' + ('yes' if name == 'rollback.timer' else 'no'), sep='\\n')
+        for kind in ('RequiredBy', 'BoundBy', 'ConsistsOf'):
+            print(f'{{kind}}=' + ' '.join(unit for unit in along if along[unit] == (kind, name)))
+        print()
 else:
     with (root / 'log').open('a') as log:
         log.write(' '.join([verb, *sorted(names)]) + '\\n')
     for name in names:
-        units = [*units, name] if verb == 'start' else [unit for unit in units if name not in (unit, needs.get(unit))]
+        units = [*units, name] if verb == 'start' else [unit for unit in units if name not in (unit, *along.get(unit, ()))]
     active.write_text('\\n'.join(sorted({{*units}})))
 ''')
         self.executable('runuser', f'#!/bin/sh\necho "save the work of $2" >> "{self.log}"\n')
