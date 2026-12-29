@@ -1907,6 +1907,14 @@
       }
     },
     {
+      "id": "worker:clock-battery",
+      "meaning": "The battery of a physical worker keeps its clock while there is no power.",
+      "severity": "advisory",
+      "repair": {
+        "manual": "Only hands replace the battery on a mainboard. A test then shows that the worker comes back after an outage."
+      }
+    },
+    {
       "id": "worker:clock-offset",
       "meaning": "The worker's clock is within the offset the Ubuntu policy allows of the manager's.",
       "severity": "required",

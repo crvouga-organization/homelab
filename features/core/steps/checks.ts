@@ -13,6 +13,7 @@ import {
   serviceRecoveryCheck,
   serviceState,
   t3HealthCheck,
+  workerHostChecks,
 } from '../../../src/worker-host-checks';
 import {
   hangEvidence,
@@ -91,6 +92,19 @@ When(
     ]);
   }
 );
+
+When('the host of that worker is checked', async (world) => {
+  const test = powerLossTests.get(world);
+  reported(
+    world,
+    await workerHostChecks(
+      'dev',
+      world.commands.run,
+      { containers: true },
+      test ? { powerLossTest: test } : {}
+    )
+  );
+});
 
 When("the worker's Wi-Fi power saving is checked", async (world) => {
   reported(world, [await wifiPowerSaveCheck(world.commands.run)]);

@@ -104,6 +104,7 @@ Feature: The fleet tells someone when a worker becomes unhealthy
         | worker:hardware-health | DRIVE_ENDURANCE_TREND         |
         | worker:units           | WORKER_UNITS_FAILED           |
         | worker:units           | WORKER_UNITS_RESTARTING       |
+        | worker:clock-battery   | HARDWARE_CLOCK_BATTERY_EMPTY  |
         | manager:battery-health | MANAGER_BATTERY_DEGRADED      |
 
     Scenario: A drive that fails is told as a failure only

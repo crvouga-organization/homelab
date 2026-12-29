@@ -1,4 +1,5 @@
 import { powerRecoveryCheck } from './power-recovery';
+import { clockBatteryCheck } from './clock-battery';
 import { kernelCheck, unattendedRecoveryCheck } from './unattended-recovery';
 import { driveHealthCheck } from './drive-health';
 import { mountsCheck } from './worker-mounts';
@@ -244,6 +245,7 @@ async function recoveryChecks(
         )
       : await powerRecoveryCheck(run, host.powerLossTest)
   );
+  checks.push(await clockBatteryCheck(run, host.machine, host.powerLossTest));
   checks.push(await wifiPowerSaveCheck(run));
   checks.push(await workerEgressCheck(run));
   checks.push(await unattendedRecoveryCheck(run));

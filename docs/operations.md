@@ -141,6 +141,7 @@ tunnel, pair a worker or renew authorization.
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `worker:capacity:inodes`     | Free inodes on the home filesystem, against `inodeWarnFreePercent`/`inodeFailFreePercent` in `ansible/ubuntu/policy.json`. The disk guard and disk collector act on the same floors.                                                                                                                                                               |
 | `worker:clock`               | `timedatectl` says the clock is synchronised and a time service is enabled; with a reference time, the offset is held to `clock` in the policy.                                                                                                                                                                                                    |
+| `worker:clock-battery`       | What the clock had at every start the journal still holds: warns when it was set back. See [below](#a-clock-that-starts-in-1970).                                                                                                                                                                                                                  |
 | `worker:reboot-pending`      | `/var/run/reboot-required` exists: warns with its age, fails after `rebootPendingFailDays`. Reboot when no agent turn is running.                                                                                                                                                                                                                  |
 | `worker:kernel`              | The kernel GRUB gave up on after two starts that did not come up: warns with its version while an older one runs. See [below](#a-kernel-update-that-does-not-start).                                                                                                                                                                               |
 | `worker:mounts`              | Every filesystem of `/etc/fstab` against what is mounted: fails for one that is not, warns when it is marked `nofail`. See [below](#a-disk-that-cannot-be-mounted).                                                                                                                                                                                |
@@ -268,6 +269,13 @@ the last time the worker knew, about an hour before the power went at most,
 until a time server answers. Replace the battery all the same. A Mac keeps in
 the same memory whether it powers on after an outage, so it can stay off after
 the next one.
+
+`worker:clock-battery` warns about it. Network time hides an empty battery while
+the worker runs, and a restart keeps the power on, so the check compares every
+start the journal still holds with those before. The new battery sets the clock
+back once more. The warning ends with a start that has the time, once you made
+the [test below](#test-that-a-worker-comes-back-after-an-outage) and recorded
+its day.
 
 ### Test that a worker comes back after an outage
 
@@ -429,13 +437,13 @@ sync/repairs.
 `homelab notify` runs `check --workers`, compares the result with
 the previous run and tells what changed:
 
-| Event              | When                                                                                                                                                                                                                                                                 |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `degraded`         | A worker fails a required check, or another one while it is degraded                                                                                                                                                                                                 |
-| `recovered`        | It fails none any more                                                                                                                                                                                                                                               |
-| `still-degraded`   | It fails one still, `repeatHours` (default 24) after the last message                                                                                                                                                                                                |
-| `warning`          | It works, and somebody has to act: its disk fills up, or `worker:drive-health`, `worker:hardware-health`, `worker:units` or `manager:battery-health` warns of something else than before. Told again every `repeatHours`; one that comes and goes is told once a day |
-| `revision-changed` | The approved revision of the fleet (the node `fleet`) is another one, with the one it replaced and what selected it                                                                                                                                                  |
+| Event              | When                                                                                                                                                                                                                                                                                         |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `degraded`         | A worker fails a required check, or another one while it is degraded                                                                                                                                                                                                                         |
+| `recovered`        | It fails none any more                                                                                                                                                                                                                                                                       |
+| `still-degraded`   | It fails one still, `repeatHours` (default 24) after the last message                                                                                                                                                                                                                        |
+| `warning`          | It works, and somebody has to act: its disk fills up, or `worker:drive-health`, `worker:hardware-health`, `worker:units`, `worker:clock-battery` or `manager:battery-health` warns of something else than before. Told again every `repeatHours`; one that comes and goes is told once a day |
+| `revision-changed` | The approved revision of the fleet (the node `fleet`) is another one, with the one it replaced and what selected it                                                                                                                                                                          |
 
 A warning leaves the worker ready, so one that stands for months hides neither
 an outage nor its end. What could not be measured is not told.
