@@ -62,8 +62,8 @@ It never deletes a main checkout, a tracked file, uncommitted or unpushed
 work that is not saved elsewhere, a container or a named volume. Every
 decision is one JSON line on stdout, and the last one says how many MiB were
 reclaimed. --report FILE (under --home when relative) also keeps that summary,
-with what the worktrees, package stores and tool installs hold, for
-check.
+with what the worktrees, package stores and tool installs hold, counted once a
+day, for check.
 
 Usage: disk-gc.py --home H [--path P ...] [--idle-days N] [--pressure-mib N]
                   [--pressure-percent N] [--pressure-inode-percent N]
@@ -760,6 +760,7 @@ def collect_worktrees(root, idle_seconds, busy, now, dry_run, disposable=False,
         # Ignored local data such as an environment file isn't in a WIP ref.
         ignored_files = run_git(worktree, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'])
         if ignored_files is None or ignored_files.returncode or ignored_files.stdout:
+            log(event='worktree_kept', worktree=worktree, reason='ignored_files')
             continue
         size = size_of(worktree)
         if not dry_run:
@@ -985,8 +986,11 @@ def expire_entries(directory, hours, busy, now, dry_run):
     return freed
 
 
-# Inventory is optional. Keep the deadline well below the service timeout.
-INVENTORY_SECONDS = 60
+# Inventory is optional. It reads the size of every file of the agents, over a
+# minute's work for millions of them, so it runs once a day. Keep the deadline
+# well below the service timeout. src/disk-gc-report.ts has the same one.
+INVENTORY_SECONDS = 900
+INVENTORY_EVERY_SECONDS = 22 * 3600
 INVENTORY_IO_FULL_PERCENT = 20
 
 
@@ -1019,11 +1023,15 @@ def inventory_checkpoint(proc):
     return check
 
 
-def footprint(paths, check):
-    """Measure allocated blocks, charging each hardlink its share."""
+def footprint(paths, check, depth=None):
+    """Measure allocated blocks, charging each hardlink its share, and find the
+    largest of the directories `depth` levels below."""
     total = linked = charged = 0
+    largest = (0, None)
 
-    def files(path):
+    def visit(path, level):
+        nonlocal total, linked, charged, largest
+        before = charged
         check()
         try:
             with os.scandir(path) as entries:
@@ -1034,23 +1042,23 @@ def footprint(paths, check):
                     except FileNotFoundError:
                         continue
                     if stat.S_ISDIR(metadata.st_mode):
-                        yield from files(entry.path)
+                        visit(entry.path, level + 1)
                     elif stat.S_ISREG(metadata.st_mode):
-                        yield metadata
+                        size = metadata.st_blocks * 512
+                        total += size
+                        charged += size / max(1, metadata.st_nlink)
+                        if metadata.st_nlink > 1:
+                            linked += size
         except FileNotFoundError:
-            return  # A build may remove a path during inventory.
+            pass  # A build may remove a path during inventory.
+        if level == depth and charged - before > largest[0]:
+            largest = charged - before, path
 
     for top in paths:
         check()
-        if not is_real_dir(top):
-            continue
-        for st in files(top):
-            size = st.st_blocks * 512
-            total += size
-            charged += size / max(1, st.st_nlink)
-            if st.st_nlink > 1:
-                linked += size
-    return total, linked, int(charged)
+        if is_real_dir(top):
+            visit(top, 0)
+    return total, linked, int(charged), largest
 
 
 # Package stores installs link from instead of copying (mise.toml [env]).
@@ -1059,15 +1067,22 @@ LINKED_STORES = ('pnpm', 'bun')
 
 def measure(home, worktree_roots, check):
     """What the worktrees, the package stores and the tool installs take on
-    disk, the share of the worktrees' and stores' bytes that is hardlinked,
-    and whether every store is on the filesystem of every worktree root:
-    hardlinks cannot cross filesystems."""
+    disk, the largest worktree and its share of its disk, the share of the
+    worktrees' and stores' bytes that is hardlinked, and whether every store
+    is on the filesystem of every worktree root: hardlinks cannot cross
+    filesystems. A worktree's name says what somebody works on, so it stays
+    out of the report."""
     worktrees = [os.path.join(home, root) for root in worktree_roots]
     stores = [path for name in LINKED_STORES for path in store_paths(home, name)]
     tools = [os.path.join(home, '.local', 'share', 'mise', 'installs')]
-    worktree_total, worktree_linked, worktree_bytes = footprint(worktrees, check)
-    store_total, store_linked, store_bytes = footprint(stores, check)
-    _, _, tool_bytes = footprint(tools, check)
+    # A worktree is <root>/<project>/<worktree>.
+    worktree_total, worktree_linked, worktree_bytes, (largest, name) = footprint(worktrees, check, depth=2)
+    store_total, store_linked, store_bytes, _ = footprint(stores, check)
+    _, _, tool_bytes, _ = footprint(tools, check)
+    share = 0
+    if name:
+        disk = os.statvfs(Path(name).parents[1])
+        share = round(100 * largest / max(1, disk.f_blocks * disk.f_frsize))
     total = worktree_total + store_total
     devices = {}
     for path in worktrees + stores:
@@ -1083,6 +1098,8 @@ def measure(home, worktree_roots, check):
         same = len(set(present_roots + present_stores)) == 1
     return {
         'worktreesMiB': worktree_bytes // MIB,
+        'largestWorktreeMiB': int(largest) // MIB,
+        'largestWorktreePercent': share,
         'storesMiB': store_bytes // MIB,
         'toolsMiB': tool_bytes // MIB,
         'hardlinkedPercent': round((worktree_linked + store_linked) * 100 / total) if total else 0,
@@ -1101,8 +1118,25 @@ def write_report(path, report):
     os.replace(temporary, path)
 
 
+def last_inventory(path):
+    """What an earlier run measured, from the report it left, and when."""
+    try:
+        last = json.loads(Path(path).read_text())
+        if last['inventory']['status'] == 'complete':
+            return {key: last[key] for key in (
+                'worktreesMiB', 'largestWorktreeMiB', 'largestWorktreePercent', 'storesMiB', 'toolsMiB',
+                'hardlinkedPercent', 'sameFilesystem', 'inventory')}, int(last['inventory']['finished'])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # No report yet, or one of an earlier release.
+    return None, 0
+
+
 def report_collection(path, outcome, home, roots, proc):
     started = int(time.time())
+    last, counted = last_inventory(path)
+    if last and 0 <= started - counted < INVENTORY_EVERY_SECONDS:
+        write_report(path, {**outcome, **last})
+        return
     inventory = {'status': 'pending', 'started': started}
     write_report(path, {**outcome, 'inventory': inventory})
     check = inventory_checkpoint(proc)
@@ -1120,7 +1154,8 @@ def report_collection(path, outcome, home, roots, proc):
     else:
         inventory.update(status='complete')
     inventory['finished'] = int(time.time())
-    write_report(path, {**outcome, **measured, 'inventory': inventory})
+    # The next run tries again. Until one succeeds, the old numbers say more.
+    write_report(path, {**outcome, **(last if last and not measured else {**measured, 'inventory': inventory})})
 
 
 def pair(text, kind):

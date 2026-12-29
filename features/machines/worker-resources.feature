@@ -411,10 +411,14 @@ Feature: A worker's memory and disk guards are measured where they run
       The collector leaves the report after each run (resourceSafety.diskGcReport).
       Given the command "cat /var/lib/personal-fleet-disk-gc/report.json" <answer>
       When what the last disk GC run of the worker reported is read at 100900
-      Then the summary of the check is "<summary>"
+      Then the check <verdict>
+      And the summary of the check is "<summary>"
 
       Examples:
         | says                                       | verdict           | answer | summary |
+        | names an earlier count                     | passes            | prints {"version":1,"finished":100000,"disposable":false,"reclaimedMiB":0,"categoriesMiB":{},"worktreesMiB":184320,"largestWorktreeMiB":70656,"largestWorktreePercent":4,"storesMiB":5120,"toolsMiB":11264,"hardlinkedPercent":40,"sameFilesystem":true,"inventory":{"status":"complete","started":79000,"finished":79300}} | The disk GC last ran 15 min ago and reclaimed 0 MiB; worktrees hold 180.0 GiB (the largest 69.0 GiB), package stores 5.0 GiB, tool installs 11.0 GiB; 40% of the worktrees' and stores' bytes are hardlinked, counted 6 h ago. |
+        | finds much of the disk in one worktree     | warns             | prints {"version":1,"finished":100000,"disposable":false,"reclaimedMiB":0,"categoriesMiB":{},"worktreesMiB":921600,"largestWorktreeMiB":805888,"largestWorktreePercent":43,"storesMiB":5120,"toolsMiB":11264,"hardlinkedPercent":40,"sameFilesystem":true,"inventory":{"status":"complete","started":79000,"finished":79300}} | WORKTREE_OVERSIZED: one worktree holds 787.0 GiB, 43% of its disk. The disk GC last ran 15 min ago and reclaimed 0 MiB; worktrees hold 900.0 GiB (the largest 787.0 GiB), package stores 5.0 GiB, tool installs 11.0 GiB; 40% of the worktrees' and stores' bytes are hardlinked, counted 6 h ago. |
+        | comes from a run that still counts         | passes            | prints {"version":1,"finished":100000,"reclaimedMiB":21,"inventory":{"status":"pending","started":100000}} | The disk GC last ran 15 min ago and reclaimed 21 MiB; footprint inventory is in progress. |
         | names its last run                         | passes            | prints {"version":1,"finished":100000,"disposable":true,"reclaimedMiB":2048,"categoriesMiB":{"worktrees":2048},"worktreesMiB":10240,"storesMiB":5120,"toolsMiB":11264,"hardlinkedPercent":40,"sameFilesystem":true} | The disk GC (disposable storage) last ran 15 min ago and reclaimed 2048 MiB (worktrees 2048); worktrees hold 10.0 GiB, package stores 5.0 GiB, tool installs 11.0 GiB; 40% of the worktrees' and stores' bytes are hardlinked. |
         | finds a store on another filesystem        | warns             | prints {"version":1,"finished":100000,"disposable":false,"reclaimedMiB":0,"categoriesMiB":{},"worktreesMiB":0,"storesMiB":0,"toolsMiB":0,"hardlinkedPercent":0,"sameFilesystem":false} | PACKAGE_STORE_OTHER_FILESYSTEM The disk GC last ran 15 min ago and reclaimed 0 MiB; worktrees hold 0.0 GiB, package stores 0.0 GiB, tool installs 0.0 GiB; 0% of the worktrees' and stores' bytes are hardlinked. |
         | is missing, before its first run           | is skipped        | fails  | DISK_GC_NOT_REPORTED |
@@ -422,8 +426,8 @@ Feature: A worker's memory and disk guards are measured where they run
     Scenario: A successful previous service result cannot hide overdue footprint inventory
       Given the command "cat /var/lib/personal-fleet-disk-gc/report.json" prints:
         """
-        {"version":1,"finished":100800,"reclaimedMiB":21,"inventory":{"status":"pending","started":100800}}
+        {"version":1,"finished":99900,"reclaimedMiB":21,"inventory":{"status":"pending","started":99900}}
         """
       When what the last disk GC run of the worker reported is read at 100900
       Then the check warns
-      And the summary of the check is "The disk GC last ran 2 min ago and reclaimed 21 MiB; DISK_GC_INVENTORY_STALE: footprint inventory is overdue."
+      And the summary of the check is "The disk GC last ran 17 min ago and reclaimed 21 MiB; DISK_GC_INVENTORY_STALE: footprint inventory is overdue."

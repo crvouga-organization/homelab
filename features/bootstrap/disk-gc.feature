@@ -114,6 +114,17 @@ Feature: The disk GC removes only what a node can rebuild
       Then the worktree is kept
       And the run says the worktree is kept as "locked"
 
+    Scenario: A worktree with a file Git ignores is kept, and the run says why
+      No commit and no recovery ref holds such a file.
+      Given the checkout has a remote that holds its commits
+      And an agent worktree "fix-login" of the checkout under ".t3/worktrees/project" with an environment file Git ignores
+      And the worktree was last used 40 days ago
+      When the disk GC runs with these limits:
+        | --worktree-root      | .t3/worktrees |
+        | --worktree-idle-days | 30            |
+      Then the worktree is kept
+      And the run says the worktree is kept as "ignored_files"
+
     Scenario: A cache past its cap loses its oldest files until it fits
       Given the cache ".bun/install/cache" holds 6 files of 1 MiB, written an hour apart
       When the disk GC runs with these limits:
@@ -552,6 +563,48 @@ Feature: The disk GC removes only what a node can rebuild
         | worktrees       |
         | fleet_checkouts |
         | expired         |
+
+    Scenario: The report says how much of its disk the largest worktree holds, never its name
+      The name says what somebody works on, and what check says can end up in
+      a public issue.
+      Given the checkout has a remote that holds its commits
+      And an agent worktree "fix-login" of the checkout under ".t3/worktrees/project" with nothing unsaved
+      And an agent worktree "try-models" of the checkout under ".t3/worktrees/project" with nothing unsaved
+      And the file ".t3/worktrees/project/try-models/model.bin" holds 3 MiB
+      And a disk of 10 MiB with 5 MiB free
+      When the disk GC runs with these limits:
+        | --pressure-mib  | 1             |
+        | --worktree-root | .t3/worktrees |
+        | --report        | disk-gc.json  |
+      Then the report "disk-gc.json" says:
+        | largestWorktreeMiB     | 3  |
+        | largestWorktreePercent | 30 |
+      And the report "disk-gc.json" does not contain "try-models"
+
+    Scenario Outline: What the worktrees hold is counted once a day: a count made <earlier>
+      Counting reads the size of every file of the agents, over a minute's
+      work for millions of them.
+      Given the report "disk-gc.json" of a run <earlier> that counted 5000 MiB in worktrees
+      When the disk GC runs with these limits:
+        | --worktree-root | .t3/worktrees |
+        | --report        | disk-gc.json  |
+      Then the report "disk-gc.json" says:
+        | worktreesMiB | <says> |
+
+      Examples:
+        | earlier                                       | says |
+        | 21 hours ago                                  | 5000 |
+        | 23 hours ago                                  | 0    |
+        | 21 hours ago, without the largest worktree,   | 0    |
+
+    Scenario: A count cut short by other work on the disk leaves the last complete one
+      Given the report "disk-gc.json" of a run 23 hours ago that counted 5000 MiB in worktrees
+      And every task of the machine is waiting for the disk
+      When the disk GC runs with these limits:
+        | --worktree-root | .t3/worktrees |
+        | --report        | disk-gc.json  |
+      Then the report "disk-gc.json" says:
+        | worktreesMiB | 5000 |
 
     Scenario: Under pressure the compatible pnpm prunes its generation and the other stays intact
       Given a stand-in for mise that records how it is run
