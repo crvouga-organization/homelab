@@ -445,12 +445,12 @@ test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
             test_desktop_image(ssh, command, fixture_setup)
             return
         if BOOT:
-            def restart():
+            def restart(*options):
                 nonlocal vm
-                vm = power_cycle(vm, log)
+                vm = power_cycle(vm, log, *options)
             # The last one leaves kernels behind that do not start.
-            for test in (boot_fixture.test_missing_disks, boot_fixture.test_emergency_mode, boot_fixture.test_late_home,
-                         boot_fixture.test_lost_root, boot_fixture.test_fallback_kernel):
+            for test in (boot_fixture.test_missing_disks, boot_fixture.test_empty_clock_battery, boot_fixture.test_emergency_mode,
+                         boot_fixture.test_late_home, boot_fixture.test_lost_root, boot_fixture.test_fallback_kernel):
                 test(ssh, run, wait_for, restart)
             assert 'To stay here: systemctl stop' in (ROOT / 'serial.log').read_text(errors='replace'), 'emergency mode does not say at its console that it restarts'
             return
@@ -584,11 +584,11 @@ def answers(unit):
     return f'XDG_RUNTIME_DIR=/run/user/1000 systemctl --user is-active --quiet {unit} && curl --fail --silent --max-time 10 http://127.0.0.1:3773/.well-known/t3/environment | grep -q environmentId'
 
 
-def guest(log):
-    return subprocess.Popen(['qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-smp', '2', '-m', '4096', '-display', 'none', '-serial', 'stdio', '-drive', f'file={ROOT}/guest.qcow2,if=virtio', '-drive', f'file={ROOT}/seed.img,format=raw,if=virtio', '-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22' + ''.join(f',hostfwd=tcp:127.0.0.1:{port}-:{port}' for port in (TAILNET_ONLY_PORT, PUBLIC_PORT)), '-device', 'virtio-net-pci,netdev=net0'], stdout=log, stderr=log)
+def guest(log, *options):
+    return subprocess.Popen(['qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-smp', '2', '-m', '4096', '-display', 'none', '-serial', 'stdio', '-drive', f'file={ROOT}/guest.qcow2,if=virtio', '-drive', f'file={ROOT}/seed.img,format=raw,if=virtio', '-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22' + ''.join(f',hostfwd=tcp:127.0.0.1:{port}-:{port}' for port in (TAILNET_ONLY_PORT, PUBLIC_PORT)), '-device', 'virtio-net-pci,netdev=net0', *options], stdout=log, stderr=log)
 
 
-def power_cycle(vm, log):
+def power_cycle(vm, log, *options):
     """Stop the guest the way a power toggle does, then start it again on the
     same disk. A `reboot` lets systemd shut down; this does not. The returned
     process is the one the fixture's cleanup ends."""
@@ -598,7 +598,7 @@ def power_cycle(vm, log):
     except subprocess.TimeoutExpired:
         vm.kill()
         vm.wait()
-    return guest(log)
+    return guest(log, *options)
 
 
 def boot_id(ssh):
