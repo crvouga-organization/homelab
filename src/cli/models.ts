@@ -171,10 +171,9 @@ function request(options: ModelsOptions): Record<string, unknown> {
 function origins({ services }: ModelsServices['definition']): string[] {
   const { inference } = services;
   const placed = Object.keys(inference?.nodes ?? {});
-  if (inference?.gateway === 'cloudflare-worker' && placed.length)
-    return placed;
+  if (inference?.gateway && placed.length) return placed;
   throw new FleetUsageError(
-    'No worker runs an inference origin. Declare services.inference with the cloudflare-worker gateway in fleet.json (docs/inference.md).'
+    'No worker runs an inference origin. Declare services.inference with a gateway and a placement in fleet.json (docs/inference.md).'
   );
 }
 

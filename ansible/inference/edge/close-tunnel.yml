@@ -1,0 +1,21 @@
+---
+# Closes the way from the internet to this worker's inference origin.
+- name: Look for the tunnel's unit
+  ansible.builtin.stat:
+    path: /etc/systemd/system/homelab-inference-tunnel.service
+  register: edge_tunnel_file
+- name: Stop the tunnel, so no new request arrives
+  ansible.builtin.systemd_service:
+    name: homelab-inference-tunnel
+    enabled: false
+    state: stopped
+  when: edge_tunnel_file.stat.exists
+- name: Remove the tunnel's unit
+  ansible.builtin.file:
+    path: /etc/systemd/system/homelab-inference-tunnel.service
+    state: absent
+  register: edge_tunnel_closed
+- name: Forget the tunnel's unit
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: edge_tunnel_closed.changed
