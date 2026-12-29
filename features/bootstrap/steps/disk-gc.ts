@@ -414,6 +414,10 @@ Given(
       case 'an untracked file':
         writeFileSync(join(worktree, 'notes.md'), 'ideas');
         break;
+      case 'an environment file Git ignores':
+        writeFileSync(join(state.repo, '.git/info/exclude'), '.env\n');
+        writeFileSync(join(worktree, '.env'), 'KEY=value');
+        break;
       case 'a process running in it':
         mkdirSync(join(state.proc, '4343'));
         symlinkSync(worktree, join(state.proc, '4343', 'cwd'));
@@ -1067,6 +1071,65 @@ Then(
       expect(typeof report.categoriesMiB[category]).toBe('number');
   }
 );
+
+Given(
+  'the file {string} holds {int} MiB',
+  (world, path: string, mib: number) => {
+    writeFileSync(
+      join(collector(world).home, path),
+      Buffer.alloc(mib * MIB, 1)
+    );
+  }
+);
+
+Then(
+  'the report {string} does not contain {string}',
+  (world, file: string, text: string) => {
+    expect(
+      readFileSync(join(collector(world).home, file), 'utf8')
+    ).not.toContain(text);
+  }
+);
+
+/** An earlier release measured no largest worktree. */
+Given(
+  /^the report "([^"]+)" of a run (\d+) hours ago(, without the largest worktree,)? that counted (\d+) MiB in worktrees$/,
+  (
+    world,
+    file: string,
+    hours: string,
+    earlierRelease: string | undefined,
+    mib: string
+  ) => {
+    const finished = Math.round(Date.now() / 1000) - Number(hours) * 3600;
+    writeFileSync(
+      join(collector(world).home, file),
+      JSON.stringify({
+        version: 1,
+        finished,
+        reclaimedMiB: 0,
+        worktreesMiB: Number(mib),
+        ...(earlierRelease
+          ? {}
+          : { largestWorktreeMiB: 1, largestWorktreePercent: 1 }),
+        storesMiB: 0,
+        toolsMiB: 0,
+        hardlinkedPercent: 0,
+        sameFilesystem: null,
+        inventory: { status: 'complete', started: finished, finished },
+      })
+    );
+  }
+);
+
+Given('every task of the machine is waiting for the disk', (world) => {
+  const pressure = join(collector(world).proc, 'pressure');
+  mkdirSync(pressure);
+  writeFileSync(
+    join(pressure, 'io'),
+    'some avg10=90.00 avg60=90.00 avg300=90.00 total=1\nfull avg10=90.00 avg60=90.00 avg300=90.00 total=1\n'
+  );
+});
 
 When(
   'the disk GC of a disposable fleet dry-runs on the whole machine, with a docker command on its path and a floor of {int} MiB free',

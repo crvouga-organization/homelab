@@ -170,13 +170,21 @@ export function commandSteps<W extends CommandWorld>(registry: Steps<W>): void {
     expect(words.join(' ')).not.toContain(text);
   });
 
-  Then(/^the check (passes|fails|warns)$/, (world, verdict: string) => {
-    expect(world.check.status).toBe(
-      ({ passes: 'pass', fails: 'fail', warns: 'warn' } as const)[
-        verdict as 'passes' | 'fails' | 'warns'
-      ]
-    );
-  });
+  Then(
+    /^the check (passes|fails|warns|is skipped)$/,
+    (world, verdict: string) => {
+      expect(world.check.status).toBe(
+        (
+          {
+            passes: 'pass',
+            fails: 'fail',
+            warns: 'warn',
+            'is skipped': 'skip',
+          } as const
+        )[verdict as 'passes' | 'fails' | 'warns' | 'is skipped']
+      );
+    }
+  );
 
   Then('the check fails with {string}', (world, summary: string) => {
     expect(world.check.summary).toBe(summary);
