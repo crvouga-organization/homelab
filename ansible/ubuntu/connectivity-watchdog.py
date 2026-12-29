@@ -33,8 +33,10 @@ unauthenticated node:
      `--min-uptime-minutes` (outside a container, with dpkg idle): reboots the worker so
      wedged network hardware or drivers come back cleanly. Every reboot that
      did not bring the worker online doubles the wait before the next one, up
-     to `--reboot-backoff-max-minutes`. `--reboots` keeps that count, and must
-     be a file that survives a reboot; `--state` must be one that does not.
+     to `--reboot-backoff-max-minutes`. Without a default route that longest
+     wait applies after the first one: the router is down, and a reboot of the
+     worker does not repair it. `--reboots` keeps that count, and must be a
+     file that survives a reboot; `--state` must be one that does not.
 
 Whatever the state but online, each run lets the private networks around the
 worker reach SSH, which takes keys only, for the next `--lan-ssh-minutes`: a
@@ -195,7 +197,9 @@ def read_reboots(path):
     return count
 
 
-def reboot_wait_minutes(first, longest, reboots):
+def reboot_wait_minutes(first, longest, reboots, no_route):
+    if no_route and reboots:
+        return max(first, longest)
     # The exponent is bounded: past it the longest wait applies anyway.
     return max(first, min(first * 2 ** min(reboots, 32), longest))
 
@@ -309,7 +313,7 @@ def main():
     offline_minutes = (now - first_offline) / 60.0
     reboots = read_reboots(args.reboots)
     reboot_after = reboot_wait_minutes(
-        args.reboot_after_minutes, args.reboot_backoff_max_minutes, reboots
+        args.reboot_after_minutes, args.reboot_backoff_max_minutes, reboots, routed is False
     )
     if offline_minutes >= reboot_after:
         uptime_minutes = read_uptime_minutes(args.uptime)

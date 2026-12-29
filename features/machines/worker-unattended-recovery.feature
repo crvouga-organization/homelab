@@ -265,6 +265,23 @@ Feature: An unattended Ubuntu worker recovers without physical console access
         | not yet told its state after a boot    | NoState | false  | 3       |
         | cut off from the coordination server   | Running | false  | 3       |
 
+    Scenario Outline: After <reboots> reboots in a row, a worker without a network for <offline> minutes <verdict>
+      A fresh start of its network card did not help, so it is the router
+      that is down. It still reboots once a day, in case it is not.
+      Given the connectivity watchdog rebooted the worker <reboots> times in a row
+      And a connectivity watchdog state from <offline> minutes ago
+      And Tailscale reports BackendState "Running" and Online false
+      And the worker has no default route
+      When the connectivity watchdog runs with uptime 3000 minutes
+      Then the connectivity watchdog <verdict>
+      And the connectivity watchdog counts <counted> reboots in a row
+
+      Examples:
+        | reboots | offline | verdict            | counted |
+        | 0       | 31      | reboots the worker | 1       |
+        | 1       | 1439    | does not reboot    | 1       |
+        | 1       | 1441    | reboots the worker | 2       |
+
     Scenario: A count that cannot be read starts again at none
       Given the count of reboots of the connectivity watchdog is unreadable
       And a connectivity watchdog state from 35 minutes ago
