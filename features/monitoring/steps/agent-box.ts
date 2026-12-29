@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import lock from '../../../ansible/monitoring/lock.json';
 import { runCommand } from '../../../src/runner';
+import type { CommandResult } from '../../../src/types';
 import { loadImageTar, saveImageTar } from './download-cache';
 import type { DataTable } from '../../support/gherkin';
 import { monitoring, type MonitoringWorld } from './world';
@@ -23,6 +24,8 @@ interface Box {
   installed?: Promise<void>;
   /** The T3 server and its user manager (steps/session-box.ts). */
   sessions?: Promise<void>;
+  /** The inference playbooks and the user manager (steps/origin-box.ts). */
+  origin?: Promise<void>;
 }
 let box: Promise<Box> | undefined;
 
@@ -129,12 +132,20 @@ async function apply(
   playbook: string,
   flags = ''
 ): Promise<void> {
-  const result = await on(
-    world.box,
-    `cd /m && ANSIBLE_NOCOLOR=1 ansible-playbook ${playbook} ${flags} --extra-vars @/m/vars.json`
+  applied(
+    world,
+    await on(
+      world.box,
+      `cd /m && ANSIBLE_NOCOLOR=1 ansible-playbook ${playbook} ${flags} --extra-vars @/m/vars.json`
+    )
   );
-  expect(result.ok).toBe(true);
+}
+
+/** Keeps what a playbook that went well printed, and how much it changed. */
+export function applied(world: MonitoringWorld, result: CommandResult): void {
   world.output = result.stdout;
+  if (!result.ok)
+    throw new Error(`${result.stdout}\n${result.stderr}`.slice(-4_000));
   const recap = /changed=(\d+)/.exec(result.stdout.split('PLAY RECAP').at(-1)!);
   world.changed = Number(recap?.[1]);
 }

@@ -142,15 +142,15 @@ Then('the dashboard did not read gateway metrics', (world) => {
 });
 
 Given(
-  'a Cloudflare worker pool requesting one automatic replica of {string} at {int} USD per hour',
-  (world, model: string, hourlyRate: number) => {
+  'a pool of {string} origins requesting one automatic replica of {string} at {int} USD per hour',
+  (world, gateway: string, model: string, hourlyRate: number) => {
     declareFleet(world, (fleet) => {
       const workers = workersOf(fleet);
       for (const worker of workers)
         worker['billing'] = { hourlyRate, currency: 'USD' };
       Object.assign(fleet['services'] as object, {
         inference: {
-          gateway: 'cloudflare-worker',
+          gateway,
           nodes: Object.fromEntries(
             workers.map((w) => [
               w['id'],

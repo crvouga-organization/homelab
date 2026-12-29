@@ -137,6 +137,22 @@ Feature: A fleet can declare immutable models and where to run them
     When the fleet configuration is judged by the schema and by the parser
     Then both accept it
 
+  Scenario: The origins can stay private
+    Given the fleet configuration sets "services.inference.gateway" to "private"
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
+  Scenario: A private origin has no public hostname
+    Given the fleet configuration sets "services.inference.gateway" to "private"
+    And the fleet configuration sets "services.inference.hostname" to "llm.example.org"
+    When the fleet configuration is read
+    Then it is refused with "DEFINITION_INVALID" at "$.services.inference"
+
+  Scenario: A gateway nobody knows is refused
+    Given the fleet configuration sets "services.inference.gateway" to "public"
+    When the fleet configuration is judged by the schema and by the parser
+    Then both refuse it
+
   Scenario: An existing tunnel can publish inference
     Given the fleet configuration sets "services.inference.cloudflare" to:
       """

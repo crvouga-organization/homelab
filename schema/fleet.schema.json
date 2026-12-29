@@ -463,7 +463,8 @@
           "type": "object",
           "properties": {
             "gateway": {
-              "const": "cloudflare-worker"
+              "enum": ["cloudflare-worker", "private"],
+              "description": "Workers run their own origins. cloudflare-worker opens a tunnel from each to a public gateway. private opens none and closes one an earlier configuration opened. Without this setting the manager runs the gateway."
             },
             "hostname": {
               "type": "string",

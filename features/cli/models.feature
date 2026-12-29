@@ -20,6 +20,14 @@ Feature: Models are loaded, unloaded, added and removed on a running worker
       And it prints text containing "coder  downloading 42%  cpu  4096 tokens  2048 MiB  added here"
       And it prints text containing "small  on demand  cpu  4096 tokens  2048 MiB  fleet.json"
 
+    Scenario: Private origins are asked like any other
+      Given these private inference workers of a fleet, seen from "worker-two":
+        | worker     | model  | declared | cached | loaded | active | downloaded |
+        | worker-one | small  | yes      | yes    | no     | 0      | 100        |
+      When the operator runs "homelab models"
+      Then it exits with 0
+      And it prints text containing "small  on demand  cpu  4096 tokens  2048 MiB  fleet.json"
+
     Scenario: A worker that cannot be reached does not hide the others
       Given "worker-one" cannot be reached
       When the operator runs "homelab models"

@@ -29,6 +29,7 @@ import {
   type StoredName,
 } from '../../../src/state/store';
 import { readPins, workerStatesText } from '../../../src/state/workers';
+import type { Inference } from '../../../src/inference';
 import type { SecretsLogin } from '../../../src/secrets';
 import type { Check, CommandResult } from '../../../src/types';
 import { failed, succeeded } from '../../support/commands';
@@ -393,7 +394,36 @@ Given(
   }
 );
 
+/** Models on the first worker, whose origin has its bearer under both ids and
+ * the token of a tunnel under the old one alone. */
+const serve = (
+  state: Renaming,
+  gateway: NonNullable<Inference['gateway']>
+): void => {
+  for (const id of ['worker-one', 'worker-new'])
+    state.secrets.set(`inference-origin-token-${id}`, 'placeholder-origin');
+  state.secrets.set('inference-tunnel-token-worker-one', 'placeholder-tunnel');
+  change(state, (configuration) => {
+    const id = String(workersOf(configuration)[0]!['id']);
+    (configuration['services'] as Record<string, unknown>)['inference'] = {
+      gateway,
+      catalog: {},
+      nodes: {
+        [id]: { backend: 'cpu', reserveMiB: 0, budgetMiB: 1024, models: [] },
+      },
+    };
+  });
+};
+
+Given(
+  'the models of "worker-one" stay private, and only a tunnel\'s token is missing for "worker-new"',
+  (world) => serve(at(world), 'private')
+);
+
 const OBSTACLES: Record<string, (state: Renaming) => void> = {
+  'worker-one serves models through a tunnel whose token worker-new lacks': (
+    state
+  ) => serve(state, 'cloudflare-worker'),
   'the worker is parked': (state) =>
     writeDocument(
       databasePath(state.root),

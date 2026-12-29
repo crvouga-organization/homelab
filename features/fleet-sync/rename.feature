@@ -38,6 +38,7 @@ Feature: A machine gets another id without being enrolled again
         | RENAME_WORKER_PARKED        | the worker is parked                                         |
         | RENAME_ID_IN_USE            | Vault holds a token of another worker-new                    |
         | RENAME_SECRET_MISSING       | each worker has its own GitHub token and worker-new has none |
+        | RENAME_SECRET_MISSING       | worker-one serves models through a tunnel whose token worker-new lacks |
         | SECRET_READ_BLOCKED         | each worker has its own GitHub token and the provider does not answer |
         | RENAME_RELEASE_NOT_DEPLOYED | the workers are deployed another release                     |
         | RENAME_NOT_ENROLLED         | the roster has neither id                                    |
@@ -57,6 +58,11 @@ Feature: A machine gets another id without being enrolled again
       And the hub still has one system for it, named "worker-new"
       And the rename reports:
         | worker:renamed | warn | RENAME_PENDING |
+
+    Scenario: A private origin needs no token of a tunnel under the new id
+      Given the models of "worker-one" stay private, and only a tunnel's token is missing for "worker-new"
+      When the operator renames "worker-one" to "worker-new"
+      Then the command exits with 0
 
     Scenario: The old token is revoked once the worker uses the new one
       When the operator renames "worker-one" to "worker-new"

@@ -347,8 +347,7 @@ type ManagerPolicy = Pick<
 >;
 
 function inferenceInput({ services, workers, manager }: ManagerPolicy) {
-  if (!services.inference || services.inference.gateway === 'cloudflare-worker')
-    return undefined;
+  if (!services.inference || services.inference.gateway) return undefined;
   const { catalog, cloudflare } = services.inference;
   const nodes = inferenceNodes(services.inference);
   const parked = readParked();
@@ -586,7 +585,7 @@ async function inferenceHolds(
   home: string
 ): Promise<boolean> {
   if (!inference) return true;
-  const served = inference.gateway !== 'cloudflare-worker';
+  const served = !inference.gateway;
   if (
     served &&
     existsSync(join(home, '.local/share/homelab/inference/pending'))

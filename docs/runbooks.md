@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 624 codes; 145 need a person.
+There are 625 codes; 146 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -798,8 +798,9 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `INFERENCE_REPLICAS_REQUIRE_FLEET`: a scoped run would change a fleet placement decision. Preview and apply a full converge so the manager and workers use the same assignments.
 - `INFERENCE_REPLICAS_UNAVAILABLE`: the requested replicas did not fit. Inspect `homelab capabilities --json`, worker permissions and node budgets. Restore the missing runtime, capacity or connectivity and repeat the preview.
 - `INFERENCE_CREDENTIALS_INVALID`: The manager could not read two distinct gateway keys. Check the provider login and the [inference key requirements](inference.md), then converge again.
-- `INFERENCE_ORIGIN_CREDENTIALS_REQUIRED`: a worker has an inference placement but no origin or tunnel credential, neither installed nor readable with its own login. Declare `inference-origin-token` and `inference-tunnel-token` ([inference](inference.md#cloudflare-worker-gateway)) and let that worker's login read them, then converge again. **Needs a person.**
+- `INFERENCE_ORIGIN_CREDENTIALS_REQUIRED`: a worker has an inference placement but no origin credential, or no tunnel credential behind the public gateway, neither installed nor readable with its own login. Declare the secrets the remedy names ([inference](inference.md#cloudflare-worker-gateway)) and let that worker's login read them, then converge again. **Needs a person.**
 - `INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE`: the inference origin or its tunnel did not install or does not stay up on this worker. Read `journalctl --user -u homelab-inference-origin` and `journalctl -u homelab-inference-tunnel` there and check free disk, then converge again.
+- `INFERENCE_TUNNEL_HELD`: a warning: a start condition on this worker keeps its tunnel closed, so the public gateway cannot reach its models. To keep it closed, declare `services.inference.gateway` as `private` ([inference](inference.md#private-origins)). To open it, remove the condition, then converge again. **Needs a person.**
 - `INFERENCE_ORIGIN_RETIREMENT_FAILED`: a worker without an inference placement still runs its origin. Stop both services on it, then converge again.
 - `INFERENCE_PUBLIC_UNREACHABLE`: `check --workers` asked the public inference hostname for `GET /v1/models` and did not get a model list. Confirm DNS, the Cloudflare Worker route, and that a worker origin answers through its tunnel, then run `check --workers` again. **Needs a person.**
 - `INFERENCE_PUBLIC_HOSTNAME_UNDECLARED`: a warning: the fleet uses the Cloudflare Worker gateway and has not named `services.inference.hostname`, so notify cannot watch the public API. Set that hostname in `fleet.json`.
