@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 631 codes; 152 need a person.
+There are 634 codes; 154 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -40,6 +40,9 @@ There are 631 codes; 152 need a person.
 - `WORKER_KERNEL_FALLBACK`: a warning: two starts of the newest kernel did not come up, so GRUB starts an older one (`docs/operations.md`, “A kernel update that does not start”). Nothing is broken now, and the next kernel update is tried by itself. Repeated power cuts during a start can also cause it. To try the skipped kernel again, run `sudo grub-editenv /boot/grub/grubenv unset homelab_failed` on the worker and reboot it when no agent turn is running.
 - `WORKER_MOUNT_MISSING`: a filesystem of `/etc/fstab` is not mounted; the worker booted without it so that you can log in. A warning when all of them are marked `nofail`. On the worker, run `lsblk --fs` to see whether the disk is there and `journalctl --boot --priority err` to see why it was not mounted. Repair or replace it, or correct `/etc/fstab`, then run `sudo mount --all` and restart what uses it. T3 needs no restart when its home was missing: it starts with the drive. **Needs a person.**
 - `WORKER_MOUNTS_UNMEASURED`: a warning: `findmnt` did not list the filesystems. Run `findmnt --fstab` on the worker, repair what it reports in `/etc/fstab`, then rerun `homelab check --workers`.
+- `WORKER_UNITS_FAILED`: a warning: a systemd unit of the worker, or of the user who runs the agents, failed and stays that way. On the worker, read why with `systemctl status NAME` and `journalctl --unit NAME`, both with `--user` for a unit “of the user”. Repair it and start it again, or disable one nobody needs (`systemctl disable --now NAME`). **Needs a person.**
+- `WORKER_UNITS_RESTARTING`: a warning: a service has restarted `restartLoop.restarts` times or more and has not stayed up for `restartLoop.settledMinutes` since. systemd calls such a service active, and each start costs power and writes to the drive. Its journal says why it ends (`journalctl --unit NAME`, with `--user` for one “of the user”). Repair or disable it. **Needs a person.**
+- `WORKER_UNITS_UNMEASURED`: a warning: systemd did not list the units of the worker or of its user. Run `systemctl --failed` and `systemctl --user --failed` on the worker, then rerun `homelab check --workers`.
 - `WIFI_POWERSAVE_UNCONFIGURED`: an active NetworkManager Wi-Fi interface is connected, and `/etc/NetworkManager/conf.d/zz-personal-fleet-wifi-powersave.conf` is absent or does not set `wifi.powersave = 2`. Run `homelab converge` (or `homelab repair`) to write the drop-in and reload NetworkManager.
 - `WIFI_POWERSAVE_ENABLED`: an active NetworkManager Wi-Fi interface still reports `Power save: on` at runtime. Run `homelab converge` (or `homelab repair`) to disable runtime Wi-Fi power saving and reload NetworkManager.
 - `WIFI_POWERSAVE_UNVERIFIED`: a warning: the NetworkManager drop-in disables Wi-Fi power saving, but `/usr/sbin/iw dev <interface> get power_save` could not be read on an active Wi-Fi interface.

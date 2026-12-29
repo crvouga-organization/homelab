@@ -538,6 +538,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'worker:kernel':
     'No kernel update failed to start, so GRUB did not fall back to an older kernel.',
   'worker:mounts': 'Every filesystem of /etc/fstab is mounted.',
+  'worker:units':
+    'No systemd unit of the worker or of the user who runs the agents failed, and no service restarts again and again.',
   'worker:wifi-powersave':
     'NetworkManager disables Wi-Fi power saving and runtime power_save is off on active Wi-Fi interfaces.',
   'worker:performance':

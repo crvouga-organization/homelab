@@ -105,6 +105,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
     manual:
       'A disk that cannot be mounted is gone, damaged or no longer declared right: the operator repairs or replaces it, or corrects /etc/fstab.',
   },
+  {
+    pattern: 'worker:units',
+    manual:
+      'A unit that failed or never stays up is the operator’s to repair or to disable; converge starts only the units homelab installs.',
+  },
   { pattern: 'worker:power-loss-recovery', repair: 'power' },
   { pattern: 'worker:wifi-powersave', repair: 'power' },
   { pattern: 'worker:performance', repair: 'power' },
