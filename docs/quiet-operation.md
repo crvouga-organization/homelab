@@ -95,6 +95,23 @@ things cannot be measured, so nothing here vouches for them:
 - **Most of this with an older driver.** One that does not know every field is
   asked for the temperature alone.
 
+## Errors on PCI Express
+
+Drives, network cards and GPUs are connected through PCI Express. A garbled
+transfer is repeated, so nothing is lost, but many of them announce a bad
+contact, cable or drive. The kernel counts them, and `worker:hardware-health`
+warns with `HARDWARE_PCIE_ERRORS` from `longevity.pcie.repeatedWarnPerDay` (24)
+a day on, or when one was lost for good. The options `pcie_aspm=off` and
+`pci=noaer` keep the kernel from counting: then it warns with
+`HARDWARE_PCIE_UNSEEN`.
+
+Some drives garble transfers only when they save power. `ansible/ubuntu/drives.rules`
+names these models, and udev keeps them awake. A Kingston OM8TAP4 repeated 113
+transfers a day for four weeks, and none since. Every other drive goes on saving
+power, for that keeps it cool. The kernel option
+`nvme_core.default_ps_max_latency_us=0`, which is often suggested, would keep
+all of them awake.
+
 ## When a machine cools worse than before
 
 Dust and dried thermal paste make a machine warmer over months. Its temperature
@@ -192,7 +209,8 @@ apply and measure the same baseline across every non-container Ubuntu worker:
   thermal throttling, or correctable ECC errors (calibrated above steady 2.6 GHz
   build peaks so alerts do not flap); fails at CPU 85°C, GPU 85°C, DIMM 75°C,
   NVMe 70°C, or uncorrectable ECC errors. It also warns when a CPU [cools worse
-  than before](#when-a-machine-cools-worse-than-before).
+  than before](#when-a-machine-cools-worse-than-before), and of [errors on PCI
+  Express](#errors-on-pci-express).
 - **CPU workload controls:** the manager's default placement limit and worker
   job admission defer new heavy work at 75°C. The [worker guard](ubuntu-sync.md#machine-policy-by-platform)
   slows a worker gradually from 60°C on, first by its clock and then by the CPUs

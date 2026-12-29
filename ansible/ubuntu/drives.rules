@@ -1,0 +1,7 @@
+# Managed by personal converge: ansible/ubuntu/drives.rules
+#
+# Drives of these models garble transfers when they save power. PCI Express
+# repeats them, so nothing is lost, and reports an error each time: a hundred
+# a day and more, and none since the drive stays awake. Any other drive saves
+# power, which keeps it cool while it has nothing to do.
+ACTION=="add|change", SUBSYSTEM=="nvme", ATTR{model}=="KINGSTON OM8TAP4*", ATTR{power/pm_qos_latency_tolerance_us}="0"

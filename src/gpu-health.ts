@@ -21,7 +21,7 @@ export const GpuReading = z.object({
     .nullish(),
 });
 
-export interface GpuFinding {
+export interface HardwareFinding {
   summary: string;
   remedy: string;
 }
@@ -45,8 +45,10 @@ const minutes = (seconds: number): string =>
   `${Math.round(seconds / 60)} min since the worker started`;
 
 /** What is wrong with the GPUs of a worker, with what to do about each. */
-export function gpuFindings(reading: z.infer<typeof GpuReading>): GpuFinding[] {
-  const findings: GpuFinding[] = [];
+export function gpuFindings(
+  reading: z.infer<typeof GpuReading>
+): HardwareFinding[] {
+  const findings: HardwareFinding[] = [];
   if (reading.gpuFault)
     findings.push({
       summary: FAULTS[reading.gpuFault],

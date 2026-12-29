@@ -56,6 +56,8 @@ class HardwareHealthTelemetry(unittest.TestCase):
             'edacCorrectable': None,
             'edacUncorrectable': None,
             'cpuThrottleCount': None,
+            'pcieErrors': [],
+            'pcieUnseen': False,
         })
 
     def test_what_the_longevity_service_saw_comes_with_it(self):
@@ -108,7 +110,50 @@ class HardwareHealthTelemetry(unittest.TestCase):
             'edacCorrectable': 5,
             'edacUncorrectable': 1,
             'cpuThrottleCount': 5,
+            'pcieErrors': [],
+            'pcieUnseen': False,
         })
+
+    def device(self, address, correctable=0, nonfatal=0, fatal=0, model=None, driver=None):
+        """A PCI device with its error counters, which end with their total."""
+        home = f'/sys/bus/pci/devices/{address}'
+        for kind, unit, count in [('correctable', 'COR', correctable), ('nonfatal', 'NONFATAL', nonfatal),
+                                  ('fatal', 'FATAL', fatal)]:
+            self.put(f'{home}/aer_dev_{kind}', f'First {count // 3}\nSecond {count - count // 3}\nTOTAL_ERR_{unit} {count}\n')
+        if model:
+            self.put(f'{home}/nvme/nvme0/model', model)
+        if driver:
+            self.put(f'/sys/bus/pci/drivers/{driver}/bind', '')
+            (self.root / home.lstrip('/') / 'driver').symlink_to(self.root / f'sys/bus/pci/drivers/{driver}')
+
+    def test_errors_on_a_link_are_those_of_both_its_ends(self):
+        self.put('/proc/uptime', f'{3 * 86400}.12 9000.00')
+        self.device('0000:00:01.2', correctable=39, driver='pcieport')
+        # What hangs on a port is found below it, next to the port's own services.
+        self.put('/sys/bus/pci/devices/0000:00:01.2/0000:00:01.2:pcie010/uevent', '')
+        self.put('/sys/bus/pci/devices/0000:00:01.2/0000:08:00.0/nvme/nvme0/model', 'A drive   \n')
+        self.device('0000:08:00.0', correctable=300, model='A drive   \n')
+        self.device('0000:09:00.0', model='A sound drive')
+        self.device('0000:07:00.0', nonfatal=1, fatal=1, driver='nvidia')
+        self.device('0000:05:00.0', correctable=6)
+        self.assertEqual(hh.collect()['pcieErrors'], [
+            dict(device='A drive at 0000:08:00.0', repeatedPerDay=113, lost=0),
+            dict(device='device at 0000:05:00.0', repeatedPerDay=2, lost=0),
+            dict(device='nvidia at 0000:07:00.0', repeatedPerDay=0, lost=2),
+        ])
+
+    def test_a_few_errors_right_after_the_start_are_not_many_a_day(self):
+        self.device('0000:08:00.0', correctable=10, model='A drive')
+        for uptime in ('600.00 1.00', None):
+            if uptime:
+                self.put('/proc/uptime', uptime)
+            self.assertEqual(hh.collect()['pcieErrors'][0]['repeatedPerDay'], 10)
+
+    def test_a_kernel_that_was_told_to_ignore_the_errors_counts_none(self):
+        for options, unseen in [('root=UUID=1 ro quiet', False), ('ro pcie_aspm=off quiet', True), ('pci=noaer', True),
+                                ('ro pci=nomsi,noaer quiet', True), ('pcie_aspm=force', False), ('xpci=noaer', False)]:
+            self.put('/proc/cmdline', options + '\n')
+            self.assertEqual(hh.collect()['pcieUnseen'], unseen, options)
 
     def test_a_gpu_fault_leaves_the_other_sensors_readable(self):
         self.put('/sys/class/hwmon/hwmon0/name', 'k10temp')
