@@ -1,0 +1,53 @@
+---
+# What a worker no longer needs of tasks/ups.yml: the UPS server once the
+# cable is plugged in elsewhere, and the guard once fleet.json names no UPS.
+- name: Look for a UPS server homelab set up on this worker
+  ansible.builtin.find:
+    paths: /etc/nut
+    patterns: ups.conf
+    contains: '^# Managed by personal converge: '
+  register: ups_server_ours
+- name: Remove the UPS server
+  when: worker_ups_host | default('') != 'localhost' and ups_server_ours.matched > 0
+  block:
+    - name: Stop serving what the UPS said
+      ansible.builtin.command:
+        argv: [tailscale, serve, '--tcp={{ ups.port }}', 'off']
+      changed_when: true
+      # Without another worker on the UPS nothing was served.
+      failed_when: false
+    - name: Stop reading the UPS
+      ansible.builtin.systemd_service:
+        name: nut-driver@ups.service
+        enabled: false
+        state: stopped
+    - name: Remove its packages and their configuration
+      ansible.builtin.apt:
+        name: [nut-server, nut-client]
+        state: absent
+        purge: true
+        autoremove: false
+        lock_timeout: '{{ aptLockTimeoutSeconds }}'
+- name: Look for the UPS guard
+  ansible.builtin.stat:
+    path: /etc/systemd/system/homelab-ups.timer
+  register: ups_guard_ours
+- name: Remove the UPS guard
+  when: worker_ups_host | default('') == '' and ups_guard_ours.stat.exists
+  block:
+    - name: Stop the UPS guard
+      ansible.builtin.systemd_service:
+        name: homelab-ups.timer
+        enabled: false
+        state: stopped
+    - name: Remove the files of the UPS guard
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: absent
+      loop:
+        - /etc/systemd/system/homelab-ups.timer
+        - /etc/systemd/system/homelab-ups.service
+        - /usr/local/lib/homelab-ups.py
+    - name: Forget its units
+      ansible.builtin.systemd_service:
+        daemon_reload: true

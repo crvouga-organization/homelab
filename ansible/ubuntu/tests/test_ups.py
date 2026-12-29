@@ -1,0 +1,302 @@
+"""A worker pauses while its UPS runs low, and always goes on afterwards."""
+import contextlib
+import fcntl
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import socketserver
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+UBUNTU = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('ups', UBUNTU / 'ups.py')
+ups = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ups)
+LIMITS = json.loads((UBUNTU / 'policy.json').read_text())['ups']['limits']
+MINUTE, HOUR = 60, 3600
+
+
+def said(status, charge=None, runtime=None):
+    return {'ups.status': status, **({} if charge is None else {'battery.charge': str(charge)}),
+            **({} if runtime is None else {'battery.runtime': str(runtime)})}
+
+
+MAINS = said('OL CHRG', 100, 3600)
+FULL = said('OB DISCHRG', 90, 3000)
+LOW = said('OB DISCHRG', 49, 3000)
+
+
+class Decisions(unittest.TestCase):
+    """What the UPS says over time, and whether the work stands still."""
+
+    def run_through(self, *stretches, every=15, state=None):
+        """Each stretch is how long the UPS says what. Returns the state, and
+        when the pauses began and ended."""
+        now, state, turns = 100_000, state or {}, []
+        start = now
+        for seconds, answer in stretches:
+            for _ in range(0, seconds, every):
+                was = 'paused' in state
+                state = ups.after(state, answer, now, LIMITS)
+                if was != ('paused' in state):
+                    turns.append(('ends' if was else 'begins', now - start))
+                now += every
+        return state, turns
+
+    def test_the_mains_and_a_short_outage_change_nothing(self):
+        for stretches in [[(HOUR, MAINS)], [(HOUR, MAINS), (10 * MINUTE, FULL), (HOUR, MAINS)]]:
+            state, turns = self.run_through(*stretches)
+            self.assertEqual((state, turns), ({}, []))
+
+    def test_each_sign_of_a_low_battery_pauses_the_work(self):
+        for answer in [LOW, said('OB LB', 90, 3000), said('OB', 90, 599), said('OB', runtime=599), said('OB', 49), said('OB')]:
+            with self.subTest(answer=answer):
+                state, turns = self.run_through((MINUTE, MAINS), (2 * MINUTE, answer))
+                self.assertEqual(turns, [('begins', MINUTE + LIMITS['settleSeconds'])])
+
+    def test_a_battery_with_enough_left_does_not(self):
+        for answer in [said('OB', 50, 600), said('OB', 50), said('OB', runtime=600), said('OB', 90, 'unknown')]:
+            with self.subTest(answer=answer):
+                self.assertEqual(self.run_through((10 * MINUTE, answer))[1], [])
+
+    def test_the_self_test_of_a_worn_battery_is_no_outage(self):
+        self.assertEqual(self.run_through((HOUR, MAINS), (LIMITS['settleSeconds'], said('OB LB', 5, 10)), (HOUR, MAINS))[1], [])
+
+    def test_the_work_goes_on_once_the_mains_have_held(self):
+        state, turns = self.run_through((10 * MINUTE, LOW), (HOUR, MAINS))
+        self.assertEqual(turns, [('begins', 30), ('ends', (10 + LIMITS['resumeMinutes']) * MINUTE)])
+        self.assertEqual(state, {})
+
+    def test_mains_that_come_and_go_do_not_start_the_work_each_time(self):
+        flicker = [(2 * MINUTE, MAINS), (MINUTE, LOW)] * 20
+        self.assertEqual(self.run_through((10 * MINUTE, LOW), *flicker)[1], [('begins', 30)])
+
+    def test_an_outage_after_a_pause_is_judged_anew(self):
+        self.assertEqual([turn for turn, _ in self.run_through((HOUR, LOW), (HOUR, MAINS), (HOUR, LOW))[1]],
+                         ['begins', 'ends', 'begins'])
+
+    def test_a_ups_out_of_reach_in_an_outage_pauses_the_work(self):
+        """Its worker or the switch between them lost power first."""
+        state, turns = self.run_through((5 * MINUTE, FULL), (10 * MINUTE, None))
+        self.assertEqual(turns, [('begins', 5 * MINUTE + LIMITS['settleSeconds'])])
+
+    def test_a_ups_out_of_reach_otherwise_does_not(self):
+        self.assertEqual(self.run_through((HOUR, MAINS), (24 * HOUR, None))[1], [])
+        self.assertEqual(self.run_through((24 * HOUR, None))[1], [])
+
+    def test_one_missed_answer_is_not_out_of_reach(self):
+        self.assertEqual(self.run_through((5 * MINUTE, FULL), *[(15, None), (15, FULL)] * 20)[1], [])
+
+    def test_no_pause_outlasts_a_battery_nobody_can_read(self):
+        state, turns = self.run_through((HOUR, LOW), (24 * HOUR, None))
+        self.assertEqual(turns, [('begins', 30), ('ends', HOUR + LIMITS['unseenMinutes'] * MINUTE)])
+
+    def test_no_pause_outlasts_any_battery(self):
+        """A UPS that stays on its battery for a day reports nonsense. It is
+        believed again once it was on the mains."""
+        state, turns = self.run_through((72 * HOUR, LOW), (HOUR, MAINS), (HOUR, LOW))
+        self.assertEqual(turns, [('begins', 30), ('ends', LIMITS['distrustHours'] * HOUR), ('begins', 73 * HOUR + 30)])
+
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = daemon_threads = True
+
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+        super().__init__(('127.0.0.1', 0), Conversation)
+
+
+class Conversation(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.server.asked.append(self.rfile.readline())
+        self.wfile.write(self.server.answer.encode())
+
+
+class Reading(unittest.TestCase):
+    def read(self, answer):
+        with Server(answer) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                got = ups.read('127.0.0.1', server.server_address[1], seconds=2)
+            finally:
+                server.shutdown()
+        self.assertEqual(server.asked, [b'LIST VAR ups\n'])
+        return got
+
+    def test_what_the_ups_says(self):
+        self.assertEqual(self.read(
+            'BEGIN LIST VAR ups\nVAR ups battery.charge "100"\nVAR ups ups.mfr "A \\"B\\" C"\nVAR ups ups.status "OL CHRG"\nEND LIST VAR ups\n'),
+            {'battery.charge': '100', 'ups.mfr': 'A \\"B\\" C', 'ups.status': 'OL CHRG'})
+
+    def test_a_ups_nobody_can_tell_about(self):
+        for answer in ['ERR DATA-STALE\n', 'ERR DRIVER-NOT-CONNECTED\n', '',
+                       'BEGIN LIST VAR ups\nVAR ups ups.status "WAIT"\nEND LIST VAR ups\n']:
+            with self.subTest(answer=answer):
+                self.assertIsNone(self.read(answer))
+
+    def test_a_worker_that_is_not_there(self):
+        with Server('') as server:
+            port = server.server_address[1]
+        self.assertIsNone(ups.read('127.0.0.1', port, seconds=2))
+
+
+class Pause(unittest.TestCase):
+    """What a run does to the services of the worker."""
+    ACTIVE = ['docker.service', 'docker.socket', 'homelab-ups.timer', 'homelab-worker-pull.timer', 'user@1000.service']
+    STOPPED = [name for name in ACTIVE if name != 'homelab-ups.timer']
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.active, self.log, self.status = self.root / 'active', self.root / 'log', self.root / 'status.json'
+        self.lock = self.root / 'lock'
+        self.lock.touch()
+        self.log.touch()
+        self.activate(*self.ACTIVE)
+        self.now = 1000
+        # A systemd of files: it lists, stops and starts the units in `active`.
+        self.executable('systemctl', f'''#!{sys.executable}
+import sys
+from pathlib import Path
+root = Path({str(self.root)!r})
+active, (verb, *names) = root / 'active', sys.argv[1:]
+units = active.read_text().split()
+if (root / 'silent').exists():
+    sys.exit(1)
+if verb == 'list-units':
+    print(''.join(f'{{unit}} loaded active running Some words\\n' for unit in units), end='')
+else:
+    names = [name for name in names if not name.startswith('--')]
+    with (root / 'log').open('a') as log:
+        log.write(' '.join([verb, *names]) + '\\n')
+    active.write_text('\\n'.join(sorted({{*units, *names}} if verb == 'start' else {{*units}} - {{*names}})))
+''')
+        self.executable('runuser', f'#!/bin/sh\necho "save the work of $2" >> "{self.log}"\n')
+        path = patch.dict(os.environ, {'PATH': f'{self.root}:/usr/bin:/bin'})
+        path.start()
+        self.addCleanup(path.stop)
+
+    def executable(self, name, text):
+        (self.root / name).write_text(text)
+        (self.root / name).chmod(0o755)
+
+    def activate(self, *names):
+        self.active.write_text('\n'.join(names))
+
+    def run_once(self, answer, later=15):
+        """One run of the guard, `later` seconds after the one before."""
+        self.now += later
+        arguments = ['ups.py', '--host', 'worker-9', '--user', 'developer', '--uid', '1000', '--limits', json.dumps(LIMITS),
+                     '--status', str(self.status), '--dpkg-lock', str(self.lock)]
+        printed = io.StringIO()
+        with (patch.object(sys, 'argv', arguments), patch.object(ups, 'read', return_value=answer),
+              patch.object(ups.time, 'clock_gettime', return_value=self.now), contextlib.redirect_stdout(printed)):
+            ups.main()
+        return [json.loads(line)['event'] for line in printed.getvalue().splitlines()]
+
+    def did(self):
+        return self.log.read_text().splitlines()
+
+    def pause(self):
+        self.run_once(LOW)
+        self.run_once(LOW, 30)
+
+    def test_a_pause_stops_all_but_its_own_timer_and_gives_everything_back(self):
+        self.pause()
+        self.assertEqual(self.did(), ['save the work of developer', 'stop ' + ' '.join(self.STOPPED)])
+        self.assertEqual(self.active.read_text().split(), ['homelab-ups.timer'])
+        self.run_once(LOW)
+        self.assertEqual(len(self.did()), 2, 'nothing is left to stop')
+        self.run_once(MAINS)
+        self.assertEqual(self.run_once(MAINS, 5 * MINUTE), ['resumed'])
+        self.assertEqual(self.active.read_text().split(), self.ACTIVE)
+        self.run_once(MAINS)
+        self.assertEqual(len(self.did()), 3, 'and it is started once')
+
+    def test_what_a_login_starts_during_a_pause_stops_again(self):
+        self.pause()
+        self.activate('homelab-ups.timer', 'user@1000.service', 'user@0.service')
+        self.run_once(LOW)
+        self.assertEqual(self.did()[-1], 'stop user@1000.service user@0.service')
+        self.run_once(MAINS)
+        self.run_once(MAINS, 5 * MINUTE)
+        self.assertNotIn('user@0.service', self.active.read_text(), 'only what worked before the pause goes on')
+
+    def test_a_package_install_ends_before_the_work_stops(self):
+        with self.lock.open('w') as held:
+            # Locks of one process never conflict: another one holds it.
+            child = os.fork()
+            if child == 0:
+                fcntl.lockf(held, fcntl.LOCK_EX)
+                (self.root / 'locked').touch()
+                threading.Event().wait(20)
+                os._exit(0)
+        while not (self.root / 'locked').exists():
+            pass
+        self.run_once(LOW)
+        self.assertEqual(self.run_once(LOW, 30), ['paused', 'waiting'])
+        self.assertEqual(self.active.read_text().split(), self.ACTIVE)
+        os.kill(child, 9)
+        os.waitpid(child, 0)
+        self.assertEqual(self.run_once(LOW), [])
+        self.assertEqual(self.active.read_text().split(), ['homelab-ups.timer'])
+
+    def test_no_pause_without_knowing_what_to_start_again(self):
+        self.run_once(LOW)
+        (self.root / 'silent').touch()
+        self.assertEqual(self.run_once(LOW, 30), ['failed'])
+        self.assertEqual(self.did(), [])
+        (self.root / 'silent').unlink()
+        self.assertEqual(self.run_once(LOW), ['paused'])
+        self.assertEqual(self.active.read_text().split(), ['homelab-ups.timer'])
+
+    def test_a_pause_that_was_cut_short_is_finished(self):
+        with patch.object(ups, 'stop_work', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.pause()
+        self.assertEqual(self.active.read_text().split(), self.ACTIVE)
+        self.run_once(LOW)
+        self.assertEqual(self.active.read_text().split(), ['homelab-ups.timer'])
+        self.run_once(MAINS)
+        self.run_once(MAINS, 5 * MINUTE)
+        self.assertEqual(self.active.read_text().split(), self.ACTIVE)
+
+    def test_a_start_that_was_cut_short_is_made_again(self):
+        self.pause()
+        self.run_once(MAINS)
+        with patch.object(ups, 'save', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_once(MAINS, 5 * MINUTE)
+        self.assertEqual(self.run_once(MAINS), ['resumed'])
+        self.assertEqual(self.active.read_text().split(), self.ACTIVE)
+
+    def test_a_damaged_record_is_a_fresh_start(self):
+        for text in ['', '[]', '{"state": 3}', '{']:
+            with self.subTest(text=text):
+                self.status.write_text(text)
+                self.assertEqual(self.run_once(MAINS), [])
+        self.status.write_text('{"state": {"paused": {}}}')
+        self.run_once(MAINS)
+        self.assertEqual(self.run_once(MAINS, 5 * MINUTE), ['resumed'])
+
+    def test_what_the_check_reads(self):
+        self.run_once({**MAINS, 'ups.load': '31', 'ups.serial': 'never shown'})
+        report = json.loads(self.status.read_text())
+        self.assertEqual(report['ups'], {'flags': ['CHRG', 'OL'], 'charge': 100, 'seconds': 3600, 'load': 31})
+        self.assertEqual((report['unseenSeconds'], report['state']), (0, {}))
+        self.assertEqual(self.status.stat().st_mode & 0o777, 0o644)
+        self.run_once(said('OB'))
+        self.assertEqual(json.loads(self.status.read_text())['ups'], {'flags': ['OB'], 'charge': None, 'seconds': None, 'load': None})
+        self.run_once(MAINS)
+        self.run_once(None)
+        self.run_once(None, 400)
+        report = json.loads(self.status.read_text())
+        self.assertEqual((report['ups'], report['unseenSeconds']), (None, 400))
+
+
+if __name__ == '__main__':
+    unittest.main()

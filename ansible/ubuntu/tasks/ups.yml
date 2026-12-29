@@ -1,0 +1,132 @@
+---
+# A worker that runs on a UPS (`ups` of the worker in fleet.json).
+# worker_ups_host is where it reads the UPS: localhost with the USB cable
+# plugged in, else the tailnet name of the worker that has it. ups.py pauses
+# the work while the battery runs low, and says why no worker switches itself
+# off. Measured as worker:ups.
+- name: Read the UPS that is plugged into this worker
+  when: worker_ups_host == 'localhost'
+  block:
+    - name: Install the UPS server
+      ansible.builtin.include_tasks: install.yml
+      vars:
+        install_pins: '{{ ubuntu_release.upsPackages }}'
+    # The package asks udev for this only where udev has an init script. Without
+    # it the server may not read a UPS that was plugged in before.
+    - name: Let the UPS server read a UPS that is already plugged in
+      ansible.builtin.command:
+        argv: [udevadm, trigger, --subsystem-match=usb, --action=change]
+      changed_when: true
+      when: ubuntu_release.upsPackages.keys() | intersect(below_pin) | length > 0
+    - name: Keep the monitor that comes with it, which powers machines off, from running
+      ansible.builtin.systemd_service:
+        name: nut-monitor.service
+        masked: true
+        state: stopped
+      # A dry run has installed no package, so it has no such unit or group.
+      when: not ansible_check_mode
+    - name: Configure the UPS server
+      ansible.builtin.copy:
+        dest: '/etc/nut/{{ item.name }}'
+        owner: root
+        group: nut
+        mode: '0640'
+        content: |
+          # Managed by personal converge: ansible/ubuntu/tasks/ups.yml
+          {{ item.content }}
+      loop:
+        - name: nut.conf
+          content: MODE=netserver
+        - name: ups.conf
+          content: |-
+            [ups]
+              driver = usbhid-ups
+              port = auto
+        - name: upsd.conf
+          content: 'LISTEN 127.0.0.1 {{ ups.port }}'
+      loop_control:
+        label: '{{ item.name }}'
+      register: ups_server
+      when: not ansible_check_mode
+    # Without waiting: a UPS that is not plugged in must not stop a converge.
+    - name: Run the UPS server
+      ansible.builtin.systemd_service:
+        name: '{{ item }}'
+        enabled: true
+        state: "{{ 'restarted' if ups_server.changed else 'started' }}"
+        no_block: true
+      loop:
+        - nut-driver@ups.service
+        - nut-server.service
+      when: not ansible_check_mode
+- name: Let the other workers on this UPS read it over the tailnet
+  when: worker_ups_shared | bool
+  block:
+    - name: Read what this worker serves on the tailnet
+      ansible.builtin.command:
+        argv: [tailscale, serve, status, --json]
+      changed_when: false
+      check_mode: false
+      register: ups_served
+    - name: Serve what the UPS says, unless its port serves something already
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - serve
+          - --bg
+          - '--tcp={{ ups.port }}'
+          - 'tcp://127.0.0.1:{{ ups.port }}'
+      changed_when: true
+      when: ups.port | string not in ((ups_served.stdout | default('{}', true) | from_json).TCP | default({}, true))
+- name: Install the UPS guard
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/ups.py'
+    dest: /usr/local/lib/homelab-ups.py
+    owner: root
+    group: root
+    mode: '0644'
+- name: Declare the UPS guard and its timer
+  ansible.builtin.copy:
+    dest: '/etc/systemd/system/{{ item.name }}'
+    owner: root
+    group: root
+    mode: '0644'
+    content: '{{ item.content }}'
+  loop:
+    - name: homelab-ups.service
+      content: |
+        # Managed by personal converge: ansible/ubuntu/ups.py
+        [Unit]
+        Description=Pause the work of this worker while its UPS runs low
+        [Service]
+        Type=oneshot
+        RuntimeDirectory=homelab-ups
+        RuntimeDirectoryPreserve=yes
+        ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-ups.py --host {{ worker_ups_host }} --port {{ ups.port }} --user {{ development_user }} --uid {{ development_uid }} --limits '{{ ups.limits | to_json }}'
+        TimeoutStartSec=5min
+        ProtectSystem=strict
+        PrivateTmp=yes
+        NoNewPrivileges=yes
+        MemoryMax=64M
+        OOMScoreAdjust=-1000
+    - name: homelab-ups.timer
+      content: |
+        # Managed by personal converge: ansible/ubuntu/ups.py
+        [Unit]
+        Description=Ask the UPS how long it lasts
+        [Timer]
+        OnBootSec=60s
+        OnUnitInactiveSec=15s
+        AccuracySec=2s
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: '{{ item.name }}'
+  register: ups_guard
+- name: Keep the UPS guard running
+  ansible.builtin.systemd_service:
+    name: homelab-ups.timer
+    enabled: true
+    state: "{{ 'restarted' if ups_guard.changed else 'started' }}"
+    daemon_reload: '{{ ups_guard.changed }}'
+  when: not ansible_check_mode

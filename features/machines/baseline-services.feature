@@ -4,7 +4,7 @@ Feature: A worker starts a service of its own that stopped
   whether the services of the baseline run, and applies it when one does not.
 
   Background:
-    Given a worker with containers and for development, whose services all run
+    Given a worker with containers, a UPS and development, whose services all run
 
   Scenario: The baseline is skipped while they all run
     When the worker looks whether its baseline still holds
@@ -22,5 +22,6 @@ Feature: A worker starts a service of its own that stopped
       | tailscaled.service           |
       | homelab-worker-pull.timer    |
       | docker.service               |
+      | homelab-ups.timer            |
       | personal-worker-auth.timer   |
       | personal-worker-github.timer |

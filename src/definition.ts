@@ -85,6 +85,9 @@ export interface MachineDefinition {
    * itself: worker:power-loss-recovery passes on it where Linux cannot read
    * the firmware's setting. */
   powerLossTest?: PowerLossTest;
+  /** The worker the UPS of this machine is plugged into by USB, which is this
+   * one itself when it names its own id (src/ups.ts). */
+  ups?: string;
   network?: {
     tailscaleName: string;
     user: string;
@@ -114,7 +117,7 @@ export interface PowerLossTest {
 /** What fleet.json says about a worker's power. */
 export type WorkerPower = Pick<
   MachineDefinition,
-  'powerRecoveryNote' | 'powerLossTest'
+  'powerRecoveryNote' | 'powerLossTest' | 'ups'
 >;
 export const FIRMWARE_VERSION = /^[\w.()+ -]{1,64}$/;
 export interface WorkerBilling {
@@ -577,6 +580,7 @@ function worker(value: unknown, path: string): MachineDefinition {
       'backgroundActivity',
       'powerRecoveryNote',
       'powerLossTest',
+      'ups',
       'renamedFrom',
       'labels',
       'billing',
@@ -634,10 +638,12 @@ function worker(value: unknown, path: string): MachineDefinition {
     ...power(fields, path),
   };
 }
-/** What brings a worker back after a power loss, where no check can tell. */
+/** What brings a worker back after a power loss, where no check can tell, and
+ * what carries it through a short one. */
 function power(fields: Record<string, unknown>, path: string): WorkerPower {
   const note = fields['powerRecoveryNote'];
   const test = fields['powerLossTest'];
+  const ups = fields['ups'];
   return {
     ...(note === undefined
       ? {}
@@ -652,7 +658,22 @@ function power(fields: Record<string, unknown>, path: string): WorkerPower {
     ...(test === undefined
       ? {}
       : { powerLossTest: powerLossTest(test, `${path}.powerLossTest`) }),
+    ...(ups === undefined
+      ? {}
+      : { ups: text(ups, ID, `${path}.ups`, UPS_EXPECTED) }),
   };
+}
+const UPS_EXPECTED =
+  'the id of the worker the UPS is plugged into, which names itself in its own ups and has a network block';
+/** The worker with the USB cable reads the UPS, and the others ask it over the
+ * tailnet. */
+function validateUps(workers: MachineDefinition[]) {
+  workers.forEach(({ id, ups }, index) => {
+    if (ups === undefined || ups === id) return;
+    const plugged = workers.find((entry) => entry.id === ups);
+    if (plugged?.ups !== ups || !plugged.network)
+      fail(`$.workers[${index}].ups`, UPS_EXPECTED, ups);
+  });
 }
 function powerLossTest(value: unknown, path: string): PowerLossTest {
   const fields = object(value, path);
@@ -1003,6 +1024,7 @@ export function parseDefinition(value: unknown): FleetDefinition {
   );
   const seen = machineIds(lead, workers);
   validatePlacement(lead, workers);
+  validateUps(workers);
   const definition: FleetDefinition = {
     version: 3,
     source: source(fields['source']),

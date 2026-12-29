@@ -42,13 +42,13 @@ implementation (`src/platform/ubuntu-worker.ts`).
 
 Another Ubuntu release is one entry in `releases` of
 `ansible/ubuntu/policy.json`: its version, codename and architectures, its
-package and browser library pins read from the snapshot's Packages indexes
-for that release (`packages`, `browserPackages`), and `tailscaleKeySha256`
-only when Tailscale signs its suite with another key than the common one.
-`ansible/ubuntu/tasks/release.yml` selects the entry from the facts, so the
-playbooks need no change of their own. The release is supported once the
-fresh-box features pass on it: the night runs them for every accepted release
-(`HOMELAB_TEST_FRESH_BOX_RELEASE`), with its image pinned in
+package, browser library and UPS server pins read from the snapshot's Packages
+indexes for that release (`packages`, `browserPackages`, `upsPackages`), and
+`tailscaleKeySha256` only when Tailscale signs its suite with another key than
+the common one. `ansible/ubuntu/tasks/release.yml` selects the entry from the
+facts, so the playbooks need no change of their own. The release is supported
+once the fresh-box features pass on it: the night runs them for every accepted
+release (`HOMELAB_TEST_FRESH_BOX_RELEASE`), with its image pinned in
 `features/fresh-box/Dockerfile`.
 
 ## Not yet supported

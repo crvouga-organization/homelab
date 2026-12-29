@@ -2487,6 +2487,14 @@
       }
     },
     {
+      "id": "worker:ups",
+      "meaning": "A worker on a UPS can read it, and the UPS is ready for a power cut.",
+      "severity": "advisory",
+      "repair": {
+        "manual": "Only hands plug in a UPS, replace its battery or move a machine to another outlet. A pause ends by itself."
+      }
+    },
+    {
       "id": "worker:vault-renewal",
       "meaning": "The worker renews its Vault identity unattended.",
       "severity": "required",

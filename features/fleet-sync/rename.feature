@@ -141,11 +141,13 @@ Feature: A machine gets another id without being enrolled again
   Rule: A configuration kept in the fleet state is changed by the command itself
 
     Scenario: The worker is renamed wherever the configuration names it
-      Given the configuration is kept in the fleet state, with "worker-one" as the anchor
+      Given both workers run on a UPS plugged into "worker-one"
+      And the configuration is kept in the fleet state, with "worker-one" as the anchor
       When the operator renames "worker-one" to "worker-new"
       Then the command exits with 0
       And the fleet state knows "worker-new" in every record and "worker-one" in none
       And the anchor in the fleet state is "worker-new"
+      And both workers in the fleet state run on a UPS plugged into "worker-new"
 
   Rule: The manager is known by the name the machine gives itself
 
