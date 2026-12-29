@@ -162,6 +162,17 @@ Feature: The disk GC removes only what a node can rebuild
       When the disk GC runs with the stand-in for mise
       Then the stand-in for mise was run with "prune --configs --yes"
 
+    Scenario: On a worker mise looks for stale configs where the projects are
+      The service has a /tmp and /var/tmp of its own. Seen from there every
+      project below the machine's is gone: mise forgot that it trusts them,
+      and bun and node refused to run in an agent's temporary clone.
+      Given a stand-in for mise that records how it is run
+      When the disk GC runs for the user "dev" with the stand-in for mise
+      Then the stand-in for mise was run with "prune --configs --yes"
+      And these ran it, outermost first:
+        | nsenter --target 1 --mount |
+        | runuser -u dev             |
+
     @linux
     Scenario: A worker expires stale host cache files and preserves active and unrelated files
       Given old, open and recent files in the host temporary caches
