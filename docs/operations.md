@@ -304,7 +304,8 @@ so unplug a Mac while it runs instead of shutting it down first.
 Kernel and library updates apply only after a reboot (`worker:reboot-pending`).
 A worker reboots itself for them: `personal-fleet-idle-reboot.timer`
 (`ansible/ubuntu/idle-reboot.py`) reboots it when a reboot is pending, it has
-been up for `updates.idleReboot.minUptimeMinutes`, no package transaction runs
+been up for `updates.idleReboot.minUptimeMinutes`, no package transaction and
+no GitHub Actions job runs (a `Runner.Worker` process, whoever's runner it is),
 and T3 has run no agent turn for `idleMinutes`. A worker that is never idle
 keeps its reboot pending, and `worker:reboot-pending` fails after
 `rebootPendingFailDays`. Once a reboot has waited
@@ -312,7 +313,7 @@ keeps its reboot pending, and `worker:reboot-pending` fails after
 check says that it waits for a decision: a reboot ends running agent turns.
 With `"updates": { "rebootWhileBusy": true }` in `fleet.json` (off by default)
 an overdue worker reboots even while a turn runs or T3 cannot say whether one
-does, and never during a package transaction or a fleet operation.
+does, and never during a package transaction, a fleet operation or a job.
 
 The same timer reboots a worker once when its NVIDIA GPU is gone, does not
 answer or asks for a reset

@@ -63,6 +63,18 @@ Feature: An idle worker reboots itself to finish its updates
     Then the worker is not rebooted
     And the idle reboot says "a fleet operation is running"
 
+  Scenario: A worker running a CI job waits
+    A job that is cut off fails, and somebody has to start it again.
+    Given a GitHub runner runs a job
+    When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
+    Then the worker is not rebooted
+    And the idle reboot says "waiting for Runner.Worker"
+
+  Scenario: A runner without a job holds no reboot back
+    Given a GitHub runner waits for a job
+    When the idle reboot runs, wanting 60 minutes of uptime and 30 minutes without an agent turn
+    Then the worker reboots
+
   Rule: A reboot has a deadline of 7 days, and ending agent turns then is the owner's decision
 
     A turn left running, or a T3 database the worker cannot read, counts as
@@ -107,7 +119,7 @@ Feature: An idle worker reboots itself to finish its updates
       And when the reboot became required is forgotten
 
     Scenario Outline: An overdue worker still waits while <reason>
-      The deadline ends agent turns, never an upgrade or a fleet operation.
+      The deadline ends agent turns, never an upgrade, a fleet operation or a CI job.
       Given the worker has needed a reboot for 8 days
       And the fleet lets an overdue worker reboot while busy
       And <situation>
@@ -119,6 +131,7 @@ Feature: An idle worker reboots itself to finish its updates
         | situation                             | reason                       |
         | the package manager is busy           | the package manager is busy  |
         | a fleet operation holds its lock      | a fleet operation is running |
+        | a GitHub runner runs a job            | waiting for Runner.Worker    |
         | the worker has been up for 20 minutes | up 20 minutes                |
 
   Rule: Missing hardware asks for a reboot too, and is no reason to end an agent turn

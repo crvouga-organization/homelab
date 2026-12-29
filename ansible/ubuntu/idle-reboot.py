@@ -14,6 +14,8 @@ these hold, and otherwise leaves the worker as it is until the next run:
   * the worker has been up for --min-uptime-minutes, so a worker that keeps
     asking for a reboot is never rebooted in a loop;
   * no apt or dpkg process holds the package lock, so an upgrade is not cut off;
+  * no --busy-unit is active and no --busy-process runs. GitHub's runner starts
+    a Runner.Worker for each job, and a job that is cut off fails;
   * T3 runs no agent turn and none ended in the last --idle-minutes
     (ansible/ubuntu/t3-idle.py). A worker that cannot tell counts as busy.
 
@@ -46,6 +48,7 @@ from datetime import datetime, timezone
 REBOOT_REQUIRED = '/var/run/reboot-required'
 UPTIME = '/proc/uptime'
 DPKG_LOCK = '/var/lib/dpkg/lock-frontend'
+PROC = '/proc'
 
 
 def say(message):
@@ -127,6 +130,20 @@ def unit_active(unit):
         return False
 
 
+def process_runs(name, proc):
+    """True while a process of this name runs, whoever started it."""
+    for process in os.listdir(proc):
+        if not process.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, process, 'comm')) as handle:
+                if handle.read().rstrip('\n') == name:
+                    return True
+        except OSError:
+            continue  # It ended meanwhile.
+    return False
+
+
 def agent_turns(arguments):
     """None when the worker is idle, otherwise why it is not."""
     if not os.path.exists(arguments.state):
@@ -174,6 +191,8 @@ def main():
     parser.add_argument('--dpkg-lock', default=DPKG_LOCK)
     parser.add_argument('--operation-lock', default=None)
     parser.add_argument('--busy-unit', action='append', default=[])
+    parser.add_argument('--busy-process', action='append', default=[])
+    parser.add_argument('--proc', default=PROC)
     parser.add_argument('--reboot-command', nargs='+', default=['/usr/bin/systemctl', 'reboot'])
     arguments = parser.parse_args()
 
@@ -199,6 +218,10 @@ def main():
     for unit in arguments.busy_unit:
         if unit_active(unit):
             say(f'Reboot pending; waiting for {unit}.')
+            return 0
+    for name in arguments.busy_process:
+        if process_runs(name, arguments.proc):
+            say(f'Reboot pending; waiting for {name}.')
             return 0
     reason = agent_turns(arguments)
     if reason and late and arguments.reboot_while_busy:
