@@ -423,8 +423,11 @@ ssh_keys:
         (ROOT / 'fixture-setup.log').write_text(setup.stdout + setup.stderr)
         print('fixture setup ready: files installed; package timers disabled; existing transactions finished', flush=True)
         command = "cd baseline && ansible-playbook baseline.yml --extra-vars '" + json.dumps({'development_user': 'fleettest', 'development_uid': 1000, 'development_home': HOME, 'tailscale_address': '100.64.0.2', 'ssh_port': 22, 'worker_exposure': EXPOSURE, 'worker_tool_profiles': ['web']}) + "'"
+        # What a power cut can leave of the swap file while it is made.
+        run(ssh + ['sudo touch /swap.fleet'])
         first = run(ssh + [command])
         (ROOT / 'first-apply.log').write_text(first.stdout + first.stderr)
+        run(ssh + ['swapon --show=NAME --noheadings | grep -qx /swap.fleet'])
         # Leave the timers as configured until the last apply. The fixture
         # prevents apt.systemd.daily from acting when they fire.
         run(ssh + ["""set -eu
