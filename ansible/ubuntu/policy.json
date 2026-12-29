@@ -413,6 +413,13 @@
       ".local/share/personal/fleet/manager-runs"
     ],
     "diskGcCurrentCheckout": ".local/share/personal/fleet/current",
+    "diskGcReleasesKept": 2,
+    "diskGcReleaseRoots": [".local/share/personal/tools"],
+    "diskGcReleaseRecords": [
+      ".local/share/personal/tools/t3-release.json",
+      ".config/systemd/user/t3code-headless.service",
+      ".t3/bin/t3"
+    ],
     "diskGcExpireHours": {
       ".t3/scratch": 24
     },

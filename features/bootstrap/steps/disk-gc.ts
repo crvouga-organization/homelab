@@ -818,6 +818,149 @@ Given(
   }
 );
 
+// ── T3 releases ─────────────────────────────────────────────────────────
+
+const policy = (
+  JSON.parse(readFileSync(join(dirname(gc), 'policy.json'), 'utf8')) as {
+    resourceSafety: {
+      diskGcReleasesKept: number;
+      diskGcReleaseRoots: string[];
+      diskGcReleaseRecords: string[];
+    };
+  }
+).resourceSafety;
+const TOOLS = '.local/share/personal/tools';
+const SERVICE = '.config/systemd/user/t3code-headless.service';
+const releaseFolder = (version: string): string => `t3-${version}-linux-x64`;
+const releaseNames = (versions: string[]): string[] =>
+  versions
+    .map(releaseFolder)
+    .flatMap((name) => [name, `${name}.tar.gz`])
+    .concat('t3-release.json')
+    .sort();
+const t3Names = (world: BootstrapWorld): string[] =>
+  readdirSync(join(collector(world).home, TOOLS))
+    .filter((name) => name.startsWith('t3-'))
+    .sort();
+const releases = part(() => ({ installed: [] as string[] }));
+
+Given(
+  'the directory {string} holds these T3 releases, installed in this order:',
+  (world, directory: string, table: DataTable) => {
+    const target = join(collector(world).home, directory);
+    const versions = (releases(world).installed = table.list());
+    const now = Date.now() / 1000;
+    versions.forEach((version, index) => {
+      const folder = join(target, releaseFolder(version));
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, 't3'), version);
+      writeFileSync(`${folder}.tar.gz`, version);
+      const when = now - (versions.length - index) * 3600;
+      for (const path of [folder, `${folder}.tar.gz`])
+        utimesSync(path, when, when);
+    });
+    writeFileSync(
+      join(target, 't3-release.json'),
+      JSON.stringify({ version: versions.at(-1) })
+    );
+  }
+);
+
+Given(
+  'an interrupted installation left {string} there',
+  (world, name: string) => {
+    const left = join(collector(world).home, TOOLS, name);
+    mkdirSync(left);
+    writeFileSync(join(left, 't3'), 'half');
+    utimesSync(left, 1, 1);
+  }
+);
+
+Given(
+  "another program's folder {string} lies beside them",
+  (world, name: string) => {
+    const folder = join(collector(world).home, TOOLS, name);
+    mkdirSync(folder);
+    utimesSync(folder, 1, 1);
+  }
+);
+
+Then('the folder {string} is still there', (world, name: string) => {
+  expect(existsSync(join(collector(world).home, TOOLS, name))).toBe(true);
+});
+
+Given('T3 runs from the release {string}', (world, version: string) => {
+  const { home, proc } = collector(world);
+  const process = join(proc, String(5000 + readdirSync(proc).length));
+  mkdirSync(process);
+  symlinkSync(
+    join(home, TOOLS, releaseFolder(version), 't3'),
+    join(process, 'exe')
+  );
+});
+
+Given(
+  'the T3 service starts the release {string}',
+  (world, version: string) => {
+    const { home } = collector(world);
+    mkdirSync(dirname(join(home, SERVICE)), { recursive: true });
+    writeFileSync(
+      join(home, SERVICE),
+      `[Service]\nExecStart="${join(home, TOOLS, releaseFolder(version), 't3')}" serve\n`
+    );
+  }
+);
+
+Given("the T3 service's file can't be read", (world) => {
+  // Even root cannot read a directory as a file.
+  mkdirSync(join(collector(world).home, SERVICE), { recursive: true });
+});
+
+Given("the running programs can't be listed", (world) => {
+  const state = collector(world);
+  state.options.push('--proc', join(state.home, 'no-proc'));
+});
+
+Given(
+  'lsof lists the release {string} among running programs',
+  (world, version: string) => {
+    const state = collector(world);
+    state.bin = join(state.home, 'bin');
+    mkdirSync(state.bin, { recursive: true });
+    const program = join(state.home, TOOLS, releaseFolder(version), 't3');
+    // It answers only when asked for programs (txt), as `lsof -F n` prints.
+    writeFileSync(
+      join(state.bin, 'lsof'),
+      `#!/bin/sh\ncase "$*" in *"-d txt"*) printf '%s\\n' p4242 ftxt 'n${program}' ;; *) exit 2 ;; esac\n`,
+      { mode: 0o755 }
+    );
+    state.options.push('--proc', join(state.home, 'no-proc'), '--lsof');
+  }
+);
+
+When('the disk GC keeps two releases', (world) => {
+  expect(policy.diskGcReleasesKept).toBe(2);
+  collector(world).options.push(
+    ...policy.diskGcReleaseRoots.flatMap((root) => [
+      '--keep-releases',
+      `${root}=${policy.diskGcReleasesKept}`,
+    ]),
+    ...policy.diskGcReleaseRecords.flatMap((record) => [
+      '--release-named-in',
+      record,
+    ])
+  );
+  runCollector(world, false);
+});
+
+Then('these T3 releases are left:', (world, table: DataTable) => {
+  expect(t3Names(world)).toEqual(releaseNames(table.list()));
+});
+
+Then('all five T3 releases are left', (world) => {
+  expect(t3Names(world)).toEqual(releaseNames(releases(world).installed));
+});
+
 // ── Scratch space ───────────────────────────────────────────────────────
 
 Given(

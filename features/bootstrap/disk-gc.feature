@@ -122,7 +122,7 @@ Feature: The disk GC removes only what a node can rebuild
       And the newest file of the cache is still there
       And the run reports at least 3 MiB reclaimed
 
-    Scenario: Only the current and the previous downloaded T3 package are kept
+    Scenario: Only the current and the previous download are kept
       Given the directory "packages" holds these downloads, oldest first:
         | t3-1.deb |
         | t3-2.deb |
@@ -313,6 +313,53 @@ Feature: The disk GC removes only what a node can rebuild
         | 2222222222222222222222222222222222222222 |
         | 3333333333333333333333333333333333333333 |
         | 4444444444444444444444444444444444444444 |
+
+  Rule: A node keeps two T3 releases and every one it still needs
+
+    Each nightly is installed beside the last, 600 MB with its archive and
+    three or four a day. The server runs an older one until it is idle.
+
+    Background:
+      Given the directory ".local/share/personal/tools" holds these T3 releases, installed in this order:
+        | 0.1.18                       |
+        | 0.1.19-nightly.20261227.6898 |
+        | 0.1.19-nightly.20261228.6911 |
+        | 0.1.19-nightly.20261228.6924 |
+        | 0.1.19-nightly.20261228.6939 |
+      And T3 runs from the release "0.1.19-nightly.20261228.6939"
+
+    Scenario: The two installed last stay, older ones go with their archives and leftovers
+      Given an interrupted installation left "t3-0.1.19-nightly.20261227.6898-linux-x64.4242.staging" there
+      And another program's folder "other-0.1.18" lies beside them
+      When the disk GC keeps two releases
+      Then these T3 releases are left:
+        | 0.1.19-nightly.20261228.6924 |
+        | 0.1.19-nightly.20261228.6939 |
+      And the folder "other-0.1.18" is still there
+
+    Scenario Outline: The release that <reason> stays however old it is
+      Given <state>
+      When the disk GC keeps two releases
+      Then these T3 releases are left:
+        | 0.1.19-nightly.20261227.6898 |
+        | 0.1.19-nightly.20261228.6924 |
+        | 0.1.19-nightly.20261228.6939 |
+
+      Examples:
+        | reason                | state                                                                         |
+        | still runs            | T3 runs from the release "0.1.19-nightly.20261227.6898"                       |
+        | starts at next boot   | the T3 service starts the release "0.1.19-nightly.20261227.6898"              |
+        | a Mac still runs      | lsof lists the release "0.1.19-nightly.20261227.6898" among running programs  |
+
+    Scenario Outline: Every release stays when <unknown>
+      Given <state>
+      When the disk GC keeps two releases
+      Then all five T3 releases are left
+
+      Examples:
+        | unknown                                 | state                                 |
+        | nothing says which programs run         | the running programs can't be listed  |
+        | nothing says what the next boot starts  | the T3 service's file can't be read   |
 
   Rule: Agents' scratch space is kept for a number of hours
 
