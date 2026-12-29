@@ -32,12 +32,40 @@
       IOWeight=1000
       MemoryLow={{ resourceSafety.remoteAccessReservedMiB }}M
       {% endif %}
+      {% if item == 'docker' %}
+      # A build runs beside the engine, in the slice the engine is in.
+      Slice=user-docker.slice
+      {% endif %}
   loop: '{{ worker_always_on_services | default(alwaysOnServices) }}'
   register: recovery_dropins
 - name: Reload unit definitions without restarting running services
   ansible.builtin.systemd_service:
     daemon_reload: true
   when: recovery_dropins.changed
+# The engine moves to its slice, and reads its settings (tasks/docker.yml), when
+# it starts. A restart would end what it runs, so that waits until it is idle.
+- name: Move an idle Docker engine to its slice
+  when: "'docker' in worker_always_on_services | default(alwaysOnServices)"
+  block:
+    - name: See where the Docker engine runs
+      ansible.builtin.systemd_service:
+        name: docker.service
+      check_mode: false
+      register: docker_engine
+    - name: Look for running containers and builds
+      ansible.builtin.find:
+        paths: [/sys/fs/cgroup/system.slice, /sys/fs/cgroup/user.slice/user-docker.slice]
+        patterns: ['docker-*.scope', '*:docker:*']
+        file_type: directory
+      register: docker_work
+    - name: Restart the Docker engine outside its slice when it runs nothing
+      ansible.builtin.systemd_service:
+        name: docker.service
+        state: restarted
+      when:
+        - docker_engine.status.ActiveState | default('') == 'active'
+        - not docker_engine.status.ControlGroup | default('') is match('/user\\.slice/user-docker\\.slice/')
+        - docker_work.matched == 0
 # A skewed clock breaks TLS, tokens, apt signatures and Vault logins with
 # errors that never mention time. Ubuntu ships one time service (chrony on
 # newer releases, systemd-timesyncd before); whichever is installed stays

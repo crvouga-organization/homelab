@@ -6,17 +6,18 @@
   failed_when: false
   register: docker_settings
 # Docker starts containers beside SSH and Tailscale, outside every limit of the
-# work on a worker. Below user.slice they share its limits (tasks/resources.yml).
-# What the file says already stays as it is.
-- name: Rotate container logs and keep containers in the limits of user work (new containers, after the next Docker restart)
+# work on a worker. In this slice they share its limits (tasks/resources.yml).
+# What the file already says stays. A power cut can leave it empty.
+- name: Rotate container logs and start containers in the slice of the Docker engine
   vars:
-    docker_has: "{{ (docker_settings.content | b64decode | from_json) if docker_settings.content is defined else docker_rotation }}"
+    docker_text: "{{ docker_settings.content | default('') | b64decode }}"
+    docker_has: "{{ (docker_text | from_json) if docker_text is match('(?s)\\s*\\{.*\\}\\s*$') else docker_rotation }}"
     docker_rotation:
       log-driver: json-file
       log-opts:
         max-size: '{{ resourceSafety.dockerLogMaxSize }}'
         max-file: '{{ resourceSafety.dockerLogMaxFiles }}'
-    # Only the systemd driver knows slices. It is the default.
+    # Only the systemd driver, which is the default, knows slices.
     docker_slice: "{{ {} if 'native.cgroupdriver=cgroupfs' in docker_has['exec-opts'] | default([]) else {'cgroup-parent': 'user-docker.slice'} }}"
   ansible.builtin.copy:
     dest: /etc/docker/daemon.json

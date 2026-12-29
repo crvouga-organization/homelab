@@ -46,10 +46,10 @@ def leaf_writes(root):
 
 
 def protected_cgroup(path):
-    """Never kill interactive SSH/login sessions or init."""
+    """Never kill interactive SSH/login sessions, init, or the engine under every container."""
     parts = Path(path).parts
     return any(
-        part == 'init.scope' or (part.startswith('session-') and part.endswith('.scope'))
+        part in ('init.scope', 'docker.service') or (part.startswith('session-') and part.endswith('.scope'))
         for part in parts
     )
 

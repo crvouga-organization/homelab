@@ -259,15 +259,15 @@
         MemorySwapMax={{ resourceSafety.agentSlice.swapMiB }}M
     - dest: /etc/systemd/system/user-docker.slice.d/60-personal-fleet.conf
       content: |
-        # Managed by personal converge. The slice Docker starts containers in
-        # (tasks/docker.yml). All of them get as much as all agents together.
+        # Managed by personal converge. The Docker engine, its containers
+        # (tasks/docker.yml) and its builds get as much as all agents together.
         [Unit]
-        # Unlike the slice of a user it stays when it is empty. Otherwise it
-        # stops while the next container starts.
+        # Unlike the slice of a user it stays when it is empty.
         StopWhenUnneeded=no
         [Slice]
         MemoryMax={{ resourceSafety.agentSlice.maxPercent }}%
         MemorySwapMax={{ resourceSafety.agentSlice.swapMiB }}M
+        TasksMax={{ resourceSafety.agentSlice.userTasksMax }}
     - dest: '/etc/systemd/system/user@{{ development_uid }}.service.d/60-personal-fleet.conf'
       content: |
         # Managed by personal converge. The user manager takes this on its next start.

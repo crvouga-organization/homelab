@@ -49,26 +49,27 @@ def largest_consumer(args):
 
 
 def rank_jobs(args):
-    """Rank jobs started over SSH and in containers like those of the agents.
+    """Let the kernel end jobs from SSH and containers before T3, like agents.
 
-    The kernel never ends sshd or tailscaled, and what they start inherits that:
-    out of memory, it would end T3 and the agents and leave the job that took it.
+    It never ends sshd or tailscaled, seldom the Docker engine, and what they
+    start inherits that: out of memory, T3 and the agents would go first.
     """
-    for jobs in (*args.user_tree.glob('user-*.slice/session-*.scope'),
-                 args.user_tree / 'user-docker.slice'):
-        for group in jobs.rglob('cgroup.procs'):
+    for folder, _, files in os.walk(args.user_tree):
+        if 'cgroup.procs' not in files or folder.endswith('/docker.service'):
+            continue
+        # 0 is where a container starts, -500 where a build does.
+        inherited = ('-1000', '-500', '0') if '/user-docker.slice/' in folder else ('-1000',)
+        try:
+            processes = Path(folder, 'cgroup.procs').read_text().split()
+        except OSError:
+            continue
+        for process in processes:
+            score = args.proc / process / 'oom_score_adj'
             try:
-                processes = group.read_text().split()
+                if score.read_text().strip() in inherited:
+                    score.write_text(str(args.job_oom_score_adjust))
             except OSError:
                 continue
-            for process in processes:
-                adjustment = args.proc / process / 'oom_score_adj'
-                try:
-                    # Any other value was chosen for this job.
-                    if adjustment.read_text().strip() in ('-1000', '0'):
-                        adjustment.write_text(str(args.job_oom_score_adjust))
-                except OSError:
-                    continue
 
 
 RUNTIME = Path('/run/personal-fleet-pressure-guard')
