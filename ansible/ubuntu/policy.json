@@ -496,6 +496,10 @@
     "warnOffsetSeconds": 2,
     "failOffsetSeconds": 30
   },
+  "restartLoop": {
+    "restarts": 10,
+    "settledMinutes": 60
+  },
   "driveHealth": {
     "warnUsedPercent": 80,
     "failUsedPercent": 100,

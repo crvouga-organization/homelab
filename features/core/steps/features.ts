@@ -75,6 +75,16 @@ When(
   }
 );
 
+Then(
+  'besides its packages these checks are reported:',
+  (world, table: DataTable) => {
+    const ids = world.checks.map(({ id }) => id);
+    expect(
+      ids.filter((id) => !id.startsWith('worker:package:')).sort()
+    ).toEqual(table.list().sort());
+  }
+);
+
 When(
   'the host of a worker whose declared note is {string} is checked',
   async (world, note: string) => {
