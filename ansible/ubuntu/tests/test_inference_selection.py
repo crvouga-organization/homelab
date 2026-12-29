@@ -20,6 +20,7 @@ class Selection(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(variants, "ROOT", Path(directory)))
+        self.enterContext(patch.object(node, "longevity_status", return_value={}))
         self.spec = dict(slots=1, tools=False, device="cpu", model="test", memoryMiB=1024,
                          context=1024, threads=2, state="serve", idleSeconds=0)
         self.pin = dict(sha256="test", variants={"mlx": [], "onnx": []})

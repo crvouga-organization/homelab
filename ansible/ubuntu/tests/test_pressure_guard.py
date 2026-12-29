@@ -42,6 +42,7 @@ class CoolingTests(unittest.TestCase):
         for mock in (patch.object(guard.os, 'sched_getaffinity', return_value=set(range(32))),
                      patch.object(guard, 'cpu_temperature', side_effect=lambda: temperature(self.root)),
                      patch.object(guard, 'fans_at_rest', side_effect=lambda: fans(self.root)),
+                     patch.object(guard, 'longevity_status', return_value={}),
                      patch.object(guard.subprocess, 'run', side_effect=self.systemctl),
                      patch('builtins.print')):
             mock.start()

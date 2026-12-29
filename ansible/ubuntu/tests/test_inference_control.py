@@ -167,6 +167,7 @@ class Controlling(unittest.TestCase):
         self.enterContext(patch.object(nodes, "hardware", return_value=hardware))
         self.enterContext(patch.object(nodes, "memory", return_value=(32000, 20000)))
         self.enterContext(patch.object(nodes, "admission_memory", return_value=20000))
+        self.enterContext(patch.object(nodes, "longevity_status", return_value={}))
         self.enterContext(patch.object(control, "resolve", return_value=dict(PIN)))
         self.enterContext(patch.object(control, "measure", return_value=(PIN["bytes"], None, False)))
         disk = self.enterContext(patch.object(control.shutil, "disk_usage"))
