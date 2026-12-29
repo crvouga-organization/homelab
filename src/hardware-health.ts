@@ -8,6 +8,11 @@ const id = 'worker:hardware-health';
 const thermal = policy.longevity.thermal;
 
 const Reading = z.object({
+  guardStale: z.boolean().optional(),
+  overBudget: z.boolean().optional(),
+  unsafeDelta: z.number().int().nonnegative().optional(),
+  dailyGB: z.number().nonnegative().nullish(),
+  wearDays: z.number().int().nonnegative().nullish(),
   cpuMaxC: z.number().finite().nullable(),
   gpuMaxC: z.number().finite().nullable(),
   gpuFault: z.enum(['missing', 'unresponsive']).nullish(),
@@ -88,7 +93,21 @@ function evaluateHardware(reading: Telemetry): Check {
       `HARDWARE_MEMORY_ECC_CORRECTED (${reading.edacCorrectable} correctable)`
     );
 
+  addStorageWarnings(reading, warning);
   return verdict(reading, failing, warning);
+}
+
+function addStorageWarnings(reading: Telemetry, warning: string[]) {
+  if (reading.guardStale) warning.push('HARDWARE_GUARD_STALE');
+  if (reading.overBudget) warning.push('DRIVE_WRITE_BUDGET_EXCEEDED');
+  if (reading.unsafeDelta)
+    warning.push(
+      `DRIVE_UNSAFE_SHUTDOWNS (+${reading.unsafeDelta} across drives)`
+    );
+  if (reading.wearDays != null && reading.wearDays < 3653)
+    warning.push(
+      `DRIVE_ENDURANCE_TREND (about ${reading.wearDays} days left at recent wear rate)`
+    );
 }
 
 /** A GPU fault is a warning: the rest of the worker does its work without a
@@ -100,6 +119,10 @@ function verdict(
 ): Check {
   const gpu = reading.gpuFault ? [GPU_FAULTS[reading.gpuFault]] : [];
   const others = [...failing, ...warning];
+  const writes =
+    reading.dailyGB == null
+      ? ''
+      : ` NVMe writes average ${reading.dailyGB.toFixed(1)} GB/day.`;
   const findings = [...others, ...gpu];
   if (findings.length === 0) {
     const parts = sensorParts(reading);
@@ -108,18 +131,29 @@ function verdict(
       status: 'pass',
       summary:
         parts.length > 0
-          ? `Temperatures and memory counters are within longevity limits (${parts.join(', ')}).`
+          ? `Temperatures and memory counters are within longevity limits (${parts.join(', ')}).${writes}`
           : 'No hardware thermal sensors reported overheating, throttling or memory errors.',
     };
   }
   const remedies = [
+    ...(reading.guardStale
+      ? ['Check homelab-longevity.timer and its service journal.']
+      : []),
+    ...(reading.unsafeDelta
+      ? ['Check power, UPS logs and shutdown history.']
+      : []),
+    ...(reading.overBudget || reading.wearDays != null
+      ? [
+          'Inspect per-drive trends in /run/homelab-longevity/status.json and move disposable writes off the affected disk.',
+        ]
+      : []),
     ...(others.length > 0 ? [REMEDY] : []),
     ...(gpu.length > 0 ? [GPU_REMEDY] : []),
   ];
   return {
     id,
     status: failing.length > 0 ? 'fail' : 'warn',
-    summary: `${findings.join('; ')}.`,
+    summary: `${findings.join('; ')}.${writes}`,
     remedy: { action: remedies.join(' ') },
   };
 }

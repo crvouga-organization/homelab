@@ -33,6 +33,9 @@
         owner: root
         group: root
         mode: '0644'
+    - name: Watch physical worker temperatures and endurance
+      ansible.builtin.import_tasks: longevity.yml
+      when: ansible_facts.virtualization_role | default('NA') != 'guest'
     - name: Inspect the installed CPU policy adapter
       ansible.builtin.stat:
         path: /usr/local/lib/homelab-quiet-cpu.py

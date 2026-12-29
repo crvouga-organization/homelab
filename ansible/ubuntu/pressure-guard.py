@@ -51,6 +51,17 @@ def largest_consumer(args):
 RUNTIME = Path('/run/personal-fleet-pressure-guard')
 
 
+def longevity_status():
+    try:
+        with open('/run/homelab-longevity/status.json', encoding='utf-8') as stream:
+            data = json.load(stream)
+        if 0 <= time.time() - data['sampledAt'] <= 90:
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
 def cpu_temperature(hwmon=Path('/sys/class/hwmon')):
     hottest = None
     for chip in hwmon.glob('hwmon*'):
@@ -173,7 +184,8 @@ class Cooling:
     def sample(self, args, now, sustained, clear):
         p = self.policy
         temp = cpu_temperature()
-        hot = temp is not None and temp >= p['hotC']
+        external = max(longevity_status().get('levels', {}).values(), default=0)
+        hot = external > 0 or (temp is not None and temp >= p['hotC'])
         blind = temp is None and not fans_at_rest()
         usage = self.utilization(args.agent_tree, now)
         if usage is not None and usage >= p['busyPercent'] and (blind or temp is not None):
@@ -190,9 +202,9 @@ class Cooling:
         elif self.hot_since is None:
             self.hot_since = now
         if hot or sustained:
-            self.heat_triggered |= hot
+            self.heat_triggered |= hot and temp is not None
             self.recovering = self.cool_since = None
-            if hot and (temp >= p['criticalC'] or now - self.hot_since >= p['recoverSeconds']):
+            if hot and (external >= 2 or (temp is not None and temp >= p['criticalC']) or now - self.hot_since >= p['recoverSeconds']):
                 self.percent = p['criticalCpuPercent']
             elif not self.percent:
                 self.percent = p['cpuPercent']

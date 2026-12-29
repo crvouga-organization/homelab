@@ -24,6 +24,21 @@ PROBE_TOKENS = 512  # Reasoning before a tool call also counts against this budg
 PROBE_BYTES = 65536
 
 
+def longevity_status():
+    try:
+        with open('/run/homelab-longevity/status.json', encoding='utf-8') as stream:
+            data = json.load(stream)
+        if 0 <= time.time() - data['sampledAt'] <= 90:
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
+def heat_level():
+    return max(longevity_status().get('levels', {}).values(), default=0)
+
+
 class Busy(Exception):
     pass
 
@@ -329,7 +344,8 @@ class Node:
             s = self.specs[model]
             if model not in self.paths or s["state"] != "serve":
                 raise Busy()
-            if self.active[model] >= s["slots"]:
+            level = heat_level()
+            if level >= 2 or self.active[model] >= (max(1, s["slots"] // 2) if level else s["slots"]):
                 raise Busy()
             paths = self.paths[model]
             if body and not native.supports(body) and ikllama.NAME not in paths and not any(e in paths for e in cuda_engine.ENGINES):
@@ -397,12 +413,14 @@ class Node:
 
     def model_states(self, *, starting=False):
         models = {}
+        level = heat_level()
         for m, s in self.specs.items():
             engine = None if starting else self.engines.get(m)
             loaded = bool(engine and engine.healthy())
             models[m] = {
                 "engine": self.selected.get(m), "candidates": list(self.paths.get(m, {})),
-                "benchmark": self.scores.get(m, {}), "degraded": m in self.partial or m in self.rejected,
+                "benchmark": self.scores.get(m, {}), "thermalPause": level >= 2,
+                "degraded": bool(level) or m in self.partial or m in self.rejected,
                 "state": s["state"], "device": s["device"],
                 "cached": m in self.paths, "failed": m in self.failures,
                 "startFailed": m in self.unavailable or bool(engine and not loaded),

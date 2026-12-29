@@ -101,9 +101,21 @@ def cpu_temperature(hwmon):
     return hottest
 
 
+def longevity_status():
+    try:
+        with open('/run/homelab-longevity/status.json', encoding='utf-8') as stream:
+            data = json.load(stream)
+        if 0 <= time.time() - data['sampledAt'] <= 90:
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
 def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup'), hwmon=Path('/sys/class/hwmon'), jobs=()):
-    memory = next(int(line.split()[1]) // 1024 for line in
-                  (proc / 'meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
+    info = (proc / 'meminfo').read_text().splitlines()
+    memory = next(int(line.split()[1]) // 1024 for line in info if line.startswith('MemAvailable:'))
+    total = next((int(line.split()[1]) // 1024 for line in info if line.startswith('MemTotal:')), 0)
     cpus = len(os.sched_getaffinity(0))
     disk = os.statvfs('.')
     pressure = proc / 'pressure'
@@ -131,7 +143,8 @@ def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup'), hwmon=Path('/sys/c
             kind = 'full' if key == 'cpu' else 'some'
             group[key] = max(group[key], psi(unit / (key + '.pressure'), kind)[0])
         unit = unit.parent
-    return dict(cpuMaxC=cpu_temperature(hwmon), hostMiB=memory, cpus=cpus,
+    return dict(longevity=longevity_status(), totalMiB=total,
+                diskSizeMiB=disk.f_blocks * disk.f_frsize // MIB, cpuMaxC=cpu_temperature(hwmon), hostMiB=memory, cpus=cpus,
                 cgroupMiB=min(rooms, default=None),
                 diskMiB=disk.f_bavail * disk.f_frsize // MIB, hostPSI=host, cgroupPSI=group,
                 hostIOAvg60=host60, cgroupIOWindows=group_io, appSlice=app_slice(root))
@@ -171,13 +184,20 @@ def live(path):
 
 def report(policy, sample, jobs, demand):
     running = [job for job in jobs if not job['waiting']]
-    free = dict(cpus=sample['cpus'], memoryMiB=sample['hostMiB'],
-                diskMiB=sample['diskMiB'] - policy['reserveDiskMiB'])
+    guard = sample.get('longevity', {})
+    cpu = sample['cpus']
+    disk_floor = policy['reserveDiskMiB']
+    ram_floor = policy['reserveMiB']
+    if guard:
+        cpu = min(cpu, max(1, cpu * 3 // 4))
+        disk_floor = max(disk_floor, sample.get('diskSizeMiB', 0) // 5)
+        ram_floor = max(ram_floor, sample.get('totalMiB', 0) // 5)
+    free = dict(cpus=cpu, memoryMiB=sample['hostMiB'] - ram_floor,
+                diskMiB=sample['diskMiB'] - disk_floor)
     for key in free:
         free[key] -= sum(job[key] for job in running)
     if sample['cgroupMiB'] is not None:
-        free['memoryMiB'] = min(free['memoryMiB'], sample['cgroupMiB'])
-    free['memoryMiB'] -= policy['reserveMiB']
+        free['memoryMiB'] = min(free['memoryMiB'], sample['cgroupMiB'] - policy['reserveMiB'])
     reasons = []
     for key in free:
         if free[key] < demand[key]:
@@ -208,7 +228,14 @@ def report(policy, sample, jobs, demand):
             reasons.append('appSlice.memory')
         if app['io'][0] >= policy['pressurePercent'] or sustained(app['io']):
             reasons.append('appSlice.io')
-    slots = max(0, policy.get('automatic', {}).get('maxRunning', 0) - len(running))
+    levels = guard.get('levels', {})
+    for sensor, level in levels.items():
+        if level >= 2:
+            reasons.append('thermal.' + sensor)
+    limit = policy.get('automatic', {}).get('maxRunning', 0)
+    if levels or guard.get('overBudget'):
+        limit = min(limit, 1)
+    slots = max(0, limit - len(running))
     return dict(sample=sample, available=free, jobs=jobs, reasons=reasons, automaticSlots=slots)
 
 
@@ -236,7 +263,8 @@ def attempt(directory, policy, demand, kind, status, wait, automatic=False):
         sample = capacity(jobs=jobs)
         if automatic:
             # Small workers can run a single job using their entire CPU budget.
-            demand = dict(demand, cpus=min(demand['cpus'], max(1, sample['cpus'])))
+            budget = sample['cpus'] * 3 // 4 if sample.get('longevity') else sample['cpus']
+            demand = dict(demand, cpus=min(demand['cpus'], max(1, budget)))
         result = report(policy, sample, jobs, demand)
         if automatic and not result['automaticSlots']:
             result['reasons'].append('maxRunning')

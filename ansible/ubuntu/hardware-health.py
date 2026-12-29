@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 NVIDIA_ADAPTER = '/usr/local/lib/homelab-longevity-gpu.py'
 CPU_CHIPS = {'k10temp', 'zenpower', 'coretemp', 'cpu_thermal', 'soc_thermal'}
@@ -159,7 +160,21 @@ def collect():
 
 
 def main():
-    print(json.dumps(collect(), separators=(',', ':')))
+    reading = collect()
+    path = Path('/run/homelab-longevity/status.json')
+    if Path('/usr/local/lib/homelab-longevity.py').exists():
+        try:
+            status = json.loads(path.read_text())
+            reading['guardStale'] = not 0 <= time.time() - status['sampledAt'] <= 90
+            reading['overBudget'] = status['overBudget']
+            disks = list(status['drives'].values())
+            reading['unsafeDelta'] = sum(d.get('unsafeDelta', 0) for d in disks)
+            reading['dailyGB'] = sum(d.get('gbPerDay', 0) for d in disks) if any(
+                'gbPerDay' in d for d in disks) else None
+            reading['wearDays'] = min((d['daysLeft'] for d in disks if 'daysLeft' in d), default=None)
+        except (OSError, ValueError, KeyError, TypeError):
+            reading['guardStale'] = True
+    print(json.dumps(reading, separators=(',', ':')))
 
 
 if __name__ == '__main__':

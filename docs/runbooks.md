@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 621 codes; 140 need a person.
+There are 625 codes; 144 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -50,6 +50,10 @@ There are 621 codes; 140 need a person.
 - `DRIVE_FAILING`: an NVMe or SATA drive reports a critical warning, failed SMART status, media or sector errors, no spare left, critical temperature time, temperature at or above `longevity.thermal.driveFailC`, or its whole rated endurance used. Push the work it holds and replace it. **Needs a person.**
 - `DRIVE_HEALTH_UNMEASURED`: a warning: `sudo -n smartctl` could not read a drive. Confirm `worker:sudo` and `worker:package:smartmontools`, then rerun `homelab check --workers`.
 - `HARDWARE_HEALTH_UNMEASURED`: a warning: `/usr/local/lib/homelab-hardware-health.py` could not run or returned unreadable telemetry. Run `homelab converge` to install it, then rerun `homelab check --workers`.
+- `HARDWARE_GUARD_STALE`: check the worker's homelab-longevity timer and service journal. Restore sensor access and converge. **Needs a person.**
+- `DRIVE_ENDURANCE_TREND`: recent wear projects less than a decade of service. Review drive history and plan replacement. **Needs a person.**
+- `DRIVE_WRITE_BUDGET_EXCEEDED`: inspect /run/homelab-longevity/status.json and move disposable writes to another drive. **Needs a person.**
+- `DRIVE_UNSAFE_SHUTDOWNS`: compare recent counter increases against power and shutdown logs. Verify UPS operation. **Needs a person.**
 - `HARDWARE_RUNNING_HOT`: a warning: a physical worker's CPU, GPU, DIMM or NVMe composite temperature reached the `longevity.thermal` warning threshold. Inspect airflow, dust, fans and rack exhaust. **Needs a person.**
 - `HARDWARE_OVERHEATING`: a physical worker's CPU, GPU, DIMM or NVMe composite temperature reached the `longevity.thermal` failure threshold. Move active work off the worker and inspect cooling, heatsinks and thermal paste immediately. **Needs a person.**
 - `HARDWARE_THERMAL_THROTTLED`: a warning: the kernel recorded CPU thermal throttle events on a physical worker. Inspect cooling, airflow and dust buildup, and review the worker's longevity power/frequency settings (`docs/quiet-operation.md`). **Needs a person.**

@@ -64,6 +64,10 @@ class CoolingTests(unittest.TestCase):
         self.guard.sample(self.args, second)
         return self.limit.read_text()
 
+    def test_drive_heat_reduces_agent_quota_even_without_cpu_sensor(self):
+        with patch.object(guard, 'longevity_status', return_value={'levels': {'drive': 2}}):
+            self.assertEqual(self.sample(0), '384000 100000')
+
     def test_heat_reacts_immediately_and_recovers_one_step_per_cool_minute(self):
         self.assertEqual(self.sample(0, 74.9), 'max 100000')
         self.assertEqual(self.sample(5, 75), '800000 100000')
