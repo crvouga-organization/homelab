@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Read-only CPU, GPU, DIMM, NVMe thermal, EDAC memory and throttle telemetry."""
+"""Read-only CPU, GPU, DIMM, NVMe thermal, memory error and throttle telemetry."""
 import json
 from pathlib import Path
 import subprocess
@@ -42,8 +42,8 @@ def _max_c(values):
 
 
 def _nvidia():
-    """(fault, temperatures). Only the adapter asks the NVIDIA driver: it comes
-    back even from one that hangs."""
+    """What the NVIDIA GPUs report of themselves. Only the adapter asks their
+    driver: it comes back even from one that hangs."""
     try:
         answer = subprocess.run(
             [sys.executable, '-I', '-B', NVIDIA_ADAPTER, '--health'],
@@ -52,10 +52,9 @@ def _nvidia():
             timeout=13,
             check=True,
         )
-        health = json.loads(answer.stdout)
-        return health['fault'], [temp for temp in health['temperaturesC'] if 0 < temp < 150]
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        return None, []
+        return json.loads(answer.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
 
 
 def _sum_nonneg(paths):
@@ -113,7 +112,8 @@ def _cpu_throttle_count():
 
 def collect():
     cpu_temps = []
-    gpu_fault, gpu_temps = _nvidia()
+    gpu = _nvidia()
+    gpu_temps = [temp for temp in gpu.get('temperaturesC', []) if 0 < temp < 150]
     dimm_temps = []
     drive_temps = []
 
@@ -150,7 +150,12 @@ def collect():
     return {
         'cpuMaxC': _max_c(cpu_temps),
         'gpuMaxC': _max_c(gpu_temps),
-        'gpuFault': gpu_fault,
+        'gpuFault': gpu.get('fault'),
+        'gpuMemoryErrors': gpu.get('memoryErrors'),
+        'gpuMemoryFailing': gpu.get('memoryFailing'),
+        'gpuHotSeconds': gpu.get('hotSeconds'),
+        'gpuPowerBrakeSeconds': gpu.get('powerBrakeSeconds'),
+        'gpuNarrowLinks': gpu.get('narrowLinks'),
         'dimmMaxC': _max_c(dimm_temps),
         'driveMaxC': _max_c(drive_temps),
         'edacCorrectable': edac_ce,

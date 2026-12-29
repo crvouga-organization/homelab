@@ -42,6 +42,11 @@ class HardwareHealthTelemetry(unittest.TestCase):
             'cpuMaxC': None,
             'gpuMaxC': None,
             'gpuFault': None,
+            'gpuMemoryErrors': None,
+            'gpuMemoryFailing': None,
+            'gpuHotSeconds': None,
+            'gpuPowerBrakeSeconds': None,
+            'gpuNarrowLinks': None,
             'dimmMaxC': None,
             'driveMaxC': None,
             'edacCorrectable': None,
@@ -68,13 +73,21 @@ class HardwareHealthTelemetry(unittest.TestCase):
         self.put('/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_count', '4')
         self.put('/sys/devices/system/cpu/cpu1/thermal_throttle/core_throttle_count', '1')
 
-        with self.nvidia('{"fault": null, "temperaturesC": [0.0, 74.5]}'):
+        with self.nvidia(
+            '{"fault": null, "temperaturesC": [0.0, 74.5], "memoryErrors": 2, "memoryFailing": true, '
+            '"hotSeconds": 125, "powerBrakeSeconds": 61, "narrowLinks": [{"lanes": 1, "widest": 4}]}'
+        ):
             data = hh.collect()
 
         self.assertEqual(data, {
             'cpuMaxC': 71.2,
             'gpuMaxC': 74.5,
             'gpuFault': None,
+            'gpuMemoryErrors': 2,
+            'gpuMemoryFailing': True,
+            'gpuHotSeconds': 125,
+            'gpuPowerBrakeSeconds': 61,
+            'gpuNarrowLinks': [{'lanes': 1, 'widest': 4}],
             'dimmMaxC': 55.2,
             'driveMaxC': 48.0,
             'edacCorrectable': 5,
@@ -88,10 +101,11 @@ class HardwareHealthTelemetry(unittest.TestCase):
         with self.nvidia('{"fault": "unresponsive", "temperaturesC": []}'):
             data = hh.collect()
         self.assertEqual((data['gpuFault'], data['gpuMaxC'], data['cpuMaxC']), ('unresponsive', None, 65.9))
-        # An adapter of an earlier release does not know the question.
-        with patch.object(hh.subprocess, 'run', side_effect=subprocess.CalledProcessError(2, 'python3')):
-            data = hh.collect()
-        self.assertEqual((data['gpuFault'], data['cpuMaxC']), (None, 65.9))
+        # An adapter that fails or takes too long says nothing of the GPU.
+        for failure in (subprocess.CalledProcessError(2, 'python3'), subprocess.TimeoutExpired('python3', 13)):
+            with patch.object(hh.subprocess, 'run', side_effect=failure):
+                data = hh.collect()
+            self.assertEqual((data['gpuFault'], data['cpuMaxC']), (None, 65.9))
 
     def test_deduplicates_package_and_core_throttle_counters_across_smt_siblings(self):
         for cpu, core_id, core_count in (

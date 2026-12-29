@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import policy from '../ansible/ubuntu/policy.json';
+import { gpuFindings, GpuReading } from './gpu-health';
 import type { MachineClass } from './machine/machine-class';
 import { notApplicable } from './worker-features';
 import type { Check, Runner } from './types';
@@ -7,7 +8,7 @@ import type { Check, Runner } from './types';
 const id = 'worker:hardware-health';
 const thermal = policy.longevity.thermal;
 
-const Reading = z.object({
+const Reading = GpuReading.extend({
   guardStale: z.boolean().optional(),
   overBudget: z.boolean().optional(),
   unsafeDelta: z.number().int().nonnegative().optional(),
@@ -15,7 +16,6 @@ const Reading = z.object({
   wearDays: z.number().int().nonnegative().nullish(),
   cpuMaxC: z.number().finite().nullable(),
   gpuMaxC: z.number().finite().nullable(),
-  gpuFault: z.enum(['missing', 'unresponsive']).nullish(),
   dimmMaxC: z.number().finite().nullable(),
   driveMaxC: z.number().finite().nullable(),
   edacCorrectable: z.number().int().nonnegative().nullable(),
@@ -44,16 +44,6 @@ function sensorParts(reading: Telemetry): string[] {
 
 const REMEDY =
   'Inspect airflow, intake/exhaust dust, fans, heatsinks and thermal paste on the worker (docs/quiet-operation.md). For ECC memory errors, schedule a maintenance window to inspect DIMM seating and plan replacement before uncorrectable errors occur.';
-
-const GPU_FAULTS = {
-  missing:
-    "HARDWARE_GPU_MISSING (NVIDIA's tools are installed, and no NVIDIA GPU is on the PCI bus)",
-  unresponsive:
-    'HARDWARE_GPU_UNRESPONSIVE (an NVIDIA GPU is on the PCI bus, and its driver does not answer)',
-};
-
-const GPU_REMEDY =
-  "The worker reboots itself once for this, as soon as it runs no agent turn. If the GPU stays away after that, switch off the worker and the GPU's own power supply, check the power and data cables of the GPU, and switch both on again. After taking a GPU out for good, remove NVIDIA's packages from the worker.";
 
 function evaluateHardware(reading: Telemetry): Check {
   const failing: string[] = [];
@@ -110,20 +100,20 @@ function addStorageWarnings(reading: Telemetry, warning: string[]) {
     );
 }
 
-/** A GPU fault is a warning: the rest of the worker does its work without a
- * GPU, and still takes new deployments. */
+/** What is wrong with a GPU is a warning: the rest of the worker does its work
+ * without it, and still takes new deployments. */
 function verdict(
   reading: Telemetry,
   failing: string[],
   warning: string[]
 ): Check {
-  const gpu = reading.gpuFault ? [GPU_FAULTS[reading.gpuFault]] : [];
+  const gpu = gpuFindings(reading);
   const others = [...failing, ...warning];
   const writes =
     reading.dailyGB == null
       ? ''
       : ` NVMe writes average ${reading.dailyGB.toFixed(1)} GB/day.`;
-  const findings = [...others, ...gpu];
+  const findings = [...others, ...gpu.map(({ summary }) => summary)];
   if (findings.length === 0) {
     const parts = sensorParts(reading);
     return {
@@ -148,7 +138,7 @@ function verdict(
         ]
       : []),
     ...(others.length > 0 ? [REMEDY] : []),
-    ...(gpu.length > 0 ? [GPU_REMEDY] : []),
+    ...gpu.map(({ remedy }) => remedy),
   ];
   return {
     id,
@@ -159,7 +149,7 @@ function verdict(
 }
 
 /** Read CPU, GPU, DIMM and NVMe temperatures, CPU thermal throttle counts,
- * EDAC memory error counters and whether the NVIDIA GPU is there and answers
+ * EDAC memory error counters and what the NVIDIA GPUs report of themselves
  * from a physical worker. */
 export async function hardwareHealthCheck(
   run: Runner,

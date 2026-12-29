@@ -10,7 +10,7 @@ it. A reboot ends every running agent turn, so this reboots only when all of
 these hold, and otherwise leaves the worker as it is until the next run:
 
   * Ubuntu says a reboot is required (/var/run/reboot-required), or a script
-    that found hardware missing asks for one (--hardware-request);
+    that found hardware missing or stuck asks for one (--hardware-request);
   * the worker has been up for --min-uptime-minutes, so a worker that keeps
     asking for a reboot is never rebooted in a loop;
   * no apt or dpkg process holds the package lock, so an upgrade is not cut off;
@@ -25,8 +25,8 @@ the reboot became required it still waits, unless --reboot-while-busy
 (updates.rebootWhileBusy in fleet.json) is given: then the last condition no
 longer holds it back. The others always do. --since is a file whose time is
 when the reboot became required: Ubuntu writes its own file again with every
-further update. It must not survive a reboot. Missing hardware has no deadline:
-it is no reason to end an agent turn.
+further update. It must not survive a reboot. Hardware has no deadline: it is
+no reason to end an agent turn.
 
 Usage: idle-reboot.py --t3-idle PATH --state DB --idle-minutes N
          --min-uptime-minutes N --since PATH --deadline-days N

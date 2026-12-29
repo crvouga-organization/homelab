@@ -256,7 +256,8 @@ async function gpuPowerTuning(
     '--inspect',
   ]);
   const state = inspect.ok ? inspect.stdout.trim() : '';
-  // worker:hardware-health reports a GPU that is missing or does not answer.
+  // worker:hardware-health reports a GPU that is missing, does not answer or
+  // needs a reset.
   if (!['converged', 'drift'].includes(state)) return { missing: [] };
   const unitOk = await unitActiveAndEnabled(
     run,
