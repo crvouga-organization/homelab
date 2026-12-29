@@ -45,6 +45,32 @@ Feature: The anchor brings each new release to the fleet
         | reported five minutes ago    | 2026-12-20T11:55:00Z | worker-one |
         | has been silent for two days | 2026-12-18T11:55:00Z | worker-two |
 
+    Scenario Outline: A canary that <case> <goes>
+      What broke on one machine says nothing about a release, and the next
+      release would fail there as well: somebody has to mend that machine, and
+      the others are not to wait for it. A release that is itself at fault
+      must still stop at one machine.
+      Given "worker-one" <first>
+      And "worker-two" <second>
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then its canary is "<chosen>"
+
+      Examples:
+        | case                                       | goes           | first                                                                 | second                                                            | chosen     |
+        | failed what it had run well before         | is passed over | failed the deployment it had converged on, at "2026-12-20T11:55:00Z"   | reported the deployment converged at "2026-12-20T11:55:00Z"         | worker-two |
+        | failed what another worker runs well       | is passed over | failed the deployment, new to it, at "2026-12-20T11:55:00Z"            | reported the deployment converged at "2026-12-20T11:55:00Z"         | worker-two |
+        | is silent while the other fails by itself  | is passed over | reported the deployment converged at "2026-12-18T11:55:00Z"             | failed the deployment it had converged on, at "2026-12-20T11:55:00Z" | worker-two |
+        | fails by itself like every other worker    | goes first     | failed the deployment it had converged on, at "2026-12-20T11:55:00Z"   | failed the deployment it had converged on, at "2026-12-20T11:55:00Z" | worker-one |
+        | failed what no worker is known to run      | goes first     | failed the deployment, new to it, at "2026-12-20T11:55:00Z"            | waits for it on an earlier deployment since "2026-12-20T02:00:00Z"  | worker-one |
+
+    Scenario: A canary that broke by itself is passed over for a worker that has long waited for it
+      A worker verifies nothing while it waits, so its last verification grows
+      old. It still says that it waits.
+      Given "worker-one" failed the deployment it had converged on, at "2026-12-20T11:55:00Z"
+      And "worker-two" waits for it on an earlier deployment since "2026-12-20T02:00:00Z"
+      When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
+      Then its canary is "worker-two"
+
     Scenario: A canary that never reported is passed over too
       Given "worker-two" reported the deployment converged at "2026-12-20T11:55:00Z"
       When the pull agent of "worker-two" wakes at "2026-12-20T12:00:00Z"
