@@ -172,9 +172,10 @@ apply and measure the same baseline across every non-container Ubuntu worker:
   its agents may use, down to 12% at 70°C. Drives and memory modules count too.
   Beszel's sustained temperature alert and the inference gateway's GPU limit
   remain at 78°C.
-- **Early longevity notifications (`homelab notify`):** actionable warnings from
-  `worker:drive-health`, `worker:hardware-health` and `manager:battery-health`
-  (excluding `*_UNMEASURED`) notify configured targets before checks hit fail.
+- **Early longevity notifications (`homelab notify`):** what a drive, a sensor,
+  a GPU or the manager's battery warns of [reaches the configured
+  targets](operations.md#notifications-and-the-heartbeat) before a check fails.
+  Heat that comes and goes with the load is told once a day.
 - **macOS manager longevity:** `pmset` enables `lowpowermode 1` on AC power
   where supported, and `manager:battery-health` reads `AppleSmartBattery` to
   warn below 80% design capacity or at 38°C and fail at 45°C or permanent

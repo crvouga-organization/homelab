@@ -426,11 +426,20 @@ sync/repairs.
 ## Notifications and the heartbeat
 
 `homelab notify` runs `check --workers`, compares the result with
-the previous run and notifies only when a worker changes between ready and
-degraded, and again every `repeatHours` (default 24) while it stays degraded.
-It also notifies once when the approved revision of the fleet is another one
-than at its last run (`revision-changed`, about the node `fleet`), with the
-revision, the one it replaced and what selected it. Name the targets in `fleet.json`; the address of each is a secret, read through
+the previous run and tells what changed:
+
+| Event              | When                                                                                                                                                                                                                                                                 |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `degraded`         | A worker fails a required check, or another one while it is degraded                                                                                                                                                                                                 |
+| `recovered`        | It fails none any more                                                                                                                                                                                                                                               |
+| `still-degraded`   | It fails one still, `repeatHours` (default 24) after the last message                                                                                                                                                                                                |
+| `warning`          | It works, and somebody has to act: its disk fills up, or `worker:drive-health`, `worker:hardware-health`, `worker:units` or `manager:battery-health` warns of something else than before. Told again every `repeatHours`; one that comes and goes is told once a day |
+| `revision-changed` | The approved revision of the fleet (the node `fleet`) is another one, with the one it replaced and what selected it                                                                                                                                                  |
+
+A warning leaves the worker ready, so one that stands for months hides neither
+an outage nor its end. What could not be measured is not told.
+
+Name the targets in `fleet.json`; the address of each is a secret, read through
 the secret provider like any other:
 
 ```json
@@ -447,7 +456,8 @@ target took it and another did not, the failing check says so and nothing is
 sent again. In a fleet with an anchor `anchor:watch` fails while the last watch
 could not notify.
 
-A notification carries node and check IDs only; `revision-changed` adds
+A notification carries node and check IDs only. `warning` adds `codes`, which
+the [runbooks](runbooks.md) explain, and `revision-changed` adds
 `revision` (`approved`, `replaced`, and `selectedBy` in the fixed words of the
 fleet state). `homelab notify --test`
 sends one test notification to every target.

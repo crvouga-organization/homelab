@@ -1,8 +1,9 @@
 Feature: The fleet tells someone when a worker becomes unhealthy
   notify runs check --workers, compares what it sees with the
   previous run and notifies the targets fleet.json names under "notify" when a
-  worker changes between ready and degraded. A notification carries node and
-  check IDs only: never a secret, the address of a target or what a command
+  worker changes between ready and degraded, or needs attention for something
+  else than before. A notification carries node and check IDs and homelab's
+  own codes only: never a secret, the address of a target or what a command
   printed. Every run also leaves a heartbeat in the bucket, which a check off
   the manager reads.
 
@@ -36,6 +37,7 @@ Feature: The fleet tells someone when a worker becomes unhealthy
         | 2026-11-11T00:45:00Z | tailscale:reachability                         |          |
         | 2026-11-11T01:00:00Z |                                                |          |
         | 2026-11-11T01:15:00Z |                                                |          |
+        | 2026-11-12T01:15:00Z |                                                |          |
       Then the webhook receiver got, in order:
         | event     | node     | checks                                        |
         | degraded  | worker-a | tailscale:reachability, worker:service:docker |
@@ -54,6 +56,22 @@ Feature: The fleet tells someone when a worker becomes unhealthy
         | degraded       | worker-a | worker:ubuntu |
         | still-degraded | worker-a | worker:ubuntu |
 
+    Scenario: Another failure of a degraded worker is told, once until it is ready again
+      When the watcher runs at these times, while check sees these failing checks:
+        | time                 | worker-a                     |
+        | 2026-11-11T00:00:00Z | worker:ubuntu                |
+        | 2026-11-11T00:15:00Z | worker:ubuntu, worker:online |
+        | 2026-11-11T00:30:00Z | worker:ubuntu                |
+        | 2026-11-11T00:45:00Z | worker:ubuntu, worker:online |
+        | 2026-11-11T01:00:00Z |                              |
+        | 2026-11-11T01:15:00Z | worker:online                |
+      Then the webhook receiver got, in order:
+        | event     | node     | checks        |
+        | degraded  | worker-a | worker:ubuntu |
+        | degraded  | worker-a | worker:online |
+        | recovered | worker-a |               |
+        | degraded  | worker-a | worker:online |
+
     Scenario: A fleet that is ready sends nothing and leaves a heartbeat
       Given check sees every worker ready
       When the watcher runs
@@ -61,42 +79,149 @@ Feature: The fleet tells someone when a worker becomes unhealthy
       And notify exits with 0 and its check "watch:heartbeat" passes
       And the bucket holds a heartbeat from "2026-11-11T00:00:00Z"
 
-    Scenario: Low disk space warns the operator before the worker fails
+  Rule: A warning somebody has to act on is told apart from what fails
+    A drive wears out, a GPU is gone, a service no longer starts: the worker
+    does its work all the same. Such a warning can stand for months, and must
+    hide neither an outage nor the next warning.
+
+    Scenario Outline: <code> of "<check>" is told
+      Given check warns about "<check>" on "worker-a" saying "<code> and what it measured"
+      When the watcher runs
+      Then the webhook receiver got, in order:
+        | event   | node     | checks  | codes  |
+        | warning | worker-a | <check> | <code> |
+
+      Examples:
+        | check                  | code                          |
+        | worker:drive-health    | DRIVE_HOT                     |
+        | worker:drive-health    | DRIVE_WEARING_FAST            |
+        | worker:drive-health    | DRIVE_WORN                    |
+        | worker:hardware-health | HARDWARE_RUNNING_HOT          |
+        | worker:hardware-health | HARDWARE_GUARD_STALE          |
+        | worker:hardware-health | HARDWARE_MEMORY_ECC_CORRECTED |
+        | worker:hardware-health | HARDWARE_GPU_MISSING          |
+        | worker:hardware-health | HARDWARE_GPU_MEMORY_FAILING   |
+        | worker:hardware-health | DRIVE_ENDURANCE_TREND         |
+        | worker:units           | WORKER_UNITS_FAILED           |
+        | worker:units           | WORKER_UNITS_RESTARTING       |
+        | manager:battery-health | MANAGER_BATTERY_DEGRADED      |
+
+    Scenario: A drive that fails is told as a failure only
+      When the watcher runs at these times, while "worker-a" is as follows:
+        | time                 | warns                          | fails                             |
+        | 2026-11-11T00:00:00Z | worker:drive-health DRIVE_WORN |                                   |
+        | 2026-11-11T00:15:00Z |                                | worker:drive-health DRIVE_FAILING |
+      Then the webhook receiver got, in order:
+        | event    | node     | checks              | codes      |
+        | warning  | worker-a | worker:drive-health | DRIVE_WORN |
+        | degraded | worker-a | worker:drive-health |            |
+
+    Scenario: A check nobody requires is not told when it fails
+      Given the optional check "worker:session-size" fails on "worker-a"
+      When the watcher runs
+      Then the receiver got 0 notifications
+
+    Scenario: Low disk space is told before the worker fails
       Given check warns about "worker:capacity:disk" on "worker-a"
       When the watcher runs
       Then the webhook receiver got, in order:
-        | event    | node     | checks               |
-        | degraded | worker-a | worker:capacity:disk |
+        | event   | node     | checks               | codes |
+        | warning | worker-a | worker:capacity:disk |       |
 
-    Scenario Outline: Actionable longevity warning on "<check>" warns the operator
-      Given check warns about "<check>" on "worker-a" saying "<summary>"
-      When the watcher runs
-      Then the webhook receiver got, in order:
-        | event    | node     | checks  |
-        | degraded | worker-a | <check> |
-
-      Examples:
-        | check                  | summary                  |
-        | worker:drive-health    | DRIVE_HOT                |
-        | worker:hardware-health | HARDWARE_RUNNING_HOT     |
-        | manager:battery-health | MANAGER_BATTERY_DEGRADED |
-
-    Scenario Outline: Unmeasured longevity warning on "<check>" does not notify
-      Given check warns about "<check>" on "worker-a" saying "<summary>"
+    Scenario Outline: What nobody can act on is not told: <code>
+      One power cut keeps the counter of unsafe shutdowns up for a month.
+      Given check warns about "<check>" on "worker-a" saying "<code>"
       When the watcher runs
       Then the receiver got 0 notifications
 
       Examples:
-        | check                  | summary                    |
+        | check                  | code                       |
         | worker:drive-health    | DRIVE_HEALTH_UNMEASURED    |
         | worker:hardware-health | HARDWARE_HEALTH_UNMEASURED |
+        | worker:hardware-health | DRIVE_UNSAFE_SHUTDOWNS     |
+        | worker:units           | WORKER_UNITS_UNMEASURED    |
+        | t3:running-version     | T3_RESTART_PENDING         |
 
-    Scenario: An unmeasured drive does not suppress an actionable warning on another drive
+    Scenario: A drive that was not measured does not hide what another one warns of
       Given check warns about "worker:drive-health" on "worker-a" saying "DRIVE_HOT (temperature 67°C) nvme0: 10% of its rated endurance used; DRIVE_HEALTH_UNMEASURED nvme1."
       When the watcher runs
       Then the webhook receiver got, in order:
-        | event    | node     | checks              |
-        | degraded | worker-a | worker:drive-health |
+        | event   | node     | checks              | codes     |
+        | warning | worker-a | worker:drive-health | DRIVE_HOT |
+
+    Scenario: A drive that wears out hides neither an outage nor its end
+      When the watcher runs at these times, while "worker-a" is as follows:
+        | time                 | warns                                  | fails         |
+        | 2026-11-11T00:00:00Z | worker:drive-health DRIVE_WEARING_FAST |               |
+        | 2026-11-11T00:15:00Z | worker:drive-health DRIVE_WEARING_FAST | worker:online |
+        | 2026-11-11T00:30:00Z | worker:drive-health DRIVE_WEARING_FAST |               |
+      Then the webhook receiver got, in order:
+        | event     | node     | checks              | codes              |
+        | warning   | worker-a | worker:drive-health | DRIVE_WEARING_FAST |
+        | degraded  | worker-a | worker:online       |                    |
+        | recovered | worker-a |                     |                    |
+
+    Scenario: A second warning of the same check is told by itself
+      When the watcher runs at these times, while "worker-a" is as follows:
+        | time                 | warns                                                             | fails |
+        | 2026-11-11T00:00:00Z | worker:hardware-health HARDWARE_RUNNING_HOT                       |       |
+        | 2026-11-11T00:15:00Z | worker:hardware-health HARDWARE_RUNNING_HOT, HARDWARE_GPU_MISSING |       |
+      Then the webhook receiver got, in order:
+        | event   | node     | checks                 | codes                |
+        | warning | worker-a | worker:hardware-health | HARDWARE_RUNNING_HOT |
+        | warning | worker-a | worker:hardware-health | HARDWARE_GPU_MISSING |
+
+    Scenario: Everything that still warns is mentioned again after the repeat interval
+      When the watcher runs at these times, while "worker-a" is as follows:
+        | time                 | warns                                                                     | fails |
+        | 2026-11-11T00:00:00Z | worker:drive-health DRIVE_WORN                                            |       |
+        | 2026-11-11T12:00:00Z | worker:drive-health DRIVE_WORN; worker:units WORKER_UNITS_FAILED          |       |
+        | 2026-11-12T11:45:00Z | worker:drive-health DRIVE_WORN; worker:units WORKER_UNITS_FAILED          |       |
+        | 2026-11-12T12:00:00Z | worker:drive-health DRIVE_WORN; worker:units WORKER_UNITS_FAILED          |       |
+      Then the webhook receiver got, in order:
+        | event   | node     | checks                            | codes                           |
+        | warning | worker-a | worker:drive-health               | DRIVE_WORN                      |
+        | warning | worker-a | worker:units                      | WORKER_UNITS_FAILED             |
+        | warning | worker-a | worker:drive-health, worker:units | DRIVE_WORN, WORKER_UNITS_FAILED |
+
+    Scenario: Heat that comes and goes with the load is told once a day
+      When the watcher runs at these times, while "worker-a" is as follows:
+        | time                 | warns                                       | fails |
+        | 2026-11-11T00:00:00Z | worker:hardware-health HARDWARE_RUNNING_HOT |       |
+        | 2026-11-11T06:00:00Z |                                             |       |
+        | 2026-11-11T12:00:00Z | worker:hardware-health HARDWARE_RUNNING_HOT |       |
+        | 2026-11-11T18:00:00Z |                                             |       |
+        | 2026-11-12T00:00:00Z |                                             |       |
+        | 2026-11-12T06:00:00Z | worker:hardware-health HARDWARE_RUNNING_HOT |       |
+        | 2026-11-12T12:00:00Z | worker:hardware-health HARDWARE_RUNNING_HOT |       |
+      Then the receiver got 2 notifications
+
+    Scenario Outline: A warning that was gone for <hours> hours <is told again>
+      Given the fleet configuration says:
+        """
+        { "notify": { "targets": ["webhook"], "repeatHours": 0 } }
+        """
+      When the watcher runs at these times, while "worker-a" is as follows:
+        | time                 | warns                          | fails |
+        | 2026-11-11T00:00:00Z | worker:drive-health DRIVE_WORN |       |
+        | 2026-11-11T00:15:00Z |                                |       |
+        | <back>               | worker:drive-health DRIVE_WORN |       |
+      Then the receiver got <count> notifications
+
+      Examples:
+        | hours | back                 | is told again     | count |
+        | 23    | 2026-11-11T23:00:00Z | is not told again | 1     |
+        | 24    | 2026-11-12T00:00:00Z | is told again     | 2     |
+
+    Scenario: The text says what it is about
+      Given an ntfy receiver on this machine
+      And the fleet configuration says:
+        """
+        { "notify": { "targets": ["ntfy"] } }
+        """
+      And check warns about "worker:hardware-health" on "worker-a" saying "HARDWARE_GPU_MISSING (no NVIDIA GPU is on the PCI bus)."
+      When the watcher runs
+      Then the ntfy receiver got the text "homelab: worker-a needs attention: HARDWARE_GPU_MISSING (worker:hardware-health)"
 
   Rule: A notification no target took is sent again by the next run
     The watcher remembers a change only once somebody was told of it.
@@ -117,6 +242,27 @@ Feature: The fleet tells someone when a worker becomes unhealthy
         | event     | before        | after         |
         | degraded  |               | worker:ubuntu |
         | recovered | worker:ubuntu |               |
+
+    Scenario: A warning that was not delivered is sent again, without what was
+      Given the webhook receiver answers a warning with 500
+      And the watcher ran while "worker-a" failed "worker:online" and warned "worker:drive-health DRIVE_WORN"
+      And the webhook receiver answers a warning with 200
+      When the watcher runs again
+      Then the webhook took, in order:
+        | event    | node     | checks              |
+        | degraded | worker-a | worker:online       |
+        | warning  | worker-a | worker:drive-health |
+
+    Scenario: A failure that was not delivered is sent again, without the warning that was
+      Given the webhook receiver answers 500
+      And the webhook receiver answers a warning with 200
+      And the watcher ran while "worker-a" failed "worker:online" and warned "worker:drive-health DRIVE_WORN"
+      And the webhook receiver answers 200
+      When the watcher runs again
+      Then the webhook took, in order:
+        | event    | node     | checks              |
+        | warning  | worker-a | worker:drive-health |
+        | degraded | worker-a | worker:online       |
 
     Scenario: A reminder that was not delivered does not wait for another interval
       When the watcher runs at these times, while the webhook answers as follows:

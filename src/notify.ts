@@ -40,25 +40,46 @@ export interface WatchMemory {
   version: 1;
   /** When the watcher last ran: the heartbeat an off-machine check reads. */
   heartbeatAt: string;
-  nodes: Record<
-    string,
-    { state: 'ready' | 'degraded'; since: string; notifiedAt: string | null }
-  >;
+  nodes: Record<string, NodeMemory>;
   /** The approved revision the watcher last saw, once it saw one. */
   revision?: string;
 }
 
-/** One machine as check saw it: the IDs of its failing checks. */
+interface NodeMemory {
+  state: 'ready' | 'degraded';
+  since: string;
+  notifiedAt: string | null;
+  /** The failing checks somebody was told of since the machine was ready. */
+  told?: string[];
+  warnings?: WarningMemory | undefined;
+}
+
+interface WarningMemory {
+  notifiedAt: string | null;
+  /** When each warning somebody was told of was last seen. */
+  seen: Record<string, string>;
+}
+
+/** One machine as check saw it: the IDs of its failing checks, and each
+ * warning a person has to act on, as `check CODE`. */
 export interface Observation {
   node: string;
   failing: string[];
+  warnings: string[];
 }
 
 export interface Notification {
   event:
-    'degraded' | 'recovered' | 'still-degraded' | 'revision-changed' | 'test';
+    | 'degraded'
+    | 'recovered'
+    | 'still-degraded'
+    | 'warning'
+    | 'revision-changed'
+    | 'test';
   node: string;
   checks: string[];
+  /** `warning`: what the checks warn of, in the codes of docs/runbooks.md. */
+  codes?: string[];
   /** `revision-changed`: the approved revision now, the one it replaced and
    * what selected it, in the fixed words of the fleet state.
    */
@@ -88,50 +109,38 @@ export function revisionChange(
   ];
 }
 
-const LONGEVITY_WARNING_CHECKS = new Set([
-  'worker:drive-health',
-  'worker:hardware-health',
-  'manager:battery-health',
-]);
+/** The machine does its work while these stand, and a person has to act all the
+ * same. Each code is a warning of its own, also when one check gives several. */
+const WARNING_CODE =
+  /\b(?:DRIVE|HARDWARE|MANAGER_BATTERY|WORKER_UNITS)_[A-Z0-9_]+\b/g;
 
-const ACTIONABLE_LONGEVITY_CODES = [
-  'DRIVE_HOT',
-  'DRIVE_WEARING_FAST',
-  'DRIVE_WORN',
-  'HARDWARE_RUNNING_HOT',
-  'HARDWARE_THERMAL_THROTTLED',
-  'HARDWARE_MEMORY_ECC_CORRECTED',
-  'MANAGER_BATTERY_HOT',
-  'MANAGER_BATTERY_DEGRADED',
-] as const;
+/** Nothing to act on: what was not measured, and a counter that one power cut
+ * keeps up for a month. All else is told, so nobody has to add a new code. */
+const actionable = (code: string): boolean =>
+  !code.endsWith('_UNMEASURED') && code !== 'DRIVE_UNSAFE_SHUTDOWNS';
 
-function actionableWarning(check: Check): boolean {
-  if (check.status !== 'warn') return false;
-  if (check.id === 'worker:capacity:disk') return true;
-  return (
-    LONGEVITY_WARNING_CHECKS.has(check.id) &&
-    ACTIONABLE_LONGEVITY_CODES.some((code) => check.summary.includes(code))
-  );
+/** What a check warns of that a person has to act on, as `check CODE`. */
+export function actionableWarnings({ id, status, summary }: Check): string[] {
+  if (status !== 'warn') return [];
+  if (id === 'worker:capacity:disk') return [id];
+  const codes = summary.match(WARNING_CODE)?.filter(actionable) ?? [];
+  return [...new Set(codes)].map((code) => `${id} ${code}`);
 }
 
-/** Required failures, early disk warnings, and actionable hardware longevity
- * warnings reach the configured targets. */
 export function observe(nodes: NodeReport[]): Observation[] {
-  return nodes.map((node) => ({
-    node: node.node,
-    failing: node.checks
-      .filter(
-        (check) =>
-          (check.status === 'fail' && check.required !== false) ||
-          actionableWarning(check)
-      )
+  return nodes.map(({ node, checks }) => ({
+    node,
+    failing: checks
+      .filter((check) => check.status === 'fail' && check.required !== false)
       .map((check) => check.id),
+    warnings: checks.flatMap(actionableWarnings),
   }));
 }
 
-/** Notifications on transitions only (ready to degraded and back), and a
- * reminder for a machine that stays degraded longer than the repeat interval.
- * A machine never seen before counts as ready.
+/** Notifications on transitions only: ready to degraded and back, another
+ * failure while degraded, another warning. A machine that stays degraded, or
+ * keeps a warning, is mentioned again after the repeat interval. One never
+ * seen before counts as ready.
  */
 export function transitions(
   previous: WatchMemory | null,
@@ -140,28 +149,86 @@ export function transitions(
   repeatHours: number
 ): { notifications: Notification[]; memory: WatchMemory } {
   const at = now.toISOString();
+  const run = { now, at, repeatHours };
   const notifications: Notification[] = [];
   const nodes: WatchMemory['nodes'] = {};
-  for (const { node, failing } of observed) {
-    const before = previous?.nodes[node];
-    const state = failing.length ? 'degraded' : 'ready';
-    const checks = failing.filter(safe);
-    if (state === (before?.state ?? 'ready')) {
-      const due = state === 'degraded' && repeatDue(before, now, repeatHours);
-      if (due) notifications.push({ event: 'still-degraded', node, checks });
-      nodes[node] = before
-        ? { ...before, ...(due ? { notifiedAt: at } : {}) }
-        : { state, since: at, notifiedAt: null };
-      continue;
-    }
-    notifications.push({
-      event: state === 'degraded' ? 'degraded' : 'recovered',
-      node,
-      checks,
-    });
-    nodes[node] = { state, since: at, notifiedAt: at };
+  for (const { node, failing, warnings } of observed) {
+    const before = previous?.nodes[node] ?? {
+      state: 'ready' as const,
+      since: at,
+      notifiedAt: null,
+    };
+    const failed = failureNews(failing, before, run);
+    const warned = warningNews(warnings, before.warnings, run);
+    for (const news of [failed.news, warned.news])
+      if (news) notifications.push({ node, ...news });
+    nodes[node] = { ...failed.memory, warnings: warned.memory };
   }
   return { notifications, memory: { version: 1, heartbeatAt: at, nodes } };
+}
+
+interface Run {
+  now: Date;
+  at: string;
+  repeatHours: number;
+}
+type News = Omit<Notification, 'node'> | null;
+
+function failureNews(
+  failing: string[],
+  before: NodeMemory,
+  { now, at, repeatHours }: Run
+): { news: News; memory: NodeMemory } {
+  const state = failing.length > 0 ? 'degraded' : 'ready';
+  const changed = state !== before.state;
+  // A memory without them is older than they are: these were told of then.
+  const told = changed ? [] : (before.told ?? failing);
+  const others = failing.filter((id) => !told.includes(id));
+  let news: News = null;
+  if (others.length > 0)
+    news = { event: 'degraded', checks: others.filter(safe) };
+  else if (changed) news = { event: 'recovered', checks: [] };
+  else if (failing.length > 0 && repeatDue(before.notifiedAt, now, repeatHours))
+    news = { event: 'still-degraded', checks: failing.filter(safe) };
+  return {
+    news,
+    memory: {
+      state,
+      since: changed ? at : before.since,
+      notifiedAt: news ? at : before.notifiedAt,
+      told: [...told, ...others],
+    },
+  };
+}
+
+/** A warning that comes and goes, as heat does with the load, is one warning
+ * until it has been gone for this long. */
+const WARNING_ENDS_HOURS = 24;
+
+function warningNews(
+  found: string[],
+  before: WarningMemory = { notifiedAt: null, seen: {} },
+  { now, at, repeatHours }: Run
+): { news: News; memory: WarningMemory } {
+  const seen = Object.fromEntries(
+    Object.entries(before.seen).filter(
+      ([, seenAt]) => hoursSince(seenAt, now) < WARNING_ENDS_HOURS
+    )
+  );
+  const others = found.filter((warning) => !(warning in seen));
+  const told = repeatDue(before.notifiedAt, now, repeatHours) ? found : others;
+  for (const warning of found) seen[warning] = at;
+  if (told.length === 0)
+    return { news: null, memory: { notifiedAt: before.notifiedAt, seen } };
+  const parts = told.map((warning) => warning.split(' '));
+  return {
+    news: {
+      event: 'warning',
+      checks: [...new Set(parts.map(([check]) => check!))],
+      codes: parts.flatMap(([, code]) => code ?? []),
+    },
+    memory: { notifiedAt: at, seen },
+  };
 }
 
 /** What to remember when nobody took some of the notifications: about those,
@@ -179,22 +246,31 @@ export function withoutUndelivered(
       continue;
     }
     const before = previous?.nodes[node];
-    if (before) kept.nodes[node] = before;
-    else delete kept.nodes[node];
+    const now = kept.nodes[node]!;
+    kept.nodes[node] =
+      event === 'warning'
+        ? { ...now, warnings: before?.warnings }
+        : {
+            ...(before ?? {
+              state: 'ready',
+              since: now.since,
+              notifiedAt: null,
+            }),
+            warnings: now.warnings,
+          };
   }
   return kept;
 }
 
-function repeatDue(
-  before: WatchMemory['nodes'][string] | undefined,
+const hoursSince = (at: string, now: Date): number =>
+  (now.getTime() - Date.parse(at)) / 3_600_000;
+
+const repeatDue = (
+  toldAt: string | null | undefined,
   now: Date,
   repeatHours: number
-): boolean {
-  if (repeatHours <= 0 || !before?.notifiedAt) return false;
-  return (
-    now.getTime() - Date.parse(before.notifiedAt) >= repeatHours * 3_600_000
-  );
-}
+): boolean =>
+  repeatHours > 0 && !!toldAt && hoursSince(toldAt, now) >= repeatHours;
 
 /** The memory stored last time, or null when there is none to trust. */
 export function parseMemory(text: string | null): WatchMemory | null {
@@ -214,13 +290,15 @@ export function parseMemory(text: string | null): WatchMemory | null {
   }
 }
 
-/** Node and check IDs are the only words a notification carries. */
+/** Node and check IDs, and homelab's own codes, are the only words a
+ * notification carries. */
 const safe = (id: string): boolean => /^[A-Za-z0-9:._@-]{1,128}$/.test(id);
 
 const WORDS: Record<Notification['event'], string> = {
   degraded: 'is degraded',
   recovered: 'is ready again',
   'still-degraded': 'is still degraded',
+  warning: 'needs attention',
   'revision-changed': 'has a new approved revision',
   test: 'sent a test notification',
 };
@@ -247,9 +325,12 @@ export function notificationText(notification: Notification): string {
     }`;
   const node = safe(notification.node) ? notification.node : 'a machine';
   const checks = notification.checks.filter(safe);
-  return `homelab: ${node} ${WORDS[notification.event]}${
-    checks.length ? `. Failing checks: ${checks.join(', ')}` : ''
-  }`;
+  const said = `homelab: ${node} ${WORDS[notification.event]}`;
+  if (checks.length === 0) return said;
+  if (notification.event !== 'warning')
+    return `${said}. Failing checks: ${checks.join(', ')}`;
+  const { codes = [] } = notification;
+  return `${said}: ${codes.length > 0 ? `${codes.join(', ')} (${checks.join(', ')})` : checks.join(', ')}`;
 }
 
 /** Sends one notification to every target. The result names the target and
@@ -331,6 +412,7 @@ function request(
       event: notification.event,
       node: safe(notification.node) ? notification.node : null,
       checks: notification.checks.filter(safe),
+      ...(notification.codes ? { codes: notification.codes } : {}),
       ...(revisions(notification) ? { revision: revisions(notification) } : {}),
       text,
     }),
