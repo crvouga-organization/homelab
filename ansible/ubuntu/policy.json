@@ -675,6 +675,10 @@
       "driveFailC": 70,
       "dimmWarnC": 65,
       "dimmFailC": 75
+    },
+    "cooling": {
+      "warmerC": 12,
+      "comparedHours": 48
     }
   },
   "actionsRunner": {

@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 634 codes; 154 need a person.
+There are 635 codes; 155 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -60,6 +60,7 @@ There are 634 codes; 154 need a person.
 - `HARDWARE_RUNNING_HOT`: a warning: a physical worker's CPU, GPU, DIMM or NVMe composite temperature reached the `longevity.thermal` warning threshold. Inspect airflow, dust, fans and rack exhaust. **Needs a person.**
 - `HARDWARE_OVERHEATING`: a physical worker's CPU, GPU, DIMM or NVMe composite temperature reached the `longevity.thermal` failure threshold. Move active work off the worker and inspect cooling, heatsinks and thermal paste immediately. **Needs a person.**
 - `HARDWARE_THERMAL_THROTTLED`: a warning: the kernel recorded CPU thermal throttle events on a physical worker. Inspect cooling, airflow and dust buildup, and review the worker's longevity power/frequency settings (`docs/quiet-operation.md`). **Needs a person.**
+- `HARDWARE_COOLING_WORSE`: a warning: last week the CPU of a physical worker was at least `longevity.cooling.warmerC` degrees warmer than in its best week, in hours in which it used the same power. So more work is not the reason. Remove the dust, check that each fan turns and that nothing warms the air the worker takes in, then renew the thermal paste. The warning ends at the latest two weeks after the cooling is back. If the worker stands in a warmer place for good, delete `/var/lib/homelab-longevity/cooling.json`: it measures anew. **Needs a person.**
 - `HARDWARE_MEMORY_ECC_CORRECTED`: a warning: EDAC recorded correctable memory errors. Monitor trends and schedule a maintenance window to inspect or replace the affected DIMM. **Needs a person.**
 - `HARDWARE_GPU_MISSING`: a warning: NVIDIA's tools are installed on a physical worker, and no NVIDIA GPU is on its PCI bus. An external GPU without power while the worker started looks like this. The worker reboots itself once, when it runs no agent turn. If the GPU stays away: switch off the worker and the GPU's own power supply, check the power and data cables (OCuLink, riser), switch the GPU's supply on first, then the worker. After taking a GPU out for good, remove NVIDIA's packages (`apt list --installed '*nvidia*'`). **Needs a person.**
 - `HARDWARE_GPU_UNRESPONSIVE`: a warning: an NVIDIA GPU is on the PCI bus, and `nvidia-smi` fails or does not come back. The worker reboots itself once, when it runs no agent turn. If that does not help, read `journalctl -k -b -g 'NVRM|Xid|nouveau'`: another driver holding the card, a kernel without NVIDIA's module, or a fault of the card. **Needs a person.**

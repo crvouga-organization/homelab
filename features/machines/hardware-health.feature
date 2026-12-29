@@ -39,6 +39,24 @@ Feature: A physical worker's temperatures, throttling and memory errors are meas
       And the summary of the check contains "890 days"
       And the summary of the check contains "DRIVE_UNSAFE_SHUTDOWNS"
 
+    Scenario Outline: A CPU that was <rise>°C warmer at the same power than in its best week <verdict>
+      A CPU that works more is warmer as well. That says nothing about its cooler.
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":70,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":50,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null,"coolingRiseC":<rise>}
+      When the hardware health of a physical worker is checked
+      Then the check <verdict>
+
+      Examples:
+        | rise | verdict |
+        | -3.0 | passes  |
+        | 11.9 | passes  |
+        | 12.0 | warns   |
+
+    Scenario: Worse cooling is named with what to do about it
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":70,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":50,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null,"coolingRiseC":14.2}
+      When the hardware health of a physical worker is checked
+      Then the summary of the check contains "HARDWARE_COOLING_WORSE (CPU 14.2°C warmer than in its best week, at the same power)"
+      And the remedy of the check contains "dust"
+
     Scenario: Unreadable hardware telemetry warns instead of passing
       Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" fails
       When the hardware health of a physical worker is checked

@@ -1,8 +1,12 @@
 """Unit tests for the read-only hardware health telemetry reader."""
 import importlib.util
+import io
+import json
 import subprocess
 import tempfile
+import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -53,6 +57,17 @@ class HardwareHealthTelemetry(unittest.TestCase):
             'edacUncorrectable': None,
             'cpuThrottleCount': None,
         })
+
+    def test_what_the_longevity_service_saw_comes_with_it(self):
+        self.put('/usr/local/lib/homelab-longevity.py', '')
+        # Right after an update the service has not reported a rise yet.
+        for seen, rise in [({}, None), ({'coolingRiseC': None}, None), ({'coolingRiseC': 12.5}, 12.5)]:
+            self.put('/run/homelab-longevity/status.json',
+                     json.dumps(dict(sampledAt=time.time(), overBudget=False, drives={}, **seen)))
+            with redirect_stdout(io.StringIO()) as printed:
+                hh.main()
+            reading = json.loads(printed.getvalue())
+            self.assertEqual((reading['coolingRiseC'], reading['guardStale']), (rise, False))
 
     def test_reads_hwmon_edac_throttle_and_nvidia_ignoring_nvme_hotspots(self):
         self.put('/sys/class/hwmon/hwmon0/name', 'k10temp')
