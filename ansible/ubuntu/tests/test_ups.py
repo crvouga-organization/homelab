@@ -1,12 +1,12 @@
 """A worker pauses while its UPS runs low, and always goes on afterwards."""
 import contextlib
-import fcntl
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import socketserver
+import subprocess
 import sys
 import tempfile
 import threading
@@ -229,21 +229,16 @@ else:
         self.assertNotIn('user@0.service', self.active.read_text(), 'only what worked before the pause goes on')
 
     def test_a_package_install_ends_before_the_work_stops(self):
-        with self.lock.open('w') as held:
-            # Locks of one process never conflict: another one holds it.
-            child = os.fork()
-            if child == 0:
-                fcntl.lockf(held, fcntl.LOCK_EX)
-                (self.root / 'locked').touch()
-                threading.Event().wait(20)
-                os._exit(0)
-        while not (self.root / 'locked').exists():
-            pass
-        self.run_once(LOW)
-        self.assertEqual(self.run_once(LOW, 30), ['paused', 'waiting'])
-        self.assertEqual(self.active.read_text().split(), self.ACTIVE)
-        os.kill(child, 9)
-        os.waitpid(child, 0)
+        # Locks of one process never conflict: another one holds it.
+        apt = subprocess.Popen([sys.executable, '-c', 'import fcntl, sys\nlock = open(sys.argv[1], "w")\n'
+                                'fcntl.lockf(lock, fcntl.LOCK_EX)\nprint(flush=True)\nsys.stdin.read()', str(self.lock)],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        with apt:
+            apt.stdout.readline()
+            self.run_once(LOW)
+            self.assertEqual(self.run_once(LOW, 30), ['paused', 'waiting'])
+            self.assertEqual(self.active.read_text().split(), self.ACTIVE)
+            apt.stdin.close()
         self.assertEqual(self.run_once(LOW), [])
         self.assertEqual(self.active.read_text().split(), ['homelab-ups.timer'])
 
