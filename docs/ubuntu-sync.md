@@ -236,32 +236,50 @@ SSH, a container and a build the 300 of an agent
 (`resourceSafety.jobOomScoreAdjust`). Another score a process outside Docker
 was given stays.
 
-The same service samples CPU sensors every five seconds. The
-`resourceSafety.pressureGuard.cooling` policy in `ansible/ubuntu/policy.json`
-limits all agents together to 25% of worker CPU capacity at 75 °C and 12%
-at 82 °C or after a minute continuously at or above 75 °C. The first
-limit also applies after 30 seconds of agents using 65% of total CPU,
-host memory or I/O full stalls at 20%, or agent CPU full stalls at 50%.
-Linux gets no CPU temperature from a Mac, but Apple's controller does and
-sets the fans by it. While it asks them for no more than their lowest speed,
-busy agents alone do not set the limit. On other machines without a CPU
-sensor, and once a Mac's fans speed up, recovery also waits for measured
-agent CPU use to fall below 15% of the machine. Each minute at or below
-65 °C with memory and I/O stalls below threshold releases one step, from
-12% to 25% and then to the previous budget. So does every ten minutes below
-75 °C, because a worker in a warm room can idle above 65 °C. The guard ignores
-agent CPU stalls while capped because throttling itself can cause them. A worker
-without CPU sensors can still respond to stalls. If readings disappear
-during a heat event, the guard holds the limit until cooling is confirmed.
+The same service slows a warm worker down, only as far as its cooling needs.
+Every five seconds each sensor allows a share of full speed, and the lowest
+counts:
 
-While cooling, `/run/personal-fleet-pressure-guard/target` contains the
-requested percentage. The guard asks `personal-fleet-agent-cooling.service`
-to update only the live `cpu.max` of `app-t3code-agents.slice`. This
-oneshot preserves the period and any lower quota. It leaves systemd
-`CPUQuota` settings alone. Stopping the guard queues restoration of the
-previous budget only if the same slice still holds the guard's value.
-The limit covers agent work in this slice. Other processes and heat
-sources can keep the worker hot.
+| Sensor            | Full speed up to | Half way | Slowest from |
+| ----------------- | ---------------- | -------- | ------------ |
+| CPU               | 60 °C            | 65 °C    | 70 °C        |
+| NVMe drives       | 55 °C            | 60 °C    | 65 °C        |
+| Memory modules    | 60 °C            | 65 °C    | 70 °C        |
+| Fans of a Mac (1) | lowest speed     | half way | full speed   |
+
+(1) Linux gets no CPU temperature from a Mac, but Apple's controller does and
+sets the fans by it.
+
+The slowest is 12%. A worker reaches it within 90 seconds and needs about seven
+minutes back to full speed, so its temperature settles instead of swinging.
+`resourceSafety.pressureGuard.cooling` in `ansible/ubuntu/policy.json` holds
+these values. A worker that stays at the slowest while it has little to do
+needs better cooling, not another value.
+
+The clock goes down first, to 75% of its declared ceiling. That reaches every
+job on the worker, also those of SSH, containers and CI, and none has to stop
+for it. Its floor keeps SSH, T3 and repairs quick. Whatever is still missing
+all agents together give up by using fewer CPUs: at 65 °C the clock is at 75%
+and agents get 74% of the CPUs. That limit moves in steps of 15 points or more.
+A machine whose clock homelab does not set, such as a virtual one, slows its
+agents only. A sensor that disappears never makes a warm worker faster.
+
+All agents together get at most 25% of the CPUs after 30 seconds of host memory
+or I/O full stalls at 20% or agent CPU full stalls at 50%, and until a minute
+has passed without them. The guard ignores agent CPU stalls while it limits
+agents, because the limit itself can cause them. On a machine that shows neither
+a CPU temperature nor the speed of a Mac's fans, agents that use 65% of all CPUs
+for 30 seconds get the same limit until they need less than 15%.
+
+`/run/personal-fleet-pressure-guard/clock` holds the percentage of the clock's
+ceiling and `target` that of the CPUs for agents. A worker at full speed has
+neither file. The clock is set through `homelab-quiet-cpu.py`, which owns it
+([quiet operation](quiet-operation.md)). For agents the guard asks
+`personal-fleet-agent-cooling.service` to update only the live `cpu.max` of
+`app-t3code-agents.slice`. This oneshot preserves the period and any lower
+quota. It leaves systemd `CPUQuota` settings alone. Stopping the guard gives
+the clock its ceiling back, and agents their previous budget if the same slice
+still holds the guard's value.
 
 The worker's designated `user@<uid>.service`, and agent and thread slices, use `ManagedOOMMemoryPressure=auto`: reclaim at
 `MemoryHigh` is throttling, not evidence that a whole session must die.

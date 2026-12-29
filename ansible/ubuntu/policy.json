@@ -367,16 +367,18 @@
     "unbudgetedUnitMiB": 2048,
     "pressureGuard": {
       "cooling": {
-        "hotC": 75,
-        "criticalC": 82,
-        "resumeC": 65,
-        "recoverSeconds": 60,
-        "warmRecoverSeconds": 600,
+        "halfSpeedC": { "cpu": 65, "drive": 60, "dimm": 65 },
+        "rangeC": 5,
+        "slowestPercent": 12,
+        "clockFloorPercent": 75,
+        "slowerPercent": 5,
+        "fasterPercent": 1,
+        "agentStepPercent": 15,
         "stallPercent": 20,
+        "stalledPercent": 25,
+        "recoverSeconds": 60,
         "busyPercent": 65,
-        "idlePercent": 15,
-        "cpuPercent": 25,
-        "criticalCpuPercent": 12
+        "idlePercent": 15
       },
       "threshold": 50,
       "cpuThreshold": 50,

@@ -198,10 +198,11 @@ remaining ancestor-policy or swap-exhaustion kills. An unavailable journal
 warns instead of claiming no kills.
 
 Inspect `journalctl -u personal-fleet-pressure-guard --since yesterday` for
-the largest consumer, pressure samples and `agent_cooling` requests.
-During [adaptive cooling](ubuntu-sync.md#machine-policy-by-platform), inspect
-`/run/personal-fleet-pressure-guard/target` for the requested percentage
-of worker capacity. Check actual changes with
+the largest consumer, pressure samples and `worker_cooling` changes. Each names
+the hottest sensor, its reading and the speed it leaves.
+While a worker is [slowed for its temperature](ubuntu-sync.md#machine-policy-by-platform),
+`/run/personal-fleet-pressure-guard/clock` holds the percentage of the clock's
+ceiling, and `target` that of the CPUs for all agents together. Check actual changes with
 `journalctl -u personal-fleet-agent-cooling --since yesterday` and read
 `cpu.max` under the agent slice as the worker user with
 `cat "/sys/fs/cgroup$(systemctl --user show app-t3code-agents.slice -p ControlGroup --value)/cpu.max"`.

@@ -4,6 +4,10 @@
 Supported physical CPU drivers are pinned to low-power preferences and frequency
 or performance ceilings loaded from the fleet longevity policy JSON. Fans stay
 with the firmware or SMC on every machine.
+
+While a worker is hot, the pressure guard (pressure-guard.py) calls hold() to
+keep every clock below its ceiling. That is no drift, and applying the policy
+again leaves it so.
 """
 import argparse
 import json
@@ -18,6 +22,14 @@ AMD_MAX_KHZ = 2600000
 AMD_GENERIC_MAX_PERCENT = 70
 INTEL_MAX_PERF_PERCENT = 75
 APPLE_BOOST = 0
+
+# The files that limit a clock, each with the file beside it that names the lowest value.
+CLOCK_LIMITS = {'scaling_max_freq': 'cpuinfo_min_freq', 'max_perf_pct': 'min_perf_pct'}
+# The declared ceilings, for hold(). Written whenever the policy is applied.
+CEILINGS = '/run/homelab-quiet-cpu.json'
+# The percentage of them that hold() keeps, in the only folder the guard may
+# write to. No file: all of it.
+HELD = '/run/personal-fleet-pressure-guard/clock'
 
 
 def load_cpu_policy(policy_path=DEFAULT_POLICY):
@@ -172,20 +184,84 @@ def desired(profile, policy_path=DEFAULT_POLICY):
             boost_freqs = p / 'scaling_boost_frequencies'
             if writable(boost) and boost_freqs.is_file() and boost_freqs.read_text().strip():
                 writes.append((boost, apple_boost))
+            # After boost, which resets it. These steps are those without boost.
+            steps = (p / 'scaling_available_frequencies').read_text().split()
+            writes.append((p / 'scaling_max_freq', str(max(map(int, steps)))))
     # Read every target before writing anything: a missing ABI fails preflight.
     return [(path, value, path.read_text().strip()) for path, value in writes]
 
 
+def limited(path, ceiling, percent):
+    """This percentage of a clock's ceiling, as the driver will report it."""
+    lowest = path.with_name(CLOCK_LIMITS[path.name])
+    lowest = int(lowest.read_text()) if lowest.is_file() else 1
+    value = max(lowest, ceiling * percent // 100)
+    # A driver with fixed steps takes the next lower one.
+    steps = path.with_name('scaling_available_frequencies')
+    if steps.is_file():
+        steps = [int(step) for step in steps.read_text().split()]
+        value = max((step for step in steps if step <= value), default=min(steps))
+    return str(value)
+
+
+def held():
+    """The percentage of its ceiling that a hot worker's clock is kept at."""
+    try:
+        return min(100, max(1, int(Path(HELD).read_text())))
+    except (OSError, ValueError):
+        return 100
+
+
+def hold(percent):
+    """Keep every clock at this percentage of its declared ceiling, 100 to let
+    go. False on a worker without one, such as a virtual machine."""
+    record = Path(HELD)
+    if percent >= 100 and not record.exists():
+        return True
+    try:
+        ceilings = json.loads(Path(CEILINGS).read_text())
+    except (OSError, ValueError):
+        record.unlink(missing_ok=True)
+        return False
+    # The record is there before the first clock is lowered and until the last
+    # one is back, so --inspect never mistakes a held clock for drift.
+    if percent < 100:
+        replace(HELD, str(percent))
+    for name, ceiling in ceilings.items():
+        path = Path(name)
+        value = limited(path, ceiling, percent)
+        if path.read_text().strip() != value:
+            path.write_text(value)
+    if percent >= 100:
+        record.unlink()
+    return bool(ceilings)
+
+
+def replace(name, text):
+    pending = Path(f'{name}.tmp')
+    pending.write_text(text)
+    pending.replace(Path(name))
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('profile', choices=['amd', 'amd-generic', 'intel', 'apple'])
     parser.add_argument('--inspect', action='store_true')
     parser.add_argument('--policy', default=DEFAULT_POLICY)
     args = parser.parse_args()
     writes = desired(args.profile, args.policy)
-    drift = any(value != current for _, value, current in writes)
+    ceilings = {str(path): int(value) for path, value, _ in writes if path.name in CLOCK_LIMITS}
+
+    def lowered(path, current):
+        """The guard may be moving a held clock right now: any value below its ceiling is fine."""
+        return str(path) in ceilings and int(current) < ceilings[str(path)] and held() < 100
+
+    drift = any(value != current and not lowered(path, current) for path, value, current in writes)
     if not args.inspect:
+        replace(CEILINGS, json.dumps(ceilings))
         for path, value, current in writes:
+            if str(path) in ceilings:
+                value = limited(path, ceilings[str(path)], held())
             if value != current:
                 path.write_text(value)
     print('drift' if drift else 'converged')

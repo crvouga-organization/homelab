@@ -18,7 +18,10 @@ required kernel or GPU interfaces before making any writes.
 
 These are boot-time oneshot services without polling. Hardware and the kernel
 respond to work and return to idle automatically. Repeat provisioning repairs
-runtime drift. AMD and Intel `power-profiles-daemon` are stopped, disabled and
+runtime drift. While a worker is warm, its [guard](ubuntu-sync.md#machine-policy-by-platform)
+has the same script keep the clock below its ceiling, by up to a quarter. That
+is no drift, and it always counts from the declared ceiling, so a crash cannot
+leave a worker slow. AMD and Intel `power-profiles-daemon` are stopped, disabled and
 masked to ensure a single owner; this also removes its desktop power-profile
 selector. Existing TuneD, TLP, auto-cpufreq or system76-power ownership is
 refused. Apple `power-profiles-daemon` has a placeholder driver on the tested
@@ -137,10 +140,10 @@ apply and measure the same baseline across every non-container Ubuntu worker:
   NVMe 70°C, or uncorrectable ECC errors.
 - **CPU workload controls:** the manager's default placement limit and worker
   job admission defer new heavy work at 75°C. The [worker guard](ubuntu-sync.md#machine-policy-by-platform)
-  throttles agent CPU at 75°C, tightens the limit at 82°C or after a minute
-  at or above 75°C, and recovers one step per minute at or below 65°C or per
-  ten minutes below 75°C when memory and I/O pressure clear. Beszel's sustained temperature alert
-  and the inference gateway's GPU limit remain at 78°C.
+  slows a worker gradually from 60°C on, first by its clock and then by the CPUs
+  its agents may use, down to 12% at 70°C. Drives and memory modules count too.
+  Beszel's sustained temperature alert and the inference gateway's GPU limit
+  remain at 78°C.
 - **Early longevity notifications (`homelab notify`):** actionable warnings from
   `worker:drive-health`, `worker:hardware-health` and `manager:battery-health`
   (excluding `*_UNMEASURED`) notify configured targets before checks hit fail.
@@ -249,6 +252,25 @@ MS-A2 A reached the same temperature at about 40 W that MS-A2 B reached at
 54 W: its cooler moves less heat. Clean it, check its airflow and fan mode, and
 repaste it if that changes nothing.
 
+### Slowing a warm worker (December 2026)
+
+Two fixed limits for agents (25% of the CPUs at 75°C, 12% after a minute there)
+made MS-A2 B swing between 66 and 74°C, and kept the agents of MS-A2 A at a
+quarter or less for 94% of a day. Lowering the clock instead was measured on both
+under their own load, 55 s per limit, in the order 2.6, 2.0, 1.5, 2.6, 1.5 GHz:
+
+| Clock limit | B: W per busy CPU | B: W per CPU and GHz | A: W per busy CPU | A: W per CPU and GHz |
+| ----------- | ----------------- | -------------------- | ----------------- | -------------------- |
+| 2.6 GHz     | 1.63              | 0.79                 | 2.59              | 1.36                 |
+| 2.0 GHz     | 1.26              | 0.77                 | 2.21              | 1.29                 |
+| 1.5 GHz     | 1.11              | 0.81                 | 1.69              | 1.20                 |
+
+The clock takes heat away as well as a limit on CPU time does, for about the same
+work per watt. It saves little by itself. It comes first because it reaches jobs
+outside the agents' slice too, and because a job at its CPU limit stands still for
+part of every 100 ms. MS-A2 A stayed at 74–77°C at every step with 5 busy CPUs:
+most of its heat does not come from work, so only better cooling helps it.
+
 ### Rejected: holding writes back longer (December 2026)
 
 Raising `vm.dirty_expire_centisecs` from 3000 to 12000 was meant to keep
@@ -263,14 +285,12 @@ in the RAM-backed `/tmp`.
 
 Physical Ubuntu workers sample the existing sensors roughly every 15 seconds.
 Inspect `/run/homelab-longevity/status.json` for the latest readings, active
-limits and per-drive counters. Level 1 holds agents at a quarter of the CPUs,
-allows one automatic heavy job and halves inference slots (minimum one). Level
-2 leaves agents an eighth and defers new cooperative jobs and inference,
+limits and per-drive counters. Level 1 allows one automatic heavy job and halves
+inference slots (minimum one). Level 2 defers new cooperative jobs and inference,
 including targeted calls. Active requests can finish. A sensor must fall five
 degrees below its threshold to clear the level, which takes a drive many
-minutes. The existing CPU and inference guards can intervene earlier: a CPU
-that stays hot at a quarter leaves agents an eighth too, until it has cooled.
-Uninstrumented processes still rely on platform protection.
+minutes. The worker guard uses the same readings to slow the worker before a
+level is reached. The inference guard can intervene earlier too.
 
 With fresh samples, cooperative reservations use up to three quarters of
 available CPUs and preserve at least a fifth of host memory and filesystem

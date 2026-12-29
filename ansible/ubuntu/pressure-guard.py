@@ -1,10 +1,11 @@
 #!/usr/bin/python3
-"""Cool busy agents, rank jobs for the kernel, report sustained stalls and request settled worktree cleanup."""
+"""Slow a hot worker, rank jobs for the kernel, report sustained stalls and request settled worktree cleanup."""
 import argparse
 import json
 import os
 import re
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import time
@@ -106,23 +107,32 @@ def cpu_temperature(hwmon=Path('/sys/class/hwmon')):
     return hottest
 
 
-def fans_at_rest(hwmon=Path('/sys/class/hwmon')):
-    """Whether a Mac's own controller asks its fans for no more than their lowest
-    speed. It reads the CPU sensors Linux does not get, so it sees no heat then.
-    False when it asks for more, and when no fan tells."""
-    told = False
+def fan_effort(hwmon=Path('/sys/class/hwmon')):
+    """How far a Mac's own controller asks its fans to go above their lowest
+    speed: 0 at rest, 1 at their highest. It reads the CPU sensors Linux does
+    not get. None when a fan cannot be read, and on other machines."""
+    effort = None
     for chip in hwmon.glob('hwmon*'):
         try:
             if (chip / 'name').read_text().strip() not in {'macsmc_hwmon', 'macsmc-hwmon'}:
                 continue
-            for target in chip.glob('fan*_target'):
-                lowest = target.with_name(target.name.replace('_target', '_min'))
-                if int(target.read_text()) > int(lowest.read_text()):
-                    return False
-                told = True
-        except (OSError, ValueError):
-            return False
-    return told
+            for path in chip.glob('fan*_target'):
+                target, lowest, highest = (
+                    int(path.with_name(path.name.replace('_target', field)).read_text())
+                    for field in ('_target', '_min', '_max'))
+                effort = max(effort or 0, min(1, max(0, (target - lowest) / (highest - lowest))))
+        except (OSError, ValueError, ZeroDivisionError):
+            return None
+    return effort
+
+
+def hold_clock(percent):
+    """Have the owner of the clock's ceiling keep this percentage of it. False
+    where nothing sets one, such as on a virtual machine."""
+    try:
+        return runpy.run_path('/usr/local/lib/homelab-quiet-cpu.py')['hold'](percent)
+    except (OSError, ValueError, KeyError):
+        return False
 
 
 def quota_plan(tree, saved, percent):
@@ -181,16 +191,27 @@ def adjust(tree, runtime=RUNTIME):
 
 
 class Cooling:
+    """Lets a worker work only as fast as its cooling can follow.
+
+    Each sensor allows full speed when cool, the slowest when hot and a share
+    in proportion between. The lowest counts. The clock goes down first: that
+    reaches every job, and none has to stop for it. It has a floor, so that SSH,
+    T3 and repairs stay quick. The rest agents give up by using fewer CPUs.
+    """
+
     def __init__(self, policy, runtime=RUNTIME):
         self.policy = policy
         self.runtime = runtime
+        # Percent of full speed, now and in the last report.
+        self.speed = None
+        self.reported = 100
+        # Percent of all CPUs that agents may use together. 0: no limit.
         self.percent = 0
-        self.recovering = None
-        self.cool_since = None
-        self.heat_triggered = False
+        self.sensors = set()
+        self.stalled = False
+        self.calm_since = None
         self.previous = None
         self.busy_since = None
-        self.hot_since = None
 
     def utilization(self, tree, now):
         # Include jobs started outside Bash. usage_usec is cumulative across CPUs.
@@ -206,64 +227,82 @@ class Cooling:
             return None
         return (usage - last[2]) / ((now - last[1]) * 10000 * len(os.sched_getaffinity(0)))
 
-    def sample(self, args, now, sustained, clear):
+    def readings(self):
+        """(heat, sensor, value) of each sensor. Heat goes from 0, where the
+        sensor allows full speed, to 1, where it allows only the slowest."""
         p = self.policy
-        temp = cpu_temperature()
-        hot = temp is not None and temp >= p['hotC']
-        # Of all sensors: 1 is warm, 2 is at its limit (longevity.py).
-        level = max(longevity_status().get('levels', {}).values(), default=0)
-        blind = temp is None and not fans_at_rest()
+        measured = longevity_status().get('temperatures', {})
+        celsius = dict(cpu=cpu_temperature(), drive=measured.get('driveMaxC'), dimm=measured.get('dimmMaxC'))
+        readings = [(min(1, max(0, 0.5 + (value - p['halfSpeedC'][sensor]) / (2 * p['rangeC']))), sensor, value)
+                    for sensor, value in celsius.items() if value is not None]
+        effort = fan_effort() if celsius['cpu'] is None else None
+        if effort is not None:
+            readings.append((effort, 'fans', round(100 * effort)))
+        return readings
+
+    def sample(self, args, now, stalled, calm):
+        p = self.policy
+        readings = self.readings()
+        heat, hottest, value = max(readings, default=(0, None, None))
+        present = {sensor for _, sensor, _ in readings}
+        speed = 100 - (100 - p['slowestPercent']) * heat
+        if self.speed is not None:
+            # A sensor lost during heat cannot certify a cool worker.
+            if self.sensors - present:
+                speed = min(speed, self.speed)
+            speed = min(self.speed + p['fasterPercent'], max(self.speed - p['slowerPercent'], speed))
+        self.speed = speed
+        self.sensors |= present
+        clock = round(max(speed, p['clockFloorPercent']))
+        if not hold_clock(clock):
+            clock = 100
+        self.watch(args, now, stalled, calm, blind=not present & {'cpu', 'fans'})
+        self.percent = self.agent_limit(clock)
+        try:
+            changed = self.reconcile(args)
+        except (OSError, ValueError, KeyError):
+            changed = False
+        if (changed is not None or abs(speed - self.reported) >= p['agentStepPercent']
+                or speed == 100 and self.reported < 100):
+            self.reported = speed
+            print(json.dumps(dict(event='worker_cooling', speedPercent=round(speed), clockPercent=clock,
+                                  agentPercent=self.percent or 100, hottest=hottest, value=value,
+                                  stalled=self.stalled, success=changed is not False)), flush=True)
+
+    def watch(self, args, now, stalled, calm, blind):
+        """Notice agents that stall the worker, or that work hard on a machine
+        that does not show its heat."""
+        p = self.policy
         usage = self.utilization(args.agent_tree, now)
-        if usage is not None and usage >= p['busyPercent'] and (blind or temp is not None):
+        if blind and usage is not None and usage >= p['busyPercent']:
             if self.busy_since is None:
                 self.busy_since = now
-            sustained |= now - self.busy_since >= args.duration
+            stalled |= now - self.busy_since >= args.duration
         else:
             self.busy_since = None
-        # On sensorless hosts avoid cycling back to full speed under load.
+        # Avoid cycling back to full speed under load.
         if blind and usage is not None and usage >= p['idlePercent']:
-            clear = False
-        if not hot:
-            self.hot_since = None
-        elif self.hot_since is None:
-            self.hot_since = now
-        if hot or level > 1 or sustained:
-            self.heat_triggered |= hot
-            self.recovering = self.cool_since = None
-            # A minute shows whether the first step cools the CPU. A drive or a
-            # memory module takes far longer, so being warm takes no second one.
-            if level > 1 or hot and (temp >= p['criticalC'] or now - self.hot_since >= p['recoverSeconds']):
-                self.percent = p['criticalCpuPercent']
-            elif not self.percent:
-                self.percent = p['cpuPercent']
-        elif self.percent:
-            # A sensor lost during heat cannot certify a cool worker.
-            if not clear or (temp is None and self.heat_triggered):
-                self.recovering = self.cool_since = None
-            else:
-                if self.recovering is None:
-                    self.recovering = now
-                if temp is not None and temp > p['resumeC']:
-                    self.cool_since = None
-                elif self.cool_since is None:
-                    self.cool_since = now
-                # In a warm room even an idle worker can stay above resumeC. A
-                # longer time below hotC releases a step too, or it never would.
-                cool = self.cool_since is not None and now - self.cool_since >= p['recoverSeconds']
-                if cool or now - self.recovering >= p['warmRecoverSeconds']:
-                    self.percent = p['cpuPercent'] if self.percent == p['criticalCpuPercent'] else 0
-                    self.recovering = now
-                    self.cool_since = now if cool else None
-                    if not self.percent:
-                        self.heat_triggered = False
-        if level and not self.percent:
-            self.percent = p['cpuPercent']
-        try:
-            self.reconcile(args, temp)
-        except (OSError, ValueError, KeyError):
-            print(json.dumps(dict(event='agent_cooling', success=False)), flush=True)
+            calm = False
+        self.stalled |= stalled
+        if stalled or not calm:
+            self.calm_since = None
+        elif self.calm_since is None:
+            self.calm_since = now
+        elif now - self.calm_since >= p['recoverSeconds']:
+            self.stalled = False
 
-    def reconcile(self, args, temp):
+    def agent_limit(self, clock):
+        """The CPUs left to agents once the clock alone is not slow enough."""
+        p = self.policy
+        share, slowest = 100 * self.speed / clock, 100 * p['slowestPercent'] / clock
+        limit = 0 if share >= 100 else max(1, int(share))
+        # Each change starts a service, so a small one waits. The slowest never does.
+        if slowest < share < 100 and abs(share - (self.percent or 100)) < p['agentStepPercent']:
+            limit = self.percent
+        return min(limit or 100, p['stalledPercent']) if self.stalled else limit
+
+    def reconcile(self, args):
+        """Whether the limit for agents was changed, None if it needed no change."""
         target = self.runtime / 'target'
         saved = self.runtime / 'quota'
         if self.percent:
@@ -274,23 +313,20 @@ class Cooling:
         else:
             target.unlink(missing_ok=True)
             if not saved.exists():
-                return
+                return None
         try:
             _, current, baseline, desired = quota_plan(args.agent_tree, saved, self.percent)
             if current == desired and (current != baseline or not saved.exists()):
-                return
+                return None
         except FileNotFoundError:
             if not saved.exists():
-                return
+                return None
         try:
-            result = subprocess.run(
+            return subprocess.run(
                 ['/usr/bin/systemctl', 'start', 'personal-fleet-agent-cooling.service'],
-                capture_output=True, timeout=args.interval, check=False)
-            success = result.returncode == 0
+                capture_output=True, timeout=args.interval, check=False).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
-            success = False
-        print(json.dumps(dict(event='agent_cooling', cpuPercent=self.percent or None,
-                              temperatureC=temp, success=success)), flush=True)
+            return False
 
 
 class Guard:
@@ -348,6 +384,9 @@ class Guard:
 def main():
     if sys.argv[1:2] == ['--adjust']:
         adjust(Path(sys.argv[2]))
+        return
+    if sys.argv[1:2] == ['--full-clock']:
+        hold_clock(100)
         return
     parser = argparse.ArgumentParser()
     parser.add_argument('--cooling', type=json.loads, required=True)

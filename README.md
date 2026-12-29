@@ -179,7 +179,8 @@ active worktrees, edits, secrets, device jobs and architecture-specific builds
 where they are. No new access, agent or data transfer is authorized.
 
 Managed Bash tools automatically reserve capacity for common builds and tests.
-A worker also slows the combined agent workload during sustained load or heat.
+A warm worker also slows down step by step until its cooling can follow: first
+the clock for every job, then the CPU time of its agents.
 For other heavy foreground jobs, projects can share the same budget with `homelab-admit --kind test --cpus 2 --memory-mib 4096 --wait 30 -- bun test`.
 See [worker job admission](docs/ubuntu-sync.md#worker-job-admission) for the
 local status and retry contract and [manual maintenance](docs/ubuntu-sync.md#manual-worker-maintenance)
