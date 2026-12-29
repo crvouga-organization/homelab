@@ -102,6 +102,9 @@ export class RulesWorld extends World {
   published = '';
   /** What the step of a workflow asked GitHub's CLI for. */
   asked: string[] = [];
+  /** The runs of a workflow, and the tags, as GitHub lists them. */
+  runs: Record<string, object[]> = {};
+  tags: object[] = [];
   script = '';
   packed: string[] = [];
   output = '';
@@ -2224,45 +2227,57 @@ Given('the published releases are {string}', (world, tags: string) => {
   world.published = tags.split(' ').join('\n');
 });
 
-/** The step as the workflow holds it, with stand-ins for git and gh. */
+/** The step as the workflow holds it, with a stand-in for gh that answers
+ * with these lines of shell. Keeps what the step asked gh for. */
+async function runStep(
+  world: RulesWorld,
+  name: string,
+  step: string,
+  gh: string[],
+  env: Record<string, string | undefined>
+): Promise<void> {
+  const script = Object.values((await workflow(name)).jobs)
+    .flatMap((entry) => entry.steps ?? [])
+    .find((entry) => entry.name === step)!.run!;
+  const directory = mkdtempSync(join(tmpdir(), 'homelab-workflow-step-'));
+  world.defer(() => rmSync(directory, { recursive: true, force: true }));
+  const asked = join(directory, 'asked');
+  const stand = (command: string, lines: string[]) =>
+    writeFileSync(
+      join(directory, command),
+      ['#!/bin/sh', ...lines, ''].join('\n'),
+      { mode: 0o755 }
+    );
+  stand('git', ['echo same']);
+  stand('gh', [`echo "$*" >> '${asked}'`, ...gh]);
+  writeFileSync(join(directory, 'bundle'), '');
+  const ran = Bun.spawnSync(['bash', '-e', '-c', script], {
+    env: {
+      ...env,
+      PATH: `${directory}:${env['PATH'] ?? '/usr/bin:/bin'}`,
+      DIR: directory,
+      BUNDLE: join(directory, 'bundle'),
+    },
+  });
+  expect(ran.stderr.toString()).toBe('');
+  expect(ran.exitCode).toBe(0);
+  world.asked = readFileSync(asked, 'utf8').trim().split('\n');
+}
+
 When(
   "the {string} workflow's {string} step finishes {string}",
-  async (world, name: string, step: string, tag: string) => {
-    const script = Object.values((await workflow(name)).jobs)
-      .flatMap((entry) => entry.steps ?? [])
-      .find((entry) => entry.name === step)!.run!;
-    const directory = mkdtempSync(join(tmpdir(), 'homelab-release-step-'));
-    world.defer(() => rmSync(directory, { recursive: true, force: true }));
-    const asked = join(directory, 'asked');
-    const stand = (command: string, body: string) =>
-      writeFileSync(join(directory, command), `#!/bin/sh\n${body}\n`, {
-        mode: 0o755,
-      });
-    stand('git', 'echo same');
-    stand(
-      'gh',
+  (world, name: string, step: string, tag: string) =>
+    runStep(
+      world,
+      name,
+      step,
       [
-        `echo "$*" >> '${asked}'`,
         '[ "$2" = view ] && exit 1',
         '[ "$2" = list ] && printf "%s\\n" "$PUBLISHED"',
         'exit 0',
-      ].join('\n')
-    );
-    writeFileSync(join(directory, 'bundle'), '');
-    const ran = Bun.spawnSync(['bash', '-e', '-c', script], {
-      env: {
-        PATH: `${directory}:/usr/bin:/bin`,
-        PUBLISHED: world.published,
-        TAG: tag,
-        DIR: directory,
-        TARBALL: 'homelab.tar.gz',
-        BUNDLE: join(directory, 'bundle'),
-      },
-    });
-    expect(ran.stderr.toString()).toBe('');
-    expect(ran.exitCode).toBe(0);
-    world.asked = readFileSync(asked, 'utf8').trim().split('\n');
-  }
+      ],
+      { PUBLISHED: world.published, TAG: tag, TARBALL: 'homelab.tar.gz' }
+    )
 );
 
 Then(
@@ -2273,3 +2288,81 @@ Then(
     );
   }
 );
+
+// ── What main is missing ─────────────────────────────────────────────────
+
+const RUN_STATES: Record<
+  string,
+  { status: string; conclusion: string | null }
+> = {
+  'has waited for': { status: 'queued', conclusion: null },
+  started: { status: 'in_progress', conclusion: null },
+  failed: { status: 'completed', conclusion: 'failure' },
+  passed: { status: 'completed', conclusion: 'success' },
+};
+
+/** A workflow run as GitHub lists it. */
+Given(
+  /^(?:main's newest commit has|there is) (no run|a run) of (CI|Release)(?: that (has waited for|started|failed|passed) (\d+) minutes?(?: ago)?)?$/,
+  (world, any: string, name: string, state?: string, minutes?: string) => {
+    const at = new Date(Date.now() - Number(minutes ?? 0) * 60_000);
+    world.runs[name] =
+      any === 'no run'
+        ? []
+        : [
+            {
+              event: 'workflow_dispatch',
+              ...RUN_STATES[state!],
+              run_started_at: at.toISOString().replace(/\.\d+Z$/, 'Z'),
+            },
+          ];
+  }
+);
+
+Given('there is a release of that commit', (world) => {
+  world.tags = [{ name: 'v1.2.3', commit: { sha: 'newest' } }];
+});
+
+When(
+  'the {string} workflow starts what main is missing',
+  (world, name: string) =>
+    runStep(
+      world,
+      name,
+      'Start CI on main when its newest commit has no run',
+      [
+        '[ "$1" = api ] || exit 0',
+        'case "$2" in',
+        '  */workflows/ci.yml/runs*) answer=$CI_RUNS ;;',
+        '  */workflows/release.yml/runs*) answer=$RELEASE_RUNS ;;',
+        '  */tags*) answer=$TAGS ;;',
+        '  */commits/main) answer=\'{"sha":"newest"}\' ;;',
+        '  *) answer=\'{"commit":{"committer":{"date":"2026-01-01T00:00:00Z"}}}\' ;;',
+        'esac',
+        'printf "%s" "$answer" | jq -r "$4"',
+      ],
+      {
+        ...process.env,
+        REPO: 'example/fleet',
+        MAIN: 'main',
+        CI_RUNS: JSON.stringify({ workflow_runs: world.runs['CI'] ?? [] }),
+        RELEASE_RUNS: JSON.stringify({
+          workflow_runs: world.runs['Release'] ?? [],
+        }),
+        TAGS: JSON.stringify(world.tags),
+      }
+    )
+);
+
+Then(/^it starts (CI|the release|nothing)$/, (world, started: string) => {
+  const commands: Record<string, string[]> = {
+    CI: ['workflow run ci.yml --repo example/fleet --ref main'],
+    'the release': [
+      'workflow run release.yml --repo example/fleet --ref main -f sha=newest',
+    ],
+    nothing: [],
+  };
+  expect(world.asked.filter((asked) => !asked.startsWith('api '))).toEqual(
+    commands[started]!
+  );
+});

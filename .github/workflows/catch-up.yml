@@ -5,6 +5,12 @@ name: Catch up main
 # newest commit has no run (CI on main started that way starts the release
 # itself when it passes) and closes the issues merged pull requests fix.
 #
+# GitHub can also accept a run and never start it, with nothing in front of
+# it. One waited here for 46 minutes, until a second run started at once and
+# set the first one going too. So a run of CI or Release that has not started
+# within 20 minutes counts as none. A commit that then passes twice is
+# released once.
+#
 # It runs each time a pull request from this repository opens (called by
 # auto-merge.yml, in the same run) and on a half-hour schedule.
 on:
@@ -34,14 +40,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          alive='select(.status == "completed" or .status == "in_progress" or now - (.run_started_at | fromdateiso8601) < 20 * 60)'
           commit=$(gh api "repos/$REPO/commits/$MAIN" --jq .sha)
           runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$commit&branch=$MAIN" \
-            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")]')
+            --jq "[.workflow_runs[] | select(.event == \"push\" or .event == \"workflow_dispatch\") | $alive]")
           count=$(jq 'length' <<< "$runs")
           if [ "$count" -eq 0 ]; then
-            committed=$(gh api "repos/$REPO/commits/$commit" --jq .commit.committer.date)
-            age=$(( ($(date -u +%s) - $(date -u -d "$committed" +%s)) / 60 ))
-            echo "No CI run for $commit: starting one."
+            age=$(gh api "repos/$REPO/commits/$commit" \
+              --jq '(now - (.commit.committer.date | fromdateiso8601)) / 60 | floor')
+            echo "No CI run for $commit, or none that started: starting one."
             if [ "$age" -gt 45 ]; then
               echo "::warning::MAIN_CI_STALE: $commit has had no CI run for ${age} minutes."
             fi
@@ -60,7 +67,7 @@ jobs:
             exit 0
           fi
           active_release=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?branch=$MAIN&per_page=10" \
-            --jq '[.workflow_runs[] | select(.status == "queued" or .status == "in_progress")] | length')
+            --jq "[.workflow_runs[] | select(.status == \"queued\" or .status == \"in_progress\") | $alive] | length")
           if [ "$active_release" -gt 0 ]; then
             echo "Release workflow is already running for $MAIN."
             exit 0
