@@ -488,6 +488,12 @@
               <string>--keep-checkouts</string><string>{{ root }}={{ gc_policy.diskGcCheckoutsKept }}</string>
           {% endfor %}
               <string>--current</string><string>{{ gc_policy.diskGcCurrentCheckout }}</string>
+          {% for root in gc_policy.diskGcReleaseRoots %}
+              <string>--keep-releases</string><string>{{ root }}={{ gc_policy.diskGcReleasesKept }}</string>
+          {% endfor %}
+          {% for record in gc_policy.diskGcReleaseRecords %}
+              <string>--release-named-in</string><string>{{ record }}</string>
+          {% endfor %}
           {% for directory, hours in gc_policy.diskGcExpireHours.items() %}
               <string>--expire</string><string>{{ directory }}={{ hours }}</string>
           {% endfor %}

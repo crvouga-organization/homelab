@@ -533,7 +533,13 @@ stale config records and preserves installed tools, including any harness
 installation still awaiting handoff. GC keeps two homelab checkouts under
 `revisions/` and `manager-runs/` (`diskGcCheckoutsKept`): the one
 `fleet/current` points at and the most recently used other, never one a
-process runs in. Entries of `~/.t3/scratch` nothing was written in for 24
+process runs in. Of the T3 releases under `~/.local/share/personal/tools`,
+each about 650 MB with its archive, it keeps the two installed last
+(`diskGcReleasesKept`), the one a running program comes from and the one
+`t3-release.json`, the T3 service or its launcher names
+(`diskGcReleaseRecords`). When running programs or one of these files can't be
+read, every release stays. The desktop apps under `~/Applications/homelab` on
+the manager are not touched. Entries of `~/.t3/scratch` nothing was written in for 24
 hours go (`diskGcExpireHours`). Whole agent scratch directories in the host
 `/var/tmp` (`verify-run-*` and agent session scratchpads under
 `claude-<uid>/`; `diskGcScratch`) go once nothing in them was written for

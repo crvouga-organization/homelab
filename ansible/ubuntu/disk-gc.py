@@ -20,8 +20,11 @@ What it deletes:
     untracked or unpushed work and no process runs in them (the branch is
     kept);
   * the oldest files of each --cache-cap DIR=MIB cache beyond its size;
-  * all but the newest N files of each --keep-newest DIR=N directory (the
-    downloaded T3 packages: the current one and the previous one);
+  * all but the newest N files of each --keep-newest DIR=N directory
+    (downloaded packages: the current one and the previous one);
+  * all but the N most recently installed T3 releases of each
+    --keep-releases DIR=N directory, with the archives they came from, never
+    one a --release-named-in file names or a running program comes from;
   * all but N homelab checkouts of each --keep-checkouts DIR=N directory
     (fleet-owned checkouts named by their commit): the one each --current
     link points at and the most recently used others, never one a process
@@ -316,7 +319,7 @@ def busy_roots(proc, lsof=False):
     """Working directories of every running process, or None when they cannot
     be listed: then nothing a process could be using may go."""
     if lsof:
-        return lsof_roots()
+        return lsof_names('cwd')
     roots = set()
     try:
         pids = [p for p in os.listdir(proc) if p.isdigit()]
@@ -330,10 +333,30 @@ def busy_roots(proc, lsof=False):
     return roots
 
 
-def lsof_roots():
-    """macOS has no /proc: lsof names each process's working directory."""
+def running_programs(proc, lsof=False):
+    """The file each process was started from, or None when they cannot be listed."""
+    if lsof:
+        return lsof_names('txt')
+    programs = set()
     try:
-        out = subprocess.run(['lsof', '-n', '-w', '-a', '-d', 'cwd', '-F', 'n'],
+        for pid in os.listdir(proc):
+            if not pid.isdigit():
+                continue
+            try:
+                programs.add(os.readlink(os.path.join(proc, pid, 'exe')))
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # A kernel thread, or a process that has just ended.
+    except OSError:
+        return None
+    # This process comes from a file too: an empty list is a failure.
+    return programs or None
+
+
+def lsof_names(descriptor):
+    """macOS has no /proc: lsof names each process's working directory (cwd),
+    or its program and libraries (txt)."""
+    try:
+        out = subprocess.run(['lsof', '-n', '-w', '-a', '-d', descriptor, '-F', 'n'],
                              capture_output=True, timeout=300)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -790,6 +813,17 @@ def unlink(path, dry_run):
         return False
 
 
+def discard(path, dry_run):
+    """Deletes one directory or one file; returns bytes freed."""
+    if is_real_dir(path):
+        return remove(path, dry_run)
+    try:
+        size = os.lstat(path).st_blocks * 512
+    except OSError:
+        return 0
+    return size if unlink(path, dry_run) else 0
+
+
 def cap_cache(directory, cap_bytes, dry_run):
     """Removes the oldest files of a cache until it fits its cap."""
     entries = sorted(files_under(directory))
@@ -867,6 +901,51 @@ def keep_checkouts(directory, count, protected, busy, dry_run):
             unlink(log_file, dry_run)
         freed += got
         log(event='checkout_removed', path=path, mib=got // MIB, dry_run=dry_run)
+    return freed
+
+
+# The versions bootstrap/native-t3.ts accepts, such as 0.1.19-nightly.20261228.6952
+RELEASE = re.compile(r'(?<![\d.])\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?(?!\d)')
+
+
+def releases_in_use(records, proc, lsof=False):
+    """Versions these files name, which start next, and those running programs
+    come from. None when that cannot be told: then no release may go."""
+    programs = running_programs(proc, lsof)
+    if programs is None:
+        return None
+    texts = list(programs)
+    for path in records:
+        try:
+            with open(path, encoding='utf-8', errors='replace') as file:
+                texts.append(file.read())
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+    return {version for text in texts for version in RELEASE.findall(text)}
+
+
+def keep_releases(directory, count, needed, dry_run):
+    """Keeps the count most recently installed T3 releases in directory, and
+    every one in needed. All that is named after a version is one release: its
+    folder, the archive it came from and what an interrupted installation left."""
+    releases = {}
+    try:
+        for entry in os.scandir(directory):
+            version = RELEASE.match(entry.name, len('t3-'))
+            if entry.name.startswith('t3-') and version:
+                releases.setdefault(version.group(), []).append(entry.path)
+    except OSError:
+        return 0
+    newest = sorted(releases, key=lambda version: max(map(mtime, releases[version])), reverse=True)
+    freed = 0
+    for version in newest[count:]:
+        if version in needed:
+            continue
+        got = sum(discard(path, dry_run) for path in releases[version])
+        freed += got
+        log(event='release_removed', directory=directory, version=version, mib=got // MIB, dry_run=dry_run)
     return freed
 
 
@@ -1615,6 +1694,9 @@ def main(argv):
     parser.add_argument('--keep-checkouts', action='append', default=[],
                         type=lambda text: pair(text, 'N'))
     parser.add_argument('--current', action='append', default=[])
+    parser.add_argument('--keep-releases', action='append', default=[],
+                        type=lambda text: pair(text, 'N'))
+    parser.add_argument('--release-named-in', action='append', default=[])
     parser.add_argument('--expire', action='append', default=[],
                         type=lambda text: pair(text, 'HOURS'))
     parser.add_argument('--mise')
@@ -1734,6 +1816,16 @@ def main(argv):
         reclaimed += keep_checkouts(os.path.join(home, directory), count, protected,
                                     busy, args.dry_run)
     categories['fleet_checkouts'] = reclaimed
+    reclaimed = 0
+    if args.keep_releases:
+        needed = releases_in_use([os.path.join(home, name) for name in args.release_named_in],
+                                 args.proc, args.lsof)
+        if needed is None:
+            log(event='releases_kept', reason='use_unknown')
+        else:
+            for directory, count in args.keep_releases:
+                reclaimed += keep_releases(os.path.join(home, directory), count, needed, args.dry_run)
+    categories['releases'] = reclaimed
     reclaimed = 0
     for directory, hours in args.expire:
         reclaimed += expire_entries(os.path.join(home, directory), hours, busy, now,
