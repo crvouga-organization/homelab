@@ -30,6 +30,7 @@ const worker = part((world) => {
     reboot,
     rebooted,
     required: join(directory, 'reboot-required'),
+    hardware: join(directory, 'hardware-reboot'),
     since: join(directory, 'since'),
     whileBusy: false,
     uptime: join(directory, 'uptime'),
@@ -68,6 +69,16 @@ Given('another update asked for the same reboot just now', (world) => {
 Given('no reboot is pending any more', (world) => {
   rmSync(worker(world).required);
 });
+
+Given(
+  'a missing GPU asked for a reboot {int} days ago',
+  (world, days: number) => {
+    const { hardware } = worker(world);
+    const when = Date.now() / 1000 - days * 86_400;
+    writeFileSync(hardware, 'gpu\n');
+    utimesSync(hardware, when, when);
+  }
+);
 
 Given('the fleet lets an overdue worker reboot while busy', (world) => {
   worker(world).whileBusy = true;
@@ -170,6 +181,8 @@ When(
         ...(state.whileBusy ? ['--reboot-while-busy'] : []),
         '--reboot-required',
         state.required,
+        '--hardware-request',
+        state.hardware,
         '--uptime',
         state.uptime,
         '--dpkg-lock',

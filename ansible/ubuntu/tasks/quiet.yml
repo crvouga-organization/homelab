@@ -37,11 +37,7 @@
       ansible.builtin.stat:
         path: /usr/local/lib/homelab-quiet-cpu.py
       register: quiet_adapter_available
-    - name: Inspect the installed GPU power-limit adapter
-      ansible.builtin.stat:
-        path: /usr/local/lib/homelab-longevity-gpu.py
-      register: longevity_gpu_adapter_available
-    - name: Apply CPU and GPU longevity controls on physical machines
+    - name: Apply CPU and drive longevity controls on physical machines
       when: ansible_facts.virtualization_role | default('NA') != 'guest'
       block:
         - name: Inspect the CPU frequency driver
@@ -337,58 +333,6 @@
                 enabled: true
                 state: "{{ 'restarted' if quiet_apple_unit is changed or quiet_cpu_adapter is changed or longevity_policy_file is changed or (quiet_apple_state.stdout | default('') | trim) == 'drift' else 'started' }}"
               when: not ansible_check_mode or quiet_apple_existing.stat.exists
-        - name: Inspect controllable GPU power limits
-          ansible.builtin.command:
-            argv:
-              [
-                /usr/bin/python3,
-                -I,
-                -B,
-                /usr/local/lib/homelab-longevity-gpu.py,
-                --inspect,
-              ]
-          register: longevity_gpu_state
-          changed_when: false
-          check_mode: false
-          failed_when: false
-          when: not ansible_check_mode or longevity_gpu_adapter_available.stat.exists
-        - name: Manage GPU longevity power limits when controllable GPUs are present
-          when:
-            - longevity_gpu_state.rc | default(1) == 0
-            - "(longevity_gpu_state.stdout | default('') | trim) in ['drift', 'converged']"
-          block:
-            - name: Inspect the existing GPU longevity unit
-              ansible.builtin.stat:
-                path: /etc/systemd/system/homelab-longevity-gpu.service
-              register: longevity_gpu_existing
-            - name: Install the GPU longevity power-limit policy
-              ansible.builtin.copy:
-                dest: /etc/systemd/system/homelab-longevity-gpu.service
-                owner: root
-                group: root
-                mode: '0644'
-                content: |
-                  # Managed by homelab: cap controllable GPU power limits; fans stay with firmware.
-                  [Unit]
-                  Description=GPU power limit policy for a long hardware life
-                  After=systemd-modules-load.service
-                  # nvidia-smi can hang inside the driver, where no signal reaches it.
-                  [Service]
-                  Type=oneshot
-                  TimeoutStartSec=2min
-                  TimeoutStopSec=10s
-                  ExecStart=/usr/bin/python3 -I -B /usr/local/lib/homelab-longevity-gpu.py
-                  RemainAfterExit=yes
-                  [Install]
-                  WantedBy=multi-user.target
-              register: longevity_gpu_unit
-            - name: Enable the GPU longevity power-limit policy
-              ansible.builtin.systemd_service:
-                name: homelab-longevity-gpu.service
-                daemon_reload: '{{ longevity_gpu_unit is changed }}'
-                enabled: true
-                state: "{{ 'restarted' if longevity_gpu_unit is changed or longevity_gpu_adapter is changed or longevity_policy_file is changed or (longevity_gpu_state.stdout | default('') | trim) == 'drift' else 'started' }}"
-              when: not ansible_check_mode or longevity_gpu_existing.stat.exists
         - name: Inspect smartd binary for scheduled SMART self-tests
           ansible.builtin.stat:
             path: /usr/sbin/smartd

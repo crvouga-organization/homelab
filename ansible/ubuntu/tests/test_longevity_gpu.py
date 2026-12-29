@@ -3,11 +3,11 @@ import contextlib
 import importlib.util
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -17,6 +17,70 @@ POLICY = json.loads((REPO_ROOT / 'ansible/ubuntu/policy.json').read_text())['lon
 spec = importlib.util.spec_from_file_location('longevity_gpu', SCRIPT)
 gpu = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gpu)
+
+
+class Driver:
+    """An nvidia-smi for the adapter to start, and the driver behind it."""
+
+    def __init__(self):
+        self.gpus = {'0': {'pm': 'Disabled', 'limit': '400.00'}}
+        self.starts_after = 0  # questions it fails while the driver loads
+        self.refuses = ()
+        self.hangs = False
+        self.calls = []
+        self.scopes = []  # what each question was started with
+
+    def __call__(self, argv, **_options):
+        asked = argv.index('/usr/bin/nvidia-smi')
+        self.scopes.append(argv[:asked])
+        self.calls.append(argv[asked + 1:])
+        return Asked(self, argv[asked + 1:])
+
+    def answer(self, arguments):
+        if arguments[0].startswith('--query-gpu='):
+            self.starts_after -= 1
+            if self.starts_after >= 0 or not self.gpus:
+                return 9, ''
+            columns = {
+                'index': lambda index, _gpu: index,
+                'persistence_mode': lambda _index, gpu: gpu['pm'],
+                'power.limit': lambda _index, gpu: gpu['limit'],
+                'power.default_limit': lambda _index, gpu: gpu.get('default', '400.00'),
+                'power.min_limit': lambda _index, gpu: gpu.get('minimum', '320.00'),
+                'temperature.gpu': lambda _index, gpu: gpu.get('temperature', '41'),
+            }
+            fields = arguments[0].removeprefix('--query-gpu=').split(',')
+            return 0, ''.join(
+                ', '.join(columns[field](index, gpu) for field in fields) + '\n'
+                for index, gpu in self.gpus.items()
+            )
+        _, index, change, value = arguments
+        if index in self.refuses:
+            return 4, ''
+        self.gpus[index]['pm' if change == '-pm' else 'limit'] = 'Enabled' if change == '-pm' else value
+        return 0, ''
+
+
+class Asked:
+    """One started nvidia-smi. Stuck in the driver, it outlives its kill, and
+    whoever waits for it without a limit waits for ever."""
+
+    def __init__(self, driver, arguments):
+        self.driver = driver
+        self.arguments = arguments
+        self.killed = False
+
+    def wait(self, timeout=None):
+        if self.driver.hangs:
+            if timeout is None or self.killed:
+                raise AssertionError('This would wait for ever.')
+            raise subprocess.TimeoutExpired('nvidia-smi', timeout)
+        code, printed = self.driver.answer(self.arguments)
+        self.stdout = io.StringIO(printed)
+        return code
+
+    def kill(self):
+        self.killed = True
 
 
 class LongevityGpuSafety(unittest.TestCase):
@@ -84,53 +148,179 @@ class LongevityGpuSafety(unittest.TestCase):
             self.assertEqual(out.getvalue().strip(), 'drift')
             self.assertEqual(cap.read_text(), '300000000')
 
+    def nvidia(self, on_bus=True):
+        """A worker with NVIDIA's tools, and by default with a GPU."""
+        driver = Driver()
+        if on_bus:
+            self.put('/sys/bus/pci/devices/0000:07:00.0/vendor', '0x10de\n')
+            self.put('/sys/bus/pci/devices/0000:07:00.0/class', '0x030000\n')
+        for target, name, value in (
+            (gpu, '_nvidia_binary', lambda: '/usr/bin/nvidia-smi'),
+            (gpu.subprocess, 'Popen', driver),
+            (gpu.time, 'sleep', self.pass_time),
+            (gpu.time, 'monotonic', lambda: self.clock),
+            (gpu.time, 'time', lambda: self.clock),
+        ):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return driver
+
+    clock = 1_000_000.0
+
+    def pass_time(self, seconds):
+        self.clock += seconds
+
+    def run_gpu(self, *arguments):
+        with patch.object(sys, 'argv', ['longevity-gpu.py', *arguments]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = gpu.main()
+        return code, out.getvalue().strip()
+
+    def boot(self):
+        """What the unit runs at each start of the worker, and in converge."""
+        (self.root / 'run').mkdir(exist_ok=True)
+        return self.run_gpu('--reboot-request', '/run/reboot', '--reboots', '/reboots.json')
+
+    def reboot_asked(self):
+        return (self.root / 'run/reboot').exists()
+
+    def reboot(self):
+        (self.root / 'run/reboot').unlink()
+        self.pass_time(600)
+        return self.boot()
+
     def test_nvidia_clamps_skips_na_enables_persistence_and_rolls_back(self):
-        calls = []
-        state = {'current': '400.00', 'pm': 'Disabled'}
+        driver = self.nvidia()
+        driver.gpus['1'] = {'pm': 'Enabled', 'limit': '[N/A]', 'default': '[N/A]', 'minimum': '[N/A]'}
 
-        def fake_run(argv, **_kwargs):
-            calls.append(argv)
-            if '--query-gpu=' in argv[1]:
-                return SimpleNamespace(
-                    returncode=0,
-                    stdout=(
-                        f"0, {state['pm']}, {state['current']}, 400.00, 320.00, 450.00\n"
-                        '1, Enabled, [N/A], [N/A], [N/A], [N/A]\n'
-                    ),
-                )
-            if '-pm' in argv:
-                state['pm'] = 'Enabled'
-            if '-pl' in argv:
-                state['current'] = argv[argv.index('-pl') + 1]
-            return SimpleNamespace(returncode=0, stdout='')
+        self.assertEqual(self.run_gpu('--inspect'), (0, 'drift'))
+        self.assertEqual(len(driver.calls), 1)
 
-        with patch.object(gpu, '_nvidia_binary', return_value='/usr/bin/nvidia-smi'), \
-                patch.object(gpu.subprocess, 'run', side_effect=fake_run):
-            with patch.object(sys, 'argv', ['longevity-gpu.py', '--inspect']), \
-                    contextlib.redirect_stdout(io.StringIO()) as out:
-                gpu.main()
-            self.assertEqual(out.getvalue().strip(), 'drift')
-            self.assertEqual(len(calls), 1)
+        self.assertEqual(self.run_gpu(), (0, 'drift'))
+        self.assertIn(['-i', '0', '-pm', '1'], driver.calls)
+        self.assertIn(['-i', '0', '-pl', '320.0'], driver.calls)
+        self.assertEqual(self.run_gpu('--inspect'), (0, 'converged'))
 
-            with patch.object(sys, 'argv', ['longevity-gpu.py']), \
-                    contextlib.redirect_stdout(io.StringIO()) as out:
-                gpu.main()
-            self.assertEqual(out.getvalue().strip(), 'drift')
-            self.assertIn(['/usr/bin/nvidia-smi', '-i', '0', '-pm', '1'], calls)
-            self.assertIn(['/usr/bin/nvidia-smi', '-i', '0', '-pl', '320.0'], calls)
+        driver.calls.clear()
+        self.assertEqual(self.run_gpu('--rollback'), (0, 'drift'))
+        self.assertIn(['-i', '0', '-pl', '400.0'], driver.calls)
+        self.assertEqual(driver.gpus['0']['limit'], '400.0')
 
-            with patch.object(sys, 'argv', ['longevity-gpu.py', '--inspect']), \
-                    contextlib.redirect_stdout(io.StringIO()) as out:
-                gpu.main()
-            self.assertEqual(out.getvalue().strip(), 'converged')
+    def test_a_driver_that_hangs_is_left_alone_and_the_worker_goes_on(self):
+        driver = self.nvidia()
+        driver.hangs = True
+        self.assertEqual(self.run_gpu('--inspect'), (0, 'unresponsive'))
+        self.assertEqual(self.run_gpu('--health'), (0, '{"fault": "unresponsive", "temperaturesC": []}'))
+        self.assertEqual(self.boot(), (1, 'unresponsive, asked for a reboot'))
 
-            calls.clear()
-            with patch.object(sys, 'argv', ['longevity-gpu.py', '--rollback']), \
-                    contextlib.redirect_stdout(io.StringIO()) as out:
-                gpu.main()
-            self.assertEqual(out.getvalue().strip(), 'drift')
-            self.assertIn(['/usr/bin/nvidia-smi', '-i', '0', '-pl', '400.0'], calls)
-            self.assertEqual(state['current'], '400.0')
+    def test_no_second_nvidia_smi_joins_one_that_is_stuck(self):
+        driver = self.nvidia()
+        self.put('/proc/4242/status', 'Name:\tnvidia-smi\nState:\tD (disk sleep)\nSigPnd:\t0000000000000100\n')
+        self.assertEqual(self.run_gpu('--inspect'), (0, 'unresponsive'))
+        self.assertEqual(self.boot(), (1, 'unresponsive, asked for a reboot'))
+        self.assertEqual(driver.calls, [])
+
+        # One at work has no signal to take; one that ended took its own.
+        self.put('/proc/4242/status', 'Name:\tnvidia-smi\nState:\tS (sleeping)\nSigPnd:\t0000000000000000\n')
+        self.put('/proc/4243/status', 'Name:\tother\nState:\tD (disk sleep)\nSigPnd:\t0000000000000100\n')
+        self.assertEqual(self.run_gpu('--inspect'), (0, 'drift'))
+
+    def test_a_question_that_gets_stuck_holds_up_only_its_own_scope(self):
+        # Inside the pull's service it made every pull end minutes later, as failed.
+        driver = self.nvidia()
+        for user, words in ((0, ['--scope']), (1000, ['--user', '--scope'])):
+            self.put(f'/run/user/{user}/systemd/private', '')
+            with patch.object(gpu.os, 'getuid', return_value=user):
+                self.run_gpu('--health')
+            self.assertEqual(driver.scopes[-1][:len(words) + 1], ['/usr/bin/systemd-run', *words])
+            self.assertEqual(driver.scopes[-1][-1], '--')
+        with patch.object(gpu.os, 'getuid', return_value=1001):
+            self.assertEqual(self.run_gpu('--health')[1], '{"fault": null, "temperaturesC": [41.0]}')
+        self.assertEqual(driver.scopes[-1], [], 'a user without a systemd of their own asks without one')
+
+    def test_a_gpu_that_refuses_its_limit_keeps_no_other_from_theirs(self):
+        driver = self.nvidia()
+        driver.gpus['1'] = {'pm': 'Enabled', 'limit': '400.00'}
+        driver.refuses = ('0',)
+        cap = self.amd_gpu()
+        code, said = self.boot()
+        self.assertEqual((code, said), (1, 'drift, and the driver refused a limit'))
+        self.assertEqual(driver.gpus['1']['limit'], '320.0')
+        self.assertEqual(cap.read_text(), '250000000')
+        self.assertFalse(self.reboot_asked(), 'a reboot does not change what a GPU accepts')
+
+    def test_a_driver_still_loading_at_boot_gets_the_limit_and_no_reboot(self):
+        driver = self.nvidia()
+        driver.starts_after = 5
+        self.assertEqual(self.boot(), (0, 'drift'))
+        self.assertEqual(driver.gpus['0']['limit'], '320.0')
+        self.assertFalse(self.reboot_asked())
+
+    def test_the_wait_for_the_driver_ends_before_the_unit_is_stopped(self):
+        driver = self.nvidia()
+        driver.starts_after = 10_000
+        began = self.clock
+        self.assertEqual(self.boot(), (1, 'unresponsive, asked for a reboot'))
+        # One question can start as the wait ends, and two changes can follow.
+        longest = self.clock - began + 3 * gpu.APPLY_SECONDS
+        self.assertLessEqual(longest, 120)
+
+    def test_a_gpu_that_is_gone_gets_one_reboot(self):
+        driver = self.nvidia(on_bus=False)
+        driver.gpus.clear()
+        self.assertEqual(self.run_gpu('--inspect'), (0, 'missing'))
+        self.assertFalse(self.reboot_asked(), 'looking asks for nothing')
+        self.assertEqual(self.boot(), (1, 'missing, asked for a reboot'))
+        self.assertTrue(self.reboot_asked())
+        for _ in range(3):
+            self.assertEqual(self.reboot(), (1, 'missing'))
+            self.assertFalse(self.reboot_asked())
+            self.pass_time(30 * 24 * 3600)
+            (self.root / 'run/reboot').touch()
+
+    def test_a_gpu_that_came_back_gets_another_reboot_a_day_later(self):
+        driver = self.nvidia(on_bus=False)
+        gpus = dict(driver.gpus)
+        driver.gpus = {}
+        self.boot()
+        driver.gpus = gpus
+        self.assertEqual(self.reboot(), (0, 'drift'))
+        driver.gpus = {}
+        self.assertEqual(self.boot(), (1, 'missing'))
+        self.assertFalse(self.reboot_asked(), 'a loose cable must not reboot the worker all day')
+        self.pass_time(24 * 3600)
+        self.assertEqual(self.boot(), (1, 'missing, asked for a reboot'))
+
+    def test_a_gpu_that_came_back_by_itself_withdraws_the_reboot(self):
+        driver = self.nvidia(on_bus=False)
+        gpus = dict(driver.gpus)
+        driver.gpus = {}
+        self.boot()
+        driver.gpus = gpus
+        self.assertEqual(self.boot(), (0, 'drift'))
+        self.assertFalse(self.reboot_asked())
+
+    def test_no_reboot_that_could_not_be_remembered(self):
+        driver = self.nvidia(on_bus=False)
+        driver.gpus = {}
+        with patch.object(gpu.os, 'fsync', side_effect=OSError('read-only file system')):
+            self.assertEqual(self.boot(), (1, 'missing'))
+        self.assertFalse(self.reboot_asked())
+
+    def test_a_worker_without_nvidia_tools_misses_no_gpu(self):
+        self.put('/sys/bus/pci/devices/0000:07:00.0/vendor', '0x10de\n')
+        self.put('/sys/bus/pci/devices/0000:07:00.0/class', '0x030000\n')
+        with patch.object(gpu, '_nvidia_binary', return_value=None):
+            self.assertEqual(self.run_gpu('--inspect'), (0, 'not-applicable'))
+            self.assertEqual(self.boot(), (0, 'not-applicable'))
+            self.assertEqual(self.run_gpu('--health'), (0, '{"fault": null, "temperaturesC": []}'))
+
+    def test_health_reads_every_gpu(self):
+        driver = self.nvidia()
+        driver.gpus['1'] = {'temperature': '[N/A]'}
+        driver.gpus['2'] = {'temperature': '74.5'}
+        self.assertEqual(self.run_gpu('--health'), (0, '{"fault": null, "temperaturesC": [41.0, 74.5]}'))
 
 
 if __name__ == '__main__':

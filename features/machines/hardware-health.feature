@@ -52,3 +52,35 @@ Feature: A physical worker's temperatures, throttling and memory errors are meas
         | Correctable ECC errors | {"cpuMaxC":60.0,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":2,"edacUncorrectable":0,"cpuThrottleCount":0}          | warns   | HARDWARE_MEMORY_ECC_CORRECTED   |
         | Overheating CPU        | {"cpuMaxC":90.0,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null} | fails   | HARDWARE_OVERHEATING            |
         | Uncorrectable ECC      | {"cpuMaxC":60.0,"gpuMaxC":null,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":0,"edacUncorrectable":1,"cpuThrottleCount":0}          | fails   | HARDWARE_MEMORY_ERRORS          |
+
+  Rule: A GPU that is gone or silent is a warning, for the worker does the rest of its work without it
+
+    Scenario Outline: A GPU that is <fault> is named with what brings it back
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":64.5,"gpuMaxC":null,"gpuFault":"<fault>","dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null}
+      When the hardware health of a physical worker is checked
+      Then the check warns
+      And the summary of the check contains "<code>"
+      And the remedy of the check contains "reboots itself once"
+
+      Examples:
+        | fault        | code                      |
+        | missing      | HARDWARE_GPU_MISSING      |
+        | unresponsive | HARDWARE_GPU_UNRESPONSIVE |
+
+    Scenario: A missing GPU does not soften an overheating CPU
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":90.0,"gpuMaxC":null,"gpuFault":"missing","dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null}
+      When the hardware health of a physical worker is checked
+      Then the check fails
+      And the summary of the check contains "HARDWARE_OVERHEATING"
+      And the summary of the check contains "HARDWARE_GPU_MISSING"
+
+    Scenario: A worker that has not taken this release yet reports no GPU fault
+      Given the command "/usr/bin/python3 -I -B /usr/local/lib/homelab-hardware-health.py" prints {"cpuMaxC":64.5,"gpuMaxC":52.0,"dimmMaxC":null,"driveMaxC":null,"edacCorrectable":null,"edacUncorrectable":null,"cpuThrottleCount":null}
+      When the hardware health of a physical worker is checked
+      Then the check passes
+
+    Scenario: The GPU comes last in the baseline and cannot fail it
+      A hung driver or a refused limit keeps SSH, the firewall and T3 from nothing.
+      When the steps of the worker baseline are read
+      Then the last of them limits the power of the GPU
+      And nothing it asks the GPU can fail the baseline

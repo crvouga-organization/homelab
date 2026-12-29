@@ -11,3 +11,5 @@
   tasks:
     - name: Apply quiet policy
       ansible.builtin.import_tasks: tasks/quiet.yml
+    - name: Apply the GPU power limit
+      ansible.builtin.import_tasks: tasks/gpu.yml

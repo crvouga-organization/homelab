@@ -23,7 +23,7 @@ class Capabilities(unittest.TestCase):
         (self.home / "meminfo").write_text("MemTotal: 16777216 kB\nMemAvailable: 9437184 kB\n")
         (self.home / "pci.ids").write_text("10de  NVIDIA\n\t128b  GK208B [GeForce GT 710]\n")
 
-    def sample(self):
+    def sample(self, changes=""):
         source = PROBE.read_text()
         for path, name in (("/proc/meminfo", "meminfo"), ("/sys/bus/pci/devices", "pci"),
                            ("/usr/share/misc/pci.ids", "pci.ids")):
@@ -40,7 +40,7 @@ find_spec = lambda name: None
         result = subprocess.run(
             [sys.executable, "-I", "-"], text=True, capture_output=True, check=True, timeout=10,
             env={"HOME": str(self.home), "PATH": str(self.bin), "PRIVATE_VALUE": "secret"},
-            input=source.replace('if __name__ == "__main__":', fixtures + '\nif __name__ == "__main__":'),
+            input=source.replace('if __name__ == "__main__":', fixtures + changes + '\nif __name__ == "__main__":'),
         )
         self.assertEqual(result.stderr, "")
         self.assertNotIn("secret", result.stdout)
@@ -178,6 +178,12 @@ def hardware():
             dict(device="Vulkan0", freeMiB=None, temperatureC=None, utilization=None),
             dict(device="Vulkan1", freeMiB=4000, temperatureC=None, utilization=None),
         ])
+
+    def test_nothing_waits_for_a_child_stuck_in_the_driver(self):
+        self.executable(self.bin / "nvidia-smi", "exec /usr/bin/sleep 12")
+        # It is silent until its time is up, and outlives its kill.
+        result = self.sample("select.select = lambda *_: ([], [], [])\nos.killpg = lambda *_: None\n")
+        self.assertEqual(result["availability"]["devices"], [])
 
     def test_bad_metrics_and_oversized_command_output_are_ignored(self):
         self.executable(self.bin / "nvidia-smi",
