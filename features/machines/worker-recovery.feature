@@ -15,10 +15,12 @@ Feature: A worker's T3 recovery watchdog outlives the revision it came from
 
   Scenario: The recovery unit hands the watchdog the deadline of the policy
     How long a restart is deferred while agent turns run is declared once,
-    in the Ubuntu policy; the script holds no number of its own.
+    in the Ubuntu policy; the script holds no number of its own. T3 has
+    several releases a day, so a deadline of a few hours ended the turns of a
+    busy worker several times a day.
     When the recovery unit the role declares is read
     Then the recovery unit sets "T3_RESTART_MAX_DEFERRAL_HOURS" to the policy's "t3RestartMaxDeferralHours"
-    And the Ubuntu policy sets "t3RestartMaxDeferralHours" to 4
+    And the Ubuntu policy sets "t3RestartMaxDeferralHours" to 24
 
   Rule: A restart of a hung T3 takes seconds
     A server that hangs does not stop when asked. Without a timeout of its

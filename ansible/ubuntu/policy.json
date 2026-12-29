@@ -83,7 +83,7 @@
   },
   "aptLockTimeoutSeconds": 120,
   "minimumFreeInodes": 10000,
-  "t3RestartMaxDeferralHours": 4,
+  "t3RestartMaxDeferralHours": 24,
   "t3Service": {
     "stopTimeoutSeconds": 20,
     "watchdogTimeoutSeconds": 180,
