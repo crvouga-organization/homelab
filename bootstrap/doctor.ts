@@ -7,7 +7,7 @@ import {
 /** Read-only toolchain checks; no logins, installations or changes to Docker. */
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import {
   AGENT_WORKTREE_ROOTS,
@@ -18,8 +18,9 @@ import {
 } from './global-config';
 
 import { harnessHandoff } from './harness-handoff';
+import { shimsDir } from './shell-path';
 
-type Tool = string | { version: string; lazy?: boolean; os?: string[] };
+export type Tool = string | { version: string; lazy?: boolean; os?: string[] };
 type Config = {
   min_version?: unknown;
   tools: Record<string, Tool>;
@@ -53,18 +54,22 @@ const PRINTED: Record<string, (pin: string) => string> = {
   // temurin-25.0.5+8.0.LTS prints as 25.0.5.
   java: (pin) => pin.replace(/^[a-z]+-/, '').replace(/\+.*$/, ''),
 };
-const run: Runner = (command) => {
-  const result = spawnSync(command[0]!, command.slice(1), {
-    encoding: 'utf8',
-    timeout: 30_000,
-    windowsHide: true,
-    cwd: tmpdir(),
-  });
-  return {
-    ok: result.status === 0,
-    output: `${result.stdout ?? ''}${result.stderr ?? ''}`.trim(),
+const runner =
+  (env = process.env): Runner =>
+  (command) => {
+    const result = spawnSync(command[0]!, command.slice(1), {
+      encoding: 'utf8',
+      timeout: 30_000,
+      windowsHide: true,
+      cwd: tmpdir(),
+      env,
+    });
+    return {
+      ok: result.status === 0,
+      output: `${result.stdout ?? ''}${result.stderr ?? ''}`.trim(),
+    };
   };
-};
+const run = runner();
 
 /** mise's `os` names for the platforms it installs a tool on. */
 const MISE_OS: Record<string, string> = {
@@ -114,6 +119,21 @@ export function toolChecks(
     });
   }
   return checks;
+}
+
+/** The tools among these that do not say their version when they are asked
+ * through mise's shims, before anything else on PATH.
+ */
+export function silentTools(
+  tools: Record<string, Tool>,
+  execute: Runner = runner({
+    ...process.env,
+    PATH: `${shimsDir()}${delimiter}${process.env['PATH'] ?? ''}`,
+  })
+): string[] {
+  return toolChecks(tools, execute)
+    .filter(({ id, status }) => status === 'fail' && Object.hasOwn(tools, id))
+    .map(({ id }) => id);
 }
 
 export function dockerChecks(
@@ -260,7 +280,7 @@ export function globalConfigCheck(
 }
 
 /** A worker installs every tool it selects, lazy or not, so each is checked. */
-function installed(tools: Record<string, Tool>): Record<string, Tool> {
+export function installed(tools: Record<string, Tool>): Record<string, Tool> {
   return Object.fromEntries(
     Object.entries(tools).map(([id, tool]) => [
       id,

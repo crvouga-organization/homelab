@@ -1,7 +1,10 @@
 import { expect } from 'bun:test';
 import {
   chmodSync,
+  closeSync,
+  existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   statSync,
   symlinkSync,
@@ -14,6 +17,7 @@ import {
   globalConfigCheck,
   harnessHandoffChecks,
   miseCheck,
+  silentTools,
   toolChecks,
   worktreeTrustCheck,
   type Check,
@@ -25,7 +29,9 @@ import {
   publishGlobalConfig,
   withTrustedPaths,
 } from '../../../bootstrap/global-config';
-import { run } from '../../../bootstrap/setup';
+import { beginInstall, finishInstall } from '../../../bootstrap/durable';
+import { redoInterrupted, repairTools, run } from '../../../bootstrap/setup';
+import { installWorkerPackages } from '../../../bootstrap/worker-packages';
 import { steps, type DataTable } from '../../support/gherkin';
 import { lines, part, type BootstrapWorld } from './world';
 
@@ -48,6 +54,7 @@ const published = part((world) => {
     touched: [] as { path: string; seconds: number }[],
     project: '',
     result: undefined as string | undefined,
+    opened: undefined as { descriptor: number; text: string } | undefined,
   };
 });
 const write = (path: string, text: string): void => {
@@ -125,6 +132,40 @@ Given(
 Given('a global configuration that reads:', (world, text: string) => {
   write(publishedFile(world, 'config.toml'), lines(text));
 });
+
+Given('a global configuration that is empty', (world) => {
+  write(publishedFile(world, 'config.toml'), '');
+});
+
+Given('a program has the published {string} open', (world, name: string) => {
+  const path = publishedFile(world, name);
+  const descriptor = openSync(path, 'r');
+  world.defer(() => closeSync(descriptor));
+  published(world).opened = { descriptor, text: readFileSync(path, 'utf8') };
+});
+
+Given(
+  'the toolchain now pins {string} at {string}',
+  (world, name: string, version: string) => {
+    write(
+      join(published(world).source, 'mise.toml'),
+      `[tools]\n${name} = "${version}"\n`
+    );
+  }
+);
+
+Then('that program still reads the whole configuration it opened', (world) => {
+  const { descriptor, text } = published(world).opened!;
+  expect(text).not.toBe('');
+  expect(readFileSync(descriptor, 'utf8')).toBe(text);
+});
+
+Then(
+  'the published {string} contains {string}',
+  (world, name: string, text: string) => {
+    expect(readFileSync(publishedFile(world, name), 'utf8')).toContain(text);
+  }
+);
 
 When(/^the global configuration is published(?: again)?$/, async (world) => {
   await world.attempt(() =>
@@ -207,6 +248,163 @@ Then(
     expect(config.settings?.[name]).toBeUndefined();
   }
 );
+
+// ── Tools that do not run ────────────────────────────────────────────────
+
+const asked = part(() => ({
+  pins: {} as Record<string, string>,
+  says: {} as Record<string, string>,
+  commands: [] as string[][],
+}));
+
+Given(
+  'the installed tools say this when they are asked for their version:',
+  (world, table: DataTable) => {
+    for (const { tool, pinned, says } of table.hashes()) {
+      asked(world).pins[tool!] = pinned!;
+      asked(world).says[tool!] = says!;
+    }
+  }
+);
+
+When('the toolchain looks at its tools', (world) => {
+  const { pins, says, commands } = asked(world);
+  repairTools(
+    pins,
+    (tools) =>
+      silentTools(tools, ([command]) => ({
+        ok: true,
+        output: says[command!] ?? '',
+      })),
+    (command) => commands.push(command)
+  );
+});
+
+Then('mise installs exactly these again:', (world, table: DataTable) => {
+  expect(asked(world).commands[0]).toEqual([
+    'mise',
+    'install',
+    '--locked',
+    '--force',
+    ...table.list(),
+  ]);
+});
+
+Then('mise makes its shims again', (world) => {
+  expect(asked(world).commands.slice(1)).toEqual([['mise', 'reshim']]);
+});
+
+Then('mise is not asked for anything', (world) => {
+  expect(asked(world).commands).toEqual([]);
+});
+
+// ── Installs that a power cut ended ──────────────────────────────────────
+
+const installs = part((world) => ({
+  note: join(world.directory('install-note-'), 'tools', 'installing.json'),
+  /** The run of the machine, while it is another one than this test's. */
+  boot: undefined as string | undefined,
+  /** Each tool, and when it was last installed. */
+  at: {} as Record<string, number>,
+  again: [] as string[],
+}));
+
+/** What a bootstrap does before it installs anything new. */
+function nextBootstrap(world: BootstrapWorld): void {
+  const state = installs(world);
+  state.again = [];
+  redoInterrupted(Object.keys(state.at), state.note, {
+    begin: (note) => beginInstall(note, state.boot),
+    finish: (note) =>
+      finishInstall(note, () => expect(existsSync(note)).toBe(true)),
+    installedAt: (tool) => state.at[tool]!,
+    command: ([command, ...rest]) => {
+      expect([command, ...rest.slice(0, 3)]).toEqual([
+        'mise',
+        'install',
+        '--locked',
+        '--force',
+      ]);
+      state.again = rest.slice(3);
+      for (const tool of state.again) state.at[tool] = Date.now();
+    },
+  });
+}
+
+Given(
+  '{string} was installed, then a bootstrap began and installed {string}',
+  (world, before: string, after: string) => {
+    const { at } = installs(world);
+    at[before] = Date.now() - 1000;
+    nextBootstrap(world);
+    at[after] = Date.now();
+  }
+);
+
+Given(
+  /^that bootstrap (was cut off by a power cut|failed|was done before a power cut)$/,
+  (world, ended: string) => {
+    const state = installs(world);
+    if (ended.startsWith('was done'))
+      finishInstall(state.note, () => undefined);
+    if (ended !== 'failed') state.boot = 'the next one';
+  }
+);
+
+Given('the next bootstrap installed that again, but failed later', (world) => {
+  nextBootstrap(world);
+  expect(installs(world).again).not.toEqual([]);
+});
+
+Given('the note of that bootstrap is empty', (world) => {
+  writeFileSync(installs(world).note, '');
+});
+
+When('the next bootstrap begins to install', nextBootstrap);
+
+Then(/^mise first installs again: (.+)$/, (world, tools: string) => {
+  expect(installs(world).again).toEqual(
+    tools === 'nothing' ? [] : tools.split(', ')
+  );
+});
+
+// ── A worker's packages ──────────────────────────────────────────────────
+
+const ownCache = part((world) => {
+  const home = world.directory('worker-packages-');
+  return { home, bin: join(home, 'bin'), used: join(home, 'used') };
+});
+
+Given(
+  'a mise that gives every command the package cache {string}',
+  (world, cache: string) => {
+    const { home, bin, used } = ownCache(world);
+    // As `[env]` of mise.toml does, whatever the caller's environment says.
+    write(
+      join(bin, 'mise'),
+      `#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift\nBUN_INSTALL_CACHE_DIR='${join(home, cache)}' exec "$@"\n`
+    );
+    write(
+      join(bin, 'bun'),
+      `#!/bin/sh\nprintf %s "$BUN_INSTALL_CACHE_DIR" > '${used}'\n`
+    );
+    for (const name of ['mise', 'bun']) chmodSync(join(bin, name), 0o755);
+  }
+);
+
+When('a worker installs its packages through it', (world) => {
+  const { home, bin } = ownCache(world);
+  const [command, ...rest] = installWorkerPackages(home);
+  const result = Bun.spawnSync([join(bin, command!), ...rest], {
+    env: { PATH: `${bin}:/usr/bin:/bin` },
+  });
+  expect(result.exitCode).toBe(0);
+});
+
+Then('bun used the package cache {string}', (world, cache: string) => {
+  const { home, used } = ownCache(world);
+  expect(readFileSync(used, 'utf8')).toBe(join(home, cache));
+});
 
 // ── The lock ─────────────────────────────────────────────────────────────
 

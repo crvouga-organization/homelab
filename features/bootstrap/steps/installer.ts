@@ -1,7 +1,10 @@
 import { expect } from 'bun:test';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import {
+  closeSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   statSync,
@@ -106,6 +109,7 @@ const shell = part((world) => ({
   before: new Map<string, string>(),
   block: '',
   ran: undefined as SpawnSyncReturns<string> | undefined,
+  opened: undefined as { descriptor: number; text: string } | undefined,
 }));
 
 const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
@@ -174,6 +178,37 @@ Given(
   'zsh keeps its startup files in {string} in the home directory',
   (world, name: string) => {
     shell(world).zdotdir = inHome(world, name);
+  }
+);
+
+Given(
+  '{string} in the home directory is a link to {string}, which reads:',
+  (world, name: string, target: string, text: string) => {
+    const path = inHome(world, target);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, lines(text));
+    symlinkSync(target, inHome(world, name));
+  }
+);
+
+Given(
+  'a program has {string} in the home directory open',
+  (world, name: string) => {
+    const descriptor = openSync(inHome(world, name), 'r');
+    world.defer(() => closeSync(descriptor));
+    shell(world).opened = { descriptor, text: read(world, name) };
+  }
+);
+
+Then('that program still reads the whole startup file it opened', (world) => {
+  const { descriptor, text } = shell(world).opened!;
+  expect(readFileSync(descriptor, 'utf8')).toBe(text);
+});
+
+Then(
+  '{string} in the home directory is still a link',
+  (world, name: string) => {
+    expect(lstatSync(inHome(world, name)).isSymbolicLink()).toBe(true);
   }
 );
 

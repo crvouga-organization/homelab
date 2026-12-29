@@ -594,6 +594,11 @@ cannot cross filesystems: `ubuntu:disk-gc` and `manager:disk-gc` warn
 `PACKAGE_STORE_OTHER_FILESYSTEM` when a store and the worktrees are on
 different ones.
 
+Homelab's own packages on a worker come from a cache of their own,
+`~/.local/share/personal/fleet/packages`, which each bootstrap fills anew. Bun
+does not look again at what its cache holds: a file that a power cut emptied
+there would go into every later checkout.
+
 Turborepo keeps one cache per machine too: `TURBO_CACHE_DIR` is
 `~/.cache/turbo` instead of `.turbo/cache` in each checkout, so a build, test
 or type check that another worktree of the same repository already ran with

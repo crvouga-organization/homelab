@@ -43,4 +43,11 @@ fi
 
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin"
 cd "$checkout"
+# An empty program succeeds without a word: with an empty mise or bun, every
+# pull would, and the worker would never change again.
+if [ -z "$(mise exec --locked bun -- bun --version)" ]; then
+  echo 'mise or bun does not run; installing the toolchain again.' >&2
+  rm -f "$root/toolchain-ready"
+  bash bootstrap/bootstrap.sh --worker --node "${HOMELAB_NODE:-}" --non-interactive
+fi
 exec mise exec --locked bun -- bun src/worker-pull.ts "$@"

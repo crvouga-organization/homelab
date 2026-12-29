@@ -8,6 +8,7 @@ import { pins } from './pins';
 import { projectAction } from './project-action';
 import { notes } from './release-notes';
 import { releaseVersion } from './release-version';
+import { t3Install } from './t3-install';
 import { toolchain } from './toolchain';
 import { worker } from './worker';
 import { BootstrapWorld, common } from './world';
@@ -18,6 +19,7 @@ export const bootstrap = [
   common,
   releaseVersion,
   installer,
+  t3Install,
   toolchain,
   mise,
   worker,

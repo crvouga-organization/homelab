@@ -104,11 +104,19 @@ fi
 }
 tar -xzf "$temp/$asset" -C "$temp"
 mkdir -p "$HOME/.local/bin"
-install -m 0755 "$temp/mise/bin/mise" "$HOME/.local/bin/mise"
+# The new one takes the old one's place once the drive holds it. A power cut
+# can leave a file that was just written empty, and an empty program succeeds
+# without doing anything, each time it is called.
+install -m 0755 "$temp/mise/bin/mise" "$HOME/.local/bin/mise.new"
+if [[ "$os" == Linux ]]; then sync "$HOME/.local/bin/mise.new"; else sync; fi
+mv -f "$HOME/.local/bin/mise.new" "$HOME/.local/bin/mise"
 fi
 export PATH="$HOME/.local/bin:$PATH"
 # Trust the checkout directory, not only its file, so `mise trust --show` there
 # reports trusted.
 mise trust "$checkout"
 mise install --locked bun
+# mise takes any version folder for an installed tool. setup.ts looks at the
+# others.
+[[ -n "$(mise exec --locked bun -- bun --version)" ]] || mise install --locked --force bun
 mise exec --locked bun -- bun bootstrap/setup.ts "$@"

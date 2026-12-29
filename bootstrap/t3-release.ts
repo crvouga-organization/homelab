@@ -28,11 +28,9 @@ export function validateRelease(release: Release): Release {
   return release;
 }
 
-export function installedT3(): Release | undefined {
+export function installedT3(record = releaseFile()): Release | undefined {
   try {
-    return validateRelease(
-      JSON.parse(readFileSync(releaseFile(), 'utf8')) as Release
-    );
+    return validateRelease(JSON.parse(readFileSync(record, 'utf8')) as Release);
   } catch {
     return undefined;
   }

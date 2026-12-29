@@ -241,6 +241,23 @@ Whatever else ends in emergency mode restarts after
 finished by then. The console says so above its prompt. Before a repair that
 takes longer, run `systemctl stop personal-fleet-emergency-reboot.timer` there.
 
+### A power cut during an update
+
+A new file reaches the drive up to a minute after it was written. A power cut
+in between leaves it empty, and an empty program succeeds without a word. So
+an update is written to the drive before anything counts it as installed:
+mise, the tools, T3, the packages and the revision a worker switches to.
+
+What a cut left behind is repaired without anybody:
+
+- While it installs, a bootstrap keeps a note
+  (`~/.local/share/personal/tools/installing.json`) until the drive holds
+  everything. When the next one finds that note and the machine was started
+  again since, it installs those tools again.
+- It asks each tool for its version and installs again what does not say it.
+- The pull bootstraps the worker first when Bun is silent, and once after a
+  converge that ended without a report.
+
 ### Test that a worker comes back after an outage
 
 After an outage a machine waits for its power button, unless its firmware

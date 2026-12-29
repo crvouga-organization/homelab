@@ -67,6 +67,37 @@ Feature: Workers automatically pull the approved deployment from the bucket
       When worker "worker-one" reconciles at "2026-12-01T10:04:00.000Z"
       Then worker "worker-one" reported status "converged" for the current deployment
 
+    Scenario: A converge that stops before it reports has its tools and packages installed again, once
+      A package that a power cut left empty stops the converge of every later
+      revision, and bun links it from its cache without looking at it again.
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
+      And worker "worker-one" has already reconciled at "2026-12-01T10:00:00.000Z"
+      And the manager published revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" with config '{"version":3,"mark":"v1"}'
+      And the packages of worker "worker-one" are damaged
+      And a pull by worker "worker-one" at "2026-12-01T10:02:00.000Z" ended without a report of its converge
+      When worker "worker-one" reconciles at "2026-12-01T10:04:00.000Z"
+      Then the toolchain was installed again
+      And worker "worker-one" reported status "converged" for the current deployment
+
+    Scenario: A converge that still stops with new tools does not have them installed at every try
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
+      And worker "worker-one" has already reconciled at "2026-12-01T10:00:00.000Z"
+      And the manager published revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" with config '{"version":3,"mark":"v1"}'
+      And worker "worker-one" cannot converge
+      And worker "worker-one" failed to converge 2 times in a row, the last at "2026-12-01T10:04:00.000Z"
+      When worker "worker-one" is forced to reconcile at "2026-12-01T10:08:00.000Z"
+      Then the toolchain was not installed again
+
+    Scenario: A revision is the current one once the drives hold what it changed
+      Given a pull bucket and a worker "worker-one"
+      And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'
+      And worker "worker-one" has already reconciled at "2026-12-01T10:00:00.000Z"
+      And the manager published revision "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" with config '{"version":3,"mark":"v1"}'
+      When worker "worker-one" reconciles at "2026-12-01T10:02:00.000Z"
+      Then the drives of the system and the home were asked to hold it while revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" was current
+
     Scenario: A periodic drift check runs once the drift interval elapses
       Given a pull bucket and a worker "worker-one"
       And the manager published revision "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" with config '{"version":3,"mark":"v1"}'

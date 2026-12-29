@@ -6,10 +6,10 @@ import {
   readFileSync,
   readdirSync,
   statSync,
-  writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { replaceFile } from './durable';
 
 const MARKER = '# Managed by homelab bootstrap/setup.ts\n';
 /**
@@ -38,11 +38,13 @@ export function globalConfigDir(): string {
 export function assertManagedConfig(dir: string): void {
   const config = join(dir, 'config.toml');
   const lock = join(dir, 'mise.lock');
+  const text = existsSync(config) ? readFileSync(config, 'utf8') : undefined;
   // Any earlier owner name counts: the marker text identifies the file as
-  // managed, never the repository or path it was published from.
-  const managed =
-    existsSync(config) && MANAGED.test(readFileSync(config, 'utf8'));
-  if ((existsSync(config) && !managed) || (existsSync(lock) && !managed)) {
+  // managed, never the repository or path it was published from. An empty file
+  // holds nothing of anybody's: releases that wrote it in place left one when
+  // the power went.
+  const managed = text === '' || (text !== undefined && MANAGED.test(text));
+  if (!managed && (text !== undefined || existsSync(lock))) {
     throw new Error(
       `Existing mise configuration at ${dir}. Back up and move config.toml and mise.lock, then rerun. Nothing was overwritten.`
     );
@@ -68,7 +70,7 @@ export function publishGlobalConfig(dir: string, root = workspaceRoot): void {
   const path = join(dir, 'config.toml');
   const previous = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
   const config = publishedConfig(root, previous);
-  if (previous !== config) writeFileSync(path, config);
+  if (previous !== config) replaceFile(path, config);
   cpSync(join(root, 'mise.lock'), join(dir, 'mise.lock'), {
     filter: changedFile,
   });

@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicWriteFile } from './atomic-write';
 import { z } from 'zod';
+import { installWorkerPackages } from '../../bootstrap/worker-packages';
 import { idsOf } from '../../bootstrap/worker-renames';
 import { CheckSchema, cleanCheck, MAX_CONVERGENCE_CHECKS } from '../protocol';
 import {
@@ -79,6 +80,8 @@ const pullStatePath = (home: string): string =>
   join(fleetRoot(home), 'pull-state.json');
 const pullFailurePath = (home: string): string =>
   join(fleetRoot(home), 'pull-failure.json');
+const toolchainReadyPath = (home: string): string =>
+  join(fleetRoot(home), 'toolchain-ready');
 const configDir = (home: string): string => join(home, '.config/homelab');
 
 async function readLocalState(home: string): Promise<LocalPullState | null> {
@@ -110,7 +113,7 @@ async function recordFailure(
   home: string,
   deploymentId: string,
   failedAt: Date
-): Promise<void> {
+): Promise<number> {
   const previous = await readLocalFailure(home);
   const failure: LocalPullFailure = {
     version: 1,
@@ -123,6 +126,7 @@ async function recordFailure(
     pullFailurePath(home),
     JSON.stringify(failure, null, 2) + '\n'
   );
+  return failure.attempts;
 }
 
 /** When the deployment that failed here may be tried again, or null when it
@@ -394,15 +398,26 @@ async function switchCurrentAndPrune(
   }
 }
 
+/** Makes a revision the one the next pull starts from. The drives get
+ * everything it changed first: a power cut within a minute could otherwise
+ * leave the worker with empty files it takes for the new revision.
+ */
+async function applyRevision(
+  { home, run }: ReconcileOptions,
+  revision: string
+): Promise<void> {
+  await run(['sync', '--file-system', '/', home], { timeoutMs: 120_000 });
+  await switchCurrentAndPrune(home, revision);
+}
+
 async function ensureToolchain(
   options: ReconcileOptions,
   checkout: string,
   manifest: WorkerDeploymentManifest
 ): Promise<Check | null> {
   const { home, node, run } = options;
-  const root = fleetRoot(home);
-  const readyFile = join(root, 'toolchain-ready');
-  const statusFile = join(root, 'toolchain-status.json');
+  const readyFile = toolchainReadyPath(home);
+  const statusFile = join(fleetRoot(home), 'toolchain-status.json');
   const keyResult = await run(
     [
       'git',
@@ -455,19 +470,10 @@ async function ensureToolchain(
   // Every time, not only without `node_modules`: an install that failed or was
   // interrupted leaves that directory incomplete, and a complete one costs
   // milliseconds and no network.
-  const install = await run(
-    [
-      'mise',
-      'exec',
-      '--locked',
-      'bun',
-      '--',
-      'bun',
-      'install',
-      '--frozen-lockfile',
-    ],
-    { cwd: checkout, timeoutMs: 1_800_000 }
-  );
+  const install = await run(installWorkerPackages(home), {
+    cwd: checkout,
+    timeoutMs: 1_800_000,
+  });
   if (!install.ok) {
     return {
       id: 'worker:pull-sync',
@@ -617,6 +623,21 @@ const CONVERGE_FAILED: Check = {
   },
 };
 
+/** A converge that stopped before it could report may run on damaged tools or
+ * packages, and nothing else looks at those again. So the next try installs
+ * them anew, once for a deployment.
+ */
+async function recordConvergeFailure(
+  { home }: ReconcileOptions,
+  deploymentId: string,
+  failedAt: Date,
+  silent: boolean
+): Promise<void> {
+  const attempts = await recordFailure(home, deploymentId, failedAt);
+  if (silent && attempts === 1)
+    await rm(toolchainReadyPath(home), { force: true });
+}
+
 async function runLocalConverge(
   options: ReconcileOptions,
   checkout: string,
@@ -642,7 +663,8 @@ async function runLocalConverge(
       timeoutMs: 1_800_000,
     }
   );
-  const checks = parseConvergeOutput(converge.stdout) ?? [CONVERGE_FAILED];
+  const evidence = parseConvergeOutput(converge.stdout);
+  const checks = evidence ?? [CONVERGE_FAILED];
   const ok = converge.ok && !checks.some(deploymentBlocking);
   const finishedAt = timing.now();
   const converged = ok
@@ -652,8 +674,8 @@ async function runLocalConverge(
         finishedAt
       )
     : null;
-  if (converged) await switchCurrentAndPrune(options.home, manifest.revision);
-  else await recordFailure(options.home, manifest.id, finishedAt);
+  if (converged) await applyRevision(options, manifest.revision);
+  else await recordConvergeFailure(options, manifest.id, finishedAt, !evidence);
   const firstFail = checks.find(deploymentBlocking);
   const status = buildStatus({
     node: options.node,

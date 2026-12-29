@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -49,6 +50,8 @@ import {
 import type { Check, CommandResult, Runner } from '../../src/types';
 import { succeeded } from '../support/commands';
 
+const FLEET = '.local/share/personal/fleet';
+
 export class PullWorld extends World {
   bucketDir?: string;
   store?: PullStore;
@@ -70,6 +73,10 @@ export class PullWorld extends World {
   serializedWorkerBucket?: string;
   cleanRevisions = new Set<string>();
   installFails = false;
+  packagesDamaged = false;
+  /** Which revision was current each time the drives were asked to hold what
+   * was written, and whose drives. */
+  held: { files: string[]; current: string }[] = [];
   convergeFails = false;
   convergeLoadFails = false;
   schedule?: { kept: string; own: string };
@@ -141,6 +148,15 @@ export class PullWorld extends World {
         if (sub === 'status') return ok('');
       }
       if (command[0] === 'bash' && command[1] === 'bootstrap/bootstrap.sh') {
+        this.packagesDamaged = false;
+        return ok();
+      }
+      if (command[0] === 'sync') {
+        const current = join(this.workerHome!, FLEET, 'current');
+        this.held.push({
+          files: command.slice(1),
+          current: existsSync(current) ? readlinkSync(current) : '',
+        });
         return ok();
       }
       const modules = join(options?.cwd ?? '', 'node_modules');
@@ -154,7 +170,8 @@ export class PullWorld extends World {
         return ok();
       }
       if (command[0] === 'mise' && command.includes('src/node-converge.ts')) {
-        if (this.convergeFails) return { ...ok(), ok: false };
+        if (this.convergeFails || this.packagesDamaged)
+          return { ...ok(), ok: false };
         // Without its dependencies the revision cannot start.
         if (existsSync(modules) && !existsSync(join(modules, 'installed')))
           return { ...ok(), ok: false };
@@ -405,6 +422,48 @@ Given(
       now: () => new Date(iso),
     });
     expect(outcome).toMatchObject({ status: { status: 'failed' } });
+  }
+);
+
+Given('the packages of worker {string} are damaged', (world, id: string) => {
+  world.ensureWorker(id);
+  world.packagesDamaged = true;
+});
+
+Given(
+  'a pull by worker {string} at {string} ended without a report of its converge',
+  async (world, id: string, iso: string) => {
+    const outcome = await reconcileWorker({
+      node: id,
+      home: world.ensureWorker(id),
+      store: world.ensureBucket(),
+      run: world.fakeRunner(),
+      now: () => new Date(iso),
+    });
+    expect(outcome).toMatchObject({
+      status: { failureCode: 'PULL_CONVERGE_FAILED' },
+    });
+    world.commands = [];
+  }
+);
+
+Then(
+  /^the toolchain was (not )?installed again$/,
+  (world, not: string | undefined) => {
+    const again = world.commands.some(
+      ([, script]) => script === 'bootstrap/bootstrap.sh'
+    );
+    expect(again).toBe(!not);
+  }
+);
+
+Then(
+  'the drives of the system and the home were asked to hold it while revision {string} was current',
+  (world, revision: string) => {
+    expect(world.held.at(-1)).toEqual({
+      files: ['--file-system', '/', world.workerHome!],
+      current: `revisions/${revision}`,
+    });
   }
 );
 
