@@ -241,8 +241,16 @@
         TasksMax={{ resourceSafety.agentSlice.userTasksMax }}
     - dest: '/etc/systemd/system/user@{{ development_uid }}.service.d/60-personal-fleet.conf'
       content: |
-        # Managed by personal converge: Ubuntu hands the user manager cpu, memory and pids only, which leaves
-        # the I/O weights of T3 and the agents without effect. The user manager takes it on its next start.
+        # Managed by personal converge. The user manager takes this on its next start.
+        # T3, its agents and the pull live in the home. While its drive is
+        # missing they wait: in the empty directory under the mount T3 would
+        # start without its threads, and stay there once the drive came. Each
+        # run of the pull needs this service, and so tries the mount again.
+        [Unit]
+        RequiresMountsFor={{ development_home }}/.t3/userdata {{ development_home }}/.t3/worktrees
+        WantsMountsFor=/var/tmp
+        # Ubuntu hands the user manager cpu, memory and pids only, which leaves
+        # the I/O weights of T3 and the agents without effect.
         [Service]
         Delegate=cpu io memory pids
         MemoryLow={{ sizing.t3ReservedMiB }}M

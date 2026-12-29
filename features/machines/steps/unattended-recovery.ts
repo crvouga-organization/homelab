@@ -1,6 +1,8 @@
 import { expect } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { parse } from 'yaml';
 import {
   kernelCheck,
   unattendedRecoveryCheck,
@@ -66,6 +68,67 @@ When('the kernel of the worker is checked', async (world) => {
 When('the mounts of the worker are checked', async (world) => {
   world.checks = [await mountsCheck(world.commands.run)];
 });
+
+interface WrittenFile {
+  dest: string;
+  content: string;
+}
+
+const units = new WeakMap<MachinesWorld, WrittenFile[]>();
+
+/** The files a task list writes with their text in place, alone or in a loop. */
+function filesOf(tasks: string): WrittenFile[] {
+  const path = resolve(import.meta.dir, '../../../ansible/ubuntu/tasks', tasks);
+  const text = readFileSync(path, 'utf8')
+    .replaceAll('{{ development_uid }}', '{uid}')
+    .replaceAll('{{ development_home }}', '~');
+  const list = parse(text) as {
+    loop?: unknown;
+    'ansible.builtin.copy'?: Partial<WrittenFile>;
+  }[];
+  return list
+    .flatMap(({ loop, 'ansible.builtin.copy': copy }) =>
+      copy && Array.isArray(loop) ? (loop as Partial<WrittenFile>[]) : [copy]
+    )
+    .filter((file): file is WrittenFile =>
+      Boolean(file?.dest?.startsWith('/etc/systemd/') && file.content)
+    );
+}
+
+Given('the units converge writes on a worker', (world) => {
+  units.set(world, ['resources.yml', 'pull-agent.yml'].flatMap(filesOf));
+});
+
+const USER_SERVICES = 'user@{uid}.service';
+
+/** The values of one setting in the unit whose path ends with `name`, or in
+ * its drop-in. */
+function setting(world: MachinesWorld, name: string, key: string): string[] {
+  const unit = units.get(world)?.find(({ dest }) => dest.includes(`/${name}`));
+  if (!unit) throw new Error(`converge writes no ${name}`);
+  return unit.content
+    .split('\n')
+    .filter((line) => line.startsWith(`${key}=`))
+    .flatMap((line) => line.slice(key.length + 1).split(' '));
+}
+
+Then(
+  'what runs for the user starts once these are mounted:',
+  (world, table: DataTable) => {
+    const needed = setting(world, USER_SERVICES, 'RequiresMountsFor');
+    expect(needed).toEqual([...table.list()]);
+  }
+);
+
+Then(
+  '{string} starts a service that needs what runs for the user',
+  (world, timer: string) => {
+    expect(setting(world, timer, 'OnUnitActiveSec')).not.toEqual([]);
+    const service = timer.replace(/\.timer$/, '.service');
+    expect(setting(world, service, 'Requires')).toContain(USER_SERVICES);
+    expect(setting(world, service, 'After')).toContain(USER_SERVICES);
+  }
+);
 
 Then(
   'the summary of the check contains {string}',

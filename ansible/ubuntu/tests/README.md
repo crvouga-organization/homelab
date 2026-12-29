@@ -117,12 +117,13 @@ The tracked test covers:
   records a time within the declared boot limit, and T3 state is preserved.
 - With `boot` (`boot_fixture.py`), a converged guest that loses what it boots
   from. It boots to SSH with a missing and an unreadable disk in `/etc/fstab`,
-  restarts out of emergency mode unless somebody left it before, and restarts
-  when a start finds no root filesystem. Then its power is cut after each
-  kernel update. One that panics at every start gives way after two
-  starts to the last kernel that came up, and is skipped at the next power
-  cut; the update after it is tried; and one GRUB cannot load gives way in the
-  same start. A stand-in service replaces Tailscale.
+  restarts out of emergency mode unless somebody left it before, starts
+  nothing for the user while the home's own drive is missing and everything
+  once it comes, and restarts when a start finds no root filesystem. Then its
+  power is cut after each kernel update. One that panics at every start gives
+  way after two starts to the last kernel that came up, and is skipped at the
+  next power cut; the update after it is tried; and one GRUB cannot load gives
+  way in the same start. A stand-in service replaces Tailscale.
 - With `FLEET_TEST_DESKTOP=1`, a worker from a Desktop image: the guest
   installs `ubuntu-desktop-minimal` and boots to its display manager with the
   T3 server answering. The baseline then boots it to `multi-user.target`,

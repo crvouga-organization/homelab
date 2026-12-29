@@ -7,6 +7,8 @@ import time
 BOOT_ID = 'cat /proc/sys/kernel/random/boot_id'
 # A filesystem no disk has.
 NOBODY = '00000000-dead-beef-0000-000000000000'
+# The home drive that comes late.
+LATE = '00000000-1a7e-4000-8000-000000000000'
 # There is no tailnet in the guest: a service of that name that runs is all
 # boot-healthy.sh asks for.
 TAILSCALED = '''[Unit]
@@ -96,6 +98,35 @@ sudo systemd-run --quiet --property=IgnoreOnIsolate=yes --property=DefaultDepend
     emergency('systemd-run --quiet --no-block true')
     wait_for(ssh, f'test "$({BOOT_ID})" != {boot}', 300, 'the guest stayed down after emergency mode')
     print(json.dumps({'passed': ['emergency mode restarts the guest, unless somebody left it before']}), flush=True)
+
+
+def test_late_home(ssh, run, wait_for, power_cycle):
+    """The home is on a drive of its own that is not there at boot and comes
+    later. The directory under the mount holds a home as well, the old one."""
+    run(ssh + [f'''set -eu
+mkdir -p ~/.config/systemd/user
+printf '%s\\n' '[Service]' 'ExecStart=/bin/sh -c "cp %h/drive /tmp/late-home; exec sleep infinity"' '[Install]' 'WantedBy=default.target' > ~/.config/systemd/user/late-home.service
+XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user enable late-home.service
+echo old > ~/drive
+sudo truncate --size 4G /srv/home.img
+sudo mkfs.ext4 -q -U {LATE} /srv/home.img
+sudo mount /srv/home.img /mnt
+sudo cp --archive ~/. /mnt
+echo own | sudo tee /mnt/drive >/dev/null
+sudo umount /mnt
+sudo cp /etc/fstab /etc/fstab.kept
+echo "UUID={LATE} $HOME ext4 defaults,nofail,x-systemd.device-timeout=10s 0 2" | sudo tee -a /etc/fstab >/dev/null
+sudo sync'''])
+    power_cycle()
+    wait_for(ssh, 'true', 300, 'a missing home drive kept the guest from SSH')
+    run(ssh + ['! systemctl is-active user@$(id -u).service && ! test -e /tmp/late-home && ! findmnt "$HOME"'])
+    boot = run(ssh + [BOOT_ID]).stdout.strip()
+    run(ssh + ['sudo losetup --find /srv/home.img'])
+    wait_for(ssh, 'grep -qx own /tmp/late-home', 200, 'what runs for the user did not start once the home drive came')
+    assert run(ssh + [BOOT_ID]).stdout.strip() == boot, 'the guest restarted for a home drive that came late'
+    # The next test cuts the power, and the guest is back on its old home.
+    run(ssh + ['sudo mv /etc/fstab.kept /etc/fstab && sudo systemctl daemon-reload && sudo sync'])
+    print(json.dumps({'passed': ['a home drive that comes late: nothing starts for the user before it, and everything after it, without a restart']}), flush=True)
 
 
 def test_lost_root(ssh, run, wait_for, power_cycle):

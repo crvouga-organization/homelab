@@ -230,6 +230,12 @@ a machine healthy, so `worker:mounts` names what is missing. A start that finds
 no root filesystem gives up after about three minutes and tries again, with an
 older kernel after two.
 
+When the home has a drive of its own and that one is missing, T3, its agents
+and the pull wait for it. They do not start in the empty directory under the
+mount. Each run of the pull tries the mount again, so a drive that comes late
+is in use within a few minutes, without a restart. Until then log in over
+Tailscale SSH: `~/.ssh/authorized_keys` is on the missing drive too.
+
 Whatever else ends in emergency mode restarts after
 `unattendedRecovery.emergencyMode.rebootAfterMinutes`, unless the boot is
 finished by then. The console says so above its prompt. Before a repair that
