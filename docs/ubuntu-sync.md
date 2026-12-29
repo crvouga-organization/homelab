@@ -856,8 +856,13 @@ excludes command lines, repository paths and environment values.
   `sample.cpuMaxC` is the hottest valid hwmon CPU reading in Celsius or
   `null` when unavailable. Missing temperature alone does not block work.
 - The worker defers at 20% ten-second memory or I/O `some` PSI on the host
-  or any ancestor, 20% cgroup CPU `full` or 95% host CPU `some`. Ordinary
-  CPU contention can leave some threads waiting while others make progress.
+  or any ancestor, or 95% host CPU `some`. Ordinary CPU contention can leave
+  some threads waiting while others make progress.
+- A warm worker holds its agents at a CPU limit, for hours if need be. While
+  another job runs, a job under that limit defers when the agents stall at it
+  for 20% of ten seconds (`cgroupPSI.cpu`, CPU `full` of the ancestor with the
+  limit). A single job always gets its turn, and a job elsewhere, such as in
+  an SSH session, does not have the limit at all.
   I/O also defers when the same scope has at least 20% over 60 seconds
   and at least half that threshold over ten seconds. This holds back new
   jobs through brief dips and lets them resume once recent stalls subside.

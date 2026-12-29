@@ -135,13 +135,15 @@ def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup'), hwmon=Path('/sys/c
         quota, period = (unit / 'cpu.max').read_text().split()
         if quota != 'max':
             cpus = min(cpus, int(quota) // int(period))
+            # Everything stops together at a limit. Without one of its own, a
+            # cgroup only repeats the stall of a neighbour of this job that
+            # has one, such as the agents while the worker cools them. Its
+            # "some" is no reason: in a busy build a thread always waits.
+            group['cpu'] = max(group['cpu'], psi(unit / 'cpu.pressure', 'full')[0])
         io = psi(unit / 'io.pressure', windows=('avg10', 'avg60'))
         group_io.append(io)
         group['io'] = max(group['io'], io[0])
-        for key in ('cpu', 'memory'):
-            # Busy builds routinely have a runnable thread waiting for CPU.
-            kind = 'full' if key == 'cpu' else 'some'
-            group[key] = max(group[key], psi(unit / (key + '.pressure'), kind)[0])
+        group['memory'] = max(group['memory'], psi(unit / 'memory.pressure')[0])
         unit = unit.parent
     return dict(longevity=longevity_status(), totalMiB=total,
                 diskSizeMiB=disk.f_blocks * disk.f_frsize // MIB, cpuMaxC=cpu_temperature(hwmon), hostMiB=memory, cpus=cpus,
@@ -208,7 +210,9 @@ def report(policy, sample, jobs, demand):
     for source in ('hostPSI', 'cgroupPSI'):
         for key, value in sample[source].items():
             limit = 'hostCpuPercent' if (source, key) == ('hostPSI', 'cpu') else 'pressurePercent'
-            if value >= policy[limit]:
+            # A warm worker can hold its agents at their CPU limit for hours.
+            # A single job still gets its turn there.
+            if value >= policy[limit] and ((source, key) != ('cgroupPSI', 'cpu') or running):
                 reasons.append(source + '.' + key)
     # Keep both windows from the same scope. A stale minute average alone
     # must not block an idle worker after a burst.
