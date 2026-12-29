@@ -32,8 +32,11 @@
           - ansible_facts.getent_passwd[development_user][1] | int == development_uid | int
           - ansible_facts.getent_passwd[development_user][4] == development_home
       tags: [always]
+    # The first update of a new machine brings more than a hundred packages.
     - name: Recover or refuse a broken package database
       ansible.builtin.import_tasks: tasks/dpkg.yml
+      vars:
+        apt_idle_seconds: '{{ aptIdleSeconds }}'
     - name: Remove what this worker no longer needs of a UPS
       ansible.builtin.import_tasks: tasks/ups-off.yml
     # Memory and disk safety must land even when the disk is nearly full.

@@ -315,6 +315,34 @@ service start drives
     print('A recorded fault failed the service of its kind until the record was gone', flush=True)
 
 
+def test_package_lock(ssh):
+    """An installation of somebody else is waited for, and named when it does
+    not end. Ubuntu's own first update of a new machine takes many minutes."""
+    play = [{'hosts': 'localhost', 'connection': 'local', 'become': True, 'vars_files': ['policy.json'],
+             'tasks': [{'import_tasks': 'tasks/dpkg.yml'}]}]
+    run(ssh + ['cat > baseline/dpkg.yml'], input=json.dumps(play))
+    run(ssh + ["""set -eu
+installs() {
+  sudo systemd-run --quiet --collect --unit=installs python3 -c 'import fcntl, sys, time
+lock = open("/var/lib/dpkg/lock-frontend", "a")
+fcntl.lockf(lock, fcntl.LOCK_EX)
+time.sleep(int(sys.argv[1]))' "$1"
+  until grep -q ":$(stat -c %i /var/lib/dpkg/lock-frontend) " /proc/locks; do sleep 0.1; done
+}
+cd baseline
+installs 8
+ansible-playbook dpkg.yml --extra-vars apt_idle_seconds=60
+if systemctl is-active --quiet installs.service; then exit 1; fi
+installs 60
+if ansible-playbook dpkg.yml --extra-vars apt_idle_seconds=5 > ../stopped; then exit 1; fi
+systemctl is-active --quiet installs.service
+grep -q 'APT_LOCK_CONTENDED; packages are still being installed' ../stopped
+sudo systemctl stop installs.service
+rm dpkg.yml ../stopped
+"""])
+    print('An installation of somebody else was waited for, and named when it did not end', flush=True)
+
+
 def test_reapply(ssh, command):
     """What applying the baseline again does: migrate, change nothing, repair."""
     # Simulate an installed old policy and both persistent and runtime
@@ -469,6 +497,8 @@ test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
         test_pull_user_bus(ssh)
         test_fault_services(ssh)
         check_admission(ssh)
+        if RUNTIME:
+            test_package_lock(ssh)
         if DESKTOP and not SOAK_SECONDS:
             setup = run(ssh + [fixture_setup])
             (ROOT / 'fixture-before-reboot.log').write_text(setup.stdout + setup.stderr)

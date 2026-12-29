@@ -97,9 +97,9 @@ There are 645 codes; 161 need a person.
 
 - `APT_DISK_FULL`: apt disk full.
 - `APT_DNS_UNAVAILABLE`: apt dns unavailable.
-- `APT_LOCK_CONTENDED`: apt lock contended.
+- `APT_LOCK_CONTENDED`: somebody else was installing packages for longer than a converge waits, most often Ubuntu itself: the first update of a new machine takes many minutes. It is never killed. Let it finish, then run `homelab converge` again. A worker that pulls tries again by itself.
 - `APT_REPOSITORY_UNAVAILABLE`: apt repository unavailable.
-- `APT_STATE_BROKEN`: apt state broken. **Needs a person.**
+- `APT_STATE_BROKEN`: a package installation was cut off, and `dpkg --configure -a` could not finish it. Repair the packages that `sudo dpkg --audit` names on the worker, then run `homelab converge`. **Needs a person.**
 - `DPKG_INTERRUPTED`: dpkg interrupted. **Needs a person.**
 - `DISK_TARGET_UNMET`: the collector finished above its disk-use target. Inspect protected data and available capacity.
 - `APT_UPDATE_TIMEOUT`: the worker reached the update deadline while refreshing package indexes. Check archive connectivity and contention before retrying.
@@ -179,7 +179,7 @@ There are 645 codes; 161 need a person.
 - `SWAP_MISSING`: swap missing.
 - `TMP_QUOTA_EXHAUSTED`: tmp quota exhausted.
 - `UBUNTU_BASELINE_TIMEOUT`: the Ubuntu baseline reached its thirty-minute installation deadline. Inspect snapshot connectivity and package-manager activity before retrying converge. The earlier fifteen-minute budget could expire during cold snapshot downloads.
-- `UBUNTU_BASELINE_INCOMPLETE`: ubuntu baseline incomplete.
+- `UBUNTU_BASELINE_INCOMPLETE`: the Ubuntu baseline stopped before its end on something it has no code for. Run `homelab converge` again; when it repeats, apply `ansible/ubuntu/baseline.yml` of the approved revision on the worker to see the task that stops.
 - `UBUNTU_BASELINE_MISMATCH`: ubuntu baseline mismatch. **Needs a person.**
 - `UBUNTU_LINGER_REQUIRED`: ubuntu linger required.
 - `UBUNTU_MAINTENANCE_REBOOT_PENDING`: ubuntu maintenance reboot pending.

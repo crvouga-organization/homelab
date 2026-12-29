@@ -1,22 +1,29 @@
 ---
 # A package database left inconsistent by an interrupted run is repaired
 # before any package task runs, or stops the play with APT_STATE_BROKEN.
+# apt_idle_seconds is how long an installation of somebody else may take.
 - name: Wait for legitimate package transactions before inspecting dpkg
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/python3
-      - '-c'
-      - |
-        import fcntl
-        files = [open(path, 'a') for path in ['/var/lib/dpkg/lock-frontend', '/var/lib/dpkg/lock']]
-        for handle in files:
-            fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-  register: apt_idle
-  changed_when: false
-  check_mode: false
-  retries: 24
-  delay: 5
-  until: apt_idle.rc == 0
+  block:
+    - name: Wait until nobody holds the package locks
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - '-c'
+          - |
+            import fcntl
+            files = [open(path, 'a') for path in ['/var/lib/dpkg/lock-frontend', '/var/lib/dpkg/lock']]
+            for handle in files:
+                fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      register: apt_idle
+      changed_when: false
+      check_mode: false
+      retries: '{{ apt_idle_seconds | int // 5 }}'
+      delay: 5
+      until: apt_idle.rc == 0
+  rescue:
+    - name: Report a package installation that did not end
+      ansible.builtin.fail:
+        msg: APT_LOCK_CONTENDED; packages are still being installed, by Ubuntu's own updates or by somebody else. Let it finish, then rerun converge. Never remove package lock files.
 - name: Inspect package database consistency
   ansible.builtin.command: dpkg --audit
   changed_when: false

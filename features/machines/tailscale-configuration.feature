@@ -26,6 +26,7 @@ Feature: A worker's Tailscale is reported by the code its play stopped on
       | code                            | remedy                                   |
       | TAILSCALE_UPGRADE_PENDING       | homelab converge --maintenance-reboot |
       | TAILSCALE_SOURCE_OWNER_CONFLICT | /etc/apt/sources.list.d/tailscale.list   |
+      | APT_LOCK_CONTENDED              | Let it finish                            |
 
   Scenario Outline: A play that stopped on no code of its own, on a worker <state>, reports <code>
     The login assertion hides its output, so the worker is asked instead.
