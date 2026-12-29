@@ -147,8 +147,13 @@ class Reading(unittest.TestCase):
 
 class Pause(unittest.TestCase):
     """What a run does to the services of the worker."""
-    ACTIVE = ['docker.service', 'docker.socket', 'homelab-ups.timer', 'homelab-worker-pull.timer', 'user@1000.service']
-    STOPPED = [name for name in ACTIVE if name != 'homelab-ups.timer']
+    ACTIVE = ['agent-limits.path', 'docker.service', 'docker.socket', 'homelab-ups.timer', 'homelab-worker-pull.timer',
+              'rollback.timer', 'site-check.service', 'site.service', 'ssh.service', 'user@1000.service']
+    GOES_ON = ['homelab-ups.timer', 'rollback.timer', 'ssh.service']
+    STOPPED = sorted({*ACTIVE} - {*GOES_ON})
+    # What systemd stops with another unit, and does not start with it.
+    NEEDS = {'agent-limits.path': 'user@1000.service', 'site.service': 'docker.service', 'site-check.service': 'site.service',
+             'docker.service': 'docker.socket', 'broken.service': 'docker.service'}
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -160,22 +165,27 @@ class Pause(unittest.TestCase):
         self.log.touch()
         self.activate(*self.ACTIVE)
         self.now = 1000
-        # A systemd of files: it lists, stops and starts the units in `active`.
+        # A systemd of files: it lists, shows, stops and starts the units in `active`.
         self.executable('systemctl', f'''#!{sys.executable}
+from fnmatch import fnmatch
 import sys
 from pathlib import Path
-root = Path({str(self.root)!r})
+root, needs = Path({str(self.root)!r}), {self.NEEDS!r}
 active, (verb, *names) = root / 'active', sys.argv[1:]
-units = active.read_text().split()
-if (root / 'silent').exists():
+units, names = active.read_text().split(), [name for name in names if not name.startswith('--')]
+if (root / 'silent').exists() and verb in (root / 'silent').read_text():
     sys.exit(1)
 if verb == 'list-units':
-    print(''.join(f'{{unit}} loaded active running Some words\\n' for unit in units), end='')
+    print(''.join(f'{{unit}} loaded active running Some words\\n' for unit in units if any(fnmatch(unit, name) for name in names)), end='')
+elif verb == 'show':
+    print('\\n\\n'.join(f'Id={{name}}\\nRequiredBy={{" ".join(unit for unit in needs if needs[unit] == name)}}\\nBoundBy=\\nConsistsOf=\\n'
+                        f'Transient={{"yes" if name == "rollback.timer" else "no"}}' for name in names))
 else:
-    names = [name for name in names if not name.startswith('--')]
     with (root / 'log').open('a') as log:
-        log.write(' '.join([verb, *names]) + '\\n')
-    active.write_text('\\n'.join(sorted({{*units, *names}} if verb == 'start' else {{*units}} - {{*names}})))
+        log.write(' '.join([verb, *sorted(names)]) + '\\n')
+    for name in names:
+        units = [*units, name] if verb == 'start' else [unit for unit in units if name not in (unit, needs.get(unit))]
+    active.write_text('\\n'.join(sorted({{*units}})))
 ''')
         self.executable('runuser', f'#!/bin/sh\necho "save the work of $2" >> "{self.log}"\n')
         path = patch.dict(os.environ, {'PATH': f'{self.root}:/usr/bin:/bin'})
@@ -210,7 +220,7 @@ else:
     def test_a_pause_stops_all_but_its_own_timer_and_gives_everything_back(self):
         self.pause()
         self.assertEqual(self.did(), ['save the work of developer', 'stop ' + ' '.join(self.STOPPED)])
-        self.assertEqual(self.active.read_text().split(), ['homelab-ups.timer'])
+        self.assertEqual(self.active.read_text().split(), self.GOES_ON)
         self.run_once(LOW)
         self.assertEqual(len(self.did()), 2, 'nothing is left to stop')
         self.run_once(MAINS)
@@ -221,42 +231,56 @@ else:
 
     def test_what_a_login_starts_during_a_pause_stops_again(self):
         self.pause()
-        self.activate('homelab-ups.timer', 'user@1000.service', 'user@0.service')
+        self.activate(*self.GOES_ON, 'user@1000.service', 'user@0.service')
         self.run_once(LOW)
-        self.assertEqual(self.did()[-1], 'stop user@1000.service user@0.service')
+        self.assertEqual(self.did()[-1], 'stop user@0.service user@1000.service')
         self.run_once(MAINS)
         self.run_once(MAINS, 5 * MINUTE)
         self.assertNotIn('user@0.service', self.active.read_text(), 'only what worked before the pause goes on')
 
-    def test_a_package_install_ends_before_the_work_stops(self):
-        # Locks of one process never conflict: another one holds it.
+    def install_packages(self):
+        """Locks of one process never conflict: another one holds this."""
         apt = subprocess.Popen([sys.executable, '-c', 'import fcntl, sys\nlock = open(sys.argv[1], "w")\n'
                                 'fcntl.lockf(lock, fcntl.LOCK_EX)\nprint(flush=True)\nsys.stdin.read()', str(self.lock)],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        with apt:
-            apt.stdout.readline()
+        apt.stdout.readline()
+        return apt
+
+    def test_a_package_install_ends_before_the_work_stops(self):
+        with self.install_packages() as apt:
             self.run_once(LOW)
             self.assertEqual(self.run_once(LOW, 30), ['paused', 'waiting'])
             self.assertEqual(self.active.read_text().split(), self.ACTIVE)
             apt.stdin.close()
         self.assertEqual(self.run_once(LOW), [])
-        self.assertEqual(self.active.read_text().split(), ['homelab-ups.timer'])
+        self.assertEqual(self.active.read_text().split(), self.GOES_ON)
+
+    def test_a_package_install_that_hangs_does_not_use_up_the_battery(self):
+        with self.install_packages():
+            self.pause()
+            self.assertEqual(self.run_once(LOW, LIMITS['installMinutes'] * MINUTE - 1), ['waiting'])
+            self.assertEqual(self.run_once(LOW, 1), [])
+            self.assertEqual(self.active.read_text().split(), self.GOES_ON)
 
     def test_no_pause_without_knowing_what_to_start_again(self):
-        self.run_once(LOW)
-        (self.root / 'silent').touch()
-        self.assertEqual(self.run_once(LOW, 30), ['failed'])
-        self.assertEqual(self.did(), [])
-        (self.root / 'silent').unlink()
-        self.assertEqual(self.run_once(LOW), ['paused'])
-        self.assertEqual(self.active.read_text().split(), ['homelab-ups.timer'])
+        for question in ['list-units', 'show']:
+            with self.subTest(question=question):
+                self.activate(*self.ACTIVE)
+                self.run_once(LOW)
+                (self.root / 'silent').write_text(question)
+                self.assertEqual(self.run_once(LOW, 30), ['failed'])
+                self.assertEqual(self.active.read_text().split(), self.ACTIVE)
+                (self.root / 'silent').unlink()
+                self.assertEqual(self.run_once(LOW), ['paused'])
+                self.assertEqual(self.active.read_text().split(), self.GOES_ON)
+                self.status.unlink()
 
     def test_a_pause_that_was_cut_short_is_finished(self):
         with patch.object(ups, 'stop_work', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.pause()
         self.assertEqual(self.active.read_text().split(), self.ACTIVE)
         self.run_once(LOW)
-        self.assertEqual(self.active.read_text().split(), ['homelab-ups.timer'])
+        self.assertEqual(self.active.read_text().split(), self.GOES_ON)
         self.run_once(MAINS)
         self.run_once(MAINS, 5 * MINUTE)
         self.assertEqual(self.active.read_text().split(), self.ACTIVE)

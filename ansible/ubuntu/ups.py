@@ -9,7 +9,7 @@ stays off until somebody presses its button. The worker stops what works and
 writes instead: the agents, the CI jobs, the containers and every timer. An
 idle machine draws less, so the battery lasts longer, and one that does run
 empty cuts a machine with nothing left to lose. A package that is being
-installed is let finish first: cut short, it could stay half installed.
+installed gets some minutes to finish: cut short, it could stay half installed.
 
 Each worker decides for itself from what the UPS says. One without a cable to
 it asks the worker that has one. A pause ends when the UPS has been on the
@@ -116,13 +116,33 @@ def call(*command, seconds):
     return None
 
 
-def working():
-    """What a pause stops and works now, or None when systemd does not say."""
+def active(*names):
+    """Which of these units work now, or None when systemd does not say."""
     listed = call('systemctl', 'list-units', '--plain', '--no-legend',
-                  '--state=active,activating,reloading', *WORK, seconds=20)
-    if listed is None:
-        return None
-    return [line.split()[0] for line in listed.splitlines() if line.strip() and line.split()[0] != OWN]
+                  '--state=active,activating,reloading', *names, seconds=20)
+    return listed if listed is None else [line.split()[0] for line in listed.splitlines() if line.strip()]
+
+
+def working():
+    """What a pause stops and works now, or None when systemd does not say.
+
+    What requires one of these stops with it, and does not start with it again,
+    so it belongs to them. A transient unit, such as the timer of a rollback, is
+    gone once it stopped, so it goes on."""
+    units, names = [], active(*WORK)
+    while names:
+        shown = call('systemctl', 'show', '--property=Id,Transient,RequiredBy,BoundBy,ConsistsOf', *names, seconds=20)
+        if shown is None:
+            return None
+        along = []
+        for block in shown.strip().split('\n\n'):
+            unit = dict(line.split('=', 1) for line in block.splitlines())
+            if unit['Id'] != OWN and unit['Transient'] != 'yes':
+                units.append(unit['Id'])
+                along += f"{unit['RequiredBy']} {unit['BoundBy']} {unit['ConsistsOf']}".split()
+        along = sorted({*along} - {*units})
+        names = active(*along) if along else []
+    return names if names is None else units
 
 
 def installing(path):
@@ -137,10 +157,10 @@ def installing(path):
     return False
 
 
-def stop_work(given):
+def stop_work(given, since):
     """Runs again while the pause lasts: a login or an update that was under
     way starts some of it anew."""
-    if installing(given.dpkg_lock):
+    if since < given.limits['installMinutes'] * 60 and installing(given.dpkg_lock):
         return say('waiting', reason='packages are being installed')
     busy = working()
     if busy:
@@ -201,7 +221,7 @@ def main():
         call('runuser', '-u', given.user, '--', 'env', f'XDG_RUNTIME_DIR=/run/user/{given.uid}',
              'systemctl', '--user', 'start', 'personal-worker-wip-guard.service', seconds=30)
     if paused:
-        stop_work(given)
+        stop_work(given, now - state['paused'].get('since', now))
 
 
 if __name__ == '__main__':

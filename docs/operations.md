@@ -349,7 +349,8 @@ less than `pauseMinutes`, or when the UPS says so. A worker also pauses when a
 UPS it last saw on its battery stops answering, because the network may have
 lost power first. No pause outlasts a battery: it ends after `unseenMinutes`
 without an answer, and after `distrustHours` in which the UPS claims to run on
-its battery.
+its battery. A package installation that is under way gets `installMinutes` to
+finish before the work stops.
 
 To work during a pause, run `sudo systemctl stop homelab-ups.timer` on the
 worker and start what you need. The next converge starts the guard again.

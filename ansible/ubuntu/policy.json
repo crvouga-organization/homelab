@@ -649,6 +649,7 @@
       "settleSeconds": 30,
       "pausePercent": 50,
       "pauseMinutes": 10,
+      "installMinutes": 5,
       "resumeMinutes": 5,
       "unseenMinutes": 60,
       "distrustHours": 24

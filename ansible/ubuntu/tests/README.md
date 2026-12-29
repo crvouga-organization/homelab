@@ -134,10 +134,11 @@ The tracked test covers:
 - With `boot`, before that (`ups_fixture.py`), a worker on a UPS, which NUT's own
   driver simulates. A second converge changes nothing while no UPS is plugged
   in. A low battery stops the user's services, Docker, a CI job and every timer
-  but the guard's own, SSH goes on, and all of it starts again although the
-  mains come back while the job still stops. A battery that then runs empty
-  leaves a guest that starts with all of its work. Without a UPS in the
-  declaration nothing of it stays.
+  but the guard's own and a one-time timer, while SSH goes on. All of it starts
+  again, with the unit that systemd stops along with the user's services,
+  although the mains come back while the job still stops. A battery that then
+  runs empty leaves a guest that starts with all of its work. Without a UPS in
+  the declaration nothing of it stays.
 - With `FLEET_TEST_DESKTOP=1`, a worker from a Desktop image: the guest
   installs `ubuntu-desktop-minimal` and boots to its display manager with the
   T3 server answering. The baseline then boots it to `multi-user.target`,

@@ -20,13 +20,13 @@ ExecStop=/usr/bin/sleep 20
 [Install]
 WantedBy=multi-user.target
 '''
-# `missing` names what worked before the first outage and does not now.
+# `work` names what a pause stops, `missing` what worked before the first outage
+# and does not now.
 SHELL = '''set -eu
-work() {
-  systemctl list-units --plain --no-legend --state=active '*.timer' 'homelab-actions-runner@*' 'user@*' 'docker.*' |
-    cut -d' ' -f1 | grep -vx homelab-ups.timer | sort
-}
-missing() { comm -23 ups-before <(work); }
+units() { systemctl list-units --plain --no-legend --state=active "$@" | cut -d' ' -f1 | sort; }
+work() { units '*.timer' 'homelab-actions-runner@*' 'user@*' 'docker.*' | grep -vxE '(homelab-ups|rollback).timer' || true; }
+before() { units '*.timer' '*.path' 'homelab-actions-runner@*' 'user@*' 'docker.*'; }
+missing() { comm -23 ups-before <(before); }
 says() { printf '%s\\n' "ups.status: $1" "battery.charge: $2" | sudo tee /etc/nut/simulated.dev >/dev/null; }
 within() {
   for _ in $(seq "$1"); do
@@ -68,14 +68,16 @@ def test_ups(ssh, run, wait_for, power_cycle):
 sudo sed -i -e 's/driver = .*/driver = dummy-ups/' -e 's/port = .*/port = simulated.dev/' /etc/nut/ups.conf
 sudo systemctl restart nut-driver@ups.service nut-server.service
 within 60 'grep -q OL /run/homelab-ups/status.json'
-work > ups-before
-for unit in docker.service docker.socket homelab-actions-runner@slow.service homelab-worker-pull.timer user@1000.service; do
+before > ups-before
+for unit in docker.service docker.socket homelab-actions-runner@slow.service homelab-worker-pull.timer personal-fleet-agent-limits.path user@1000.service; do
   grep -qx "$unit" ups-before
 done
+sudo systemd-run --quiet --unit=rollback --on-active=1h true
 says OB 40
 within 90 'test "$(systemctl is-active homelab-actions-runner@slow.service)" = deactivating'
 says OL 40
 within 60 'test -z "$(work)"'
+systemctl is-active --quiet rollback.timer
 within 180 'test -z "$(missing)"'
 ''')
     assert report()['state'] == {}, 'the work goes on and the pause is still recorded'
