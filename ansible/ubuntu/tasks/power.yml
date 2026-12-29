@@ -688,7 +688,9 @@
     - unit: emergency.service.d/60-personal-fleet.conf
       content: |-
         [Service]
-        ExecStartPre=-/usr/bin/echo "This worker restarts in {{ unattendedRecovery.emergencyMode.rebootAfterMinutes }} minutes. To stay here: systemctl stop {{ unattendedRecovery.emergencyMode.timer }}"
+        # Whoever prints here owns the console. A serial line that is not done
+        # when it exits drops the rest, so it stays for a second.
+        ExecStartPre=-/usr/bin/sh -c 'echo "This worker restarts in {{ unattendedRecovery.emergencyMode.rebootAfterMinutes }} minutes. To stay here: systemctl stop {{ unattendedRecovery.emergencyMode.timer }}"; sleep 1'
   loop_control:
     label: '{{ item.unit }}'
   register: emergency_restart
