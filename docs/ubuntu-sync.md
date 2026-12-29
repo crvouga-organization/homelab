@@ -202,10 +202,39 @@ individual processes that were already running there before settlement and
 checks ownership again before escalating to SIGKILL. It skips provider daemons
 and leaves processes running when it cannot establish ownership.
 
+A session over SSH gets as much memory and swap as all agents together, and
+so does Docker: its engine, its containers and its builds share
+`user-docker.slice`. At that limit the kernel ends a process of the job.
+Without it a runaway job would first fill all memory and swap, and slow
+everything else down for as long. The system services keep 512 MiB of memory
+while other work gives some back. SSH and Tailscale each claim 128 MiB of it.
+
+One container gets at most 70% of the memory
+(`resourceSafety.containerMemoryMax`), so it meets its own limit before it
+takes the memory of the others. A limit given with `docker run --memory`
+stays. A build has no limit of its own. The engine keeps 256 MiB
+(`dockerReservedMiB`): a job that fills the slice would otherwise push out the
+engine's program as fast as the engine reads it in again, and stall it for
+minutes before the kernel ends the job.
+
+Converge adds the slice to `/etc/docker/daemon.json` as `cgroup-parent`, unless
+the file names another one, and leaves the other settings there alone. A build
+runs beside the engine, so the engine is in the slice too. It moves there when
+it starts. Converge restarts it for that once, when it runs no container and
+no build.
+
 The pressure service has read-only access to cgroups. It samples host memory
 and I/O stalls and the agent slice's CPU stalls. Sustained pressure sets a
 marker for T3 recovery and logs the largest memory consumer. It cannot stop
 a workload. The disk guard and systemd-oomd remain separate.
+
+The same service decides whom the kernel ends when memory runs out, by the
+`oom_score_adj` of a process. T3 has 100 and its agents have 300. SSH,
+Tailscale and the Docker engine have -1000, so that they always stay, and what
+they start inherits that. Within five seconds the service gives a job from
+SSH, a container and a build the 300 of an agent
+(`resourceSafety.jobOomScoreAdjust`). Another score a process outside Docker
+was given stays.
 
 The same service samples CPU sensors every five seconds. The
 `resourceSafety.pressureGuard.cooling` policy in `ansible/ubuntu/policy.json`

@@ -300,6 +300,11 @@
   },
   "resourceSafety": {
     "userMemoryMax": "90%",
+    "systemReservedMiB": 512,
+    "remoteAccessReservedMiB": 128,
+    "dockerReservedMiB": 256,
+    "containerMemoryMax": "70%",
+    "jobOomScoreAdjust": 300,
     "agentMemoryMax": "30%",
     "agentMemoryHighTiers": [
       { "fromMemoryMiB": 0, "percent": 22 },

@@ -1,16 +1,30 @@
 ---
-- name: Rotate container logs by default (new containers, after the next Docker restart)
+- name: Read the settings the Docker engine has
+  ansible.builtin.slurp:
+    src: /etc/docker/daemon.json
+  # Without the file it has none.
+  failed_when: false
+  register: docker_settings
+# Docker starts containers beside SSH and Tailscale, outside every limit of the
+# work on a worker. In this slice they share its limits (tasks/resources.yml).
+# What the file already says stays. A power cut can leave it empty.
+- name: Rotate container logs and start containers in the slice of the Docker engine
+  vars:
+    docker_text: "{{ docker_settings.content | default('') | b64decode }}"
+    docker_has: "{{ (docker_text | from_json) if docker_text is match('(?s)\\s*\\{.*\\}\\s*$') else docker_rotation }}"
+    docker_rotation:
+      log-driver: json-file
+      log-opts:
+        max-size: '{{ resourceSafety.dockerLogMaxSize }}'
+        max-file: '{{ resourceSafety.dockerLogMaxFiles }}'
+    # Only the systemd driver, which is the default, knows slices.
+    docker_slice: "{{ {} if 'native.cgroupdriver=cgroupfs' in docker_has['exec-opts'] | default([]) else {'cgroup-parent': 'user-docker.slice'} }}"
   ansible.builtin.copy:
     dest: /etc/docker/daemon.json
-    force: false
     owner: root
     group: root
     mode: '0644'
-    content: |
-      {
-        "log-driver": "json-file",
-        "log-opts": { "max-size": "{{ resourceSafety.dockerLogMaxSize }}", "max-file": "{{ resourceSafety.dockerLogMaxFiles }}" }
-      }
+    content: "{{ docker_slice | combine(docker_has) | to_nice_json }}\n"
     validate: dockerd --validate --config-file %s
 - name: Start the native Docker engine without restarting existing workloads
   ansible.builtin.systemd_service:

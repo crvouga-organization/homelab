@@ -63,3 +63,27 @@ Feature: The worker reports pressure without stopping active work
   Scenario: Without sustained pressure nothing is named
     When the guard samples host I/O PSI "0,0,0,0,0" every 10 seconds with threshold 50, duration 30 and cooldown 120
     Then it names no largest consumer
+
+  Scenario: Out of memory, the kernel ends a job from SSH or Docker before T3
+    It ends the process with the highest score first, which grows with the
+    memory it holds. T3 begins at 100, its agents at 300. SSH, Tailscale and
+    the Docker engine are never ended, and neither is what they start. The
+    engine itself and a score another process was given stay as they are.
+    Given these processes run in the slice of user work:
+      | process                 | unit                                                 | score |
+      | a build over SSH        | user-1000.slice/session-12.scope                     | -1000 |
+      | what it left running    | user-1000.slice/user@.service/app.slice/run-7.scope  | -1000 |
+      | the service manager     | user-1000.slice/user@.service/init.scope             | -900  |
+      | T3                      | user-1000.slice/user@.service/t3code.service         | 100   |
+      | a console login         | user-1000.slice/session-3.scope                      | 0     |
+      | a container             | user-docker.slice/docker-1f.scope                    | 0     |
+      | a step of docker build  | user-docker.slice/user-docker.slice:docker:2e        | -1000 |
+      | a container, last to go | user-docker.slice/docker-3d.scope                    | 1000  |
+      | the Docker engine       | user-docker.slice/docker.service                     | -1000 |
+    When the pressure guard ranks the jobs on the worker
+    Then only these processes have a new score:
+      | process                | score |
+      | a build over SSH       | 300   |
+      | what it left running   | 300   |
+      | a container            | 300   |
+      | a step of docker build | 300   |

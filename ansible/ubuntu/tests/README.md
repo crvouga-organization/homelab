@@ -115,6 +115,12 @@ The tracked test covers:
   server's state database. After an unclean power cycle on the same disk,
   the loopback API answers on a new boot, the production readiness probe
   records a time within the declared boot limit, and T3 state is preserved.
+- With `runtime` (`job_fixture.py`), jobs no agent started. The kernel ends one
+  over SSH that outgrows its limit, and its session goes on. A container and a
+  step of `docker build` run in the slice of the Docker engine, with the score
+  of an agent. A container has its own limit, or the one it was given, also
+  after systemd reloads. Five in a row outgrow the slice and end, while the
+  engine and T3 keep their PIDs.
 - With `boot` (`boot_fixture.py`), a converged guest that loses what it boots
   from. It boots to SSH with a missing and an unreadable disk in `/etc/fstab`,
   goes on from the last time it knew when its clock starts in 1970,

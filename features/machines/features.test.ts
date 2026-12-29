@@ -4,6 +4,7 @@ import { MachinesWorld, machines } from './steps/world';
 import './steps/account-password';
 import './steps/agent-limits';
 import './steps/ansible';
+import './steps/docker-engine';
 import './steps/launchd';
 import './steps/manager';
 import './steps/legacy-monitoring';

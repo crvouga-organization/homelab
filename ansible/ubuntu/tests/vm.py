@@ -14,6 +14,7 @@ import re
 import urllib.request
 
 import boot_fixture
+import job_fixture
 import soak_fixture
 from vm_fixture import memory_fixture_ready, validate_fixture_paths
 
@@ -477,6 +478,8 @@ test "$(systemctl show ssh.service -p RestartMaxDelayUSec --value)" = 1min
             test_soak(ssh, SERVER)
             return
         test_agent_pressure(ssh)
+        policy = json.loads(Path('/workspace/ansible/ubuntu/policy.json').read_text())['resourceSafety']
+        job_fixture.test_jobs(ssh, run, policy, lambda: main_pid(ssh, SERVER))
         test_agent(ssh)
         reboot(ssh)
         # Exercise the boot-time watch even if T3 hasn't written an override

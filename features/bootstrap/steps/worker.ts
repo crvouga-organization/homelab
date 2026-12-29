@@ -769,6 +769,62 @@ Then('the sustained pressure marker is {word}', (world, status: string) => {
   ).toBe(status);
 });
 
+const ranking = part((world) => ({
+  root: world.directory('job-ranking-'),
+  processes: [] as { process: string; score: string }[],
+}));
+const scoreFile = (world: BootstrapWorld, index: number): string =>
+  join(ranking(world).root, 'proc', String(index + 1), 'oom_score_adj');
+
+Given(
+  'these processes run in the slice of user work:',
+  (world, table: DataTable) => {
+    const state = ranking(world);
+    state.processes = table.hashes() as typeof state.processes;
+    for (const [index, { unit, score }] of table.hashes().entries()) {
+      const group = join(state.root, 'user.slice', unit!);
+      mkdirSync(group, { recursive: true });
+      writeFileSync(join(group, 'cgroup.procs'), `${index + 1}\n`);
+      mkdirSync(dirname(scoreFile(world, index)), { recursive: true });
+      writeFileSync(scoreFile(world, index), `${score}\n`);
+    }
+  }
+);
+
+When('the pressure guard ranks the jobs on the worker', (world) => {
+  const { root } = ranking(world);
+  const { resourceSafety } = JSON.parse(
+    readFileSync(join(checkout, 'ansible/ubuntu/policy.json'), 'utf8')
+  ) as { resourceSafety: { jobOomScoreAdjust: number } };
+  const rank = `
+import runpy, sys
+from pathlib import Path
+from types import SimpleNamespace
+runpy.run_path(sys.argv[1])['rank_jobs'](SimpleNamespace(
+    user_tree=Path(sys.argv[2], 'user.slice'), proc=Path(sys.argv[2], 'proc'),
+    job_oom_score_adjust=int(sys.argv[3])))
+`;
+  const ran = Bun.spawnSync([
+    'python3',
+    '-I',
+    '-B',
+    '-c',
+    rank,
+    join(checkout, 'ansible/ubuntu/pressure-guard.py'),
+    root,
+    String(resourceSafety.jobOomScoreAdjust),
+  ]);
+  if (ran.exitCode !== 0) throw new Error(ran.stderr.toString());
+});
+
+Then('only these processes have a new score:', (world, table: DataTable) => {
+  const changed = ranking(world).processes.flatMap(({ process, score }, i) => {
+    const now = readFileSync(scoreFile(world, i), 'utf8').trim();
+    return now === score ? [] : [{ process, score: now }];
+  });
+  expect(changed).toEqual(table.hashes() as typeof changed);
+});
+
 // ── Launchers of an earlier release ──────────────────────────────────────
 
 const launcherMigration = part((world) => ({
