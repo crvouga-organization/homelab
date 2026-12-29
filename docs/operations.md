@@ -258,6 +258,16 @@ What a cut left behind is repaired without anybody:
 - The pull bootstraps the worker first when Bun is silent, and once after a
   converge that ended without a report.
 
+### A clock that starts in 1970
+
+A small battery on the mainboard keeps the clock while a machine has no power.
+Once it is empty, every outage sets the clock back, and the kernel says so at
+the next start: `setting system clock to 1970-01-01`. chrony then goes on from
+the last time the worker knew, about an hour before the power went at most,
+until a time server answers. Replace the battery all the same. A Mac keeps in
+the same memory whether it powers on after an outage, so it can stay off after
+the next one.
+
 ### Test that a worker comes back after an outage
 
 After an outage a machine waits for its power button, unless its firmware
@@ -284,8 +294,9 @@ physical worker:
 
 A firmware update can reset the setting, so the check asks for another test
 once the version differs. A Mac has the setting only in macOS
-(`sudo pmset -a autorestart 1`). It is about a power failure, so unplug a Mac
-while it runs instead of shutting it down first.
+(`sudo pmset -a autorestart 1`), and an [empty clock
+battery](#a-clock-that-starts-in-1970) loses it. It is about a power failure,
+so unplug a Mac while it runs instead of shutting it down first.
 
 ### Maintenance reboots
 

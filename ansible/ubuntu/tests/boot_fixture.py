@@ -70,6 +70,23 @@ sudo sync'''])
     print(json.dumps({'passed': ['a missing disk and an unreadable one of /etc/fstab leave the guest booting to SSH']}), flush=True)
 
 
+def test_empty_clock_battery(ssh, run, wait_for, power_cycle):
+    """The hardware clock starts in 1970, as without its battery. A time server
+    may answer soon after, so what counts is what chrony did before."""
+    drift = '/var/lib/chrony/chrony.drift'
+    # chrony writes it once an hour, and this guest is younger.
+    run(ssh + [f'echo "0.0 100.0" | sudo tee {drift} >/dev/null && sudo sync'])
+    known = int(run(ssh + [f'sudo stat --format %Y {drift}']).stdout)
+    power_cycle('-rtc', 'base=1970-01-01T00:07:41')
+    wait_for(ssh, 'systemctl is-active --quiet chrony.service', 300, 'the guest did not start with an empty clock battery')
+    log = json.loads('[' + ','.join(run(ssh + ['sudo journalctl --boot --unit chrony.service --output json --output-fields MESSAGE']).stdout.splitlines()) + ']')
+    messages = [line['MESSAGE'] for line in log]
+    assert 'System time restored from driftfile' in messages, f'chrony started from the wrong date: {messages}'
+    restored = int(log[messages.index('System time restored from driftfile')]['__REALTIME_TIMESTAMP']) / 1e6
+    assert known <= restored < known + 3600, f'the clock went on at {restored}, and the guest last knew {known}'
+    print(json.dumps({'passed': ['an empty clock battery: the guest goes on from the last time it knew']}), flush=True)
+
+
 def test_emergency_mode(ssh, run, wait_for, power_cycle):
     """Emergency mode waits for a keyboard. The guest leaves it by itself, but
     not once somebody at the console went on with the boot."""

@@ -43,9 +43,45 @@
 # enabled. A container takes its clock from its host. Measured as worker:clock.
 - name: Inspect the time services this worker has
   ansible.builtin.service_facts:
+# With an empty clock battery a worker starts in 1970, and systemd moves that
+# to the day it was built itself. Until the network is back, certificates are
+# then not valid yet and new files look months old. With -s, chronyd first
+# goes on from when it last wrote its drift file, about an hour before the
+# power went at most. Only the next start needs it, so nothing restarts here.
+# systemd-timesyncd does the same by itself.
+- name: Create the drop-in directory of chrony
+  ansible.builtin.file:
+    path: /etc/systemd/system/chrony.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  when: "'chrony.service' in ansible_facts.services"
+- name: Let chrony go on from the last time this worker knew
+  ansible.builtin.copy:
+    dest: '/etc/systemd/system/chrony.service.d/{{ item.name }}'
+    owner: root
+    group: root
+    mode: '0644'
+    content: '{{ item.content }}'
+  loop:
+    - name: 60-personal-fleet.env
+      content: |
+        # Managed by personal converge: the options of /etc/default/chrony, and -s.
+        DAEMON_OPTS="-F 1 -s"
+    - name: 60-personal-fleet.conf
+      content: |
+        # Managed by personal converge: ansible/ubuntu/tasks/services.yml
+        [Service]
+        EnvironmentFile=/etc/systemd/system/chrony.service.d/60-personal-fleet.env
+  loop_control:
+    label: '{{ item.name }}'
+  when: "'chrony.service' in ansible_facts.services"
+  register: chrony_options
 - name: Keep the clock synchronised with the time service Ubuntu ships
   ansible.builtin.systemd_service:
     name: '{{ item }}'
+    daemon_reload: '{{ chrony_options.changed }}'
     enabled: true
     state: started
   loop: "{{ (['chrony.service', 'systemd-timesyncd.service'] | select('in', ansible_facts.services) | list)[:1] }}"

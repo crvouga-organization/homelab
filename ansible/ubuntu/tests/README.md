@@ -117,6 +117,7 @@ The tracked test covers:
   records a time within the declared boot limit, and T3 state is preserved.
 - With `boot` (`boot_fixture.py`), a converged guest that loses what it boots
   from. It boots to SSH with a missing and an unreadable disk in `/etc/fstab`,
+  goes on from the last time it knew when its clock starts in 1970,
   restarts out of emergency mode unless somebody left it before, starts
   nothing for the user while the home's own drive is missing and everything
   once it comes, and restarts when a start finds no root filesystem. Then its
