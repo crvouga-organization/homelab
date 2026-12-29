@@ -99,7 +99,7 @@ class ToolScope(unittest.TestCase):
 def runtime_directory():
     return Path(__file__).parent / 'runtime'
 
-def capacity():
+def capacity(**_):
     return dict(hostMiB=16384, cgroupMiB=None, cpus=8, diskMiB=8192, cpuMaxC=75,
                 hostPSI=dict(io=0), cgroupPSI={}, hostIOAvg60=0, cgroupIOWindows=[], appSlice=None)
 """

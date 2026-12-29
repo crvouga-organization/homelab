@@ -43,6 +43,26 @@ def headroom(unit):
     return min(free, default=None)
 
 
+def cgroup(process):
+    """The cgroup a process runs in, such as /user.slice/session-1.scope."""
+    return next(line[3:] for line in (process / 'cgroup').read_text().splitlines()
+                if line.startswith('0::/'))
+
+
+def reserved(jobs, path, proc):
+    """MiB that running jobs inside this cgroup asked for. A job elsewhere can't
+    use up its limit. A job whose own cgroup can't be read counts."""
+    total = 0
+    for job in jobs:
+        try:
+            where = cgroup(proc / str(job['pid']))
+        except (OSError, StopIteration):
+            where = path
+        if not job['waiting'] and (where + '/').startswith(path + '/'):
+            total += job['memoryMiB']
+    return total
+
+
 def app_slice(root):
     uid = os.getuid()
     app = root / 'user.slice' / f'user-{uid}.slice' / f'user@{uid}.service' / 'app.slice'
@@ -81,7 +101,7 @@ def cpu_temperature(hwmon):
     return hottest
 
 
-def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup'), hwmon=Path('/sys/class/hwmon')):
+def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup'), hwmon=Path('/sys/class/hwmon'), jobs=()):
     memory = next(int(line.split()[1]) // 1024 for line in
                   (proc / 'meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
     cpus = len(os.sched_getaffinity(0))
@@ -91,14 +111,15 @@ def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup'), hwmon=Path('/sys/c
     host['io'], host60 = psi(pressure / 'io', windows=('avg10', 'avg60'))
     group_io = []
     group = dict(cpu=0, memory=0, io=0)
-    path = next(line[3:] for line in (proc / 'self/cgroup').read_text().splitlines()
-                if line.startswith('0::/'))
+    path = cgroup(proc / 'self')
     if '..' in Path(path).parts:
         raise ValueError('unreachable cgroup')
     unit = root / path.lstrip('/')
     rooms = []
     while unit != root:
-        rooms.append(headroom(unit))
+        room = headroom(unit)
+        if room is not None:
+            rooms.append(max(0, room - reserved(jobs, '/' + str(unit.relative_to(root)), proc)))
         quota, period = (unit / 'cpu.max').read_text().split()
         if quota != 'max':
             cpus = min(cpus, int(quota) // int(period))
@@ -111,7 +132,7 @@ def capacity(proc=Path('/proc'), root=Path('/sys/fs/cgroup'), hwmon=Path('/sys/c
             group[key] = max(group[key], psi(unit / (key + '.pressure'), kind)[0])
         unit = unit.parent
     return dict(cpuMaxC=cpu_temperature(hwmon), hostMiB=memory, cpus=cpus,
-                cgroupMiB=min((room for room in rooms if room is not None), default=None),
+                cgroupMiB=min(rooms, default=None),
                 diskMiB=disk.f_bavail * disk.f_frsize // MIB, hostPSI=host, cgroupPSI=group,
                 hostIOAvg60=host60, cgroupIOWindows=group_io, appSlice=app_slice(root))
 
@@ -152,12 +173,13 @@ def report(policy, sample, jobs, demand):
     running = [job for job in jobs if not job['waiting']]
     free = dict(cpus=sample['cpus'], memoryMiB=sample['hostMiB'],
                 diskMiB=sample['diskMiB'] - policy['reserveDiskMiB'])
+    for key in free:
+        free[key] -= sum(job[key] for job in running)
     if sample['cgroupMiB'] is not None:
         free['memoryMiB'] = min(free['memoryMiB'], sample['cgroupMiB'])
     free['memoryMiB'] -= policy['reserveMiB']
     reasons = []
     for key in free:
-        free[key] -= sum(job[key] for job in running)
         if free[key] < demand[key]:
             reasons.append(key)
         free[key] = max(0, free[key])
@@ -211,7 +233,7 @@ def attempt(directory, policy, demand, kind, status, wait, automatic=False):
             return dict(reasons=['busy'])
         path = directory / 'jobs'
         jobs = live(path)
-        sample = capacity()
+        sample = capacity(jobs=jobs)
         if automatic:
             # Small workers can run a single job using their entire CPU budget.
             demand = dict(demand, cpus=min(demand['cpus'], max(1, sample['cpus'])))

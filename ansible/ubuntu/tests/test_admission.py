@@ -17,7 +17,7 @@ A = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(A)
 POLICY = json.loads((SOURCE / 'policy.json').read_text())['resourceSafety']['admission']
 DEMAND = dict(cpus=1, memoryMiB=2048, diskMiB=1)
-SAMPLE = dict(hostMiB=16384, cgroupMiB=3072, cpus=4, diskMiB=8192,
+SAMPLE = dict(hostMiB=3072, cgroupMiB=16384, cpus=4, diskMiB=8192,
               appSlice=None, hostIOAvg60=0, cgroupIOWindows=[],
               hostPSI=dict(cpu=80, memory=0, io=0), cgroupPSI=dict(cpu=4, memory=0, io=0))
 
@@ -38,7 +38,7 @@ import sys, json
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import admission
-admission.capacity = lambda: json.loads(sys.argv[2])
+admission.capacity = lambda **_: json.loads(sys.argv[2])
 print('ready', flush=True)
 input()
 sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])))
@@ -91,7 +91,7 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
 
     def test_automatic_jobs_share_explicit_reservations_and_bound_large_workers(self):
         policy = dict(POLICY, automatic=dict(POLICY['automatic'], waitSeconds=0))
-        sample = dict(SAMPLE, cpus=32, cgroupMiB=None)
+        sample = dict(SAMPLE, cpus=32, hostMiB=16384)
         with patch.object(A, 'runtime_directory', return_value=self.directory), \
                 patch.object(A, 'capacity', return_value=sample):
             first, second = self.launch(sample=sample), self.launch(sample=sample)
@@ -155,7 +155,7 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
                 launch.assert_not_called()
 
     def test_parallel_jobs_share_cpu_and_scratch_even_with_memory_to_spare(self):
-        sample = dict(SAMPLE, cgroupMiB=None, cpus=2)
+        sample = dict(SAMPLE, hostMiB=16384, cpus=2)
         running = dict(DEMAND, waiting=False, diskMiB=4096)
         self.assertEqual(A.report(POLICY, sample, [running], dict(DEMAND, diskMiB=0))['reasons'], [])
         self.assertEqual(A.report(POLICY, sample, [running], dict(DEMAND, cpus=2))['reasons'],
@@ -258,6 +258,47 @@ sys.exit(admission.main(sys.argv[5:], json.loads(sys.argv[3]), Path(sys.argv[4])
         self.assertEqual(headroom(anon=2 * gib, file=14 * gib, shmem=14 * gib), 9 * 1024)
         # A counter read a moment later than the total never yields less than 0 used.
         self.assertEqual(headroom(inactive_file=17 * gib), 25 * 1024)
+
+    def test_a_job_takes_room_only_from_the_limits_it_runs_under(self):
+        # Read on a worker of 31 GiB on 2026-12-28: a job of 6272 MiB in another
+        # session left every agent 573 MiB of its own limit. 20 GiB were available.
+        gib = 1024 * A.MIB
+        root, mine = self.root / 'groups', '/agents.slice/mine.scope'
+        for unit, high in (('agents.slice', 22 * gib), (mine[1:], 8 * gib)):
+            (root / unit).mkdir(parents=True)
+            for name, text in (('memory.high', str(high)), ('memory.max', 'max'), ('memory.current', '0'),
+                               ('memory.stat', 'active_file 0\ninactive_file 0\nslab_reclaimable 0'),
+                               ('cpu.max', 'max 100000')):
+                (root / unit / name).write_text(text)
+            for key in ('cpu', 'memory', 'io'):
+                (root / unit / (key + '.pressure')).write_text('some avg10=0 avg60=0\nfull avg10=0')
+        (self.root / 'meminfo').write_text(f'MemAvailable: {20 * 1024 * 1024} kB')
+        (self.root / 'pressure').mkdir()
+        for key in ('cpu', 'memory', 'io'):
+            (self.root / 'pressure' / key).write_text('some avg10=0 avg60=0')
+        for pid, place in dict(self=mine, session='/session-1.scope', sibling='/agents.slice/other.scope',
+                               inside=mine, namesake=mine + 'b', gone=None).items():
+            (self.root / pid).mkdir()
+            if place:
+                (self.root / pid / 'cgroup').write_text('0::' + place)
+
+        def left(*pids, waiting=False):
+            jobs = [dict(pid=pid, waiting=waiting, cpus=1, memoryMiB=6272, diskMiB=0) for pid in pids]
+            sample = dict(A.capacity(self.root, root, self.root / 'hwmon', jobs), diskMiB=8192)
+            return sample['cgroupMiB'], A.report(POLICY, sample, jobs, DEMAND)['available']['memoryMiB']
+
+        reserve = POLICY['reserveMiB']
+        self.assertEqual(left(), (8192, 8192 - reserve))
+        # Jobs elsewhere leave my own limit alone, and the host stays guarded.
+        self.assertEqual(left('session'), (8192, 8192 - reserve))
+        self.assertEqual(left('session', 'sibling'), (8192, 20 * 1024 - 2 * 6272 - reserve))
+        self.assertEqual(left('namesake'), (8192, 8192 - reserve))
+        # Siblings share the slice above us; a job in my own scope shares both.
+        self.assertEqual(left('sibling', 'sibling', 'sibling'), (22 * 1024 - 3 * 6272, 20 * 1024 - 3 * 6272 - reserve))
+        self.assertEqual(left('inside'), (8192 - 6272, 8192 - 6272 - reserve))
+        self.assertEqual(left('inside', waiting=True), (8192, 8192 - reserve))
+        # Better one refusal too many than a job counted nowhere.
+        self.assertEqual(left('gone')[0], 8192 - 6272)
 
     def test_sustained_io_requires_both_windows_on_one_scope(self):
         sample = dict(SAMPLE, hostPSI=dict(SAMPLE['hostPSI'], io=15), hostIOAvg60=20,

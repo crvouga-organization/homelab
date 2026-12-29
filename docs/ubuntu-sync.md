@@ -831,9 +831,11 @@ excludes command lines, repository paths and environment values.
   cache and reclaimable kernel memory count as free, as they do in the host's
   `MemAvailable`: the kernel takes them back when a job needs them. CPU
   capacity uses affinity and whole CPUs within ancestor quotas. Disk uses
-  the working filesystem. Leave 1024 MiB RAM and 4096 MiB disk free, then
-  subtract all running requests. This conservative estimate can count
-  already consumed memory and disk twice, even across scopes or mounts.
+  the working filesystem. Leave 1024 MiB RAM and 4096 MiB disk free. Subtract
+  all running requests from the host's memory, CPUs and disk, but from a
+  cgroup's limit only those of jobs inside that cgroup: a job elsewhere can't
+  use it up. The estimate stays conservative: what a running job has already
+  used counts twice, as used and as requested, and disk even across mounts.
 - Both launchers defer at 75 °C or higher on a supported CPU sensor.
   `sample.cpuMaxC` is the hottest valid hwmon CPU reading in Celsius or
   `null` when unavailable. Missing temperature alone does not block work.
