@@ -88,7 +88,7 @@ async function dashboardMetrics(
     nodes: FleetNode[];
   }
 ) {
-  if (inference.gateway !== 'cloudflare-worker')
+  if (!inference.gateway)
     return inferenceDashboard(
       inference,
       selected,

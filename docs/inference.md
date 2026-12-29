@@ -119,6 +119,37 @@ apply the fleet configuration to retire the old manager gateway. Verify
 production requests with the old listener and connector stopped. Keep the
 previous public gateway until the new one answers `GET /v1/models`.
 
+## Private origins
+
+Set `services.inference.gateway` to `private` to leave no way in from the
+internet. Each worker with a placement runs its origin as above, behind its
+own `inference-origin-token`, and opens no tunnel. `hostname` is refused.
+
+`converge` closes a tunnel an earlier configuration opened: it stops the
+connector and removes its unit and its token before anything else, and it
+fails while the tunnel is open. With Vault, the worker's policy no longer
+grants it the token. What Cloudflare holds is yours to take down, with `tofu
+destroy` in `gateway/`.
+
+The origin listens on `127.0.0.1:11436` of its worker and homelab opens no
+other way to it. Reach it over SSH or put a listener of your own on the
+tailnet in front of it.
+
+To close the way in to one worker at once, give its tunnel a start condition
+that does not hold, then stop it:
+
+```sh
+printf '[Unit]\nConditionPathExists=/etc/homelab-inference/open\n' |
+  sudo install -D -m 0644 /dev/stdin \
+    /etc/systemd/system/homelab-inference-tunnel.service.d/closed.conf
+sudo systemctl daemon-reload
+sudo systemctl stop homelab-inference-tunnel.service
+```
+
+`converge` leaves that alone and reports `INFERENCE_TUNNEL_HELD`, a warning,
+until `fleet.json` says `private` or the file is removed. No other worker
+waits for it.
+
 ## Connect a chat UI
 
 The gateway serves no UI. Give any app that takes an OpenAI-compatible URL the

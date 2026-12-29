@@ -1,7 +1,8 @@
 Feature: A worker converges its own inference origin
   The gateway runs on Cloudflare and reaches each worker through that worker's
   own tunnel. The worker installs both itself, on every pull, so a release
-  reaches every origin and nobody has to apply a playbook by hand.
+  reaches every origin and nobody has to apply a playbook by hand. A fleet
+  that wants no way in from the internet has private origins, with no tunnel.
 
   Background:
     Given the example fleet, whose manager "manager-mac" is reached at "manager-mac-1.tail0a1b2c.ts.net" and serves the hub on port 8443
@@ -30,6 +31,7 @@ Feature: A worker converges its own inference origin
         | edge_id           | worker-one          |
         | edge_origin_token | never-output-origin |
         | edge_tunnel_token | never-output-tunnel |
+      And that playbook was to open the tunnel
       And no command contains "never-output"
       And the checks do not contain "never-output"
 
@@ -66,20 +68,80 @@ Feature: A worker converges its own inference origin
       Then the summary of the check is "INFERENCE_ORIGIN_CREDENTIALS_REQUIRED"
       And the playbook "origins.yml" was not run
 
-    Scenario: A service that does not stay up fails
-      Given the command "systemctl --user is-active --quiet homelab-inference-origin.service" fails
+    Scenario Outline: <service> that does not stay up fails
+      Given the command "<asked>" fails
+      And the command "systemd-analyze condition --unit=homelab-inference-tunnel.service" succeeds
       When the worker "worker-one" converges its inference origin
-      Then the summary of the check is "INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE"
+      Then the check fails with "INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE"
+
+      Examples:
+        | service   | asked                                                               |
+        | An origin | systemctl --user is-active --quiet homelab-inference-origin.service |
+        | A tunnel  | systemctl is-active --quiet homelab-inference-tunnel.service        |
+
+    Scenario Outline: A tunnel somebody holds closed is respected while the origin <origin>
+      Closing the way in from the internet is always safe, and one machine it
+      was closed on must not keep a release from the rest of the fleet.
+      Given the command "systemctl is-active --quiet homelab-inference-tunnel.service" fails
+      And the command "systemd-analyze condition --unit=homelab-inference-tunnel.service" fails saying Conditions failed.
+      And the command "systemctl --user is-active --quiet homelab-inference-origin.service" <answer>
+      When the worker "worker-one" converges its inference origin
+      Then the check <verdict>
+      And the summary of the check is "<summary>"
+      And the check <holds> the release back
+
+      Examples:
+        | origin  | answer   | verdict | summary                                  | holds         |
+        | answers | succeeds | warns   | INFERENCE_TUNNEL_HELD                    | does not hold |
+        | is down | fails    | fails   | INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE | holds         |
+
+  Rule: A private origin has no tunnel
+
+    Background:
+      Given the fleet places inference on "worker-one" behind the gateway "private"
+      And these commands answer:
+        | command                                                                                                               | answer                         |
+        | vault token lookup -address=https://vault.example.com -format=json                                                    | succeeds                       |
+        | vault kv get -address=https://vault.example.com -mount=secret -field=ORIGIN_TOKEN inference/origins/worker-one        | prints never-output-origin     |
+        | systemctl is-active --quiet homelab-inference-tunnel.service                                                          | fails                          |
+        | systemctl --user is-active --quiet homelab-inference-origin.service                                                   | succeeds                       |
+      And the playbook "origins.yml" succeeds
+
+    Scenario: The origin converges, and the credential of a tunnel is not even read
+      When the worker "worker-one" converges its inference origin
+      Then the check passes
+      And the summary of the check is "The inference origin runs on this worker, with no tunnel to it."
+      And that playbook was to close the tunnel
+      And the first playbook run, "origins.yml", was given these variables among others:
+        | edge_origin_token | never-output-origin |
+      And the first playbook run, "origins.yml", was not given the variable "edge_tunnel_token"
+
+    Scenario: A tunnel that stays open fails
+      Given the command "systemctl is-active --quiet homelab-inference-tunnel.service" succeeds
+      When the worker "worker-one" converges its inference origin
+      Then the check fails with "INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE"
+
+    Scenario: A missing credential is asked for, and no tunnel's
+      Given the command "vault kv get …" fails
+      And the command "test -s …" fails
+      When the worker "worker-one" converges its inference origin
+      Then the check fails with "INFERENCE_ORIGIN_CREDENTIALS_REQUIRED"
+      And the remedy of the check contains "inference-origin-token"
+      And the remedy of the check does not contain "inference-tunnel-token"
+
+    Scenario: The policy of the worker names no tunnel
+      Then the Vault policy of "worker-one" grants "inference/origins/worker-one"
+      And the Vault policy of "worker-one" does not grant "inference/tunnels/worker-one"
 
   Rule: A worker without a placement runs neither
 
     Scenario: A worker that never had an origin has nothing to do
-      Given the command "test -e /etc/systemd/system/homelab-inference-tunnel.service" fails
+      Given the command "test -e …/homelab-inference-origin.service" fails
       When the worker "worker-two" converges its inference origin
       Then there are no checks
 
     Scenario Outline: A worker that lost its placement stops its origin, or fails
-      Given the command "test -e /etc/systemd/system/homelab-inference-tunnel.service" succeeds
+      Given the command "test -e …/homelab-inference-origin.service" succeeds
       And the command "… origins-retire.yml …" <outcome>
       When the worker "worker-two" converges its inference origin
       Then these checks are reported:

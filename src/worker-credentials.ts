@@ -1,6 +1,7 @@
 import { allowsWorkload } from '../bootstrap/worker-workloads';
 import { fleet } from './fleet-config';
 import type { FleetDefinition } from './definition';
+import { originSecrets } from './inference';
 import { isEphemeralGpuWorker } from './rental/types';
 import { vaultLocation, type SecretName } from './secrets';
 import { resolveVaultConfig, type VaultConfig } from './vault-config';
@@ -62,13 +63,8 @@ function inferenceDocuments(
   { secrets, services }: Pick<FleetDefinition, 'secrets' | 'services'>
 ): string[] {
   const { inference } = services;
-  if (
-    secrets.provider !== 'vault' ||
-    inference?.gateway !== 'cloudflare-worker' ||
-    !inference.nodes[node]
-  )
-    return [];
-  return (['inference-origin-token', 'inference-tunnel-token'] as const)
+  if (secrets.provider !== 'vault' || !inference?.nodes[node]) return [];
+  return originSecrets(inference)
     .filter((name) => secrets.locations[name]?.path.includes('{node}'))
     .flatMap((name) => vaultLocation(secrets, name, node)?.path ?? []);
 }

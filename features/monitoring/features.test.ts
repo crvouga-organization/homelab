@@ -4,6 +4,7 @@ import { MonitoringWorld, monitoring } from './steps/world';
 import { discardAgentBox } from './steps/agent-box';
 import './steps/agents';
 import './steps/session-box';
+import './steps/origin-box';
 import './steps/anchor';
 import './steps/inference-origin';
 import './steps/inference-public';

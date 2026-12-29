@@ -2,7 +2,9 @@ import { expect } from 'bun:test';
 import { resolve } from 'node:path';
 import { convergeInferenceOrigin } from '../../../src/inference-origin';
 import { fleet } from '../../../src/fleet-config';
+import type { Inference } from '../../../src/inference';
 import { workerVaultPolicy } from '../../../src/worker-credentials';
+import { deploymentBlocking } from '../../../src/types';
 import { monitoring, type MonitoringWorld } from './world';
 
 /** A worker's inference origin, as the worker converges it. */
@@ -19,7 +21,7 @@ Given(
       services: {
         ...definition.services,
         inference: {
-          gateway: gateway as 'cloudflare-worker',
+          gateway: gateway as Inference['gateway'],
           catalog: {},
           nodes: {
             [worker]: {
@@ -71,6 +73,21 @@ When(
       world.definition!,
       { run: world.run, receipts: world.receipts! }
     );
+  }
+);
+
+Then(
+  /^that playbook was to (open|close) the tunnel$/,
+  (world, what: string) => {
+    const variables = world.playbooks[0]?.variables as Record<string, unknown>;
+    expect(variables['edge_tunnel']).toBe(what === 'open');
+  }
+);
+
+Then(
+  /^the check (holds|does not hold) the release back$/,
+  (world, holds: string) => {
+    expect(deploymentBlocking(world.check)).toBe(holds === 'holds');
   }
 );
 

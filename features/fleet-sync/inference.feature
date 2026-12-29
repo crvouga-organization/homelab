@@ -107,7 +107,7 @@ Feature: The manager configures inference for active nodes
     When an applying sync converges the manager's policy
     Then the inference policy is refused with "INFERENCE_CREDENTIALS_INVALID" before Ansible runs
 
-  Scenario: Moving the gateway to Cloudflare retires the manager's inference service
+  Scenario Outline: Origins on the workers, <gateway>, retire the manager's inference service
     Given fleet.json declares inference:
       """
       {"catalog":{},"nodes":{"worker-one":{"backend":"cpu","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
@@ -115,7 +115,7 @@ Feature: The manager configures inference for active nodes
     And an applying sync converged the manager's policy
     And fleet.json declares inference:
       """
-      {"gateway":"cloudflare-worker","catalog":{},"nodes":{"worker-one":{"backend":"cpu","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
+      {"gateway":"<gateway>","catalog":{},"nodes":{"worker-one":{"backend":"cpu","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
       """
     When an applying sync converges the manager's policy 2 hours later
     Then manager.yml was run, in this order:
@@ -125,13 +125,39 @@ Feature: The manager configures inference for active nodes
       | applied    |
     And the manager was given no inference deployment
 
-  Scenario: Cloudflare inference cannot assign a model origin to the manager
+    Examples:
+      | gateway           |
+      | cloudflare-worker |
+      | private           |
+
+  Scenario Outline: A retired inference service leaves the manager nothing to do, <gateway>
     Given fleet.json declares inference:
       """
-      {"gateway":"cloudflare-worker","catalog":{},"nodes":{"manager-mac":{"backend":"metal","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
+      {"gateway":"<gateway>","catalog":{},"nodes":{"worker-one":{"backend":"cpu","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
+      """
+    And an applying sync converged the manager's policy
+    When an applying sync converges the manager's policy 2 hours later
+    Then manager.yml was run, in this order:
+      | check mode |
+      | applied    |
+
+    Examples:
+      | gateway           |
+      | cloudflare-worker |
+      | private           |
+
+  Scenario Outline: The manager never has an origin of its own, <gateway>
+    Given fleet.json declares inference:
+      """
+      {"gateway":"<gateway>","catalog":{},"nodes":{"manager-mac":{"backend":"metal","reserveMiB":0,"budgetMiB":2048,"models":[]}}}
       """
     When the fleet inference configuration is validated
-    Then the inference configuration is refused with "Cloudflare Worker origins only"
+    Then the inference configuration is refused with "origins on workers only"
+
+    Examples:
+      | gateway           |
+      | cloudflare-worker |
+      | private           |
 
   Scenario Outline: Edge routing uses rented capacity for overflow from healthy owned workers
     Given the Cloudflare gateway has these replicas:

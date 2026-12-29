@@ -115,6 +115,8 @@ interface Playbook {
   runners?: boolean;
   /** Whether launchd holds the actions runner listener. */
   scaling?: boolean;
+  /** Whether launchd holds the manager's own inference service. */
+  serving?: boolean;
   /** Whether fleet.json says storage is disposable. */
   disposable?: boolean;
   /** Where the receipts and variables of the scenario are kept. */
@@ -237,7 +239,9 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
         ? kept.reaping !== false
         : target.endsWith('/dev.homelab.actions-runners')
           ? kept.scaling === true
-          : kept.watching;
+          : target.endsWith('/dev.homelab.inference')
+            ? kept.serving === true
+            : kept.watching;
       return loaded ? succeeded('state = waiting') : failed();
     }
   );
@@ -255,6 +259,7 @@ async function convergePolicy(world: FleetSyncWorld, hours: number) {
       if (!command.includes('--check')) {
         kept.watching = true;
         kept.scaling = false;
+        kept.serving = Object.hasOwn(kept.variables, 'fleet_inference');
       }
       return succeeded();
     }

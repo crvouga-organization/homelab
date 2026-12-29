@@ -12,11 +12,8 @@
         database: passwd
         key: '{{ edge_user }}'
       register: edge_user_info
-    - name: Stop the tunnel, so no new request arrives
-      ansible.builtin.systemd_service:
-        name: homelab-inference-tunnel
-        enabled: false
-        state: stopped
+    - name: Close the tunnel first
+      ansible.builtin.include_tasks: close-tunnel.yml
     - name: Stop the inference origin
       become: true
       become_user: '{{ edge_user }}'
@@ -30,7 +27,7 @@
         scope: user
         enabled: false
         state: stopped
-    - name: Remove the tunnel's unit, which marks this worker as an origin
+    - name: Remove the origin's unit, which marks this worker as an origin
       ansible.builtin.file:
-        path: /etc/systemd/system/homelab-inference-tunnel.service
+        path: '{{ edge_user_info.ansible_facts.getent_passwd[edge_user][4] }}/.config/systemd/user/homelab-inference-origin.service'
         state: absent

@@ -19,6 +19,7 @@ import {
   secret,
 } from '../fleet-config';
 import { githubPolicy } from '../github/policy';
+import { originSecrets } from '../inference';
 import type { HubRequest } from '../monitoring/enroll';
 import { hubAccess } from '../monitoring/hub-access';
 import { renameSystem } from '../monitoring/systems';
@@ -312,9 +313,7 @@ async function missingSecret(
     ...(githubPolicy(definition).credential === 'per-node'
       ? (['github-token'] as const)
       : []),
-    ...(inference?.gateway === 'cloudflare-worker' && inference.nodes[to]
-      ? (['inference-origin-token', 'inference-tunnel-token'] as const)
-      : []),
+    ...(inference?.nodes[to] ? originSecrets(inference) : []),
   ];
   for (const name of own) {
     if (await secrets(name, to)) continue;

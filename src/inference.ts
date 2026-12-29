@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SecretName } from './secrets';
 
 const alias = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
 const segment = '[A-Za-z0-9_][A-Za-z0-9_.-]*';
@@ -181,9 +182,15 @@ const hostname = z
   .max(253)
   .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/);
 
+/** How clients reach origins the workers run themselves: through a tunnel per
+ * worker and a public gateway, or not at all from outside the worker. Without
+ * the setting no worker runs an origin, and the manager is the gateway.
+ */
+const gateway = z.enum(['cloudflare-worker', 'private']);
+
 const inference = z
   .strictObject({
-    gateway: z.literal('cloudflare-worker').optional(),
+    gateway: gateway.optional(),
     hostname: hostname.optional(),
     cloudflare: cloudflare.optional(),
     credentials: z.enum(['local', 'provider']).optional(),
@@ -193,7 +200,7 @@ const inference = z
   })
   .refine(
     (value) => !value.gateway || (!value.cloudflare && !value.credentials),
-    'Cloudflare Worker origins only, with no manager inference settings'
+    'origins on workers only, with no manager inference settings'
   )
   .refine(
     (value) => !value.hostname || value.gateway === 'cloudflare-worker',
@@ -201,6 +208,18 @@ const inference = z
   );
 
 export type Inference = z.infer<typeof inference>;
+
+/** The secrets of each worker's own origin: what a request to it must show,
+ * and what opens its tunnel. A private origin has no tunnel.
+ */
+export function originSecrets({
+  gateway: way,
+}: Pick<Inference, 'gateway'>): SecretName[] {
+  if (!way) return [];
+  return way === 'private'
+    ? ['inference-origin-token']
+    : ['inference-origin-token', 'inference-tunnel-token'];
+}
 
 function parseShape(value: unknown): Inference {
   // Zod records silently discard this key. Reject it like every other invalid name.
@@ -450,7 +469,7 @@ function verifyOrigin(
   gateway: Inference['gateway']
 ) {
   if (settings.managedNvidiaDriver && (!gateway || settings.backend !== 'cuda'))
-    throw new Error('a CUDA Cloudflare Worker origin for managedNvidiaDriver');
+    throw new Error('a CUDA origin on a worker for managedNvidiaDriver');
   if (
     settings.preload &&
     !settings.models.some(
@@ -471,7 +490,7 @@ export function parseInference(
   const nodes = inferenceNodes(parsed);
   if (parsed.gateway && Object.hasOwn(nodes, managerId)) {
     throw new Error(
-      'Cloudflare Worker origins only, with no manager inference settings'
+      'origins on workers only, with no manager inference settings'
     );
   }
   for (const [id, settings] of Object.entries(nodes)) {

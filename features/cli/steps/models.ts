@@ -50,13 +50,13 @@ const answer = (worker: string, rows: Record<string, string>[]): string =>
   });
 
 Given(
-  'these inference workers of a fleet, seen from {string}:',
-  (world, local: string, table: DataTable) => {
+  /^these (private )?inference workers of a fleet, seen from "([^"]+)":$/,
+  (world, own: string | undefined, local: string, table: DataTable) => {
     const rows = table.hashes();
     const workers = [...new Set(rows.map((row) => row['worker']!))];
     declareFleet(world, (declared) => {
       (declared['services'] as Record<string, unknown>)['inference'] = {
-        gateway: 'cloudflare-worker',
+        gateway: own ? 'private' : 'cloudflare-worker',
         catalog: {},
         nodes: Object.fromEntries(workers.map((id) => [id, placement])),
       };
