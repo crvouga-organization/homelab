@@ -715,6 +715,40 @@ When('the disk GC runs with the stand-in for mise', (world) => {
   runCollector(world, false);
 });
 
+When(
+  'the disk GC runs for the user {string} with the stand-in for mise',
+  (world, user: string) => {
+    const state = collector(world);
+    state.bin = join(state.home, 'bin');
+    mkdirSync(state.bin, { recursive: true });
+    // Both need root. Each records its own options and runs what follows "--".
+    for (const name of ['nsenter', 'runuser'])
+      writeFileSync(
+        join(state.bin, name),
+        [
+          '#!/bin/sh',
+          `line=${name}`,
+          'while [ "$1" != -- ]; do line="$line $1"; shift; done',
+          `echo "$line" >> '${state.mise}.callers'`,
+          'shift',
+          'exec "$@"',
+          '',
+        ].join('\n'),
+        { mode: 0o755 }
+      );
+    state.options.push('--mise', state.mise, '--user', user);
+    runCollector(world, false);
+  }
+);
+
+Then('these ran it, outermost first:', (world, table: DataTable) => {
+  expect(
+    readFileSync(`${collector(world).mise}.callers`, 'utf8')
+      .trim()
+      .split('\n')
+  ).toEqual(table.list());
+});
+
 Then('the stand-in for mise was run with {string}', (world, args: string) => {
   expect(readFileSync(`${collector(world).mise}.log`, 'utf8')).toBe(
     `${args}\n`
