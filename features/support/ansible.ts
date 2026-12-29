@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ansibleCommand } from '../../src/platform/ansible';
 import { runCommand } from '../../src/runner';
@@ -34,4 +35,31 @@ export function lockedRunner(scratch: string): Runner {
       }
     );
   };
+}
+
+export type Task = Record<string, unknown> & { name: string };
+
+/** Runs tasks on this machine with the locked Ansible, all plays in one run:
+ * its start is what takes long. */
+export async function playTasks(
+  scratch: string,
+  plays: { tasks: Task[]; vars?: Record<string, unknown> }[]
+): Promise<void> {
+  const playbook = join(scratch, 'play.yml');
+  writeFileSync(
+    playbook,
+    JSON.stringify(
+      plays.map((play) => ({
+        hosts: 'localhost',
+        connection: 'local',
+        gather_facts: false,
+        ...play,
+      }))
+    )
+  );
+  const result = await lockedRunner(scratch)(['ansible-playbook', playbook], {
+    timeoutMs: 90_000,
+  });
+  if (!result.ok)
+    throw new Error([result.reason, result.stdout, result.stderr].join('\n'));
 }

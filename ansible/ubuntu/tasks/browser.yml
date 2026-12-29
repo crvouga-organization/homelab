@@ -32,12 +32,13 @@
     checksum: 'sha256:{{ browser_build.sha256 }}'
     mode: '0644'
     timeout: 300
+# Compares every file with the archive and unpacks again when one differs: a
+# power cut can leave files empty that were already written.
 - name: Unpack the verified headless shell
   ansible.builtin.unarchive:
     src: '/var/cache/personal-fleet/chrome-headless-shell-{{ browser.headlessShell.version }}-{{ browser_build.archive | basename }}.zip'
     dest: '{{ browser_root }}'
     remote_src: true
-    creates: '{{ browser_root }}/{{ browser_build.archive | basename }}/chrome-headless-shell'
   register: browser_unpack
 - name: Mark only headless shell builds installed by this play
   ansible.builtin.copy:

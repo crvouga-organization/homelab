@@ -9,6 +9,7 @@ import { projectAction } from './project-action';
 import { notes } from './release-notes';
 import { releaseVersion } from './release-version';
 import { toolchain } from './toolchain';
+import { unpackedPrograms } from './unpacked-programs';
 import { worker } from './worker';
 import { BootstrapWorld, common } from './world';
 
@@ -28,4 +29,5 @@ export const bootstrap = [
   releaseSmoke,
   packageStores,
   notes,
+  unpackedPrograms,
 ];
