@@ -95,6 +95,32 @@ things cannot be measured, so nothing here vouches for them:
 - **Most of this with an older driver.** One that does not know every field is
   asked for the temperature alone.
 
+## When a machine cools worse than before
+
+Dust and dried thermal paste make a machine warmer over months. Its temperature
+does not show that: a CPU that works more is warmer as well, and the [worker
+guard](ubuntu-sync.md#machine-policy-by-platform) slows one that gets warm. So a
+worker compares hours in which its CPU used the same power.
+
+- `homelab-longevity.timer` reads the CPU's energy counter
+  (`/sys/class/powercap/intel-rapl:0`) with its temperature. Each full hour
+  gives one average of both.
+- The temperature of an hour is kept by week and by power, in steps of two
+  watts, in `/var/lib/homelab-longevity/cooling.json`. It holds a year.
+- Each hour of last week is held against the best earlier week: the one in which
+  the CPU was coolest at that power, for six hours at least. When half of them
+  were `longevity.cooling.warmerC` (12°C) warmer, `worker:hardware-health` warns
+  with `HARDWARE_COOLING_WORSE`. It says nothing with fewer than
+  `comparedHours` (48) to compare.
+
+A warmer season or a GPU that works for some days stays below that. What this
+cannot see:
+
+- **A cooler that was bad from the start.** Compare machines of the same model:
+  the summary of `worker:hardware-health` has the temperature.
+- **An Apple Silicon worker.** Its firmware turns the fan up instead, and it has
+  no such counter. A virtual machine has none either.
+
 ## Worker-wide performance, cooling and longevity policy
 
 `ansible/ubuntu/policy.json` (`longevity`, `performance` and `resourceSafety`),
@@ -165,7 +191,8 @@ apply and measure the same baseline across every non-container Ubuntu worker:
   itself](#what-a-gpu-reports-about-itself). Warns at CPU 80°C, GPU 80°C, DIMM 65°C, NVMe 60°C,
   thermal throttling, or correctable ECC errors (calibrated above steady 2.6 GHz
   build peaks so alerts do not flap); fails at CPU 85°C, GPU 85°C, DIMM 75°C,
-  NVMe 70°C, or uncorrectable ECC errors.
+  NVMe 70°C, or uncorrectable ECC errors. It also warns when a CPU [cools worse
+  than before](#when-a-machine-cools-worse-than-before).
 - **CPU workload controls:** the manager's default placement limit and worker
   job admission defer new heavy work at 75°C. The [worker guard](ubuntu-sync.md#machine-policy-by-platform)
   slows a worker gradually from 60°C on, first by its clock and then by the CPUs
