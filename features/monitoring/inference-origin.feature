@@ -95,6 +95,22 @@ Feature: A worker converges its own inference origin
         | answers | succeeds | warns   | INFERENCE_TUNNEL_HELD                    | does not hold |
         | is down | fails    | fails   | INFERENCE_ORIGIN_INSTALLATION_INCOMPLETE | holds         |
 
+  Rule: A tunnel opens only to an origin that refuses a stranger
+
+    @ansible
+    Scenario: What an origin answers a caller without a credential decides
+      An operator may run a program of their own in the origin's place. One
+      that refuses everyone is as safe to open a tunnel to as one that asks for
+      a credential, and must not fail the worker or hold a release back.
+      Then the origin playbook goes on to the tunnel as this says:
+        | the origin answers a stranger | goes on |
+        | 401                           | yes     |
+        | 403                           | yes     |
+        | 200                           | no      |
+        | 302                           | no      |
+        | 404                           | no      |
+        | 503                           | no      |
+
   Rule: A private origin has no tunnel
 
     Background:

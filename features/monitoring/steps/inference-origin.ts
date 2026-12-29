@@ -1,10 +1,15 @@
 import { expect } from 'bun:test';
-import { resolve } from 'node:path';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parse } from 'yaml';
 import { convergeInferenceOrigin } from '../../../src/inference-origin';
 import { fleet } from '../../../src/fleet-config';
 import type { Inference } from '../../../src/inference';
 import { workerVaultPolicy } from '../../../src/worker-credentials';
 import { deploymentBlocking } from '../../../src/types';
+import { playTasks, type Task } from '../../support/ansible';
+import type { DataTable } from '../../support/gherkin';
 import { monitoring, type MonitoringWorld } from './world';
 
 /** A worker's inference origin, as the worker converges it. */
@@ -81,6 +86,56 @@ Then(
   (world, what: string) => {
     const variables = world.playbooks[0]?.variables as Record<string, unknown>;
     expect(variables['edge_tunnel']).toBe(what === 'open');
+  }
+);
+
+/** Every task that asks the origin something before the tunnel opens, against
+ * a server that gives everyone the same answer. */
+Then(
+  'the origin playbook goes on to the tunnel as this says:',
+  async (world, table: DataTable) => {
+    const playbook = join(root, 'ansible/inference/edge/origins.yml');
+    const [{ tasks }] = parse(await readFile(playbook, 'utf8')) as [
+      { tasks: Task[] },
+    ];
+    const tunnel = tasks.findIndex(({ name }) =>
+      name.startsWith('Open the independent tunnel')
+    );
+    const asks = tasks
+      .slice(0, tunnel)
+      .filter((task) => 'ansible.builtin.uri' in task);
+    expect(asks).toHaveLength(1);
+    const scratch = await mkdtemp(join(tmpdir(), 'fleet-origin-'));
+    world.defer(() => rm(scratch, { recursive: true, force: true }));
+    await playTasks(
+      scratch,
+      table.rows().map(([answer, goesOn]) => {
+        const origin = Bun.serve({
+          hostname: '127.0.0.1',
+          port: 0,
+          fetch: () =>
+            new Response(null, {
+              status: Number(answer),
+              headers: { Location: '/' },
+            }),
+        });
+        world.defer(() => origin.stop(true));
+        return {
+          vars: { edge_origin_port: origin.port },
+          tasks: [
+            { ...asks[0]!, retries: 1, delay: 0, ignore_errors: true },
+            {
+              name: `An origin that answers ${answer}`,
+              'ansible.builtin.assert': {
+                that: [
+                  `edge_health is ${goesOn === 'yes' ? 'succeeded' : 'failed'}`,
+                ],
+              },
+            },
+          ],
+        };
+      })
+    );
   }
 );
 
