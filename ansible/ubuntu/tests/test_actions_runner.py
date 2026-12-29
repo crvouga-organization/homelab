@@ -74,6 +74,8 @@ class ActionsRunnerHelper(unittest.TestCase):
 
         def fake_cmd(argv, timeout=None):
             commands.append(list(argv))
+            if argv[0] == 'sync':
+                self.synced = {path.name for path in Path(argv[-1]).iterdir()}
             if len(argv) >= 2 and argv[1] == 'stop':
                 return stop_code
             if len(argv) >= 2 and argv[1] == 'is-active':
@@ -208,6 +210,14 @@ class ActionsRunnerHelper(unittest.TestCase):
             i for i, item in enumerate(commands) if item[:1] == ['./config.sh']
         )
         self.assertLess(stop_idx, cfg_idx)
+
+    def test_a_new_runner_is_on_the_drive_before_its_metadata_says_so(self):
+        name = 'example--homelab--worker-one--1'
+        text = self.run_request(self.request(), [], configured=name)
+        self.assertTrue(json.loads(text)['ok'])
+        self.assertLessEqual({'run.sh', '.runner', '.credentials'}, self.synced)
+        self.assertNotIn(actions.META_FILE, self.synced)
+        self.assertTrue((self.root / 'instances/1' / actions.META_FILE).is_file())
 
     def test_fails_when_unit_is_not_enabled_for_boot(self):
         self.seed_instance()

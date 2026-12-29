@@ -271,7 +271,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 
 - **Meaning:** `worker:browser` could not launch the pinned headless Chromium of the web tool profile.
 - **Confirm:** On the worker run the headless shell under `/opt/personal-fleet/browser/` with `--headless --no-sandbox --dump-dom about:blank`.
-- **Fix:** Run `homelab converge`, which installs the pinned libraries and build (`ansible/ubuntu/tasks/browser.yml`).
+- **Fix:** Run `homelab converge`, which installs the pinned libraries and build and unpacks a damaged build again (`ansible/ubuntu/tasks/browser.yml`).
 - **Escalate:** A missing library the policy does not list is an issue: the list needs it.
 
 - `BROWSER_LAUNCH_FAILED`: browser launch failed.

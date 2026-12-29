@@ -45,12 +45,13 @@
     group: root
     mode: '0755'
 
+# Compares every file with the archive and extracts again when one differs: a
+# power cut can leave files empty that were already written.
 - name: Extract the pinned actions runner
   ansible.builtin.unarchive:
     src: '{{ actionsRunner.root }}/actions-runner.tar.gz'
     dest: '{{ actionsRunner.root }}/install'
     remote_src: true
-    creates: '{{ actionsRunner.root }}/install/run.sh'
     owner: root
     group: root
 

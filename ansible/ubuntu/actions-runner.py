@@ -229,6 +229,9 @@ def ensure_one(index, name, url, token, labels, group, user):
         shutil.rmtree(dest, ignore_errors=True)
         run_cmd(['systemctl', 'reset-failed', unit_name(index)])
         return False
+    # The metadata says this runner is complete, so its files reach the drive
+    # first: a power cut leaves either both or a runner to configure again.
+    run_cmd(['sync', '--file-system', str(dest)], timeout=60)
     write_metadata(dest, name, url, labels, group, user)
     return start(index)
 
