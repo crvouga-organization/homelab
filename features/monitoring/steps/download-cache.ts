@@ -1,5 +1,5 @@
-/** Optional download cache for the agent job: the T3 server archive and the
- * agent-box image. Off unless HOMELAB_DOWNLOAD_CACHE is set. A file is named
+/** Optional download cache for the agent job: the T3 server archive, the
+ * monitoring agent and the agent-box image. Off unless HOMELAB_DOWNLOAD_CACHE is set. A file is named
  * by what it contains, so an older cache entry is never loaded for a new pin. */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -16,7 +16,7 @@ export function downloadCacheDir(): string | undefined {
   return join(homedir(), '.cache', 'homelab-downloads');
 }
 
-export async function readHashed(sha256: string): Promise<Buffer | undefined> {
+async function readHashed(sha256: string): Promise<Buffer | undefined> {
   const dir = downloadCacheDir();
   if (!dir) return undefined;
   const file = join(dir, sha256);
@@ -31,10 +31,7 @@ export async function readHashed(sha256: string): Promise<Buffer | undefined> {
   return undefined;
 }
 
-export async function writeHashed(
-  sha256: string,
-  bytes: Buffer
-): Promise<void> {
+async function writeHashed(sha256: string, bytes: Buffer): Promise<void> {
   const dir = downloadCacheDir();
   if (!dir) return;
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) return;
@@ -47,6 +44,20 @@ export async function writeHashed(
   } catch (error) {
     console.warn(`The download cache could not be written: ${message(error)}`);
   }
+}
+
+/** A pinned download, from the cache when one is configured. */
+export async function pinnedBytes(
+  url: string,
+  sha256: string
+): Promise<Buffer> {
+  const cached = await readHashed(sha256);
+  if (cached) return cached;
+  const response = await fetch(url, { signal: AbortSignal.timeout(300_000) });
+  if (!response.ok) throw new Error(`Unavailable: ${url}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  await writeHashed(sha256, bytes);
+  return bytes;
 }
 
 export async function loadImageTar(

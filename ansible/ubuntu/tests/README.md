@@ -138,6 +138,10 @@ The tracked test covers:
   `cloud-init` (marked manually installed), and the T3 server keeps
   answering. A second apply changes nothing, and after a reboot the worker is
   still headless with the server started before anyone logged in.
+- The services that show a fault (`fault-verdict.py`): their timers start each at
+  once, one fails and names the fault while the record holds it, and one that
+  finds nothing logs nothing. That the hub alerts on it is shown with the pinned
+  hub and agent in `features/monitoring/fault-alerts.feature`.
 - Pinned stock Beszel hub, missing native Docker/Compose installation, repeated
   no-op, and container restart after reboot.
 - Native Beszel agent installation through the production private-variable-file

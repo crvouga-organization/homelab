@@ -13,6 +13,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicWriteFile } from './atomic-write';
+import { recordFaults, renewFaults } from './faults';
 import { z } from 'zod';
 import { installWorkerPackages } from '../../bootstrap/worker-packages';
 import { idsOf } from '../../bootstrap/worker-renames';
@@ -628,10 +629,11 @@ async function recordConvergeFailure(
   deploymentId: string,
   failedAt: Date,
   silent: boolean
-): Promise<void> {
+): Promise<number> {
   const attempts = await recordFailure(home, deploymentId, failedAt);
   if (silent && attempts === 1)
     await rm(toolchainReadyPath(home), { force: true });
+  return attempts;
 }
 
 async function runLocalConverge(
@@ -670,11 +672,18 @@ async function runLocalConverge(
         finishedAt
       )
     : null;
+  let attempts = 0;
   if (converged) {
     await settle(options);
     await switchCurrentAndPrune(options.home, manifest.revision);
   } else
-    await recordConvergeFailure(options, manifest.id, finishedAt, !evidence);
+    attempts = await recordConvergeFailure(
+      options,
+      manifest.id,
+      finishedAt,
+      !evidence
+    );
+  await recordFaults(options.home, checks, attempts, finishedAt);
   const firstFail = checks.find(deploymentBlocking);
   const status = buildStatus({
     node: options.node,
@@ -773,7 +782,9 @@ export async function reconcileWorker(
     return reportInvalidManifest(options, pointer, timing);
   }
   const gated = await checkGates(options, manifest, timing);
-  return gated ?? applyManifest(options, manifest, timing);
+  if (!gated) return applyManifest(options, manifest, timing);
+  await renewFaults(options.home, now());
+  return gated;
 }
 
 async function reportInvalidManifest(
@@ -816,7 +827,8 @@ async function finishFailure(
   checks: Check[]
 ): Promise<ReconcileOutcome> {
   const finishedAt = timing.now();
-  await recordFailure(options.home, manifest.id, finishedAt);
+  const attempts = await recordFailure(options.home, manifest.id, finishedAt);
+  await recordFaults(options.home, checks, attempts, finishedAt);
   const firstFail = checks.find(blocking);
   const status = buildStatus({
     node: options.node,
