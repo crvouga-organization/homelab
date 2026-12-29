@@ -110,6 +110,8 @@
         [Unit]
         Description=Look for a fault homelab knows of (%i)
         [Timer]
+        # Also at once after a boot: the hub would take the fault for mended.
+        OnBootSec=0
         OnCalendar=*:0/15
         [Install]
         WantedBy=timers.target

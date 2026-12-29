@@ -36,8 +36,9 @@ const kindOf = (fault: string): string | undefined =>
     fault.split(' ')[1]?.startsWith(start)
   )?.[0];
 
-/** Records what the checks of a converge found. A fault stands until its check
- * runs again: a converge that stops early says nothing about a drive. Not to
+/** Records what the checks of a converge found. One that fails may have stopped
+ * early and says nothing about a drive then: a fault stands until its check runs
+ * again. One that went well (`attempts` 0) ran every check there is. Not to
  * converge, `attempts` times in a row, is a fault as well, which stands until
  * the worker does. */
 export async function recordFaults(
@@ -48,7 +49,7 @@ export async function recordFaults(
 ): Promise<void> {
   const { converge = [], ...before } = await recordedFaults(home);
   const ran = checks.map(({ id }) => `${id} `);
-  const standing = Object.values(before)
+  const standing = Object.values(attempts > 0 ? before : {})
     .flat()
     .filter((fault) => !ran.some((id) => fault.startsWith(id)));
   const found: z.infer<typeof Kinds> = {

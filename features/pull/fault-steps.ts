@@ -78,6 +78,10 @@ Given(
   }
 );
 
+Given('the worker no longer has the check {string}', (world, id: string) => {
+  world.found = world.found.filter((check) => check.id !== id);
+});
+
 Given('worker {string} converged with that', async (world, id: string) => {
   expect(await attempt(world, id)).toMatchObject({
     status: { status: 'converged' },

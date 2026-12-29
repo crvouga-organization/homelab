@@ -56,6 +56,17 @@ Feature: A worker shows what is wrong with it as failed services
       When worker "worker-one" is forced to reconcile
       Then no service of a fault fails
 
+    Scenario: A check that a newer release no longer has leaves no fault behind
+      Given the worker no longer has the check "worker:drive-health"
+      When worker "worker-one" is forced to reconcile
+      Then no service of a fault fails
+
+    Scenario: A converge that fails still says what its checks found
+      Given the check "worker:drive-health" of the worker passes with "Every drive is well."
+      And the check "git:identity" of the worker fails with "GIT_IDENTITY_UNSET"
+      When worker "worker-one" is forced to reconcile
+      Then no service of a fault fails
+
     Scenario: A converge that stops before the checks says nothing about the drives
       Given worker "worker-one" cannot converge
       When worker "worker-one" is forced to reconcile

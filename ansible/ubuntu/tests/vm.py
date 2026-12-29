@@ -295,6 +295,8 @@ said() { sudo journalctl -q -o cat -u "homelab-fault@$1.service"; }
 for kind in drives gpu hardware services converge; do
   test "$(systemctl is-enabled "homelab-fault@$kind.timer")" = enabled
   systemctl is-active --quiet "homelab-fault@$kind.timer"
+  # Its timer started it at once, without waiting for the next quarter.
+  test -n "$(systemctl show -P ExecMainStartTimestamp "homelab-fault@$kind.service")"
   service start "$kind"
 done
 record=~/.local/share/personal/fleet/faults.json
