@@ -187,7 +187,8 @@
           <plist version="1.0"><dict>
             <key>Label</key><string>dev.homelab.grafana</string>
             <key>ProgramArguments</key><array>
-              <string>{{ obs_grafana_root }}/bin/grafana-server</string>
+              <string>{{ obs_grafana_root }}/bin/grafana</string>
+              <string>server</string>
               <string>--config={{ obs_data }}/grafana.ini</string>
               <string>--homepath={{ obs_grafana_root }}</string>
               <string>--packaging=standalone</string>
@@ -227,9 +228,10 @@
       loop:
         - http://127.0.0.1:{{ obs_policy.vmPort }}/health
         - http://127.0.0.1:{{ obs_policy.grafanaPort }}/api/health
+      register: obs_health
       retries: 15
       delay: 2
-      until: item is successful
+      until: obs_health is successful
       when: not ansible_check_mode
   handlers:
     - name: Unload the stale VictoriaMetrics definition

@@ -118,6 +118,50 @@ async function verifyHealth(run: Runner): Promise<boolean> {
   );
 }
 
+/** observability:public-endpoint: the declared public Grafana origin
+ * answers through the Cloudflare tunnel. Read-only; the route can take a
+ * few seconds to register, so an answer is tried a bounded number of
+ * times. The tunnel's ingress rule (this host to 127.0.0.1:3000 on the hub
+ * host) is owned by Cloudflare, as with the Beszel hub's public URL. */
+export async function publicEndpointCheck(
+  run: Runner,
+  publicUrl: string,
+  pause: () => Promise<void> = () =>
+    new Promise((done) => setTimeout(done, 5_000))
+): Promise<Check> {
+  let code = 0;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt > 0) await pause();
+    const answer = await run(
+      [
+        'curl',
+        '-sS',
+        '-o',
+        '/dev/null',
+        '-w',
+        '%{http_code}',
+        '--max-time',
+        '10',
+        `${publicUrl}/api/health`,
+      ],
+      { timeoutMs: 15_000 }
+    );
+    code = answer.ok ? Number(answer.stdout.trim()) || 0 : 0;
+    if (code > 0 && code < 500) break;
+  }
+  if (code > 0 && code < 500)
+    return {
+      id: 'observability:public-endpoint',
+      status: 'pass',
+      summary: `The public Grafana origin ${publicUrl} answers (HTTP ${code}).`,
+    };
+  return failure(
+    'observability:public-endpoint',
+    'OBSERVABILITY_PUBLIC_ENDPOINT_OFFLINE',
+    `${publicUrl} answered ${code === 0 ? 'nothing' : `HTTP ${code}`}. Add a Cloudflare tunnel ingress rule for ${publicUrl} to http://127.0.0.1:3000 on the hub host and a proxied DNS record for it, then run converge. The tailnet route is unaffected.`
+  );
+}
+
 /** Converges VictoriaMetrics + Grafana on the anchor, native systemd units
  * (no Docker), and measures both health endpoints. Runs on the anchor's own
  * pull, beside the Beszel hub, until the cutover retires Beszel. */
@@ -167,22 +211,25 @@ export async function convergeObservabilityHub(
         'Inspect the pinned downloads, systemd units and free disk on the anchor; preserve /var/lib/homelab/anchor/observability.'
       ),
     ];
-  return (await verifyHealth(run))
-    ? [
-        {
-          id: 'observability:hub',
-          status: 'pass',
-          summary:
-            'VictoriaMetrics and Grafana are healthy on the anchor, published privately on port 3000.',
-        },
-      ]
-    : [
-        failure(
-          'observability:hub',
-          'OBSERVABILITY_HUB_UNHEALTHY',
-          'The hub playbook applied but a health endpoint did not answer. Inspect victoriametrics.service and grafana.service on the anchor.'
-        ),
-      ];
+  if (!(await verifyHealth(run)))
+    return [
+      failure(
+        'observability:hub',
+        'OBSERVABILITY_HUB_UNHEALTHY',
+        'The hub playbook applied but a health endpoint did not answer. Inspect victoriametrics.service and grafana.service on the anchor.'
+      ),
+    ];
+  const checks: Check[] = [
+    {
+      id: 'observability:hub',
+      status: 'pass',
+      summary:
+        'VictoriaMetrics and Grafana are healthy on the anchor, published privately on port 3000.',
+    },
+  ];
+  const publicUrl = definition.services.monitoring.observabilityPublicUrl;
+  if (publicUrl) checks.push(await publicEndpointCheck(run, publicUrl));
+  return checks;
 }
 
 /** The same hub on the macOS manager of a fleet without an anchor, as
@@ -232,22 +279,25 @@ export async function convergeManagerObservability(
         'Inspect the pinned downloads, launchd agents and free disk on the manager; preserve ~/Library/Application Support/homelab-observability.'
       ),
     ];
-  return (await verifyHealth(run))
-    ? [
-        {
-          id: 'observability:hub',
-          status: 'pass',
-          summary:
-            'VictoriaMetrics and Grafana are healthy on the manager, published privately on port 3000.',
-        },
-      ]
-    : [
-        failure(
-          'observability:hub',
-          'OBSERVABILITY_HUB_UNHEALTHY',
-          'The hub playbook applied but a health endpoint did not answer. Inspect dev.homelab.victoriametrics and dev.homelab.grafana on the manager.'
-        ),
-      ];
+  if (!(await verifyHealth(run)))
+    return [
+      failure(
+        'observability:hub',
+        'OBSERVABILITY_HUB_UNHEALTHY',
+        'The hub playbook applied but a health endpoint did not answer. Inspect dev.homelab.victoriametrics and dev.homelab.grafana on the manager.'
+      ),
+    ];
+  const checks: Check[] = [
+    {
+      id: 'observability:hub',
+      status: 'pass',
+      summary:
+        'VictoriaMetrics and Grafana are healthy on the manager, published privately on port 3000.',
+    },
+  ];
+  const publicUrl = definition.services.monitoring.observabilityPublicUrl;
+  if (publicUrl) checks.push(await publicEndpointCheck(run, publicUrl));
+  return checks;
 }
 
 /** Stops the observability hub a worker still runs although it is no longer
