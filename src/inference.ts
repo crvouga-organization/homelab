@@ -127,7 +127,16 @@ const model = z.strictObject({
   draft: z.literal('mtp').optional(),
   computeDtype: z.enum(['float16', 'bfloat16']).optional(),
   kvCacheDtype: z
-    .enum(['auto', 'nvfp4_swa_fp8', 'nvfp4', 'fp8', 'bf16', 'q8_0', 'q4_0'])
+    .enum([
+      'auto',
+      'nvfp4_swa_fp8',
+      'nvfp4',
+      'fp8',
+      'bf16',
+      'q8_0',
+      'q4_0',
+      'f8_e4m3',
+    ])
     .optional(),
   gpuMemoryUtilization: z.number().min(0.1).max(0.98).optional(),
   prefixCaching: z.boolean().optional(),
@@ -333,8 +342,10 @@ function downloads(
   return files;
 }
 
-const LLAMA_KV_DTYPES = new Set(['q8_0', 'q4_0']);
+const GGUF_KV_DTYPES = new Set(['q8_0', 'q4_0']);
+const LLAMA_ONLY_KV_DTYPES = new Set(['f8_e4m3']);
 const CUDA_KV_DTYPES = new Set(['nvfp4_swa_fp8', 'nvfp4', 'fp8', 'bf16']);
+const GGUF_ENGINES = new Set(['llama.cpp', 'ik_llama.cpp']);
 
 function verifyDrafter(
   id: string,
@@ -363,13 +374,21 @@ function verifyDrafter(
 function verifyKvCache(id: string, instance: z.infer<typeof model>): void {
   const kv = instance.kvCacheDtype;
   if (!kv) return;
-  if (LLAMA_KV_DTYPES.has(kv) && instance.engine !== 'llama.cpp')
+  if (LLAMA_ONLY_KV_DTYPES.has(kv) && instance.engine !== 'llama.cpp')
     throw new Error(
       `an explicit llama.cpp engine for kvCacheDtype ${kv} on ${id}`
     );
   if (
+    GGUF_KV_DTYPES.has(kv) &&
+    (!instance.engine || !GGUF_ENGINES.has(instance.engine))
+  )
+    throw new Error(
+      `an explicit llama.cpp or ik_llama.cpp engine for kvCacheDtype ${kv} on ${id}`
+    );
+  if (
     CUDA_KV_DTYPES.has(kv) &&
-    (instance.engine === 'llama.cpp' || instance.engine === 'ik_llama.cpp')
+    instance.engine &&
+    GGUF_ENGINES.has(instance.engine)
   )
     throw new Error(`a CUDA serving engine for kvCacheDtype ${kv} on ${id}`);
 }
@@ -384,10 +403,12 @@ function verifyLlamaOptions(
   verifyKvCache(id, instance);
   if (
     instance.slotPromptSimilarity !== undefined &&
-    (instance.engine !== 'llama.cpp' || instance.prefixCaching === false)
+    (!instance.engine ||
+      !GGUF_ENGINES.has(instance.engine) ||
+      instance.prefixCaching === false)
   )
     throw new Error(
-      `llama.cpp with prefixCaching enabled for slotPromptSimilarity on ${id}`
+      `llama.cpp or ik_llama.cpp with prefixCaching enabled for slotPromptSimilarity on ${id}`
     );
 }
 

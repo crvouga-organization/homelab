@@ -115,7 +115,17 @@ class Running(unittest.TestCase):
             self.assertEqual(args[args.index("--ctx-size") + 1], "1024")
             self.assertEqual(args[args.index("--spec-type") + 1], "mtp")
             self.assertEqual(args[args.index("--batch-size") + 1], "256")
+            self.assertNotIn("-rtr", args)
+            self.assertEqual(args[args.index("--slot-prompt-similarity") + 1], "0.35")
             self.assertIn("--unshare-net", args)
+        single = engine.Engine(dict(SPEC, kvCacheDtype="q8_0", slotPromptSimilarity=0.4), Path("/a"))
+        with tempfile.TemporaryDirectory() as root, patch.object(engine, "_can_isolate", return_value=True):
+            single._directory, single._socket = type("D", (), dict(name=root)), "sock"
+            args = [str(a) for a in single._ik()]
+            self.assertIn("-rtr", args)
+            self.assertEqual(args[args.index("--cache-type-k") + 1], "q8_0")
+            self.assertEqual(args[args.index("--cache-type-v") + 1], "q8_0")
+            self.assertEqual(args[args.index("--slot-prompt-similarity") + 1], "0.4")
         with patch.object(engine, "_can_isolate", return_value=False), self.assertRaises(ValueError):
             instance._ik()
 

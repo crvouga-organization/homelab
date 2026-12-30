@@ -421,11 +421,15 @@ draft GGUF pinned under `dflash2` on a CUDA `llama.cpp` placement, set
 `speculativeTokens` and optionally `speculativeSampling` (`probabilistic` by
 default, or `greedy`).
 
-For explicit `llama.cpp` placements, `kvCacheDtype` accepts `q8_0` or `q4_0`
-(enabling Flash Attention), `prefixCaching` controls `--cache-prompt` and
-`slotPromptSimilarity` (`0` to `1`, defaulting to `0.35` when prompt caching is
-enabled) controls how closely an incoming prompt must match a slot to reuse its
-cached KV state without evicting unrelated sessions.
+For explicit `llama.cpp` placements, `kvCacheDtype` accepts `q8_0`, `q4_0`, or
+`f8_e4m3` (native FP8 KV cache, enabling Flash Attention; `ik_llama.cpp` also
+accepts `q8_0` and `q4_0`), `prefixCaching` controls `--cache-prompt` (and MLX
+multi-turn prefix KV reuse), and `slotPromptSimilarity` (`0` to `1`, defaulting
+to `0.35` on multi-slot GGUF placements) controls how closely an incoming prompt
+must match a slot to reuse its cached KV state without evicting unrelated
+sessions. Single-file `ik_llama.cpp` placements also enable run-time tensor
+repacking (`-rtr`) for faster CPU matrix kernels while sharded models retain
+`mmap` for on-disk lookup tables.
 
 Optional `batch` is how many prompt tokens are read at once (32 to 4096,
 512 on Vulkan and on a CPU, 256 for `ik_llama.cpp`). A coding agent sends long

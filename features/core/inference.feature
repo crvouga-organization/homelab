@@ -196,6 +196,23 @@ Feature: A fleet can declare immutable models and where to run them
       | slotPromptSimilarity | 0.35            |
       | speculativeSampling  | "probabilistic" |
 
+  Scenario: An ik_llama.cpp CPU placement can use q8_0 KV cache and slot prompt similarity
+    Given the fleet configuration sets "services.inference.nodes.worker-one.backend" to "cpu"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.device" to "cpu"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.engine" to "ik_llama.cpp"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.kvCacheDtype" to "q8_0"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.slotPromptSimilarity" to 0.35
+    When the fleet configuration is judged by the schema and by the parser
+    Then both accept it
+
+  Scenario: An ik_llama.cpp CPU placement refuses f8_e4m3 KV cache
+    Given the fleet configuration sets "services.inference.nodes.worker-one.backend" to "cpu"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.device" to "cpu"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.engine" to "ik_llama.cpp"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.kvCacheDtype" to "f8_e4m3"
+    When the fleet configuration is read
+    Then it is refused
+
   Scenario: A model with a vision projector cannot select ik_llama.cpp
     Given the fleet configuration sets "services.inference.catalog.tiny.mmproj" to {"url":"https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/mmproj.gguf","sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","bytes":4096}
     And the fleet configuration sets "services.inference.nodes.worker-one.backend" to "cpu"
@@ -223,7 +240,7 @@ Feature: A fleet can declare immutable models and where to run them
       Given the fleet configuration sets "services.inference.catalog.tiny.mmproj" to {"url":"https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/mmproj.gguf","sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","bytes":1048576}
       And the fleet configuration sets "services.inference.nodes.worker-one.keepOneLoaded" to true
       And the fleet configuration sets "services.inference.nodes.worker-one.models.0.slots" to 16
-      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.kvCacheDtype" to "q8_0"
+      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.kvCacheDtype" to "f8_e4m3"
       And the fleet configuration sets "services.inference.nodes.worker-one.models.0.prefixCaching" to true
       And the fleet configuration sets "services.inference.nodes.worker-one.models.0.slotPromptSimilarity" to 0.35
       And the fleet configuration sets "services.inference.nodes.worker-one.models.0.speculativeSampling" to "probabilistic"

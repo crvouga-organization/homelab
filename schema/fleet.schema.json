@@ -2078,7 +2078,8 @@
             "fp8",
             "bf16",
             "q8_0",
-            "q4_0"
+            "q4_0",
+            "f8_e4m3"
           ]
         },
         "gpuMemoryUtilization": {
