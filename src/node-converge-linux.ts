@@ -509,7 +509,7 @@ async function enableWorkerRecovery(
 
 /** The anchor converges the observability hub itself; every worker runs its
  * exporters; a former anchor retires its hub, keeping its data. */
-async function convergeObservabilityOnWorker(
+export async function convergeObservabilityOnWorker(
   root: string,
   node: string,
   definition: typeof fleet,
@@ -517,7 +517,10 @@ async function convergeObservabilityOnWorker(
 ): Promise<Check[]> {
   if (definition.services.monitoring.enabled === false) return [];
   if (definition.anchor === node)
-    return await convergeObservabilityHub(root, definition, run);
+    return [
+      ...(await convergeObservabilityHub(root, definition, run)),
+      ...(await convergeObservabilityAgent(root, definition, node, run)),
+    ];
   if (definition.anchor !== undefined && definition.anchor !== node) {
     // A worker that used to host the hub retires it; exporters stay.
     const retired = await retireObservability(root, run);

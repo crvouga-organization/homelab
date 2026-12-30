@@ -10,6 +10,7 @@ import {
   observabilityGpuTargets,
   observabilityTargets,
 } from '../../src/monitoring/observability';
+import { convergeObservabilityOnWorker } from '../../src/node-converge-linux';
 import { succeeded } from '../support/commands';
 import { steps, type DataTable } from '../support/gherkin';
 import { CommandWorld, commandSteps } from '../support/command-steps';
@@ -161,6 +162,18 @@ When(
 );
 
 When(
+  'the observability is converged on {string}',
+  async (world, node: string) => {
+    world.checks = await convergeObservabilityOnWorker(
+      root,
+      node,
+      need(world),
+      world.run
+    );
+  }
+);
+
+When(
   'the observability agent is converged on {string}',
   async (world, node: string) => {
     world.checks = await convergeObservabilityAgent(
@@ -234,6 +247,11 @@ Then(
 Then('the observability agent check passes', (world) => {
   expect(world.checks[0]?.id).toBe('observability:agent');
   expect(world.checks[0]?.status).toBe('pass');
+});
+
+Then('the observability agent check also passes', (world) => {
+  expect(world.checks[1]?.id).toBe('observability:agent');
+  expect(world.checks[1]?.status).toBe('pass');
 });
 
 Then(
