@@ -387,7 +387,8 @@ def _normalize_tool_history(tools, messages):
         schema = fn.get("parameters")
         if (isinstance(schema, dict) and schema.get("type") == "object"
                 and not schema.get("properties") and not schema.get("required")
-                and set(schema) <= {"type", "properties", "required", "additionalProperties", "description"}
+                and set(schema) <= {"$schema", "type", "properties", "required",
+                                    "additionalProperties", "description"}
                 and isinstance(fn.get("name"), str)):
             no_inputs.add(fn["name"])
     out = []
