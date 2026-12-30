@@ -1,11 +1,13 @@
 ---
-# T3 Code on the manager reads the same administrator policy as on every
-# worker (ansible/ubuntu/t3/policy.json): linked environments on, so the
-# manager pairs with a replaced worker's T3 by itself, and updates off, so
-# the fleet updater coordinates desktop activation. Provider instances are reconciled
-# by converge on every run and stay unlocked here: locking them needs an
-# administrator for each change of the account roster. converge measures
-# the result as t3:updates. Needs an administrator, once, through
+# T3 Code on the manager reads its own administrator policy
+# (ansible/macos/t3/policy.json): linked environments on, so the manager
+# pairs with a replaced worker's T3 by itself, and T3's own updater on, so
+# the desktop updates itself in place. Homelab never installs or switches
+# the manager's desktop; only the workers' servers follow the fleet updater.
+# Provider instances are reconciled by converge on every run and stay
+# unlocked here: locking them needs an administrator for each change of the
+# account roster. converge measures the result as t3:updates. Needs an
+# administrator, once, through
 # manager-privilege.yml: ansible-playbook -K manager-privilege.yml -e user=$(id -un)
 - name: Stage the fleet's T3 policy on the manager
   hosts: localhost
@@ -14,6 +16,9 @@
   gather_facts: false
   vars:
     t3_policy_directory: /Library/Application Support/T3Code
+    t3_policy_marker: ansible/macos/t3/policy.json
+    # The manager staged the workers' policy before it had its own.
+    t3_policy_markers: ['{{ t3_policy_marker }}', ansible/ubuntu/t3/policy.json]
   tasks:
     - name: Inspect existing administrator policy
       ansible.builtin.stat:
@@ -23,9 +28,16 @@
       ansible.builtin.stat:
         path: '{{ t3_policy_directory }}/.personal-fleet-policy'
       register: policy_owner
+    - name: Read the Fleet ownership marker
+      ansible.builtin.slurp:
+        src: '{{ t3_policy_directory }}/.personal-fleet-policy'
+      register: policy_marker
+      when: policy_owner.stat.exists
     - name: Refuse to overwrite an unrelated administrator policy
       ansible.builtin.assert:
-        that: not policy_file.stat.exists or policy_owner.stat.exists
+        that: >-
+          not policy_file.stat.exists or (policy_owner.stat.exists and
+          (policy_marker.content | b64decode | trim) in t3_policy_markers)
         fail_msg: T3_POLICY_OWNER_CONFLICT; review and merge the existing administrator policy in Git before adoption.
     - name: Create administrator-owned policy directory
       ansible.builtin.file:
@@ -37,13 +49,13 @@
     - name: Record policy ownership before installation
       ansible.builtin.copy:
         dest: '{{ t3_policy_directory }}/.personal-fleet-policy'
-        content: "ansible/ubuntu/t3/policy.json\n"
+        content: "{{ t3_policy_marker }}\n"
         owner: root
         group: wheel
         mode: '0644'
     - name: Install the fleet's policy with backup
       ansible.builtin.copy:
-        content: "{{ lookup('ansible.builtin.file', '../ubuntu/t3/policy.json') | from_json | to_nice_json }}"
+        content: "{{ lookup('ansible.builtin.file', 't3/policy.json') | from_json | to_nice_json }}"
         dest: '{{ t3_policy_directory }}/policy.json'
         owner: root
         group: wheel

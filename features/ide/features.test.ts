@@ -16,8 +16,5 @@ runFeatures({
   directory: import.meta.dir,
   steps: [ide],
   world: () => new IdeWorld(),
-  skip: (tags) =>
-    tags.includes('@t3-desktop') &&
-    !process.env['HOMELAB_TEST_MANAGER_DESKTOP'],
   timeoutMs: 30_000,
 });

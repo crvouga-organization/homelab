@@ -1,17 +1,8 @@
 import { updateT3Worker } from '../../../src/t3/update';
-import {
-  installedT3,
-  latestT3,
-  validateRelease,
-  type Release,
-} from '../../../bootstrap/t3-release';
-import { runCommand } from '../../../src/runner';
-import type { Runner } from '../../../src/types';
-import { managerDesktop } from '../../../src/t3/manager-desktop';
+import { installedT3, latestT3 } from '../../../bootstrap/t3-release';
 import { expect } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runInNewContext } from 'node:vm';
 import { parse } from 'yaml';
 import { nativeT3Artifact } from '../../../bootstrap/native-t3';
 import { updatesCheck, workerVersion } from '../../../src/t3/version';
@@ -26,9 +17,6 @@ interface Manager {
   requests?: number;
   complete?: boolean;
   artifact?: { name: string; sha256: string; url: string } | null;
-  desktopRoot?: string;
-  desktopRelease?: Release;
-  desktopCommands?: string[];
   policy?: string;
   playbook?: Play[];
 }
@@ -64,253 +52,6 @@ Then(
 Then('no archive is available', (world) => {
   expect(of(world).artifact).toBeNull();
 });
-
-function reportDesktop(world: IdeWorld, version: string, owner: string) {
-  world.commands.answer(
-    (argv) => argv[0] === '/usr/bin/osascript',
-    succeeded(
-      version ? owner + ' ' + withNightly(version) : 'absent-or-ambiguous'
-    )
-  );
-  world.commands.answer((argv) => argv[0] === '/usr/bin/codesign', succeeded());
-}
-
-Given(
-  'the running desktop on the manager reports {string}',
-  (world, version: string) => {
-    reportDesktop(world, version, 'managed');
-  }
-);
-
-Given(
-  'the running desktop on the manager reports {string} from another installation',
-  (world, version: string) => {
-    reportDesktop(world, version, 'other');
-  }
-);
-
-Given('this converge is running inside the desktop', (world) => {
-  world.commands.answer(
-    (argv) => argv[0] === 'ps',
-    succeeded(
-      [
-        '1 0 /sbin/launchd',
-        '40 1 /Applications/T3 Code (Nightly).app/Contents/MacOS/t3code',
-        `${process.pid} 40 homelab converge`,
-      ].join('\n')
-    )
-  );
-});
-
-Given('this converge is running outside the desktop', (world) => {
-  world.commands.answer(
-    (argv) => argv[0] === 'ps',
-    succeeded(
-      [
-        '1 0 /sbin/launchd',
-        `${process.pid} 1 /bin/zsh -c homelab converge`,
-      ].join('\n')
-    )
-  );
-});
-
-Given('this converge was started by the schedule', (world) => {
-  const before = process.env['HOMELAB_TRIGGER'];
-  process.env['HOMELAB_TRIGGER'] = 'schedule';
-  world.defer(() => {
-    if (before === undefined) delete process.env['HOMELAB_TRIGGER'];
-    else process.env['HOMELAB_TRIGGER'] = before;
-  });
-});
-
-Given('the managed desktop is absent until its play succeeds', (world) => {
-  let staged = false;
-  world.commands.answer(
-    (argv) => argv[0] === '/usr/bin/codesign',
-    () => (staged ? succeeded() : failed())
-  );
-  world.commands.answer(
-    (argv) => argv.some((arg) => arg.endsWith('/ansible/macos/t3-desktop.yml')),
-    () => {
-      staged = true;
-      return succeeded();
-    }
-  );
-});
-
-Given('the activation play opens the verified desktop', (world) => {
-  world.commands.answer('ansible/macos/t3-activate.yml', () => {
-    world.commands.answer(
-      '/usr/bin/osascript',
-      succeeded('managed ' + withNightly('<nightly>'))
-    );
-    return succeeded();
-  });
-});
-
-Given('the activation play hands the restart off', (world) => {
-  world.commands.answer('ansible/macos/t3-activate.yml', (argv) => {
-    const variables = JSON.parse(readFileSync(argv.at(-1)!.slice(1), 'utf8'));
-    expect(variables.converge_pid).toBe(String(process.pid));
-    expect(variables.desktop_version).toBe(withNightly('<nightly>'));
-    const play = parse(
-      readFileSync(join(ROOT, 'ansible/macos/t3-activate.yml'), 'utf8')
-    )[0];
-    expect(JSON.stringify(play.tasks)).toContain('dev.homelab.t3-activation');
-    expect(JSON.stringify(play.tasks)).toContain('<integer>60</integer>');
-    const sequence: string[] = [];
-    const oldApp = {
-      bundleURL: { path: '/old', version: '0.1.9' },
-      get forceTerminate() {
-        sequence.push('terminate');
-        return true;
-      },
-      isTerminated: true,
-    };
-    let live = oldApp;
-    const open = {
-      get launch() {
-        sequence.push('open');
-        live = {
-          bundleURL: {
-            path: variables.desktop_path,
-            version: variables.desktop_version,
-          },
-          forceTerminate: true,
-          isTerminated: false,
-        };
-        return undefined;
-      },
-      terminationStatus: 0,
-    };
-    runInNewContext(play.vars.t3_activation_script + '\nrun(args)', {
-      args: [
-        variables.bundle_id,
-        variables.desktop_path,
-        variables.desktop_version,
-        variables.converge_pid,
-      ],
-      ObjC: {
-        import() {},
-        bindFunction() {},
-        unwrap: (value: unknown) => value,
-      },
-      $: Object.assign((value: unknown) => value, {
-        kill: () => (sequence.length ? -1 : 0),
-        NSRunningApplication: {
-          runningApplicationsWithBundleIdentifier: () => ({
-            count: 1,
-            objectAtIndex: () => live,
-          }),
-        },
-        NSBundle: {
-          bundleWithURL: ({ version }: { version: string }) => ({
-            objectForInfoDictionaryKey: () => version,
-          }),
-        },
-        NSTask: { alloc: { init: open } },
-      }),
-      delay: () => sequence.push('converge exited'),
-    });
-    expect(sequence).toEqual(['terminate', 'open']);
-    return succeeded('T3 activation job j123.456');
-  });
-});
-
-When(
-  /^the T3 desktop of the manager is (checked|applied)$/,
-  async (world, mode: string) => {
-    world.checks = await managerDesktop({
-      id: 'manager',
-      workspace: ROOT,
-      apply: mode === 'applied',
-      run: world.run,
-    });
-  }
-);
-
-/** The opt-in macOS runner uses the real Apple tools and release asset,
- * and stages the bundle only inside the scenario's temporary directory. */
-async function stagePublishedDesktop(world: IdeWorld) {
-  const commands: string[] = [];
-  const run: Runner = async (command, options) => {
-    commands.push(command[0]!);
-    const result = await runCommand(command, options);
-    if (command[0] === '/usr/bin/osascript') expect(result.ok).toBe(true);
-    return result;
-  };
-  world.checks = await managerDesktop(
-    { id: 'manager', workspace: ROOT, apply: true, run },
-    of(world).desktopRoot!,
-    of(world).desktopRelease!
-  );
-  of(world).desktopCommands = commands;
-}
-
-Given(
-  'the pinned macOS desktop has been staged in a temporary directory',
-  async (world) => {
-    const manifest = process.env['HOMELAB_TEST_DESKTOP_RELEASE'];
-    of(world).desktopRelease = manifest
-      ? validateRelease(JSON.parse(readFileSync(manifest, 'utf8')) as Release)
-      : await latestT3();
-    of(world).desktopRoot = world.directory('manager-desktop-');
-    await stagePublishedDesktop(world);
-    expect(
-      world.checks.find((check) => check.id === 't3:desktop-installed')?.status
-    ).toBe('pass');
-  }
-);
-
-When('the manager applies the same macOS desktop again', stagePublishedDesktop);
-
-Then('the playbook {string} was not run', (world, playbook: string) => {
-  expect(
-    world.commands.calls.some((call) => call.command.includes(playbook))
-  ).toBe(false);
-});
-
-Then(
-  'macOS verified the installed app again without running the installer',
-  (world) => {
-    expect(of(world).desktopCommands).toEqual([
-      '/usr/bin/codesign',
-      '/usr/bin/osascript',
-    ]);
-  }
-);
-
-Given(
-  'Launch Services returns the application count {string} as text',
-  (world, count: string) => {
-    world.commands.answer('/usr/bin/codesign', succeeded());
-    world.commands.answer('/usr/bin/osascript', (command) => {
-      const args = command.slice(-2);
-      const app = { bundleURL: { path: args[1] } };
-      const result: unknown = runInNewContext(
-        command[command.indexOf('-e') + 1] + '\nrun(args)',
-        {
-          args,
-          ObjC: { import() {}, unwrap: (value: unknown) => value },
-          $: {
-            NSRunningApplication: {
-              runningApplicationsWithBundleIdentifier: () => ({
-                count,
-                objectAtIndex: () => app,
-              }),
-            },
-            NSBundle: {
-              bundleWithURL: () => ({
-                objectForInfoDictionaryKey: () => withNightly('<nightly>'),
-              }),
-            },
-          },
-        }
-      );
-      return succeeded(String(result));
-    });
-  }
-);
 
 Given(
   /^the (local )?worker server answers the environment query with '(.*)'$/,
@@ -383,16 +124,44 @@ Then(
   }
 );
 
+const policyVars = (world: IdeWorld) =>
+  (of(world).playbook![0] as unknown as { vars: Record<string, unknown> }).vars;
+
 Then('it records the ownership marker {string}', (world, marker: string) => {
   const record = copies(world).find((copy) =>
     String(copy['dest']).endsWith('/.personal-fleet-policy')
   )!;
-  expect(record['content']).toBe(`${marker}\n`);
-  // The same text the workers' policy playbook records.
-  expect(
-    readFileSync(join(ROOT, 'ansible/ubuntu/t3-policy.yml'), 'utf8')
-  ).toContain(`content: "${marker}\\n"`);
+  expect(record['content']).toBe('{{ t3_policy_marker }}\n');
+  expect(policyVars(world)['t3_policy_marker']).toBe(marker);
 });
+
+Then(
+  'it adopts a policy recorded by the marker {string}',
+  (world, marker: string) => {
+    expect(policyVars(world)['t3_policy_markers']).toContain(marker);
+    // The workers' policy playbook records that text.
+    expect(
+      readFileSync(join(ROOT, 'ansible/ubuntu/t3-policy.yml'), 'utf8')
+    ).toContain(`content: "${marker}\\n"`);
+  }
+);
+
+When("the manager's T3 policy is read", (world) => {
+  world.result = JSON.parse(
+    readFileSync(join(ROOT, 'ansible/macos/t3/policy.json'), 'utf8')
+  );
+});
+
+Then(
+  "it keeps {string} as the workers' policy does",
+  (world, setting: string) => {
+    const workers = JSON.parse(
+      readFileSync(join(ROOT, 'ansible/ubuntu/t3/policy.json'), 'utf8')
+    ) as { settings: Record<string, unknown> };
+    const manager = world.result as { settings: Record<string, unknown> };
+    expect(manager.settings[setting]).toEqual(workers.settings[setting]);
+  }
+);
 
 Then('{string} imports it', (_world, playbook: string) => {
   const plays = parse(readFileSync(join(ROOT, playbook), 'utf8')) as Record<

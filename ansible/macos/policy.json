@@ -112,7 +112,8 @@
     "dev.devfleet.cliproxy-vault-renew",
     "dev.devfleet.cliproxy-backup",
     "dev.devfleet.cliproxy-backup-check",
-    "dev.devfleet.cliproxy-gc"
+    "dev.devfleet.cliproxy-gc",
+    "dev.homelab.t3-activation"
   ],
   "legacyAgents": [
     {
