@@ -47,6 +47,14 @@ Feature: Native observability alongside Beszel
       Then the observability hub check passes
       And the observability hub playbook was given targets for every machine
 
+    Scenario: The anchor also installs its own exporter
+      Given the fleet names the anchor "worker-one"
+      And the observability playbook applies and both health endpoints answer
+      And the observability agent playbook applies and the exporter is active
+      When the observability is converged on "worker-one"
+      Then the observability hub check passes
+      And the observability agent check also passes
+
     Scenario: The observability hub refuses a worker that is not the anchor
       Given the fleet names the anchor "worker-one"
       When the observability hub is converged on "worker-two"
