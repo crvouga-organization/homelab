@@ -112,7 +112,7 @@ fallback is added. This does not enforce a fleet-wide reserve.
 shows startup and cumulative outbound, joined, reused, deferred and limited
 read counts. Compare these to server spans: a cached response or local
 cooldown is still a T3 span. Check for nonzero `sent` during PR activity
-after an upgrade. Desktop clients, including the signed manager app, do not
+after an upgrade. Desktop clients, including the manager's app, do not
 load the worker module. To roll back, retire the drop-in through Ansible,
 reload the user manager and restart when idle. The packaged executable
 and database are unchanged.

@@ -9,6 +9,7 @@ import './steps/docker-engine';
 import './steps/launchd';
 import './steps/manager';
 import './steps/legacy-monitoring';
+import './steps/staged-t3-desktop';
 import './steps/platforms';
 import './steps/power';
 import './steps/power-play';

@@ -120,26 +120,9 @@ jobs:
           # download a Python released after it.
           install_args: python uv
       - run: bun install --frozen-lockfile
-      - name: Resolve the desktop release once with the job's read-only GitHub quota
-        if: needs.affected.outputs.manager_tests == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          bun -e '
-            import { latestT3 } from "./bootstrap/t3-release";
-            const release = await latestT3(undefined, (url, options) => {
-              if (new URL(url).origin === "https://api.github.com")
-                options.headers = { Authorization: "Bearer " + process.env.GH_TOKEN };
-              return fetch(url, options);
-            });
-            console.log(JSON.stringify(release));
-          ' > "$RUNNER_TEMP/t3-release.json"
       - name: Run the macOS features
         if: needs.affected.outputs.manager_tests == 'true'
         run: bun test --parallel features/machines features/ide
-        env:
-          HOMELAB_TEST_MANAGER_DESKTOP: required
-          HOMELAB_TEST_DESKTOP_RELEASE: ${{ runner.temp }}/t3-release.json
       - name: Verify native macOS worktree process inspection
         if: needs.affected.outputs.manager_playbook == 'true'
         run: python3 -B -m unittest discover -s ansible/ubuntu/tests -p 'test*worktree_reaper.py'

@@ -9,8 +9,8 @@
 #   (converge --schedule and notify) under the size jobLogs in
 #   policy.json names. newsyslog runs as root, so it is installed here and
 #   measured by manager:job-logs;
-# - the fleet's T3 administrator policy (t3-policy.yml), measured by
-#   t3:updates.
+# - the fleet's T3 administrator policy (t3-policy.yml): T3's own updater
+#   on for nightlies, measured by t3:updates.
 # Run it again after an upgrade when manager:clock or manager:job-logs says
 # so, or with -e grant=absent to remove both; nothing else on the manager
 # needs root.

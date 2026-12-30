@@ -47,12 +47,9 @@ export function pendingVersions(
     'beszel:connection',
     'beszel:freshness',
     'beszel:agent-version',
-    ...(idesOf(definition).includes('t3')
-      ? [
-          't3:version',
-          't3:running-version',
-          ...(manager ? ['t3:desktop-installed'] : []),
-        ]
+    // The manager's desktop updates itself, so only workers hold the pin.
+    ...(idesOf(definition).includes('t3') && !manager
+      ? ['t3:version', 't3:running-version']
       : []),
     ...(manager
       ? []

@@ -1,4 +1,3 @@
-import { managerDesktop } from '../t3/manager-desktop';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Check, FleetNode } from '../types';
@@ -30,8 +29,10 @@ export interface T3Inputs {
 }
 
 /** T3 Code, the first supported IDE. Its install, service and policy on
- * workers are the `ansible/ubuntu/t3*` playbooks and on the manager
- * `ansible/macos/t3-policy.yml`; everything else is reached from here.
+ * workers are the `ansible/ubuntu/t3*` playbooks. On the manager homelab
+ * stages only its policy (`ansible/macos/t3-policy.yml`): the desktop is
+ * the person's own install and updates itself. Everything else is reached
+ * from here.
  */
 export function t3Ide(inputs: T3Inputs = {}): Ide {
   const home = () => inputs.t3Home ?? t3Home();
@@ -49,7 +50,6 @@ export function t3Ide(inputs: T3Inputs = {}): Ide {
     async manager(context) {
       return [
         ...(await settings(context)),
-        ...(await managerDesktop(context)),
         await updatesCheck(
           inputs.policyPath ?? MACOS_POLICY,
           `cd ${context.workspace} && ${ansibleCommand().join(' ')} -e user=$(id -un) -K ansible/macos/manager-privilege.yml`
