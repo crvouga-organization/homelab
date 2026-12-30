@@ -589,13 +589,13 @@ class Engine:
             # those it would have written itself.
             args.extend(["--spec-type", "draft-mtp"])
         kv = s.get("kvCacheDtype")
-        if kv in ("q8_0", "q4_0"):
+        if kv in ("q8_0", "q4_0", "f8_e4m3"):
             args.extend(["--cache-type-k", kv, "--cache-type-v", kv])
             if "--flash-attn" not in args:
                 args.extend(["--flash-attn", "on"])
         if s.get("prefixCaching") is False:
             args.append("--no-cache-prompt")
-        elif s.get("prefixCaching") is True or s.get("slotPromptSimilarity") is not None:
+        elif s.get("prefixCaching") is True or s.get("slotPromptSimilarity") is not None or s["slots"] > 1:
             similarity = float(s.get("slotPromptSimilarity", 0.35))
             args.extend(["--cache-prompt", "--slot-prompt-similarity", f"{similarity:g}"])
         if s.get("tools") and "--jinja" not in args:
@@ -624,6 +624,17 @@ class Engine:
                 "--ctx-size", str(s["context"] * s["slots"])]
         if s.get("draft") == "mtp":
             args.extend(["--spec-type", "mtp"])
+        if not s.get("shards"):
+            # Repack single-file weights into AVX2/AVX-512 interleaved layouts;
+            # keep mmap for split models whose lookup shard stays on disk.
+            args.append("-rtr")
+        kv = s.get("kvCacheDtype")
+        if kv in ("q8_0", "q4_0"):
+            args.extend(["--cache-type-k", kv, "--cache-type-v", kv])
+        if s.get("prefixCaching") is not False and (
+                s.get("slotPromptSimilarity") is not None or s["slots"] > 1):
+            similarity = float(s.get("slotPromptSimilarity", 0.35))
+            args.extend(["--slot-prompt-similarity", f"{similarity:g}"])
         # Its default of 2048 kept a slot for half a minute after the client left.
         batch = str(s.get("batch", 256))
         args.extend(["--batch-size", batch, "--ubatch-size", batch])

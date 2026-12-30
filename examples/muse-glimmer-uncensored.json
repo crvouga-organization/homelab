@@ -37,7 +37,7 @@
           "tools": true,
           "state": "serve",
           "idleSeconds": 86400,
-          "kvCacheDtype": "q8_0",
+          "kvCacheDtype": "f8_e4m3",
           "prefixCaching": true,
           "slotPromptSimilarity": 0.35,
           "speculativeTokens": 7,

@@ -88,3 +88,56 @@ class MetalAdapter(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.load()
         self.lm.load.assert_not_called()
+
+    def test_prefix_kv_cache_reuses_and_trims_across_turns(self):
+        class FakeLayer:
+            def __init__(self):
+                self.offset = 0
+
+        cache_mod = Mock()
+        created = []
+
+        def make_cache(_model):
+            layers = [FakeLayer()]
+            created.append(layers)
+            return layers
+
+        def trim_cache(layers, drop):
+            layers[0].offset -= drop
+            return drop
+
+        cache_mod.make_prompt_cache.side_effect = make_cache
+        cache_mod.can_trim_prompt_cache.return_value = True
+        cache_mod.trim_prompt_cache.side_effect = trim_cache
+
+        seen_prompts = []
+
+        def fake_stream(_model, _tok, *, prompt, max_tokens, sampler, prompt_cache):
+            seen_prompts.append((list(prompt), prompt_cache))
+            prompt_cache[0].offset += len(prompt) + 1
+            yield Mock(text="ok", token=99, prompt_tokens=len(prompt), generation_tokens=1)
+
+        self.lm.stream_generate.side_effect = fake_stream
+        with patch.dict(sys.modules, {"mlx_lm.models": Mock(cache=cache_mod), "mlx_lm.models.cache": cache_mod}):
+            (self.path / "config.json").write_text(json.dumps(CONFIG))
+            model = adapter.Model(self.path, dict(context=32))
+            self.tokenizer.apply_chat_template.side_effect = [
+                [1, 2, 3],
+                [1, 2, 3, 99, 6, 7],
+                [1, 2, 3, 8, 9],
+                [20, 21],
+            ]
+            # Turn 1: fresh cache
+            self.assertEqual(list(model.generate(BODY)), [("ok", 3, 1)])
+            # Turn 2: exact continuation reuses all 4 cached tokens, sends only [6, 7]
+            self.assertEqual(list(model.generate(BODY)), [("ok", 6, 1)])
+            # Turn 3: branch trims cache back to [1, 2, 3] and sends only [8, 9]
+            self.assertEqual(list(model.generate(BODY)), [("ok", 5, 1)])
+            # Turn 4: unrelated prompt allocates a fresh cache
+            self.assertEqual(list(model.generate(BODY)), [("ok", 2, 1)])
+        self.assertEqual([p for p, _ in seen_prompts], [[1, 2, 3], [6, 7], [8, 9], [20, 21]])
+        self.assertEqual(len(created), 2)
+        self.assertIs(seen_prompts[0][1], seen_prompts[1][1])
+        self.assertIs(seen_prompts[1][1], seen_prompts[2][1])
+        self.assertIsNot(seen_prompts[2][1], seen_prompts[3][1])
+        cache_mod.trim_prompt_cache.assert_called_once_with(created[0], 4)

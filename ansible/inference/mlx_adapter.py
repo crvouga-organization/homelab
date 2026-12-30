@@ -27,6 +27,32 @@ class Model:
             path, trust_remote_code=False,
             tokenizer_config={"local_files_only": True, "trust_remote_code": False},
         )
+        self._prefix_caching = spec.get("prefixCaching", True) is not False
+        self._cache = None
+        self._tokens = []
+
+    def _prepare_cache(self, prompt):
+        if not self._prefix_caching:
+            return 0, None
+        try:
+            from mlx_lm.models.cache import can_trim_prompt_cache, make_prompt_cache, trim_prompt_cache
+        except ImportError:
+            return 0, None
+        # Leave at least one uncached token so stream_generate produces logits.
+        shared = 0
+        limit = min(len(self._tokens), max(0, len(prompt) - 1))
+        while shared < limit and self._tokens[shared] == prompt[shared]:
+            shared += 1
+        if shared > 0 and self._cache is not None:
+            drop = len(self._tokens) - shared
+            if drop == 0:
+                return shared, self._cache
+            if can_trim_prompt_cache(self._cache) and trim_prompt_cache(self._cache, drop) == drop:
+                self._tokens = self._tokens[:shared]
+                return shared, self._cache
+        self._cache = make_prompt_cache(self.model)
+        self._tokens = []
+        return 0, self._cache
 
     def generate(self, body: dict):
         import mlx.core as mx
@@ -56,6 +82,23 @@ class Model:
             raise ValueError("context length exceeded")
         if seed is not None:
             mx.random.seed(seed)
-        for part in stream_generate(self.model, self.tokenizer, prompt=prompt,
-                                    max_tokens=limit, sampler=make_sampler(temp=temperature)):
-            yield part.text, part.prompt_tokens, part.generation_tokens
+        shared, cache = self._prepare_cache(prompt)
+        kwargs = {"prompt_cache": cache} if cache is not None else {}
+        seen = list(prompt)
+        ok = False
+        try:
+            for part in stream_generate(self.model, self.tokenizer, prompt=prompt[shared:],
+                                        max_tokens=limit, sampler=make_sampler(temp=temperature), **kwargs):
+                token = getattr(part, "token", None)
+                if type(token) is int:
+                    seen.append(token)
+                yield part.text, len(prompt), part.generation_tokens
+            ok = True
+        finally:
+            if cache is not None:
+                offset = getattr(cache[0], "offset", None) if cache else None
+                if ok and type(offset) is int and 0 <= offset <= len(seen):
+                    self._tokens = seen[:offset]
+                else:
+                    self._cache = None
+                    self._tokens = []
