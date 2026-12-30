@@ -52,6 +52,31 @@ Feature: Native observability alongside Beszel
       When the observability hub is converged on "worker-two"
       Then the observability hub check fails with "OBSERVABILITY_NOT_ANCHOR"
 
+  Rule: The public Grafana origin is measured when declared
+    Scenario: A declared public origin that answers passes
+      Given the fleet names the anchor "worker-one"
+      And the fleet declares the observability public URL "https://grafana.example.com"
+      And the observability playbook applies and both health endpoints answer
+      And the public Grafana origin answers
+      When the observability hub is converged
+      Then the observability hub check passes
+      And the observability public-endpoint check passes
+
+    Scenario: A declared public origin that answers a tunnel error fails
+      Given the fleet names the anchor "worker-one"
+      And the fleet declares the observability public URL "https://grafana.example.com"
+      And the observability playbook applies and both health endpoints answer
+      And the public Grafana origin answers with a tunnel error
+      When the observability hub is converged
+      Then the observability hub check passes
+      And the observability public-endpoint check fails with "OBSERVABILITY_PUBLIC_ENDPOINT_OFFLINE"
+
+    Scenario: No declared public origin adds no public-endpoint check
+      Given the fleet names the anchor "worker-one"
+      And the observability playbook applies and both health endpoints answer
+      When the observability hub is converged
+      Then there is one check
+
   Rule: Exporters bind to the tailnet address of their own machine
     Scenario: A worker installs its exporters on its tailnet address
       Given the observability agent playbook applies and the exporter is active

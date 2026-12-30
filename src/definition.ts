@@ -208,6 +208,9 @@ export interface FleetDefinition {
       hubPort: 8443;
       /** Public dashboard origin. */
       publicUrl: string;
+      /** Public Grafana origin, when the observability hub is published
+       * through a Cloudflare tunnel; omitted, only the tailnet route. */
+      observabilityPublicUrl?: string;
       /** Beszel account the manager enrolls nodes with. */
       managerAccount: string;
       /** Read-only Beszel account visitors are signed in as. */
@@ -1336,6 +1339,7 @@ function monitoringService(
       'enabled',
       'hubPort',
       'publicUrl',
+      'observabilityPublicUrl',
       'managerAccount',
       'viewerAccount',
       'backups',
@@ -1355,6 +1359,16 @@ function monitoringService(
       `${path}.publicUrl`,
       'an https origin without a path'
     ),
+    ...(fields['observabilityPublicUrl'] === undefined
+      ? {}
+      : {
+          observabilityPublicUrl: text(
+            fields['observabilityPublicUrl'],
+            ORIGIN,
+            `${path}.observabilityPublicUrl`,
+            'an https origin without a path'
+          ),
+        }),
     managerAccount: text(
       fields['managerAccount'],
       ACCOUNT,

@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 652 codes; 161 need a person.
+There are 653 codes; 161 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -991,3 +991,4 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `OBSERVABILITY_RETIREMENT_FAILED`: a former anchor still runs the observability hub. Stop `victoriametrics.service` and `grafana.service` there, then converge.
 - `OBSERVABILITY_AGENT_INCOMPLETE`: the exporter playbook did not apply on a worker. Inspect pinned artifact access and free disk, then rerun converge.
 - `OBSERVABILITY_AGENT_STOPPED`: node_exporter is not active after the playbook applied. Inspect `systemctl status node-exporter.service` on the worker.
+- `OBSERVABILITY_PUBLIC_ENDPOINT_OFFLINE`: the declared `observabilityPublicUrl` did not answer through the Cloudflare tunnel (a Cloudflare 530 with error 1033 means the tunnel has no connector attached). Add a tunnel ingress rule for the host to `http://127.0.0.1:3000` on the hub host and a proxied DNS record for it, then run `homelab converge`. The tailnet route is unaffected.

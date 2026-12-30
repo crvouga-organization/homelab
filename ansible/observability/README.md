@@ -14,9 +14,17 @@ retiring Beszel is a separate cutover once the dashboards prove out.
 | Manager (macOS)            | `dev.homelab.node-exporter` launch agent (`agent-darwin.yml`)                             | none                                                  |
 
 VictoriaMetrics and Grafana bind loopback only. Grafana is published
-privately with Tailscale Serve on port 3000; no Funnel, no public
-Cloudflare route, no open port. Exporters bind only to the machine's
-tailnet address, so the hub scrapes over Tailscale.
+privately with Tailscale Serve on port 3000; no Funnel, no open port.
+Exporters bind only to the machine's tailnet address, so the hub scrapes
+over Tailscale.
+
+Declare `services.monitoring.observabilityPublicUrl` (for example
+`https://grafana.chrisvouga.dev`) to also publish Grafana through a
+Cloudflare tunnel, the same way Beszel is published: an ingress rule for
+the host to `http://127.0.0.1:3000` on the hub host, owned by Cloudflare,
+plus a proxied DNS record. Converge then measures it with
+`observability:public-endpoint`. Without the declaration, only the
+tailnet route exists.
 
 Pins live once in [`lock.json`](lock.json) (archive SHA-256s) and
 [`policy.json`](policy.json) (ports, 30 s scrapes, 90 day retention,
