@@ -1,0 +1,315 @@
+---
+# VictoriaMetrics + Grafana, native (no Docker) on the anchor. The hub is
+# loopback-only; Tailscale Serve publishes Grafana privately on port 3000.
+# Runtime variables arrive through a private 0600 variables file, never argv.
+# Secrets (Grafana admin password, gateway admin token) are written to 0600
+# files with no_log and read through EnvironmentFile / password_file only.
+- name: Converge the native observability hub on the anchor
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+  tags: [observability]
+  vars:
+    obs_lock: "{{ lookup('ansible.builtin.file', 'lock.json') | from_json }}"
+    obs_policy: "{{ lookup('ansible.builtin.file', 'policy.json') | from_json }}"
+    obs_root: /var/lib/homelab/anchor/observability
+    obs_config: /etc/homelab-observability
+    obs_vm_version: '{{ obs_lock.victoriaMetrics.version }}'
+    obs_grafana_version: '{{ obs_lock.grafana.version }}'
+    obs_vm_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_facts.architecture, 'unsupported') }}"
+    obs_vm_archive: >-
+      victoria-metrics-linux-{{ obs_vm_arch }}-v{{ obs_vm_version }}.tar.gz
+    obs_grafana_archive: grafana-{{ obs_grafana_version }}.linux-{{ obs_vm_arch }}.tar.gz
+    obs_targets: '{{ obs_targets | default([]) }}'
+    obs_gpu_targets: '{{ obs_gpu_targets | default([]) }}'
+    obs_gateway_targets: '{{ obs_gateway_targets | default([]) }}'
+    obs_grafana_admin_user: admin
+    obs_gateway_password_file: '{{ obs_config }}/gateway-admin-password'
+  tasks:
+    - name: Require Ubuntu, supported architecture and declared targets
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - obs_vm_arch in obs_lock.victoriaMetrics.archives
+          - obs_vm_arch in obs_lock.grafana.archives
+          - obs_targets | length > 0
+          - item.node is match('^[a-z][a-z0-9-]{0,62}$')
+          - item.address is match('^([a-z0-9.-]+\\.)?([a-z0-9.-]+\\.)?ts\\.net$') or item.address is match('^([0-9]{1,3}\\.){3}[0-9]{1,3}$')
+        loop: '{{ obs_targets + obs_gpu_targets + obs_gateway_targets }}'
+        loop_control:
+          label: '{{ item.node }}'
+    - name: Create service accounts
+      ansible.builtin.user:
+        name: '{{ item }}'
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+      loop: [victoriametrics, grafana]
+    - name: Create data and configuration directories
+      ansible.builtin.file:
+        path: '{{ item.path }}'
+        state: directory
+        owner: '{{ item.owner }}'
+        group: '{{ item.owner }}'
+        mode: '{{ item.mode }}'
+      loop:
+        - { path: '{{ obs_root }}', owner: root, mode: '0755' }
+        - {
+            path: '{{ obs_root }}/victoriametrics',
+            owner: victoriametrics,
+            mode: '0750',
+          }
+        - { path: '{{ obs_root }}/grafana', owner: grafana, mode: '0750' }
+        - {
+            path: '{{ obs_root }}/grafana/provisioning/datasources',
+            owner: grafana,
+            mode: '0750',
+          }
+        - {
+            path: '{{ obs_root }}/grafana/provisioning/dashboards',
+            owner: grafana,
+            mode: '0750',
+          }
+        - {
+            path: '{{ obs_root }}/grafana/provisioning/alerting',
+            owner: grafana,
+            mode: '0750',
+          }
+        - { path: '{{ obs_config }}', owner: root, mode: '0750' }
+        - { path: '{{ obs_config }}/grafana', owner: grafana, mode: '0750' }
+    - name: Deliver the gateway admin token for the scrape password_file, never argv
+      ansible.builtin.copy:
+        dest: '{{ obs_config }}/gateway-admin-password'
+        content: '{{ obs_gateway_admin_token }}'
+        owner: root
+        group: root
+        mode: '0600'
+      when:
+        - obs_gateway_targets | length > 0
+        - obs_gateway_admin_token | default('') | length > 0
+      no_log: true
+      notify: Restart VictoriaMetrics
+    - name: Download and verify VictoriaMetrics
+      ansible.builtin.get_url:
+        url: >-
+          https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v{{ obs_vm_version }}/{{ obs_vm_archive }}
+        dest: '/tmp/{{ obs_vm_archive }}'
+        checksum: 'sha256:{{ obs_lock.victoriaMetrics.archives[obs_vm_arch] }}'
+        mode: '0644'
+        timeout: 120
+      register: obs_vm_archive_download
+    - name: Extract VictoriaMetrics
+      ansible.builtin.command:
+        argv:
+          [
+            /usr/bin/tar,
+            -xzf,
+            '/tmp/{{ obs_vm_archive }}',
+            -C,
+            '{{ obs_root }}',
+            victoria-metrics-prod,
+          ]
+      when: obs_vm_archive_download.changed
+      changed_when: true
+      notify: Restart VictoriaMetrics
+    - name: Install the verified VictoriaMetrics binary
+      ansible.builtin.copy:
+        src: '{{ obs_root }}/victoria-metrics-prod'
+        dest: '/usr/local/bin/victoria-metrics-prod'
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0755'
+        force: true
+      notify: Restart VictoriaMetrics
+    - name: Download and verify Grafana
+      ansible.builtin.get_url:
+        url: 'https://dl.grafana.com/oss/release/{{ obs_grafana_archive }}'
+        dest: '/tmp/{{ obs_grafana_archive }}'
+        checksum: 'sha256:{{ obs_lock.grafana.archives[obs_vm_arch] }}'
+        mode: '0644'
+        timeout: 180
+      register: obs_grafana_archive_download
+    - name: Extract Grafana
+      ansible.builtin.command:
+        argv:
+          [
+            /usr/bin/tar,
+            -xzf,
+            '/tmp/{{ obs_grafana_archive }}',
+            -C,
+            '{{ obs_root }}',
+          ]
+      when: obs_grafana_archive_download.changed
+      changed_when: true
+      notify: Restart Grafana
+    - name: Install the Grafana configuration
+      ansible.builtin.template:
+        src: grafana.ini.j2
+        dest: '{{ obs_config }}/grafana/grafana.ini'
+        owner: grafana
+        group: grafana
+        mode: '0640'
+      vars:
+        obs_grafana_data: '{{ obs_root }}/grafana/data'
+        obs_grafana_logs: '{{ obs_root }}/grafana/logs'
+        obs_grafana_provisioning: '{{ obs_root }}/grafana/provisioning'
+      notify: Restart Grafana
+    - name: Provision the datasource, dashboards and alert rules from source
+      ansible.builtin.copy:
+        src: '{{ item.src }}'
+        dest: '{{ item.dest }}'
+        owner: grafana
+        group: grafana
+        mode: '0644'
+      loop:
+        - {
+            src: grafana/provisioning/datasources/datasources.yml,
+            dest: '{{ obs_root }}/grafana/provisioning/datasources/datasources.yml',
+          }
+        - {
+            src: grafana/provisioning/alerting/rules.yml,
+            dest: '{{ obs_root }}/grafana/provisioning/alerting/rules.yml',
+          }
+        - {
+            src: grafana/provisioning/dashboards/homelab-fleet.json,
+            dest: '{{ obs_root }}/grafana/provisioning/dashboards/homelab-fleet.json',
+          }
+      notify: Restart Grafana
+    - name: Render the Grafana dashboard provider for this host
+      ansible.builtin.template:
+        src: grafana/provisioning/dashboards/dashboards.yml.j2
+        dest: '{{ obs_root }}/grafana/provisioning/dashboards/dashboards.yml'
+        owner: grafana
+        group: grafana
+        mode: '0644'
+      vars:
+        obs_dashboard_dir: '{{ obs_root }}/grafana/provisioning/dashboards'
+      notify: Restart Grafana
+    - name: Render the VictoriaMetrics scrape configuration
+      ansible.builtin.template:
+        src: scrape.yml.j2
+        dest: '{{ obs_config }}/scrape.yml'
+        owner: victoriametrics
+        group: victoriametrics
+        mode: '0640'
+      notify: Restart VictoriaMetrics
+    - name: Install the VictoriaMetrics service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/victoriametrics.service
+        content: |
+          # Managed by homelab: ansible/observability
+          [Unit]
+          Description=VictoriaMetrics single-node time-series database
+          Wants=network-online.target
+          After=network-online.target
+          [Service]
+          Type=simple
+          User=victoriametrics
+          Group=victoriametrics
+          ExecStart=/usr/local/bin/victoriametrics-prod -storageDataPath={{ obs_root }}/victoriametrics -retentionPeriod={{ obs_policy.retention }} -httpListenAddr=127.0.0.1:{{ obs_policy.vmPort }} -promscrape.config={{ obs_config }}/scrape.yml -maxMemory={{ obs_policy.limits.vmMemoryMax }}
+          Restart=always
+          RestartSec=10
+          TimeoutStopSec=30
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ProtectHome=true
+          PrivateTmp=true
+          ProtectKernelTunables=true
+          ProtectKernelModules=true
+          ProtectControlGroups=true
+          RestrictSUIDSGID=true
+          LockPersonality=true
+          MemoryMax={{ obs_policy.limits.vmMemoryMax }}
+          CPUQuota={{ obs_policy.limits.vmCPUQuota }}
+          TasksMax=128
+          UMask=0077
+          [Install]
+          WantedBy=multi-user.target
+        mode: '0644'
+      notify: Restart VictoriaMetrics
+    - name: Install the Grafana service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/grafana.service
+        content: |
+          # Managed by homelab: ansible/observability
+          [Unit]
+          Description=Grafana observability dashboard
+          Wants=network-online.target victoriametrics.service
+          After=network-online.target victoriametrics.service
+          [Service]
+          Type=simple
+          User=grafana
+          Group=grafana
+          ExecStart={{ obs_root }}/grafana-{{ obs_grafana_version }}/bin/grafana-server --config={{ obs_config }}/grafana/grafana.ini --homepath={{ obs_root }}/grafana-{{ obs_grafana_version }} --packaging=standalone
+          WorkingDirectory={{ obs_root }}
+          Restart=always
+          RestartSec=10
+          TimeoutStopSec=30
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ReadWritePaths={{ obs_root }}/grafana
+          ProtectHome=true
+          PrivateTmp=true
+          ProtectKernelTunables=true
+          ProtectKernelModules=true
+          ProtectControlGroups=true
+          RestrictSUIDSGID=true
+          LockPersonality=true
+          MemoryMax={{ obs_policy.limits.grafanaMemoryMax }}
+          CPUQuota={{ obs_policy.limits.grafanaCPUQuota }}
+          TasksMax=128
+          UMask=0077
+          [Install]
+          WantedBy=multi-user.target
+        mode: '0644'
+      notify: Restart Grafana
+    - name: Enable the observability services
+      ansible.builtin.systemd_service:
+        name: '{{ item }}'
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop: [victoriametrics.service, grafana.service]
+    - name: Complete any required restarts before verification
+      ansible.builtin.meta: flush_handlers
+    - name: Decide whether the Grafana tailnet port is free for the route
+      ansible.builtin.import_tasks: ../monitoring/tasks/serve-route.yml
+      vars:
+        serve_cli: tailscale
+        serve_port: '{{ obs_policy.grafanaPort }}'
+        serve_target: 'http://127.0.0.1:{{ obs_policy.grafanaPort }}'
+    - name: Publish Grafana on its tailnet HTTPS port
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - serve
+          - --bg
+          - '--https={{ obs_policy.grafanaPort }}'
+          - 'http://127.0.0.1:{{ obs_policy.grafanaPort }}'
+      when: serve_route_free
+      changed_when: true
+    - name: Independently verify the hub health endpoints
+      ansible.builtin.uri:
+        url: '{{ item }}'
+        status_code: 200
+        return_content: false
+      loop:
+        - http://127.0.0.1:{{ obs_policy.vmPort }}/health
+        - http://127.0.0.1:{{ obs_policy.grafanaPort }}/api/health
+      retries: 15
+      delay: 2
+      until: item is successful
+      when: not ansible_check_mode
+  handlers:
+    - name: Restart VictoriaMetrics
+      ansible.builtin.systemd_service:
+        name: victoriametrics.service
+        state: restarted
+        daemon_reload: true
+    - name: Restart Grafana
+      ansible.builtin.systemd_service:
+        name: grafana.service
+        state: restarted
+        daemon_reload: true

@@ -183,6 +183,82 @@ class Router:
             nodes = {name: self.node_snapshot(name) for name in self.sessions}
             return dict(nodes=nodes, sampledAt=time.time(), queue=self.queue, rejected=self.rejected)
 
+    def prometheus(self):
+        """Numeric-only Prometheus exposition for the VictoriaMetrics hub.
+
+        Labels are bounded to the fleet's declared nodes and models plus a
+        fixed health vocabulary; no prompts, paths, users or raw diagnostics
+        ever appear. Counters are the gateway's cumulative request and error
+        counts; gauges are the last sampled values of ``snapshot()``.
+        """
+        snap = self.snapshot()
+        lines = []
+
+        def gauge(name, help_text, labels, value):
+            if value is None:
+                return
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return
+            if number != number or number in (float("inf"), float("-inf")):
+                return
+            label = ",".join(f'{key}="{str(val).replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"'
+                               for key, val in labels.items())
+            lines.append(f"# HELP {name} {help_text}")
+            lines.append(f"# TYPE {name} gauge")
+            lines.append(f"{name}{{{label}}} {number:g}")
+
+        def counter(name, help_text, labels, value):
+            gauge(name, help_text, labels, value)
+
+        gauge("homelab_inference_queue", "Gateway requests waiting for a slot.", {}, snap.get("queue"))
+        gauge("homelab_inference_rejected", "Gateway requests rejected for queue capacity.", {}, snap.get("rejected"))
+        for node, state in snap.get("nodes", {}).items():
+            gauge("homelab_inference_up", "Node reported healthy by the gateway.", {"node": node},
+                  1 if state.get("health") == "healthy" else 0)
+            hardware = state.get("hardware") or {}
+            if hardware.get("gpuTemperatureC") is not None:
+                gauge("homelab_inference_gpu_temperature_celsius", "GPU temperature from the node sample.",
+                      {"node": node}, hardware["gpuTemperatureC"])
+            if hardware.get("gpuPowerWatts") is not None:
+                gauge("homelab_inference_gpu_power_watts", "GPU power draw from the node sample.",
+                      {"node": node}, hardware["gpuPowerWatts"])
+            if hardware.get("vramFreeMiB") is not None:
+                gauge("homelab_inference_vram_free_mib", "Free VRAM from the node sample.",
+                      {"node": node}, hardware["vramFreeMiB"])
+            for model, mstate in state.get("models", {}).items():
+                labels = {"node": node, "model": model, "health": str(mstate.get("health", "unknown"))}
+                gauge("homelab_inference_model_loaded", "Model is loaded on the node.", labels,
+                      1 if mstate.get("loaded") else 0)
+                gauge("homelab_inference_effective_slots", "Slots available for the model.", labels,
+                      mstate.get("effectiveSlots"))
+                gauge("homelab_inference_active_requests", "Requests in flight for the model.", labels,
+                      mstate.get("active"))
+                counter("homelab_inference_requests_total", "Gateway requests served for the model.", labels,
+                        mstate.get("requests"))
+                counter("homelab_inference_errors_total", "Gateway errors for the model.", labels,
+                        mstate.get("errors"))
+                counter("homelab_inference_recoveries_total", "Successful recoveries for the model.", labels,
+                        mstate.get("recoveries"))
+                counter("homelab_inference_pre_token_retries_total", "Pre-token retries for the model.", labels,
+                        mstate.get("preTokenRetries"))
+                gauge("homelab_inference_last_latency_ms", "Last request latency for the model in milliseconds.", labels,
+                      mstate.get("latencyMs"))
+                gauge("homelab_inference_tokens_per_second", "Last measured decode rate for the model.", labels,
+                      mstate.get("tokensPerSecond"))
+                native = (mstate.get("stats") or {}).get("llama") or {}
+                if native:
+                    gauge("homelab_inference_llama_prompt_tokens_per_second",
+                          "Prompt tokens per second over the last sample window.", labels,
+                          native.get("promptTokensPerSecond"))
+                    gauge("homelab_inference_llama_predicted_tokens_per_second",
+                          "Predicted tokens per second over the last sample window.", labels,
+                          native.get("predictedTokensPerSecond"))
+                    gauge("homelab_inference_llama_context_utilization",
+                          "Fraction of the model context in use.", labels, native.get("contextUtilization"))
+        return "\n".join(lines) + "\n"
+
     def monitor(self, config=ROOT / "config.json"):
         for session in self.sessions.values():
             threading.Thread(target=session.monitor, daemon=True).start()
@@ -570,6 +646,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def reply_text(self, text, code=200):
+        payload = text.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain; version=0.0.4")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def handle_api(self):
         self.started = False
         self.dispatched = False
@@ -641,6 +725,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"ready": ok}, 200 if ok else 503)
             if self.path == "/metrics" and admin:
                 return self.reply(router.snapshot())
+            if self.path == "/prometheus" and admin:
+                # Loopback-only by construction (Server binds 127.0.0.1 and the
+                # public handler never reaches this route); admin token only.
+                return self.reply_text(router.prometheus())
             raise Failure(404)
         size = int(self.headers.get("Content-Length", "0"))
         if not 0 < size <= MAX_BODY or self.headers.get("Transfer-Encoding"):

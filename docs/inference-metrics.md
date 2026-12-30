@@ -1,4 +1,19 @@
-# Reading vLLM measurements
+# Reading inference measurements
+
+## Prometheus exposition
+
+The gateway's admin-only `GET /prometheus` (loopback) exposes numeric
+counters and gauges per node and model: requests, errors, recoveries,
+pre-token retries, last latency, decode rate, health, effective slots,
+and GPU temperature, power and free VRAM from node samples. The
+VictoriaMetrics hub scrapes it when it runs on the manager. llama.cpp
+and ik_llama.cpp engines also run with `--metrics`; the worker samples
+their private Prometheus endpoint every ten seconds into
+`stats.llama` (`promptTokensPerSecond`, `predictedTokensPerSecond`,
+`contextUtilization`), with the same no-labels, bounded-response rules
+as vLLM. See [ansible/observability/README.md](../ansible/observability/README.md).
+
+## vLLM measurements
 
 Run `homelab check --dashboard --json` on the manager. Look under
 `inference.nodes[worker].models[model]` for the selected engine, health,

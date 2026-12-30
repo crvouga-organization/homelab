@@ -1,0 +1,17 @@
+[paths]
+data = {{ obs_grafana_data }}
+logs = {{ obs_grafana_logs }}
+provisioning = {{ obs_grafana_provisioning }}
+[server]
+http_addr = 127.0.0.1
+http_port = {{ obs_policy.grafanaPort }}
+[security]
+disable_gravatar = true
+admin_user = {{ obs_grafana_admin_user }}
+{% if obs_grafana_admin_password | default('') | length > 0 %}
+admin_password = {{ obs_grafana_admin_password }}
+{% endif %}
+[users]
+allow_sign_up = false
+[alerting]
+enabled = true

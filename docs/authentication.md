@@ -89,29 +89,30 @@ Every failure code is in [the runbooks](runbooks.md).
 
 <!-- generated: secrets -->
 
-| Secret                         | Required                     | `env` provider variable                       | `file` provider file                                     |
-| ------------------------------ | ---------------------------- | --------------------------------------------- | -------------------------------------------------------- |
-| `monitoring-account-password`  | yes                          | `HOMELAB_SECRET_MONITORING_ACCOUNT_PASSWORD`  | `~/.config/homelab/secrets/monitoring-account-password`  |
-| `monitoring-tunnel-token`      | yes                          | `HOMELAB_SECRET_MONITORING_TUNNEL_TOKEN`      | `~/.config/homelab/secrets/monitoring-tunnel-token`      |
-| `github-token`                 | when its feature is declared | `HOMELAB_SECRET_GITHUB_TOKEN`                 | `~/.config/homelab/secrets/github-token`                 |
-| `turbo-cache`                  | when its feature is declared | `HOMELAB_SECRET_TURBO_CACHE`                  | `~/.config/homelab/secrets/turbo-cache`                  |
-| `inference-token`              | when its feature is declared | `HOMELAB_SECRET_INFERENCE_TOKEN`              | `~/.config/homelab/secrets/inference-token`              |
-| `inference-admin`              | when its feature is declared | `HOMELAB_SECRET_INFERENCE_ADMIN`              | `~/.config/homelab/secrets/inference-admin`              |
-| `inference-cloudflare-account` | when its feature is declared | `HOMELAB_SECRET_INFERENCE_CLOUDFLARE_ACCOUNT` | `~/.config/homelab/secrets/inference-cloudflare-account` |
-| `inference-cloudflare-token`   | when its feature is declared | `HOMELAB_SECRET_INFERENCE_CLOUDFLARE_TOKEN`   | `~/.config/homelab/secrets/inference-cloudflare-token`   |
-| `inference-origin-token`       | when its feature is declared | `HOMELAB_SECRET_INFERENCE_ORIGIN_TOKEN`       | `~/.config/homelab/secrets/inference-origin-token`       |
-| `inference-tunnel-token`       | when its feature is declared | `HOMELAB_SECRET_INFERENCE_TUNNEL_TOKEN`       | `~/.config/homelab/secrets/inference-tunnel-token`       |
-| `github-runners-app-key`       | when its feature is declared | `HOMELAB_SECRET_GITHUB_RUNNERS_APP_KEY`       | `~/.config/homelab/secrets/github-runners-app-key`       |
-| `monitoring-backup-access-key` | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_ACCESS_KEY` | `~/.config/homelab/secrets/monitoring-backup-access-key` |
-| `monitoring-backup-secret-key` | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_SECRET_KEY` | `~/.config/homelab/secrets/monitoring-backup-secret-key` |
-| `notify-webhook-url`           | when its feature is declared | `HOMELAB_SECRET_NOTIFY_WEBHOOK_URL`           | `~/.config/homelab/secrets/notify-webhook-url`           |
-| `notify-ntfy-url`              | when its feature is declared | `HOMELAB_SECRET_NOTIFY_NTFY_URL`              | `~/.config/homelab/secrets/notify-ntfy-url`              |
-| `tailnet-auth-key`             | when its feature is declared | `HOMELAB_SECRET_TAILNET_AUTH_KEY`             | `~/.config/homelab/secrets/tailnet-auth-key`             |
-| `tailnet-admin`                | when its feature is declared | `HOMELAB_SECRET_TAILNET_ADMIN`                | `~/.config/homelab/secrets/tailnet-admin`                |
-| `account-password-hash`        | when its feature is declared | `HOMELAB_SECRET_ACCOUNT_PASSWORD_HASH`        | `~/.config/homelab/secrets/account-password-hash`        |
-| `rental-tensordock-api-key`    | when its feature is declared | `HOMELAB_SECRET_RENTAL_TENSORDOCK_API_KEY`    | `~/.config/homelab/secrets/rental-tensordock-api-key`    |
-| `rental-runpod-api-key`        | when its feature is declared | `HOMELAB_SECRET_RENTAL_RUNPOD_API_KEY`        | `~/.config/homelab/secrets/rental-runpod-api-key`        |
-| `rental-vast-api-key`          | when its feature is declared | `HOMELAB_SECRET_RENTAL_VAST_API_KEY`          | `~/.config/homelab/secrets/rental-vast-api-key`          |
+| Secret                              | Required                     | `env` provider variable                            | `file` provider file                                          |
+| ----------------------------------- | ---------------------------- | -------------------------------------------------- | ------------------------------------------------------------- |
+| `monitoring-account-password`       | yes                          | `HOMELAB_SECRET_MONITORING_ACCOUNT_PASSWORD`       | `~/.config/homelab/secrets/monitoring-account-password`       |
+| `monitoring-tunnel-token`           | yes                          | `HOMELAB_SECRET_MONITORING_TUNNEL_TOKEN`           | `~/.config/homelab/secrets/monitoring-tunnel-token`           |
+| `github-token`                      | when its feature is declared | `HOMELAB_SECRET_GITHUB_TOKEN`                      | `~/.config/homelab/secrets/github-token`                      |
+| `turbo-cache`                       | when its feature is declared | `HOMELAB_SECRET_TURBO_CACHE`                       | `~/.config/homelab/secrets/turbo-cache`                       |
+| `inference-token`                   | when its feature is declared | `HOMELAB_SECRET_INFERENCE_TOKEN`                   | `~/.config/homelab/secrets/inference-token`                   |
+| `inference-admin`                   | when its feature is declared | `HOMELAB_SECRET_INFERENCE_ADMIN`                   | `~/.config/homelab/secrets/inference-admin`                   |
+| `inference-cloudflare-account`      | when its feature is declared | `HOMELAB_SECRET_INFERENCE_CLOUDFLARE_ACCOUNT`      | `~/.config/homelab/secrets/inference-cloudflare-account`      |
+| `inference-cloudflare-token`        | when its feature is declared | `HOMELAB_SECRET_INFERENCE_CLOUDFLARE_TOKEN`        | `~/.config/homelab/secrets/inference-cloudflare-token`        |
+| `inference-origin-token`            | when its feature is declared | `HOMELAB_SECRET_INFERENCE_ORIGIN_TOKEN`            | `~/.config/homelab/secrets/inference-origin-token`            |
+| `inference-tunnel-token`            | when its feature is declared | `HOMELAB_SECRET_INFERENCE_TUNNEL_TOKEN`            | `~/.config/homelab/secrets/inference-tunnel-token`            |
+| `github-runners-app-key`            | when its feature is declared | `HOMELAB_SECRET_GITHUB_RUNNERS_APP_KEY`            | `~/.config/homelab/secrets/github-runners-app-key`            |
+| `monitoring-observability-password` | when its feature is declared | `HOMELAB_SECRET_MONITORING_OBSERVABILITY_PASSWORD` | `~/.config/homelab/secrets/monitoring-observability-password` |
+| `monitoring-backup-access-key`      | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_ACCESS_KEY`      | `~/.config/homelab/secrets/monitoring-backup-access-key`      |
+| `monitoring-backup-secret-key`      | when its feature is declared | `HOMELAB_SECRET_MONITORING_BACKUP_SECRET_KEY`      | `~/.config/homelab/secrets/monitoring-backup-secret-key`      |
+| `notify-webhook-url`                | when its feature is declared | `HOMELAB_SECRET_NOTIFY_WEBHOOK_URL`                | `~/.config/homelab/secrets/notify-webhook-url`                |
+| `notify-ntfy-url`                   | when its feature is declared | `HOMELAB_SECRET_NOTIFY_NTFY_URL`                   | `~/.config/homelab/secrets/notify-ntfy-url`                   |
+| `tailnet-auth-key`                  | when its feature is declared | `HOMELAB_SECRET_TAILNET_AUTH_KEY`                  | `~/.config/homelab/secrets/tailnet-auth-key`                  |
+| `tailnet-admin`                     | when its feature is declared | `HOMELAB_SECRET_TAILNET_ADMIN`                     | `~/.config/homelab/secrets/tailnet-admin`                     |
+| `account-password-hash`             | when its feature is declared | `HOMELAB_SECRET_ACCOUNT_PASSWORD_HASH`             | `~/.config/homelab/secrets/account-password-hash`             |
+| `rental-tensordock-api-key`         | when its feature is declared | `HOMELAB_SECRET_RENTAL_TENSORDOCK_API_KEY`         | `~/.config/homelab/secrets/rental-tensordock-api-key`         |
+| `rental-runpod-api-key`             | when its feature is declared | `HOMELAB_SECRET_RENTAL_RUNPOD_API_KEY`             | `~/.config/homelab/secrets/rental-runpod-api-key`             |
+| `rental-vast-api-key`               | when its feature is declared | `HOMELAB_SECRET_RENTAL_VAST_API_KEY`               | `~/.config/homelab/secrets/rental-vast-api-key`               |
 
 <!-- end: secrets -->
 

@@ -961,6 +961,29 @@ sys.stdin.read()
                 finally:
                     server.shutdown()
 
+    def test_prometheus_exposition_is_admin_only_and_numeric(self):
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+            server.router = self.router
+            server.token, server.admin = b"Bearer client", b"Bearer operator"
+            self.router.metrics[("first", "small")].update(requests=3, errors=1, latencyMs=42,
+                                                           tokensPerSecond=123.5, recoveries=2)
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(server.serve_forever, 0.01)
+                try:
+                    for token, status in (("", 401), ("client", 404), ("operator", 200)):
+                        conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                        conn.request("GET", "/prometheus", headers={"Authorization": "Bearer " + token})
+                        with conn.getresponse() as response:
+                            self.assertEqual(response.status, status)
+                            body = response.read().decode()
+                            if status == 200:
+                                self.assertIn('homelab_inference_requests_total{node="first",model="small",health="healthy"} 3', body)
+                                self.assertIn('homelab_inference_errors_total{node="first",model="small",health="healthy"} 1', body)
+                                self.assertIn("text/plain; version=0.0.4", response.getheader("Content-Type"))
+                    # The public handler never exposes the exposition.
+                finally:
+                    server.shutdown()
+
     def test_http_authorization_and_discovery(self):
         with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
             server.router = self.router

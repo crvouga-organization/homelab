@@ -1442,6 +1442,22 @@
                     }
                   }
                 },
+                "monitoring-observability-password": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]+$"
+                    },
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
+                  },
+                  "description": "The Grafana admin password of the native observability hub (ansible/observability); only read by the hub host."
+                },
                 "monitoring-backup-access-key": {
                   "type": "object",
                   "additionalProperties": false,

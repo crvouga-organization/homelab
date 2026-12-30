@@ -139,6 +139,42 @@ vllm:request_success_total{finished_reason="error"} 3
         self.assertEqual(snapshots[2], {})
         self.assertNotIn("generatedTokensPerSecond", snapshots[3]["vllm"])
 
+    def test_llama_metrics_parsing_and_rates(self):
+        sample = """
+# HELP llama:prompt_tokens_total prompt tokens
+llama:prompt_tokens_total{model="private"} 1200
+llama:predicted_tokens_total 450
+llama:time_prompt_ms 2000
+llama:time_predicted_ms 3000
+llama:n_ctx 8192
+llama:n_ctx_used 2048
+llama:private{label="secret"} 99
+"""
+        values = engine._llama_values(sample)
+        self.assertEqual(values, {"promptTokensTotal": 1200, "predictedTokensTotal": 450,
+                                  "promptTimeMs": 2000.0, "predictedTimeMs": 3000.0,
+                                  "contextSize": 8192, "contextUsed": 2048})
+        measured = engine._llama_measurements(values, {"promptTokensTotal": 200, "predictedTokensTotal": 250}, 10)
+        self.assertEqual(measured["promptTokensPerSecond"], 100)
+        self.assertEqual(measured["predictedTokensPerSecond"], 20)
+        self.assertEqual(measured["contextUtilization"], 0.25)
+        self.assertNotIn("private", json.dumps(measured, allow_nan=False))
+        # A counter reset must not manufacture a rate; an unchanged counter is a zero rate.
+        self.assertNotIn("promptTokensPerSecond", engine._llama_measurements(values, {"promptTokensTotal": 2000, "predictedTokensTotal": 900}, 10))
+        self.assertEqual(engine._llama_measurements(values, values, 10)["promptTokensPerSecond"], 0.0)
+
+    @patch.object(engine, "_Connection")
+    def test_llama_sampler_uses_only_the_owned_socket_and_is_bounded(self, factory):
+        sampler = engine._LlamaMetrics("server.sock")
+        conn = factory.return_value
+        response = conn.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = b'llama:prompt_tokens_total 7\n'
+        self.assertEqual(sampler._read(), {"promptTokensTotal": 7})
+        factory.assert_called_once_with("server.sock", 1)
+        conn.request.assert_called_once_with("GET", "/metrics")
+        response.read.assert_called_with(engine.MIB + 1)
+
     def test_status_does_not_wait_for_the_first_scrape_and_close_stops_sampling(self):
         instance = engine.Engine(dict(engine="vllm", device="CUDA0", slots=2), {"assistant": {"method": "dflash"}})
         entered, resume, finished = threading.Event(), threading.Event(), threading.Event()
