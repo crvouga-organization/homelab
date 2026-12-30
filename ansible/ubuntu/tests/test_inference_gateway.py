@@ -51,6 +51,7 @@ class Nodes(unittest.TestCase):
             spec, path = engine.call_args.args
             self.assertEqual(path, Path("target"))
             self.assertEqual(spec["drafter"].name, pin["dflash2"]["sha256"])
+            self.assertEqual(spec["mmproj"].name, pin["mmproj"]["sha256"])
             self.assertEqual(spec["shards"], [])
             engine.return_value.start.assert_called_once()
             self.assertEqual(worker.active["muse-glimmer"], 0)
@@ -1231,5 +1232,123 @@ sys.stdin.read()
                         self.assertEqual(rpc.call_args.args[0], "targeted-chat")
                     with patch.object(self.router.sessions["first"], "rpc", side_effect=gateway.Failure(503)):
                         self.assertEqual(request("POST", route)[:2], (503, None))
+                finally:
+                    server.shutdown()
+
+    def test_dedicated_warm_model_isolates_single_502_with_one_synthetic_probe(self):
+        session = self.router.sessions["first"]
+        session.node.update(keepOneLoaded=True)
+        self.router.routes["first", "small"]["slots"] = 4
+        session.status["models"]["small"]["loaded"] = True
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+
+        def probe_rpc(action, model, body=None, **kwargs):
+            calls.append((action, model, body))
+            entered.set()
+            release.wait(3)
+            return [b'{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}']
+
+        with patch.object(session, "rpc", side_effect=probe_rpc):
+            with self.assertRaises(gateway.Failure):
+                with self.router.reserve("small", "first", {"stream": True, "messages": [{"role": "user", "content": "secret"}]}):
+                    raise gateway.Failure(502)
+            self.assertTrue(entered.wait(2))
+            # A second concurrent 502 while the first synthetic probe is running shares it.
+            with self.assertRaises(gateway.Failure):
+                with self.router.reserve("small", "first", {"stream": False}):
+                    raise gateway.Failure(502)
+            release.set()
+            with self.router.lock:
+                self.assertTrue(self.router.lock.wait_for(lambda: ("first", "small") not in self.router._checking, 2))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:2], ("targeted-chat", "small"))
+        self.assertEqual(calls[0][2]["messages"], [{"role": "user", "content": "Reply only OK."}])
+        self.assertNotIn("secret", json.dumps(self.router.snapshot()))
+        summary = self.router.snapshot()["nodes"]["first"]["models"]["small"]
+        self.assertEqual(summary["health"], "healthy")
+        self.assertEqual(summary["lastGenerationCheck"], "passed")
+        self.assertEqual(summary["lastFailureDetails"]["status"], 502)
+        self.assertEqual(self.router.metrics["first", "small"]["backoff"], 0)
+
+    def test_dedicated_warm_model_enters_recovery_when_synthetic_probe_fails(self):
+        session = self.router.sessions["first"]
+        session.node.update(keepOneLoaded=True)
+        session.status["models"]["small"]["loaded"] = True
+        with patch.object(session, "rpc", side_effect=gateway.Failure(502)) as rpc:
+            with self.assertRaises(gateway.Failure):
+                with self.router.reserve("small", "first", {"stream": True}):
+                    raise gateway.Failure(504)
+            with self.router.lock:
+                self.assertTrue(self.router.lock.wait_for(lambda: ("first", "small") not in self.router._checking, 2))
+        rpc.assert_called_once()
+        summary = self.router.snapshot()["nodes"]["first"]["models"]["small"]
+        self.assertEqual(summary["health"], "recovering")
+        self.assertEqual(summary["lastGenerationCheck"], "failed")
+        self.assertGreater(self.router.metrics["first", "small"]["backoff"], 0)
+
+    def test_background_requests_yield_to_interactive_and_cap_queue(self):
+        title_body = {"model": "small", "messages": [
+            {"role": "system", "content": gateway.TITLE_PROMPT},
+            {"role": "user", "content": "Summarize"},
+        ]}
+        self.assertTrue(gateway._is_background(title_body))
+        self.assertFalse(gateway._is_background({**title_body, "tools": [{}]}))
+        self.router.routes["first", "small"]["slots"] = 4
+        with patch.object(gateway, "BG_GRACE", 0.02), patch.object(gateway, "BG_STARVE", 0.2), \
+                patch.object(gateway, "BG_WAIT", 0.6), patch.object(gateway, "BG_QUEUE", 2):
+            bg_entered, bg_release = threading.Event(), threading.Event()
+            order = []
+
+            def run_bg(tag):
+                with self.router.reserve("small", "first", title_body):
+                    order.append(tag)
+                    bg_entered.set()
+                    bg_release.wait(2)
+
+            with ThreadPoolExecutor(4) as pool:
+                fg = self.router.reserve("small", "first", {"model": "small"})
+                fg.__enter__()
+                t1 = pool.submit(run_bg, "bg1")
+                self.assertFalse(bg_entered.wait(0.06))
+                order.append("fg-end")
+                fg.__exit__(None, None, None)
+                self.assertTrue(bg_entered.wait(1))
+                self.assertEqual(order, ["fg-end", "bg1"])
+                # While bg1 is active, fill the background queue (limit 2) and verify overflow gets 429.
+                t2 = pool.submit(run_bg, "bg2")
+                t3 = pool.submit(run_bg, "bg3")
+                with self.router.lock:
+                    self.assertTrue(self.router.lock.wait_for(lambda: self.router._bg_queue == 2, 1))
+                with self.assertRaises(gateway.Failure) as overflow:
+                    with self.router.reserve("small", "first", title_body):
+                        self.fail("background queue overflow admitted")
+                self.assertEqual(overflow.exception.status, 429)
+                bg_release.set()
+                t1.result(timeout=2)
+                t2.result(timeout=2)
+                t3.result(timeout=2)
+            self.assertEqual(self.router._bg_queue, 0)
+            self.assertFalse(self.router._bg_active)
+
+    def test_priority_header_controls_background_admission(self):
+        session = self.router.sessions["first"]
+        session.status["models"]["small"]["loaded"] = True
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+            server.router, server.token, server.admin = self.router, b"Bearer client", None
+            with ThreadPoolExecutor(1) as pool, \
+                    patch.object(session, "rpc", side_effect=lambda *_, **__: replies(b'{"choices":[]}')), \
+                    patch.object(gateway, "BG_GRACE", 0.01):
+                pool.submit(server.serve_forever, 0.01)
+                try:
+                    for header, status in (("invalid", 400), ("background", 200), ("interactive", 200)):
+                        conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                        conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small"}),
+                                     {"Authorization": "Bearer client", "X-Homelab-Node": "first",
+                                      "X-Homelab-Priority": header})
+                        with conn.getresponse() as response:
+                            self.assertEqual(response.status, status)
+                            response.read()
+                        conn.close()
                 finally:
                     server.shutdown()

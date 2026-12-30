@@ -185,6 +185,25 @@ Feature: A fleet can declare immutable models and where to run them
       | tunnelId   | "invalid"                 |
       | token      | "secret"                  |
 
+  Scenario Outline: Engine-specific llama.cpp options are refused on incompatible placements
+    Given the fleet configuration sets "services.inference.nodes.worker-one.models.0.<field>" to <value>
+    When the fleet configuration is read
+    Then it is refused
+
+    Examples:
+      | field                | value           |
+      | kvCacheDtype         | "q8_0"          |
+      | slotPromptSimilarity | 0.35            |
+      | speculativeSampling  | "probabilistic" |
+
+  Scenario: A model with a vision projector cannot select ik_llama.cpp
+    Given the fleet configuration sets "services.inference.catalog.tiny.mmproj" to {"url":"https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/mmproj.gguf","sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","bytes":4096}
+    And the fleet configuration sets "services.inference.nodes.worker-one.backend" to "cpu"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.device" to "cpu"
+    And the fleet configuration sets "services.inference.nodes.worker-one.models.0.engine" to "ik_llama.cpp"
+    When the fleet configuration is read
+    Then it is refused
+
   Rule: A CUDA worker can draft with a second pinned GGUF
     Background:
       Given the fleet configuration sets "services.inference.gateway" to "cloudflare-worker"
@@ -200,15 +219,38 @@ Feature: A fleet can declare immutable models and where to run them
       When the fleet configuration is judged by the schema and by the parser
       Then both accept it
 
-    Scenario Outline: The placement must fit both weights and use one CUDA slot
+    Scenario: A multi-slot CUDA llama.cpp placement can combine DFlash-2, vision, KV quantization and prompt caching
+      Given the fleet configuration sets "services.inference.catalog.tiny.mmproj" to {"url":"https://huggingface.co/example/tiny/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/mmproj.gguf","sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","bytes":1048576}
+      And the fleet configuration sets "services.inference.nodes.worker-one.keepOneLoaded" to true
+      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.slots" to 16
+      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.kvCacheDtype" to "q8_0"
+      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.prefixCaching" to true
+      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.slotPromptSimilarity" to 0.35
+      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.speculativeSampling" to "probabilistic"
+      When the fleet configuration is judged by the schema and by the parser
+      Then both accept it
+
+    Scenario Outline: The placement must fit all pinned weights and match CUDA llama.cpp constraints
       Given the fleet configuration sets "services.inference.nodes.worker-one.<field>" to <value>
       When the fleet configuration is read
       Then it is refused
 
       Examples:
-        | field           | value |
-        | cacheMiB        | 1     |
-        | preload         | "absent" |
-        | models.0.slots  | 2     |
-        | models.0.device | "cpu" |
-        | models.0.draft  | "mtp" |
+        | field                        | value   |
+        | cacheMiB                     | 1       |
+        | preload                      | "absent" |
+        | models.0.device              | "cpu"   |
+        | models.0.draft               | "mtp"   |
+        | models.0.kvCacheDtype        | "nvfp4" |
+        | models.0.slotPromptSimilarity | 1.5    |
+
+    Scenario: Disabling prompt caching refuses a slot prompt similarity threshold
+      Given the fleet configuration sets "services.inference.nodes.worker-one.models.0.prefixCaching" to false
+      And the fleet configuration sets "services.inference.nodes.worker-one.models.0.slotPromptSimilarity" to 0.35
+      When the fleet configuration is read
+      Then it is refused
+
+    Scenario: A vision projector shares the target's revision and counts toward the download budget
+      Given the fleet configuration sets "services.inference.catalog.tiny.mmproj" to {"url":"https://huggingface.co/example/tiny/resolve/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/mmproj.gguf","sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","bytes":1048576}
+      When the fleet configuration is read
+      Then it is refused

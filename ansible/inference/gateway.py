@@ -26,6 +26,24 @@ HOT_C = 78
 KV_LIMIT = .95
 COOLDOWN = 15
 QUEUE_LIMIT = 8
+BG_GRACE = 0.15
+BG_STARVE = 5
+BG_WAIT = 12
+BG_QUEUE = 4
+TITLE_PROMPT = "You are a title generator. You output ONLY a thread title."
+
+
+def _is_background(body, marked=False):
+    if marked:
+        return True
+    if body.get("tools"):
+        return False
+    for message in body.get("messages") or []:
+        if isinstance(message, dict) and message.get("role") in ("system", "developer"):
+            content = message.get("content")
+            if isinstance(content, str) and TITLE_PROMPT in content:
+                return True
+    return False
 
 
 EVENT_END = re.compile(br"\r?\n\r?\n")
@@ -89,6 +107,9 @@ class Router:
                        for s in node["models"] if s["state"] == "serve"}
         self.lock = threading.Condition()
         self.queue = self.rejected = 0
+        self._checking = set()
+        self._bg_queue = 0
+        self._bg_active = False
         self.metrics = defaultdict(lambda: dict(active=0, requests=0, errors=0, latencyMs=0,
                                                 tokensPerSecond=0, last=0, retry=0, backoff=0,
                                                 probing=False, recoveries=0, preTokenRetries=0, lastError=None))
@@ -347,7 +368,85 @@ class Router:
             return dict(object="list", data=data)
 
     @contextmanager
-    def reserve(self, model, target, body, *, waiting=None):
+    def background_gate(self, background, waiting=None):
+        if not background:
+            yield
+            return
+        # Give simultaneous interactive arrivals first choice without preempting
+        # active generations. Bound queued background turns and prevent starvation.
+        start = time.monotonic()
+        with self.lock:
+            if self._bg_queue >= BG_QUEUE:
+                self.rejected += 1
+                raise Failure(429)
+            self._bg_queue += 1
+        try:
+            while True:
+                with self.lock:
+                    elapsed = time.monotonic() - start
+                    if elapsed >= BG_WAIT:
+                        self.rejected += 1
+                        raise Failure(429)
+                    if not self._bg_active and elapsed >= BG_GRACE and (
+                        elapsed >= BG_STARVE or not any(s["active"] for s in self.metrics.values())
+                    ):
+                        self._bg_active = True
+                        break
+                    remaining = BG_WAIT - elapsed
+                    delay = BG_GRACE - elapsed if elapsed < BG_GRACE else min(0.2, remaining)
+                    self.lock.wait(timeout=max(0.01, min(0.2, delay)))
+                if waiting:
+                    waiting()
+        finally:
+            with self.lock:
+                self._bg_queue -= 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self._bg_active = False
+                self.lock.notify_all()
+
+    def verify_loaded(self, key):
+        """Confirm whether a warm dedicated model is still healthy after a single 502/504."""
+        name, model = key
+        with self.lock:
+            spec = self.routes.get(key)
+            if not spec:
+                self._checking.discard(key)
+                self.lock.notify_all()
+                return
+            body = dict(model=model, temperature=0,
+                        max_tokens=min(128, max(1, spec["context"] // 4)),
+                        stream=False,
+                        messages=[dict(role="user", content="Reply only OK.")])
+            if spec.get("tools"):
+                body["reasoning_effort"] = "low"
+        outcome = "deferred"
+        try:
+            with self.reserve(model, name, body, background=False, _probe=True):
+                outcome = "failed"
+                try:
+                    reply = self.sessions[name].rpc("targeted-chat", model, body, timeout=45)
+                    choice = json.loads(b"".join(reply))["choices"][0]
+                    content = choice["message"].get("content")
+                    if not isinstance(content, str) or not content.strip() or choice.get("finish_reason") == "error":
+                        raise Failure(502)
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                    raise Failure(502) from None
+                outcome = "passed"
+        except Failure as error:
+            if error.status not in (502, 504):
+                outcome = "deferred"
+        finally:
+            with self.lock:
+                self._checking.discard(key)
+                stats = self.metrics[key]
+                stats["lastGenerationCheck"] = outcome
+                self.lock.notify_all()
+
+    @contextmanager
+    def reserve(self, model, target, body, *, waiting=None, background=None, _probe=False):
         limit = body.get("max_completion_tokens", body.get("max_tokens", 1))
         if type(limit) is not int or limit < 1 or ("max_tokens" in body and "max_completion_tokens" in body):
             raise Failure(400)
@@ -366,69 +465,93 @@ class Router:
             return (bool(state.get("degraded")), bool(session.node.get("rented")),
                     not state.get("loaded"), m["active"] / self.slots(key), -speed, m["last"])
 
-        with self.lock:
-            until = time.monotonic() + (VLLM_START_SECONDS if waiting else 3)
-            while True:
-                ready = [k for k in candidates if self.ready(k, targeted=target is not None)]
-                recovery = self.recovery_capacity((target, model)) if target and not ready else None
-                if recovery == "degraded" and (not waiting or (
-                        self.queue < QUEUE_LIMIT and time.monotonic() < until)):
-                    self.schedule_recovery((target, model))
-                if not ready and not (waiting and (recovery or any(
-                        self.capacity(k, targeted=target is not None) == "busy" for k in candidates))):
-                    self.rejected += 1
-                    raise Failure(503)
-                free = [k for k in ready if self.metrics[k]["active"] < self.slots(k)]
-                if free:
-                    ranks = {k: rank(k) for k in free}
-                    key = min(free, key=ranks.get)
-                    # Keep unrelated currencies and unknown prices in performance
-                    # order. Only compare prices within the winning class.
-                    node = self.sessions[key[0]].node
-                    if node.get("rented") and node.get("currency") and "hourlyRate" in node:
-                        peers = [k for k in free if ranks[k][:2] == ranks[key][:2]
-                                 and self.sessions[k[0]].node.get("currency") == node["currency"]
-                                 and "hourlyRate" in self.sessions[k[0]].node]
-                        key = min(peers, key=lambda k: (self.sessions[k[0]].node["hourlyRate"], ranks[k]))
-                    stats = self.metrics[key]
-                    break
-                remaining = until - time.monotonic()
-                if remaining <= 0 or self.queue >= QUEUE_LIMIT:
-                    self.rejected += 1
-                    raise Failure(429)
-                self.queue += 1
-                try:
-                    self.lock.wait(min(remaining, LOOK) if waiting else remaining)
-                    if waiting:
-                        # A slow or disconnected client must not hold up other
-                        # admissions, status requests or generation completions.
-                        self.lock.release()
-                        try:
-                            waiting()
-                        finally:
-                            self.lock.acquire()
-                finally:
-                    self.queue -= 1
-            stats["active"] += 1
-            stats["requests"] += 1
-            start = stats["last"] = time.monotonic()
+        is_background = _is_background(body) if background is None else bool(background)
+        check = False
         try:
-            yield key, stats
-        except Exception as error:
-            with self.lock:
-                stats["errors"] += 1
-                if isinstance(error, Failure) and error.status >= 500:
-                    stats["retry"] = time.monotonic() + COOLDOWN
-                    # 503 also covers an admission race. A failed generation
-                    # or a wedged engine needs a verified restart.
-                    if error.status in (502, 504):
-                        stats["backoff"] = COOLDOWN
-            raise
+            with self.background_gate(is_background, waiting):
+                with self.lock:
+                    until = time.monotonic() + (VLLM_START_SECONDS if waiting else 3)
+                    while True:
+                        ready = [k for k in candidates if self.ready(k, targeted=target is not None)]
+                        recovery = self.recovery_capacity((target, model)) if target and not ready else None
+                        if recovery == "degraded" and (not waiting or (
+                                self.queue < QUEUE_LIMIT and time.monotonic() < until)):
+                            self.schedule_recovery((target, model))
+                        if not ready and not (waiting and (recovery or any(
+                                self.capacity(k, targeted=target is not None) == "busy" for k in candidates))):
+                            self.rejected += 1
+                            raise Failure(503)
+                        free = [k for k in ready if self.metrics[k]["active"] < self.slots(k)]
+                        if free:
+                            ranks = {k: rank(k) for k in free}
+                            key = min(free, key=ranks.get)
+                            # Keep unrelated currencies and unknown prices in performance
+                            # order. Only compare prices within the winning class.
+                            node = self.sessions[key[0]].node
+                            if node.get("rented") and node.get("currency") and "hourlyRate" in node:
+                                peers = [k for k in free if ranks[k][:2] == ranks[key][:2]
+                                         and self.sessions[k[0]].node.get("currency") == node["currency"]
+                                         and "hourlyRate" in self.sessions[k[0]].node]
+                                key = min(peers, key=lambda k: (self.sessions[k[0]].node["hourlyRate"], ranks[k]))
+                            stats = self.metrics[key]
+                            break
+                        remaining = until - time.monotonic()
+                        if remaining <= 0 or self.queue >= QUEUE_LIMIT:
+                            self.rejected += 1
+                            raise Failure(429)
+                        self.queue += 1
+                        try:
+                            self.lock.wait(min(remaining, LOOK) if waiting else remaining)
+                            if waiting:
+                                # A slow or disconnected client must not hold up other
+                                # admissions, status requests or generation completions.
+                                self.lock.release()
+                                try:
+                                    waiting()
+                                finally:
+                                    self.lock.acquire()
+                        finally:
+                            self.queue -= 1
+                    stats["active"] += 1
+                    stats["requests"] += 1
+                    start = stats["last"] = time.monotonic()
+                try:
+                    yield key, stats
+                except Exception as error:
+                    with self.lock:
+                        stats["errors"] += 1
+                        if isinstance(error, Failure) and error.status >= 500:
+                            session = self.sessions[key[0]]
+                            state = session.status.get("models", {}).get(key[1], {})
+                            isolate = (not _probe and error.status in (502, 504)
+                                       and session.node.get("keepOneLoaded")
+                                       and state.get("loaded"))
+                            if isolate:
+                                stats["lastFailureDetails"] = dict(
+                                    status=error.status,
+                                    seconds=round(time.monotonic() - start, 1),
+                                    streaming=bool(body.get("stream")),
+                                    tools=bool(body.get("tools")),
+                                    structured=bool(body.get("response_format")),
+                                )
+                                if key not in self._checking:
+                                    self._checking.add(key)
+                                    check = True
+                            else:
+                                stats["retry"] = time.monotonic() + COOLDOWN
+                                # 503 also covers an admission race. A failed generation
+                                # or a wedged engine needs a verified restart.
+                                if error.status in (502, 504):
+                                    stats["backoff"] = COOLDOWN
+                    raise
+                finally:
+                    with self.lock:
+                        stats["latencyMs"] = round((time.monotonic() - start) * 1000, 1)
+                        stats["active"] -= 1
+                        self.lock.notify_all()
         finally:
-            with self.lock:
-                stats["latencyMs"] = round((time.monotonic() - start) * 1000, 1)
-                stats["active"] -= 1
-                self.lock.notify_all()
+            if check:
+                threading.Thread(target=self.verify_loaded, args=(key,), daemon=True).start()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -481,6 +604,12 @@ class Handler(BaseHTTPRequestHandler):
         if len(self.headers.get_all("X-Homelab-Node", [])) > 1:
             raise Failure(400)
         return self.headers.get("X-Homelab-Node")
+
+    def priority(self):
+        values = self.headers.get_all("X-Homelab-Priority", [])
+        if len(values) > 1 or (values and values[0] not in ("background", "interactive")):
+            raise Failure(400)
+        return values[0] if values else None
 
     def start_stream(self, name):
         self.send_response(200)
@@ -547,7 +676,10 @@ class Handler(BaseHTTPRequestHandler):
                 last_beat = now
 
         queue_node = self.queue_node(model) if stream else None
-        with router.reserve(model, target, body, waiting=waiting if queue_node else None) as ((name, _), stats):
+        priority = self.priority()
+        background = False if priority == "interactive" else _is_background(body, priority == "background")
+        with router.reserve(model, target, body, waiting=waiting if queue_node else None,
+                            background=background) as ((name, _), stats):
             if "max_tokens" not in body and "max_completion_tokens" not in body:
                 context = router.routes[name, model]["context"]
                 native = router.catalog.get(model, {}).get("variants")

@@ -17,67 +17,67 @@
       "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64"
     }
   },
-  "release": "b13559",
+  "release": "b13810",
   "ikLlama": "4c5bafb01146559714d819d229ec6f7f6cf209ce",
   "python": "3.12.16",
   "archives": {
     "macos-arm64-metal": [
       {
-        "file": "llama-b13559-bin-macos-arm64.tar.gz",
-        "sha256": "59fdff6b7407771bbeb3cfe7122fcb908193905ff8b2046467a87391c9f19d44",
-        "bytes": 17874912
+        "file": "llama-b13810-bin-macos-arm64.tar.gz",
+        "sha256": "cd053a6d0989273f9527c96f09f9de423dabf3940d7a9f6f1572f6f0f812c192",
+        "bytes": 17971837
       }
     ],
     "ubuntu-x64-cpu": [
       {
-        "file": "llama-b13559-bin-ubuntu-x64.tar.gz",
-        "sha256": "d631ae492143ce7c059d2625c33a729a91aa22a75b2c14392dee2ccea6b79ecb",
-        "bytes": 24812690
+        "file": "llama-b13810-bin-ubuntu-x64.tar.gz",
+        "sha256": "b706b790b13ab9320bcfe9e1c6ea9c7d0bd67b9f29d6859cb7fa708b3fa6438d",
+        "bytes": 24880582
       }
     ],
     "ubuntu-arm64-cpu": [
       {
-        "file": "llama-b13559-bin-ubuntu-arm64.tar.gz",
-        "sha256": "26f4b72cd67496696aa20777aa7920829bc33f42b44e5841a2d013d00f2e9500",
-        "bytes": 20214011
+        "file": "llama-b13810-bin-ubuntu-arm64.tar.gz",
+        "sha256": "17571bc337de55b5fed9cb158ef2a4941b4cd63e9094097d6dc6e392bde15111",
+        "bytes": 20310326
       }
     ],
     "ubuntu-x64-vulkan": [
       {
-        "file": "llama-b13559-bin-ubuntu-vulkan-x64.tar.gz",
-        "sha256": "54c47b58beee834979eab8ea12c7aa6a79c899b93dce2e9dc19c5991dd9c5a6f",
-        "bytes": 29481739
+        "file": "llama-b13810-bin-ubuntu-vulkan-x64.tar.gz",
+        "sha256": "844df871a1cf1a080d92d61318f2ce6608589b24d2585fd34e65ae47c57093d9",
+        "bytes": 33069779
       }
     ],
     "ubuntu-arm64-vulkan": [
       {
-        "file": "llama-b13559-bin-ubuntu-vulkan-arm64.tar.gz",
-        "sha256": "d00a8a2e973d733b40f2b4e2ba34c97f7bd3474ec2e0ba822d226b2f6d6c0a16",
-        "bytes": 24879371
+        "file": "llama-b13810-bin-ubuntu-vulkan-arm64.tar.gz",
+        "sha256": "d920c8812f47b827421268a0ebb3ebda98e5a038c40626a4e8fe82c30f6c54ca",
+        "bytes": 28482105
       }
     ],
     "ubuntu-x64-cuda": [
       {
-        "file": "cudart-llama-b13559-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "sha256": "c2d27656c0d9b921807b20088f88a215d557a26c3359cb093dc3aa476ba91559",
-        "bytes": 594373734
+        "file": "cudart-llama-b13810-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "sha256": "8b9041e066cc995ce8253cc4e2fcf2104ac2ef4fe26523741a25ee5d8f90c12f",
+        "bytes": 444080246
       },
       {
-        "file": "llama-b13559-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "sha256": "5b23cabc5acf5f92f1846396770c2b266179f369254a864a975f648bdb150610",
-        "bytes": 253956276
+        "file": "llama-b13810-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "sha256": "ae37ea1cc1e2cc9aeb242153aca3c4229e1f97c4c42b6e513cbe3016f14c51dd",
+        "bytes": 228715899
       }
     ],
     "ubuntu-arm64-cuda": [
       {
-        "file": "cudart-llama-b13559-bin-ubuntu-cuda-13.5-arm64.tar.gz",
-        "sha256": "d14bf6cc2bca8feb8ab03ba12963fbdd9b4bc179cdfe149a7ff0dd85eccc5f6a",
-        "bytes": 559873937
+        "file": "cudart-llama-b13810-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+        "sha256": "66c9660889af75dedc323efe579928d4ed4ff5456f3a9dcb78b008812a0629a5",
+        "bytes": 559873934
       },
       {
-        "file": "llama-b13559-bin-ubuntu-cuda-13.5-arm64.tar.gz",
-        "sha256": "e6bf42853c2cde00bd61173fbf0f0161eee200f0b1d9970c8fa6bb529af5f62c",
-        "bytes": 232851984
+        "file": "llama-b13810-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+        "sha256": "a6ff0f007c9a035885b595c928d09869b4587ac017ad650253126f01a46bcd65",
+        "bytes": 223738485
       }
     ]
   },

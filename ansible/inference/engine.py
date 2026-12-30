@@ -4,6 +4,7 @@ import base64
 from functools import cache, partial
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -150,8 +151,12 @@ def hardware():
 def _supervise():
     # A pipe survives systemd-run --scope's exec. EOF also covers a killed
     # gateway, even though the server lives in a separate scope on Linux.
-    os.nice(10)
-    with subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL) as server:
+    argv = sys.argv[1:]
+    if argv[:1] == ["--no-nice"]:
+        argv = argv[1:]
+    else:
+        os.nice(10)
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL) as server:
         while server.poll() is None:
             if select.select([0], [], [], 0.25)[0]:
                 server.terminate()
@@ -367,6 +372,62 @@ def _check_refs(value):
             _check_refs(child)
 
 
+def _finite(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("non-finite tool argument")
+    return number
+
+
+def _normalize_tool_history(tools, messages):
+    """Validate prior assistant tool calls without mutating caller input."""
+    no_inputs = set()
+    for tool in tools:
+        fn = tool.get("function")
+        schema = fn.get("parameters")
+        if (isinstance(schema, dict) and schema.get("type") == "object"
+                and not schema.get("properties") and not schema.get("required")
+                and set(schema) <= {"type", "properties", "required", "additionalProperties", "description"}
+                and isinstance(fn.get("name"), str)):
+            no_inputs.add(fn["name"])
+    out = []
+    for message in messages:
+        if message.get("role") != "assistant" or message.get("tool_calls") is None:
+            out.append(message)
+            continue
+        calls = message["tool_calls"]
+        if not isinstance(calls, list):
+            raise ValueError("unsupported tool_calls")
+        updated = []
+        changed = False
+        for call in calls:
+            fn = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(fn, dict) or not isinstance(fn.get("name"), str) or not fn["name"]:
+                raise ValueError("unsupported tool_call function")
+            original = args = fn.get("arguments")
+            try:
+                if isinstance(args, str):
+                    args = json.loads(args, parse_constant=_finite, parse_float=_finite) if args.strip() else None
+                if args is None and fn["name"] in no_inputs:
+                    args = {}
+                    original = None
+                if not isinstance(args, dict):
+                    raise ValueError("unsupported tool_call arguments")
+                # Keep valid argument strings byte-identical for prompt caching while
+                # rejecting non-finite numbers and lone surrogates before llama.cpp.
+                encoded = json.dumps(args, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                encoded.encode("utf-8")
+            except (TypeError, RecursionError, OverflowError, UnicodeError):
+                raise ValueError("unsupported tool_call arguments") from None
+            if isinstance(original, str):
+                updated.append(call)
+            else:
+                updated.append({**call, "function": {**fn, "arguments": encoded}})
+                changed = True
+        out.append({**message, "tool_calls": updated} if changed else message)
+    return out
+
+
 def _payload(body, model, *, images=False):
     if not isinstance(body, dict):
         raise ValueError("invalid chat request")
@@ -383,7 +444,7 @@ def _payload(body, model, *, images=False):
             isinstance(tool, dict) and tool.get("type") == "function" and
             isinstance(tool.get("function"), dict) for tool in tools):
         raise ValueError("only function tools are supported")
-    normalized = [_message(message, images) for message in messages]
+    normalized = _normalize_tool_history(tools, [_message(message, images) for message in messages])
     _check_refs(body)
     return json.dumps({**body, "messages": normalized, "model": model}, allow_nan=False).encode()
 
@@ -460,6 +521,7 @@ class Engine:
         self._active = self._completed = 0
         self._router = False
         self._metrics = None
+        self._last_failure = None
 
     def _llama(self):
         s = self.spec
@@ -468,6 +530,8 @@ class Engine:
         if not cpu and not re.fullmatch(r"(?:Vulkan|CUDA|MTL)[0-9]+", device):
             raise ValueError("expected one device ID")
         args = [sys.executable, "-I", __file__]
+        if not cpu:
+            args.append("--no-nice")
         shards = [str(path) for path in s.get("shards", [])]
         if self._router:
             # One preset per scope preserves the per-model CPU and memory caps.
@@ -479,6 +543,8 @@ class Engine:
             lines = ["version = 1", f'[{s["model"]}]', f"model = {weights}"]
             if shards:
                 lines.append("shard = " + ",".join(shards))
+            if s.get("mmproj"):
+                lines.append(f'mmproj = {s["mmproj"]}')
             preset.write_text("\n".join(lines) + "\n")
             args.extend([*ISOLATE, SERVER, "--models-preset", preset, "--models-max", "1",
                          "--no-models-autoload"])
@@ -486,6 +552,8 @@ class Engine:
             args.extend([SERVER, "--model", self.path, "--alias", s["model"]])
             if shards:
                 args.extend(["--shard", ",".join(shards)])
+            if s.get("mmproj"):
+                args.extend(["--mmproj", str(s["mmproj"])])
         args.extend(["--host", self._socket, "--offline", "--verbosity", "4", "--no-ui",
                      "--no-agent", "--no-mmproj", "--fit", "off", "--cache-ram", "0",
                      # Some models resume a chat from snapshots, tens of MiB each. The
@@ -509,12 +577,26 @@ class Engine:
             args.extend(["--no-repack", "--no-warmup"])
         if s.get("drafter"):
             args.extend(["--model-draft", str(s["drafter"]), "--spec-type", "draft-dflash2",
-                         "--spec-draft-n-max", str(s["speculativeTokens"]), "--flash-attn", "on",
-                         "--device-draft", device, "--gpu-layers-draft", "all", "--jinja"])
+                         "--spec-draft-n-max", str(s["speculativeTokens"]),
+                         "--spec-draft-sampling", s.get("speculativeSampling", "probabilistic"),
+                         "--flash-attn", "on", "--device-draft", device,
+                         "--gpu-layers-draft", "all", "--jinja"])
         if s.get("draft") == "mtp":
             # The model's own extra layers guess the next tokens, and it keeps
             # those it would have written itself.
             args.extend(["--spec-type", "draft-mtp"])
+        kv = s.get("kvCacheDtype")
+        if kv in ("q8_0", "q4_0"):
+            args.extend(["--cache-type-k", kv, "--cache-type-v", kv])
+            if "--flash-attn" not in args:
+                args.extend(["--flash-attn", "on"])
+        if s.get("prefixCaching") is False:
+            args.append("--no-cache-prompt")
+        elif s.get("prefixCaching") is True or s.get("slotPromptSimilarity") is not None:
+            similarity = float(s.get("slotPromptSimilarity", 0.35))
+            args.extend(["--cache-prompt", "--slot-prompt-similarity", f"{similarity:g}"])
+        if s.get("tools") and "--jinja" not in args:
+            args.append("--jinja")
         # How much of a prompt is read at once: more is faster on a GPU, takes
         # more memory, and is how long an abandoned prompt still runs.
         batch = s.get("batch", 512 if cpu or device.startswith("Vulkan") else None)
@@ -566,13 +648,16 @@ class Engine:
             if name not in ("mlx", "onnx") or s["slots"] != 1 or s["tools"]:
                 raise ValueError("invalid native placement")
             root = Path(__file__).parent
-            args = [sys.executable, "-I", __file__, root / ("env-" + name) / "bin/python",
+            nice = [] if s["device"] == "cpu" else ["--no-nice"]
+            args = [sys.executable, "-I", __file__, *nice, root / ("env-" + name) / "bin/python",
                     "-I", root / "native.py", self._socket, self.path, json.dumps(s)]
         if LINUX:
+            # Keep CPU inference low-weight, but never starve GPU dispatch threads.
+            weight = 10 if s["device"] == "cpu" else 100
             # The worker's run-.scope drop-in overrides MemoryMax on unnamed scopes.
             args = ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect",
                     "--expand-environment=no", "--unit=homelab-inference-" + os.urandom(12).hex() + ".scope",
-                    "--property=CPUWeight=10", "--property=IOWeight=10",
+                    f"--property=CPUWeight={weight}", "--property=IOWeight=10",
                     f'--property=CPUQuota={100 * s["threads"]}%',
                     f'--property=MemoryMax={s["memoryMiB"]}M', "--property=MemorySwapMax=0", "--", *args]
         return args
@@ -720,21 +805,37 @@ class Engine:
         finally:
             conn.close()
 
+    def _record_failure(self, error):
+        kind = {"chat failed": "upstream-status",
+                "chat interrupted": "transport",
+                "engine unavailable": "process"}.get(str(error), "other")
+        if isinstance(error.__context__, TimeoutError):
+            kind = "socket-timeout"
+        with self._lock:
+            self._last_failure = kind
+
     def chat(self, body, started=lambda abort: None):
         """Stream one reply. `started` receives a function that ends it early."""
-        images = self.spec.get("engine") == "vllm"
+        images = self.spec.get("engine") == "vllm" or bool(self.spec.get("mmproj"))
         payload = _payload(body, self.spec["model"], images=images)
         try:
             yield from self._generate(payload, started)
         except ChatRejected:
-            # A text-only vLLM deployment or an image limit must not strand
+            # A text-only deployment or an image limit must not strand
             # every subsequent turn that replays the same tool result.
             if not images:
                 raise
             fallback = _payload(body, self.spec["model"])
             if fallback == payload:
                 raise
-            yield from self._generate(fallback, started)
+            try:
+                yield from self._generate(fallback, started)
+            except RuntimeError as error:
+                self._record_failure(error)
+                raise
+        except RuntimeError as error:
+            self._record_failure(error)
+            raise
 
     def _generate(self, payload, started):
         with self._lock:
@@ -789,8 +890,9 @@ class Engine:
     def stats(self):
         with self._lock:
             native = self._metrics.snapshot() if self._metrics and self._process.poll() is None else {}
+            failure = {"lastEngineFailure": self._last_failure} if self._last_failure else {}
             return dict(**self.memory_usage(), active=self._active, completed=self._completed, device=self.spec["device"],
-                        slots=self.spec["slots"], **native)
+                        slots=self.spec["slots"], **native, **failure)
 
 
 if __name__ == "__main__":

@@ -298,9 +298,116 @@ class InferenceEngine(unittest.TestCase):
         args = engine.Engine(spec, Path("target.gguf"))._llama()
         for flag, value in (("--model-draft", "draft.gguf"), ("--spec-type", "draft-dflash2"),
                             ("--device-draft", "CUDA0"), ("--spec-draft-n-max", "7"),
-                            ("--flash-attn", "on")):
+                            ("--spec-draft-sampling", "probabilistic"), ("--flash-attn", "on")):
             self.assertEqual(args[args.index(flag) + 1], value)
         self.assertNotIn("--shard", args)
+        greedy = engine.Engine(dict(spec, speculativeSampling="greedy"), Path("target.gguf"))._llama()
+        self.assertEqual(greedy[greedy.index("--spec-draft-sampling") + 1], "greedy")
+
+    def test_llama_kv_cache_prompt_caching_similarity_and_jinja(self):
+        spec = dict(MODEL, device="CUDA0", tools=True, kvCacheDtype="q8_0", prefixCaching=True)
+        args = engine.Engine(spec, Path("12"))._llama()
+        for flag, value in (("--cache-type-k", "q8_0"), ("--cache-type-v", "q8_0"),
+                            ("--flash-attn", "on"), ("--slot-prompt-similarity", "0.35")):
+            self.assertEqual(args[args.index(flag) + 1], value)
+        self.assertIn("--cache-prompt", args)
+        self.assertIn("--jinja", args)
+        custom = engine.Engine(dict(spec, kvCacheDtype="q4_0", slotPromptSimilarity=0.25), Path("12"))._llama()
+        self.assertEqual(custom[custom.index("--cache-type-k") + 1], "q4_0")
+        self.assertEqual(custom[custom.index("--slot-prompt-similarity") + 1], "0.25")
+        disabled = engine.Engine(dict(MODEL, prefixCaching=False), Path("12"))._llama()
+        self.assertIn("--no-cache-prompt", disabled)
+        self.assertNotIn("--cache-prompt", disabled)
+
+    def test_llama_mmproj_direct_router_and_vision_chat(self):
+        direct = engine.Engine(dict(MODEL, device="CUDA0", mmproj=Path("vision.gguf")), Path("12"))._llama()
+        self.assertEqual(direct[direct.index("--mmproj") + 1], "vision.gguf")
+        self.assertIn("--no-mmproj", direct)
+        with tempfile.TemporaryDirectory() as root:
+            router_engine = engine.Engine(dict(MODEL, device="CUDA0", mmproj=Path("vision.gguf")), Path("12"))
+            router_engine._router, router_engine._directory = True, Mock()
+            router_engine._directory.name = root
+            router_args = router_engine._llama()
+            self.assertNotIn("--mmproj", router_args)
+            self.assertIn("mmproj = vision.gguf\n", (Path(root) / "models.ini").read_text())
+        instance = self.instance()
+        instance.spec["mmproj"] = Path("vision.gguf")
+        instance.start()
+        image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,"
+                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}}
+        history = [
+            {"role": "system", "content": "You inspect screenshots."},
+            {"role": "user", "content": [{"type": "text", "text": "Inspect"}, image]},
+        ]
+        direct_reply = json.loads(b"".join(instance.chat({"messages": history, "stream": False, "seed": 0})))
+        self.assertEqual(direct_reply["messages"], history)
+        fallback_reply = json.loads(b"".join(instance.chat({"messages": history, "stream": False, "seed": 43})))
+        self.assertTrue(fallback_reply["messages"][1]["content"].startswith("Inspect\n[Image unavailable"))
+
+    def test_tool_history_validation_normalizes_no_input_and_rejects_malformed(self):
+        tools = [
+            {"type": "function", "function": {"name": "status", "parameters": {"type": "object", "properties": {}}}},
+            {"type": "function", "function": {"name": "read", "parameters": {
+                "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
+        ]
+        # Valid JSON object strings are kept byte-for-byte for prompt cache reuse.
+        valid_args = '{  "path" : "a.py" }'
+        valid_body = {
+            "tools": tools,
+            "messages": [
+                {"role": "assistant", "content": None, "tool_calls": [
+                    {"id": "1", "type": "function", "function": {"name": "read", "arguments": valid_args}},
+                    {"id": "2", "type": "function", "function": {"name": "status", "arguments": ""}},
+                    {"id": "3", "type": "function", "function": {"name": "status", "arguments": None}},
+                ]},
+                {"role": "tool", "tool_call_id": "1", "content": "ok"},
+            ],
+        }
+        payload = json.loads(engine._payload(valid_body, "demo"))
+        calls = payload["messages"][0]["tool_calls"]
+        self.assertEqual(calls[0]["function"]["arguments"], valid_args)
+        self.assertEqual(calls[1]["function"]["arguments"], "{}")
+        self.assertEqual(calls[2]["function"]["arguments"], "{}")
+        # Caller's original structures are never mutated.
+        self.assertEqual(valid_body["messages"][0]["tool_calls"][1]["function"]["arguments"], "")
+        self.assertIsNone(valid_body["messages"][0]["tool_calls"][2]["function"]["arguments"])
+        for bad_call in [
+            {"id": "x", "type": "function", "function": {"name": "read", "arguments": ""}},
+            {"id": "x", "type": "function", "function": {"name": "read", "arguments": None}},
+            {"id": "x", "type": "function", "function": {"name": "read", "arguments": '{"path": '}},
+            {"id": "x", "type": "function", "function": {"name": "read", "arguments": "[]"}},
+            {"id": "x", "type": "function", "function": {"name": "read", "arguments": '{"n": NaN}'}},
+            {"id": "x", "type": "function", "function": {"name": "read", "arguments": '{"n": Infinity}'}},
+            {"id": "x", "type": "function", "function": {"name": "read", "arguments": '{"n": 1e400}'}},
+            {"id": "x", "type": "function", "function": {"name": "read", "arguments": '{"s": "\\ud800"}'}},
+            {"id": "x", "type": "function", "function": {"name": "unknown", "arguments": ""}},
+            {"id": "x", "type": "function", "function": {"name": "", "arguments": "{}"}},
+        ]:
+            with self.subTest(bad_call=bad_call), self.assertRaises(ValueError):
+                engine._payload({"tools": tools, "messages": [
+                    {"role": "assistant", "content": None, "tool_calls": [bad_call]}
+                ]}, "demo")
+
+    def test_engine_classifies_last_failure_category(self):
+        instance = self.instance()
+        with self.assertRaises(RuntimeError):
+            list(instance.chat(dict(BODY, stream=False)))
+        self.assertEqual(instance.stats()["lastEngineFailure"], "process")
+        with patch.object(instance, "_generate", side_effect=RuntimeError("chat failed")):
+            with self.assertRaises(RuntimeError):
+                list(instance.chat(dict(BODY, stream=False)))
+        self.assertEqual(instance.stats()["lastEngineFailure"], "upstream-status")
+
+        def raise_timeout(*_):
+            try:
+                raise TimeoutError("timed out")
+            except TimeoutError:
+                raise RuntimeError("chat interrupted") from None
+
+        with patch.object(instance, "_generate", side_effect=raise_timeout):
+            with self.assertRaises(RuntimeError):
+                list(instance.chat(dict(BODY, stream=False)))
+        self.assertEqual(instance.stats()["lastEngineFailure"], "socket-timeout")
 
     def test_only_a_placement_that_asks_drafts(self):
         args = engine.Engine(dict(MODEL, draft="mtp"), Path("12"))._llama()
@@ -321,11 +428,17 @@ class InferenceEngine(unittest.TestCase):
 
     def test_linux_scope(self):
         with patch.object(engine, "LINUX", True):
-            args = self.instance()._command()
-        self.assertIn("--scope", args)
-        self.assertIn("--user", args)
-        self.assertIn("--property=MemoryMax=128M", args)
-        self.assertTrue(any(str(a).startswith("--unit=homelab-inference-") for a in args))
+            cpu_args = self.instance(device="cpu")._command()
+            gpu_args = self.instance(device="CUDA0")._command()
+        self.assertIn("--scope", cpu_args)
+        self.assertIn("--user", cpu_args)
+        self.assertIn("--property=MemoryMax=128M", cpu_args)
+        self.assertIn("--property=CPUWeight=10", cpu_args)
+        self.assertNotIn("--no-nice", cpu_args)
+        self.assertTrue(any(str(a).startswith("--unit=homelab-inference-") for a in cpu_args))
+        self.assertIn("--property=CPUWeight=100", gpu_args)
+        self.assertIn("--property=IOWeight=10", gpu_args)
+        self.assertIn("--no-nice", gpu_args)
 
     def test_shared_scope_headroom(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

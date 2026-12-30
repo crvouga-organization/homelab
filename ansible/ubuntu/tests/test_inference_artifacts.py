@@ -69,6 +69,34 @@ class Artifacts(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assertEqual(artifacts.locations(draft)[0].read_bytes(), self.payload)
 
+    def test_mmproj_is_verified_cached_and_retained_while_shared(self):
+        draft = dict(url=self.model["url"].replace(".gguf", "-draft.gguf"), **pin(b"GGUFdraft"))
+        projector = dict(url=self.model["url"].replace(".gguf", "-mmproj.gguf"), **pin(b"GGUFvision"))
+        combined = dict(self.model, dflash2=draft, mmproj=projector)
+        payloads = {
+            self.model["url"]: b"GGUFmodel",
+            draft["url"]: b"GGUFdraft",
+            projector["url"]: b"GGUFvision",
+        }
+        def response(url, timeout):
+            stream = io.BytesIO(payloads[url])
+            stream.status = 200
+            stream.url = url
+            return stream
+        self.network.side_effect = response
+        target = artifacts.fetch(combined)
+        self.assertEqual(target.read_bytes(), b"GGUFmodel")
+        self.assertEqual(artifacts.digests(combined),
+                         {self.model["sha256"], draft["sha256"], projector["sha256"]})
+        self.assertEqual(artifacts.locations(projector)[0].read_bytes(), b"GGUFvision")
+        artifacts.remove(combined, artifacts.digests(projector))
+        self.assertFalse(target.exists())
+        self.assertFalse(artifacts.locations(draft)[0].exists())
+        self.assertTrue(artifacts.locations(projector)[0].exists())
+        other_rev = dict(projector, url=projector["url"].replace(projector["url"].split("/")[6], "f" * 40))
+        with self.assertRaises(ValueError):
+            artifacts.pieces(dict(self.model, mmproj=other_rev))
+
     def test_validation_precedes_download_or_removal(self):
         url = self.model["url"]
         commit = url.split("/")[-2]
