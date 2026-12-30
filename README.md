@@ -281,17 +281,16 @@ others back.
 Each online worker and the logged-in manager check upstream T3 Code nightlies
 every two minutes, independently of homelab releases and the fleet schedule.
 The first converge installs these jobs. Each machine verifies GitHub's SHA-256
-digests for the selected release. The manager also checks the Apple signature.
-The in-app message “Personal developer fleet manages T3 Code updates” is expected.
-The fleet updater controls restarts. An unavailable or incomplete release leaves
-the last verified installation in place. During rollout, versions can differ.
+digests for the selected release. The fleet updater controls worker restarts.
+An unavailable or incomplete release leaves the last verified installation in
+place. During rollout, versions can differ.
 
 The worker timer `homelab-t3-update.timer` stages a new server and requests
 an idle restart. The usual worker recovery deadline still applies.
-The manager uses the launch agent `dev.homelab.t3-update`.
-On the manager, converge stages a verified desktop and launchd activates it
-after converge and active T3 turns finish. Activation is retried every minute
-and after login; unknown activity leaves the running desktop untouched.
+The manager uses the launch agent `dev.homelab.t3-update` for the verified
+CLI only. The T3 desktop on the manager is your own install: homelab never
+downloads, replaces or restarts it, and its administrator policy turns T3's
+own updater on for nightlies (`t3:updates`).
 
 During a full sync, a worker's T3 restarts immediately when a new release,
 policy or desktop preference requires it. A restart ends running agent turns.
@@ -597,15 +596,17 @@ and what the manager measures of each worker. Enabling one is `ides` in
 
 | IDE               | `ides`    | Manager                                             | Workers                                         |
 | ----------------- | --------- | --------------------------------------------------- | ----------------------------------------------- |
-| T3 Code           | `t3`      | Latest nightly CLI and signed desktop               | Latest nightly server, locked policy, pairing   |
+| T3 Code           | `t3`      | Latest nightly CLI; the desktop updates itself      | Latest nightly server, locked policy, pairing   |
 | super.engineering | `super`   | Your own install; one SSH workspace per worker      | Reached over SSH; nothing installed by homelab  |
 | Orca              | `orca`    | Your own install; every worker as an SSH host       | Each worker lists the others; nothing installed |
 | Paradev           | `paradev` | Your own install, signed in; `hosts add` per worker | Each worker adds every other machine over SSH   |
 
-On the macOS manager, sync stages the checksum-verified T3 desktop under
-`~/Applications/homelab/`. Its installed signature and version appear as
-`t3:desktop-installed`. The separate `t3:version` check measures the running
-app. When a single running T3 desktop needs replacing, sync restarts it from the verified bundle and checks the running release.
+On the macOS manager, T3 Code is your own install and updates itself in
+place. Earlier releases staged every nightly under `~/Applications/homelab/`;
+converge now keeps one copy (the running one, else one installed elsewhere,
+else the newest, moved to `~/Applications`), removes the rest and points the
+`local.autostart.t3code` login launcher at it. `t3:running-version` reports
+when the manager's server differs from the workers' nightly.
 
 `"ides": ["t3", "super"]` adds [super.engineering](https://super.engineering)
 beside T3 Code. It is a desktop app on the manager that works on another

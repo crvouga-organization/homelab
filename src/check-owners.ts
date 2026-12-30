@@ -237,11 +237,6 @@ export const CHECK_OWNERS: CheckOwner[] = [
   },
   { pattern: 'login:*', manual: IDENTITY },
   {
-    pattern: 't3:desktop-installed',
-    manual:
-      'Run converge to install the verified desktop and switch a running manager desktop to that release.',
-  },
-  {
     pattern: 't3:private-https',
     manual:
       'Check the worker’s private Serve route and listener, then run converge to reconcile fleet policy.',

@@ -180,9 +180,6 @@ Feature: converge prints a short report that is the same every time
         | beszel:connection |
         | beszel:freshness |
         | beszel:agent-version |
-        | t3:version |
-        | t3:running-version |
-        | t3:desktop-installed |
       And the workers are awaiting pull verification
       And the deployment publication check is "<publication>"
       When parity and acceptance are evaluated for publication
@@ -205,9 +202,6 @@ Feature: converge prints a short report that is the same every time
         | beszel:connection |
         | beszel:freshness |
         | beszel:agent-version |
-        | t3:version |
-        | t3:running-version |
-        | t3:desktop-installed |
       And the manager also warns "tool:harness-owner-missing"
       And the workers are awaiting pull verification
       And the deployment publication check is "pass"

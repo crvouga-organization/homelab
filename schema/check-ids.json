@@ -1464,14 +1464,6 @@
       }
     },
     {
-      "id": "t3:desktop-installed",
-      "meaning": "The manager has the signed desktop bundle for the pinned release.",
-      "severity": "required",
-      "repair": {
-        "manual": "Run converge to install the verified desktop and switch a running manager desktop to that release."
-      }
-    },
-    {
       "id": "t3:end-to-end",
       "meaning": "T3 relay and peer access, which need an operator test.",
       "severity": "required",
@@ -1609,7 +1601,7 @@
     },
     {
       "id": "t3:updates",
-      "meaning": "T3's own updater is off, as the fleet's policy declares.",
+      "meaning": "T3's own updater on the manager follows the nightlies, as the fleet's policy declares.",
       "severity": "required",
       "repair": {
         "manual": "Approve first T3 pairing in interactive converge or with t3.pairOnEnrollment; a replaced worker is paired by replace or the next converge, and converge applies the rest."

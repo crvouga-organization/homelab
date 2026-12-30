@@ -51,8 +51,7 @@ is missing from it.
 | `ansible/inference/edge/retire-muse.yml`                                 | Replace the standalone Muse service with a declared origin placement             |
 | `ansible/inference/edge/origins-retire.yml`                              | The origin and tunnel of a worker without a placement, stopped                   |
 | `ansible/macos/manager.yml`                                              | The manager's power settings, network time and notify job, unattended            |
-| `ansible/macos/t3-desktop.yml`                                           | The verified manager desktop, staged alongside earlier releases                  |
-| `ansible/macos/t3-policy.yml`                                            | T3's administrator policy on the manager                                         |
+| `ansible/macos/t3-policy.yml`                                            | T3's administrator policy on the manager: its own updater on                     |
 | `ansible/macos/manager-privilege.yml`                                    | The one administrator grant: sudoers, job log rotation and the T3 policy         |
 | `ansible/macos/worker-host-key.yml`                                      | A worker's pinned SSH host key in the manager's known_hosts                      |
 | `ansible/macos/vault-renew.yml`                                          | The launch agent that renews the manager's own Vault session                     |
@@ -110,7 +109,7 @@ and published themes. Workers install changed files and remove retired files
 with `ansible/t3/customizations.yml`. The manager uses the same playbook when
 recovering these files from fleet state.
 
-The manager switches a running desktop to its verified release with `ansible/macos/t3-activate.yml` when its release differs from the selected nightly. The same release stays running, including a copy that is not the managed path. A converge started inside the desktop schedules activation in a detached Ansible job (`T3_DESKTOP_ACTIVATION_SCHEDULED`). The job waits for converge and active turns to finish, then restarts T3 and verifies the running release.
+The manager's T3 desktop is never installed, replaced or restarted by homelab: it updates itself. `ansible/macos/manager.yml` retires the copies earlier releases staged under `~/Applications/homelab`, keeping the running one.
 
 The manager playbook retires replaced monitoring jobs after verifying
 that the new process is running and confirms the same process survived cleanup.

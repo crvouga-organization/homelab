@@ -215,7 +215,7 @@ async function managerMeasures(
         origin ? ((await liveServerVersion(run, [], origin)) ?? null) : null,
         installedT3()?.version ?? '',
         'the manager',
-        'Restart the manager server when its active turns finish.'
+        'T3 on the manager updates itself: install its pending update from the app when its active turns finish.'
       ),
       id: 't3:running-version',
     });

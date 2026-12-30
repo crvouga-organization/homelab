@@ -56,8 +56,9 @@ export async function workerVersion(
 /** Where T3 on macOS reads its administrator policy. */
 export const MACOS_POLICY = '/Library/Application Support/T3Code/policy.json';
 
-/** `t3:updates`: T3's own updater is off by the fleet's policy, so it changes
- * through the fleet updater.
+/** `t3:updates`: T3's own updater on the manager is on by the fleet's
+ * policy, nightlies included, so the desktop updates itself in place and
+ * homelab never stages or switches it.
  */
 export async function updatesCheck(
   policyPath: string,
@@ -66,24 +67,25 @@ export async function updatesCheck(
   let mode: unknown;
   try {
     const policy = JSON.parse(await readFile(policyPath, 'utf8')) as {
-      limits?: { updates?: { mode?: unknown } };
+      limits?: { updates?: { mode?: unknown; allowNightly?: unknown } };
     };
-    mode = policy.limits?.updates?.mode;
+    const updates = policy.limits?.updates;
+    mode = updates?.allowNightly === false ? 'stable' : updates?.mode;
   } catch {
     mode = undefined;
   }
-  return mode === 'off'
+  return mode === 'auto'
     ? {
         id: 't3:updates',
         status: 'pass',
-        summary: 'T3’s own updater is off by the fleet’s policy.',
+        summary: 'T3 updates itself to each nightly by the fleet’s policy.',
       }
     : {
         id: 't3:updates',
         status: 'fail',
         summary: 'T3_UPDATES_UNMANAGED',
         remedy: {
-          action: `T3 on this machine may update itself independently of the fleet updater. Stage the fleet's policy once, as an administrator: ${stage}`,
+          action: `T3 on this machine does not update itself to each nightly, and homelab no longer updates its desktop. Stage the fleet's policy once, as an administrator: ${stage}`,
         },
       };
 }

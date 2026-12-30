@@ -993,3 +993,132 @@
       when: retired_docker.rc == 0
       register: retired_proxy_down
       changed_when: "'Removed' in retired_proxy_down.stderr"
+
+# Homelab once staged every T3 nightly as its own copy under
+# ~/Applications/homelab and switched the running desktop between them.
+# The desktop now updates itself in place, so one copy is kept: the one that
+# runs, else an install outside homelab, else the newest staged copy, which
+# moves to ~/Applications. A running copy is never moved or removed; a later
+# converge finishes once T3 is quit. The activation job is in retiredAgents.
+- name: Retire the T3 desktops homelab staged
+  tags: [retire_staged_t3]
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: false
+  vars:
+    staged_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
+    staged_root: '{{ staged_home }}/Applications/homelab'
+    staged_app: T3 Code (Nightly).app
+    staged_system: /Applications
+    staged_destination: '{{ staged_home }}/Applications/{{ staged_app }}'
+    staged_launcher: '{{ staged_home }}/Library/LaunchAgents/local.autostart.t3code.plist'
+  tasks:
+    - name: Remove the retired activation state
+      ansible.builtin.file:
+        path: '{{ staged_home }}/.local/share/personal/fleet/manager/t3-activation'
+        state: absent
+    - name: Look for the staging directory
+      ansible.builtin.stat:
+        path: '{{ staged_root }}'
+      register: staged_directory
+    - name: Find the staged desktops
+      ansible.builtin.find:
+        paths: '{{ staged_root }}'
+        file_type: directory
+        use_regex: true
+        patterns: ['^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]+-[0-9a-f]{12}$']
+      register: staged_copies
+      when: staged_directory.stat.isdir | default(false)
+    - name: Retire the staged desktops
+      when: staged_copies.matched | default(0) > 0
+      block:
+        - name: List running programs
+          ansible.builtin.command:
+            argv: ["{{ staged_ps | default('/bin/ps') }}", -axww, -o, command=]
+          changed_when: false
+          check_mode: false
+          register: staged_processes
+        - name: Look for a T3 desktop outside homelab
+          ansible.builtin.stat:
+            path: '{{ item }}'
+          loop:
+            - '{{ staged_system }}/{{ staged_app }}'
+            - '{{ staged_destination }}'
+          register: staged_outside
+        # A program runs from a copy when its executable lies in that bundle.
+        - name: Choose the copy to keep
+          ansible.builtin.set_fact:
+            staged_running: >-
+              {%- set found = [] -%}
+              {%- for copy in staged_copies.files -%}
+              {%- if (copy.path ~ '/' ~ staged_app ~ '/Contents/') in staged_processes.stdout -%}
+              {%- set _ = found.append(copy.path) -%}
+              {%- endif -%}
+              {%- endfor -%}
+              {{- found | first | default('') -}}
+            staged_installed: >-
+              {{ staged_outside.results | selectattr('stat.exists')
+                 | map(attribute='item') | first | default('') }}
+            staged_newest: "{{ (staged_copies.files | sort(attribute='mtime') | last).path }}"
+        - name: Move the newest staged copy to Applications
+          ansible.builtin.command:
+            argv:
+              [
+                /bin/mv,
+                '{{ staged_newest }}/{{ staged_app }}',
+                '{{ staged_destination }}',
+              ]
+            creates: '{{ staged_destination }}'
+            removes: '{{ staged_newest }}/{{ staged_app }}'
+          when: staged_running | length == 0 and staged_installed | length == 0
+        - name: Remove the staged copies that are not running
+          ansible.builtin.file:
+            path: '{{ item }}'
+            state: absent
+          loop: "{{ staged_copies.files | map(attribute='path') | reject('equalto', staged_running) | list }}"
+        - name: Read the login launcher's target
+          ansible.builtin.command:
+            argv:
+              - "{{ staged_plutil | default('/usr/bin/plutil') }}"
+              - -extract
+              - ProgramArguments.4
+              - raw
+              - -o
+              - '-'
+              - '{{ staged_launcher }}'
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          register: staged_target
+        - name: Point the login launcher at the kept copy
+          ansible.builtin.command:
+            argv:
+              - "{{ staged_plutil | default('/usr/bin/plutil') }}"
+              - -replace
+              - ProgramArguments.4
+              - -string
+              - '{{ staged_kept }}'
+              - '{{ staged_launcher }}'
+          vars:
+            staged_kept: >-
+              {{ (staged_running ~ '/' ~ staged_app) if staged_running | length > 0
+                 else (staged_installed if staged_installed | length > 0 else staged_destination) }}
+          when:
+            - staged_target.rc == 0
+            - staged_target.stdout | trim is match(staged_root | regex_escape ~ '/')
+            - staged_target.stdout | trim != staged_kept
+          changed_when: true
+    - name: Find what is left in the staging directory
+      ansible.builtin.find:
+        paths: '{{ staged_root }}'
+        file_type: any
+        hidden: true
+        excludes: ['.DS_Store']
+      register: staged_left
+      when: staged_directory.stat.isdir | default(false)
+    - name: Remove the empty staging directory
+      ansible.builtin.file:
+        path: '{{ staged_root }}'
+        state: absent
+      when: staged_left.matched | default(1) == 0 and staged_left.skipped_paths | default({}) | length == 0
