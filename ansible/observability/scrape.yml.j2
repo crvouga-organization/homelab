@@ -1,0 +1,38 @@
+global:
+  scrape_interval: {{ obs_policy.scrapeInterval }}
+scrape_configs:
+  - job_name: node_exporter
+    metrics_path: /metrics
+    static_configs:
+{% for target in obs_targets %}
+      - targets: ['{{ target.address }}:{{ obs_policy.nodePort }}']
+        labels:
+          node: '{{ target.node }}'
+{% endfor %}
+{% if obs_gpu_targets is defined and obs_gpu_targets | length > 0 %}
+  - job_name: nvidia_gpu_exporter
+    metrics_path: /metrics
+    static_configs:
+{% for target in obs_gpu_targets %}
+      - targets: ['{{ target.address }}:{{ obs_policy.gpuPort }}']
+        labels:
+          node: '{{ target.node }}'
+{% endfor %}
+{% endif %}
+{% if obs_gateway_targets is defined and obs_gateway_targets | length > 0 %}
+  - job_name: homelab_gateway
+    metrics_path: /prometheus
+    authorization:
+      type: Bearer
+      credentials_file: {{ obs_gateway_password_file }}
+    static_configs:
+{% for target in obs_gateway_targets %}
+      - targets: ['{{ target.address }}:{{ obs_policy.gatewayPort }}']
+        labels:
+          node: '{{ target.node }}'
+{% endfor %}
+{% endif %}
+  - job_name: victoria_metrics
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['127.0.0.1:{{ obs_policy.vmPort }}']

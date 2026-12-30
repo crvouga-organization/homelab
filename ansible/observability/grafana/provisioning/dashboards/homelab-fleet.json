@@ -1,0 +1,170 @@
+{
+  "annotations": { "list": [] },
+  "editable": false,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "description": "Node exporter scrape health.",
+      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "pluginVersion": "13.4.1",
+      "targets": [
+        {
+          "expr": "up{job=\"node_exporter\"}",
+          "legendFormat": "{{node}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Node exporter up",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "description": "CPU utilisation by node.",
+      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 0 },
+      "id": 2,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "pluginVersion": "13.4.1",
+      "targets": [
+        {
+          "expr": "100 - (avg by (node) (rate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100)",
+          "legendFormat": "{{node}}",
+          "refId": "A"
+        }
+      ],
+      "title": "CPU utilisation",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "description": "GPU temperature reported by the inference gateway and by the GPU exporter.",
+      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 6 },
+      "id": 3,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "pluginVersion": "13.4.1",
+      "targets": [
+        {
+          "expr": "homelab_inference_gpu_temperature_celsius",
+          "legendFormat": "{{node}} gateway",
+          "refId": "A"
+        },
+        {
+          "expr": "DCGM_FI_DEV_GPU_TEMP",
+          "legendFormat": "{{node}} exporter",
+          "refId": "B"
+        }
+      ],
+      "title": "GPU temperature C",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "description": "GPU power draw and free VRAM from the inference gateway.",
+      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 6 },
+      "id": 4,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "pluginVersion": "13.4.1",
+      "targets": [
+        {
+          "expr": "homelab_inference_gpu_power_watts",
+          "legendFormat": "{{node}} watts",
+          "refId": "A"
+        },
+        {
+          "expr": "homelab_inference_vram_free_mib",
+          "legendFormat": "{{node}} VRAM free MiB",
+          "refId": "B"
+        }
+      ],
+      "title": "GPU power and free VRAM",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "description": "Gateway request rate by node and model.",
+      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 12 },
+      "id": 5,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "pluginVersion": "13.4.1",
+      "targets": [
+        {
+          "expr": "rate(homelab_inference_requests_total[5m])",
+          "legendFormat": "{{node}} {{model}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Inference requests per second",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "description": "Gateway error rate by node and model.",
+      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 12 },
+      "id": 6,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "pluginVersion": "13.4.1",
+      "targets": [
+        {
+          "expr": "rate(homelab_inference_errors_total[5m])",
+          "legendFormat": "{{node}} {{model}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Inference errors per second",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "description": "llama.cpp predicted tokens per second sampled from the private engine socket.",
+      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 18 },
+      "id": 7,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "pluginVersion": "13.4.1",
+      "targets": [
+        {
+          "expr": "homelab_inference_llama_predicted_tokens_per_second",
+          "legendFormat": "{{node}} {{model}}",
+          "refId": "A"
+        }
+      ],
+      "title": "llama.cpp predicted tokens per second",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["homelab"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "title": "Homelab fleet",
+  "uid": "homelab-fleet"
+}

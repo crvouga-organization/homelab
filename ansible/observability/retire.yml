@@ -1,0 +1,17 @@
+---
+# Stops the observability hub a worker still runs although it is no longer
+# the anchor. Data under /var/lib/homelab/anchor/observability is kept.
+- name: Retire the observability hub from a former anchor
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+  tags: [observability]
+  tasks:
+    - name: Stop and disable the hub services
+      ansible.builtin.systemd_service:
+        name: '{{ item }}'
+        enabled: false
+        state: stopped
+      loop: [grafana.service, victoriametrics.service]
+      failed_when: false

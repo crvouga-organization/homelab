@@ -38,6 +38,7 @@ Feature: Every reader of a secret answers a blocked read the same way
       | src/monitoring/hub-access.ts     | is blocked through the shared answer      |
       | src/monitoring/hub.ts            | is blocked through the shared answer      |
       | src/monitoring/manager-hub.ts    | is blocked through the shared answer      |
+      | src/monitoring/observability.ts  | reports no check                          |
       | src/node-converge-linux.ts       | is answered by the reader it hands it to  |
       | src/node-converge-shared.ts      | is answered by the reader it hands it to  |
       | src/notify.ts                    | is blocked through the shared answer      |

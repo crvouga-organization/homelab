@@ -123,6 +123,7 @@ class Running(unittest.TestCase):
             single._directory, single._socket = type("D", (), dict(name=root)), "sock"
             args = [str(a) for a in single._ik()]
             self.assertIn("-rtr", args)
+            self.assertIn("--metrics", args)
             self.assertEqual(args[args.index("--cache-type-k") + 1], "q8_0")
             self.assertEqual(args[args.index("--cache-type-v") + 1], "q8_0")
             self.assertEqual(args[args.index("--slot-prompt-similarity") + 1], "0.4")

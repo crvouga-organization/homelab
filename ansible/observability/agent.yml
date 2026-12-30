@@ -1,0 +1,197 @@
+---
+# Stateless exporters on a Linux worker: node_exporter, and the NVIDIA GPU
+# exporter where obs_gpu is true. No local time-series database, no inbound
+# port beyond the tailnet bind address; the hub scrapes over Tailscale.
+- name: Converge the native observability exporters on a worker
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+  tags: [observability]
+  vars:
+    obs_lock: "{{ lookup('ansible.builtin.file', 'lock.json') | from_json }}"
+    obs_policy: "{{ lookup('ansible.builtin.file', 'policy.json') | from_json }}"
+    obs_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_facts.architecture, 'unsupported') }}"
+    obs_node_version: '{{ obs_lock.nodeExporter.version }}'
+    obs_gpu_version: '{{ obs_lock.gpuExporter.version }}'
+    obs_node_archive: node_exporter-{{ obs_node_version }}.linux-{{ obs_arch }}.tar.gz
+    obs_gpu_archive: nvidia_gpu_exporter_{{ obs_gpu_version }}_linux_{{ 'x86_64' if obs_arch == 'amd64' else 'arm64' }}.tar.gz
+    obs_gpu: '{{ obs_gpu | default(false) }}'
+  tasks:
+    - name: Require Ubuntu, supported architecture and a tailnet bind address
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - obs_arch in obs_lock.nodeExporter.archives
+          - (not obs_gpu) or obs_arch in obs_lock.gpuExporter.archives
+          - obs_bind_address is match('^([a-z0-9.-]+\\.)?([a-z0-9.-]+\\.)?ts\\.net$') or obs_bind_address is match('^([0-9]{1,3}\\.){3}[0-9]{1,3}$')
+    - name: Create the exporter account and textfile directory
+      ansible.builtin.user:
+        name: node-exporter
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+    - name: Create the textfile collector directory
+      ansible.builtin.file:
+        path: /var/lib/node_exporter/textfile_collector
+        state: directory
+        owner: node-exporter
+        group: node-exporter
+        mode: '0755'
+    - name: Download and verify node_exporter
+      ansible.builtin.get_url:
+        url: 'https://github.com/prometheus/node_exporter/releases/download/v{{ obs_node_version }}/{{ obs_node_archive }}'
+        dest: '/tmp/{{ obs_node_archive }}'
+        checksum: 'sha256:{{ obs_lock.nodeExporter.archives[obs_arch] }}'
+        mode: '0644'
+        timeout: 120
+      register: obs_node_download
+    - name: Extract node_exporter
+      ansible.builtin.command:
+        argv:
+          [
+            /usr/bin/tar,
+            -xzf,
+            '/tmp/{{ obs_node_archive }}',
+            -C,
+            '/tmp',
+            '{{ obs_node_archive | regex_replace("\\.tar\\.gz$", "") }}/node_exporter',
+          ]
+      when: obs_node_download.changed
+      changed_when: true
+    - name: Install node_exporter
+      ansible.builtin.copy:
+        src: '/tmp/{{ obs_node_archive | regex_replace("\\.tar\\.gz$", "") }}/node_exporter'
+        dest: '/usr/local/bin/node_exporter'
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0755'
+        force: true
+      notify: Restart node_exporter
+    - name: Install the node_exporter service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/node-exporter.service
+        content: |
+          # Managed by homelab: ansible/observability
+          [Unit]
+          Description=Node exporter for the observability hub
+          Wants=network-online.target
+          After=network-online.target
+          [Service]
+          Type=simple
+          User=node-exporter
+          Group=node-exporter
+          ExecStart=/usr/local/bin/node_exporter --web.listen-address={{ obs_bind_address }}:{{ obs_policy.nodePort }} --collector.textfile.directory=/var/lib/node_exporter/textfile_collector --no-collector.systemd
+          Restart=always
+          RestartSec=10
+          TimeoutStopSec=20
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ProtectHome=true
+          PrivateTmp=true
+          ProtectKernelTunables=true
+          ProtectKernelModules=true
+          ProtectControlGroups=true
+          RestrictSUIDSGID=true
+          LockPersonality=true
+          MemoryMax={{ obs_policy.limits.nodeMemoryMax }}
+          CPUQuota={{ obs_policy.limits.nodeCPUQuota }}
+          TasksMax=64
+          UMask=0077
+          [Install]
+          WantedBy=multi-user.target
+        mode: '0644'
+      notify: Restart node_exporter
+    - name: Download and verify the GPU exporter
+      ansible.builtin.get_url:
+        url: 'https://github.com/utkuozdemir/nvidia_gpu_exporter/releases/download/v{{ obs_gpu_version }}/{{ obs_gpu_archive }}'
+        dest: '/tmp/{{ obs_gpu_archive }}'
+        checksum: 'sha256:{{ obs_lock.gpuExporter.archives[obs_arch] }}'
+        mode: '0644'
+        timeout: 120
+      when: obs_gpu
+      register: obs_gpu_download
+    - name: Extract the GPU exporter
+      ansible.builtin.command:
+        argv:
+          [
+            /usr/bin/tar,
+            -xzf,
+            '/tmp/{{ obs_gpu_archive }}',
+            -C,
+            '/tmp',
+            nvidia_gpu_exporter,
+          ]
+      when: obs_gpu and obs_gpu_download.changed
+      changed_when: true
+    - name: Install the GPU exporter
+      ansible.builtin.copy:
+        src: /tmp/nvidia_gpu_exporter
+        dest: '/usr/local/bin/nvidia_gpu_exporter'
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0755'
+        force: true
+      when: obs_gpu
+      notify: Restart GPU exporter
+    - name: Install the GPU exporter service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/nvidia-gpu-exporter.service
+        content: |
+          # Managed by homelab: ansible/observability
+          [Unit]
+          Description=NVIDIA GPU exporter for the observability hub
+          Wants=network-online.target
+          After=network-online.target
+          [Service]
+          Type=simple
+          User=root
+          ExecStart=/usr/local/bin/nvidia_gpu_exporter --web.listen-address={{ obs_bind_address }}:{{ obs_policy.gpuPort }}
+          Restart=always
+          RestartSec=10
+          TimeoutStopSec=20
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ProtectHome=true
+          PrivateTmp=true
+          ProtectKernelTunables=true
+          ProtectKernelModules=true
+          RestrictSUIDSGID=true
+          LockPersonality=true
+          MemoryMax={{ obs_policy.limits.gpuMemoryMax }}
+          CPUQuota={{ obs_policy.limits.gpuCPUQuota }}
+          TasksMax=64
+          UMask=0077
+          [Install]
+          WantedBy=multi-user.target
+        mode: '0644'
+      when: obs_gpu
+      notify: Restart GPU exporter
+    - name: Enable the exporters
+      ansible.builtin.systemd_service:
+        name: '{{ item }}'
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop: "{{ ['node-exporter.service'] + (['nvidia-gpu-exporter.service'] if obs_gpu else []) }}"
+    - name: Complete any required restarts before verification
+      ansible.builtin.meta: flush_handlers
+    - name: Independently check the exporter services
+      ansible.builtin.command:
+        argv: [systemctl, is-active, '{{ item }}']
+      changed_when: false
+      when: not ansible_check_mode
+      loop: "{{ ['node-exporter.service'] + (['nvidia-gpu-exporter.service'] if obs_gpu else []) }}"
+  handlers:
+    - name: Restart node_exporter
+      ansible.builtin.systemd_service:
+        name: node-exporter.service
+        state: restarted
+        daemon_reload: true
+    - name: Restart GPU exporter
+      ansible.builtin.systemd_service:
+        name: nvidia-gpu-exporter.service
+        state: restarted
+        daemon_reload: true

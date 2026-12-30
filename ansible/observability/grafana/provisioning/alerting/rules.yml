@@ -1,0 +1,66 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: homelab
+    interval: 1m
+    rules:
+      - uid: homelab-node-down
+        title: Node exporter unreachable
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: up{job="node_exporter"} == 0
+              interval: 30s
+              refId: A
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Node exporter {{ $labels.node }} has not answered for 5 minutes.'
+      - uid: homelab-gpu-hot
+        title: GPU at longevity warning temperature
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: 'homelab_inference_gpu_temperature_celsius >= 80 or DCGM_FI_DEV_GPU_TEMP >= 80'
+              interval: 30s
+              refId: A
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'GPU temperature is at or above 80 C.'
+      - uid: homelab-gpu-failing
+        title: GPU at failure temperature
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: 'homelab_inference_gpu_temperature_celsius >= 85 or DCGM_FI_DEV_GPU_TEMP >= 85'
+              interval: 30s
+              refId: A
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'GPU temperature is at or above 85 C.'
+      - uid: homelab-inference-errors
+        title: Inference gateway errors
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: 'rate(homelab_inference_errors_total[5m]) > 0'
+              interval: 30s
+              refId: A
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The inference gateway is recording errors for {{ $labels.node }} / {{ $labels.model }}.'

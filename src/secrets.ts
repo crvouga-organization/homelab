@@ -31,6 +31,10 @@ export const OPTIONAL_SECRET_NAMES = [
   // It stays on the manager: workers never receive it, so a Vault fleet
   // names a location workers are not granted instead of the shared document.
   'github-runners-app-key',
+  // The Grafana admin password of the native observability hub
+  // (ansible/observability). Absent, Grafana keeps its first-run default
+  // and converge reports the hub without a password set.
+  'monitoring-observability-password',
   // The off-machine storage of the monitoring hub's backups
   // (services.monitoring.backups).
   'monitoring-backup-access-key',

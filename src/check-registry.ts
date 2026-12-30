@@ -187,6 +187,9 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'The monitoring hub received a sample from this machine within 180 seconds.',
   'beszel:hub':
     'The monitoring hub runs on the host of the singleton services.',
+  'observability:agent': 'The observability exporter runs on this machine.',
+  'observability:hub':
+    'VictoriaMetrics and Grafana run on the host of the singleton services.',
   'beszel:hub-connection': 'The monitoring agent reaches the hub.',
   'beszel:installation':
     'The monitoring agent is installed at its pinned version.',

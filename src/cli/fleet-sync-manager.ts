@@ -19,6 +19,10 @@ import { versionCheck } from '../t3/version';
 import { liveServerVersion } from '../platform/t3-service';
 import { loopbackOrigin } from '../t3/local-rpc';
 import { convergeManagerHub } from '../monitoring/manager-hub';
+import {
+  convergeManagerObservability,
+  installManagerObservability,
+} from '../monitoring/observability';
 import { handOver } from '../monitoring/handover';
 import { hostsHub } from '../topology';
 import { enrollManagerMonitoring } from './fleet-sync-monitoring';
@@ -105,6 +109,25 @@ export async function convergeManager(
           ))
         );
       }
+      // VictoriaMetrics + Grafana, native: the hub on the manager when
+      // there is no anchor, and the manager's own exporter either way.
+      say('Converging observability');
+      checks.push(
+        ...(await attempt('observability', async () => [
+          ...(hostsHub(definition, id) && definition.anchor === undefined
+            ? await convergeManagerObservability(
+                input.workspace,
+                definition,
+                run
+              )
+            : []),
+          ...(await installManagerObservability(
+            input.workspace,
+            definition,
+            run
+          )),
+        ]))
+      );
     }
   }
   return {

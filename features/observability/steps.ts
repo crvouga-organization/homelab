@@ -1,0 +1,221 @@
+import { expect } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { loadDefinition, type FleetDefinition } from '../../src/definition';
+import {
+  convergeObservabilityAgent,
+  convergeObservabilityHub,
+  isTailnetAddress,
+  observabilityGatewayTargets,
+  observabilityGpuTargets,
+  observabilityTargets,
+} from '../../src/monitoring/observability';
+import { succeeded } from '../support/commands';
+import { steps, type DataTable } from '../support/gherkin';
+import { CommandWorld, commandSteps } from '../support/command-steps';
+
+export class ObservabilityWorld extends CommandWorld {
+  definition: FleetDefinition | undefined;
+  playbookVariables: Record<string, unknown> | undefined;
+}
+
+export const observability = steps<ObservabilityWorld>();
+commandSteps(observability);
+const { Given, When, Then } = observability;
+
+const root = resolve(import.meta.dir, '../..');
+
+function need(world: ObservabilityWorld): FleetDefinition {
+  if (!world.definition) throw new Error('The example fleet is not loaded');
+  return world.definition;
+}
+
+Given('the example fleet', (world) => {
+  world.definition = loadDefinition(resolve(root, 'examples/fleet.json'));
+});
+
+Given('the fleet names the anchor {string}', (world, anchor: string) => {
+  world.definition = { ...need(world), anchor };
+});
+
+Given(
+  'the fleet declares inference on worker-one on a CUDA device and on worker-two on a CPU',
+  (world) => {
+    world.definition = {
+      ...need(world),
+      services: {
+        ...need(world).services,
+        inference: {
+          nodes: {
+            'worker-one': { models: [{ device: 'CUDA0' }] },
+            'worker-two': { models: [{ device: 'cpu' }] },
+          },
+        },
+      },
+    } as unknown as FleetDefinition;
+  }
+);
+
+Given('monitoring is disabled', (world) => {
+  world.definition = {
+    ...need(world),
+    services: {
+      ...need(world).services,
+      monitoring: { ...need(world).services.monitoring, enabled: false },
+    },
+  };
+});
+
+Given(
+  'the observability playbook applies and both health endpoints answer',
+  (world) => {
+    world.commands.answer(
+      (command) => command.includes('hub.yml'),
+      (command) => {
+        const file = command.find((arg) => arg.startsWith('@'));
+        if (file)
+          world.playbookVariables = JSON.parse(
+            readFileSync(file.slice(1), 'utf8')
+          ) as Record<string, unknown>;
+        return succeeded('');
+      }
+    );
+    world.commands.answer(
+      (command) =>
+        command.join(' ').includes('127.0.0.1:8428/health') ||
+        command.join(' ').includes('127.0.0.1:3000/api/health'),
+      succeeded('')
+    );
+  }
+);
+
+Given(
+  'the observability agent playbook applies and the exporter is active',
+  (world) => {
+    world.commands.answer(
+      (command) => command.includes('agent.yml'),
+      (command) => {
+        const file = command.find((arg) => arg.startsWith('@'));
+        if (file)
+          world.playbookVariables = JSON.parse(
+            readFileSync(file.slice(1), 'utf8')
+          ) as Record<string, unknown>;
+        return succeeded('');
+      }
+    );
+    world.commands.answer(
+      (command) =>
+        command.join(' ').includes('systemctl is-active node-exporter.service'),
+      succeeded('active')
+    );
+  }
+);
+
+When('the observability hub is converged', async (world) => {
+  world.checks = await convergeObservabilityHub(root, need(world), world.run);
+});
+
+When(
+  'the observability hub is converged on {string}',
+  async (world, node: string) => {
+    // The fleet names worker-one as anchor; converging as worker-two is refused.
+    world.checks = await convergeObservabilityHub(
+      root,
+      need(world),
+      world.run,
+      {
+        node,
+      }
+    );
+  }
+);
+
+When(
+  'the observability agent is converged on {string}',
+  async (world, node: string) => {
+    world.checks = await convergeObservabilityAgent(
+      root,
+      need(world),
+      node,
+      world.run
+    );
+  }
+);
+
+Then('the observability targets are:', (world, table: DataTable) => {
+  expect(observabilityTargets(need(world))).toEqual(
+    table.hashes() as unknown as { node: string; address: string }[]
+  );
+});
+
+Then('the GPU targets are:', (world, table: DataTable) => {
+  expect(
+    observabilityGpuTargets(need(world)).map((target) => ({
+      node: target.node,
+    }))
+  ).toEqual(table.hashes() as unknown as { node: string }[]);
+});
+
+Then('the gateway targets are:', (world, table: DataTable) => {
+  expect(observabilityGatewayTargets(need(world))).toEqual(
+    table.hashes() as unknown as { node: string; address: string }[]
+  );
+});
+
+Then('the gateway targets are empty', (world) => {
+  expect(observabilityGatewayTargets(need(world))).toEqual([]);
+});
+
+Then('{string} is a tailnet address', (_world, address: string) => {
+  expect(isTailnetAddress(address)).toBe(true);
+});
+
+Then('{string} is not a tailnet address', (_world, address: string) => {
+  expect(isTailnetAddress(address)).toBe(false);
+});
+
+Then('the observability hub check passes', (world) => {
+  expect(world.checks[0]?.id).toBe('observability:hub');
+  expect(world.checks[0]?.status).toBe('pass');
+});
+
+Then(
+  'the observability hub check fails with {string}',
+  (world, summary: string) => {
+    expect(world.checks[0]?.id).toBe('observability:hub');
+    expect(world.checks[0]?.status).toBe('fail');
+    expect(world.checks[0]?.summary).toBe(summary);
+  }
+);
+
+Then(
+  'the observability hub playbook was given targets for every machine',
+  (world) => {
+    const targets = world.playbookVariables?.['obs_targets'] as
+      { node: string }[] | undefined;
+    expect(targets?.map((target) => target.node)).toEqual([
+      'manager-mac',
+      'worker-one',
+      'worker-two',
+    ]);
+  }
+);
+
+Then('the observability agent check passes', (world) => {
+  expect(world.checks[0]?.id).toBe('observability:agent');
+  expect(world.checks[0]?.status).toBe('pass');
+});
+
+Then(
+  'the observability agent playbook was given the tailnet address of {string}',
+  (world, node: string) => {
+    const worker = need(world).workers.find((entry) => entry.id === node);
+    expect(world.playbookVariables?.['obs_bind_address']).toBe(
+      worker?.network?.tailscaleName
+    );
+  }
+);
+
+Then('there are no checks', (world) => {
+  expect(world.checks).toEqual([]);
+});

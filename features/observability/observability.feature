@@ -1,0 +1,65 @@
+Feature: Native observability alongside Beszel
+  VictoriaMetrics and Grafana run as pinned native binaries, scraped by
+  stateless exporters bound only to the tailnet. Beszel keeps running
+  until the cutover, so the fleet is never unmonitored.
+
+  Background:
+    Given the example fleet
+
+  Rule: Scrape targets come from the fleet configuration alone
+    No machine, address or identity is written in the code; the manager
+    and every worker are targets by their tailnet names.
+
+    Scenario: The targets are the manager and every worker
+      Then the observability targets are:
+        | node       | address                          |
+        | manager-mac | manager-mac-1.tail0a1b2c.ts.net |
+        | worker-one | worker-one.tail0a1b2c.ts.net     |
+        | worker-two | worker-two.tail0a1b2c.ts.net     |
+
+    Scenario: A CUDA worker is a GPU target, a CPU worker is not
+      Given the fleet declares inference on worker-one on a CUDA device and on worker-two on a CPU
+      Then the GPU targets are:
+        | node       |
+        | worker-one |
+
+    Scenario: The gateway is scraped only when the hub is on the manager
+      Given the fleet declares inference on worker-one on a CUDA device and on worker-two on a CPU
+      Then the gateway targets are:
+        | node       | address   |
+        | manager-mac | 127.0.0.1 |
+
+    Scenario: An anchor hub does not scrape the manager loopback gateway
+      Given the fleet names the anchor "worker-one"
+      Then the gateway targets are empty
+
+    Scenario: Only tailnet addresses bind an exporter
+      Then "manager-mac-1.tail0a1b2c.ts.net" is a tailnet address
+      And "100.64.0.1" is a tailnet address
+      And "0.0.0.0" is not a tailnet address
+      And "example.com" is not a tailnet address
+
+  Rule: The hub converges only on its host
+    Scenario: The observability hub converges on the anchor
+      Given the fleet names the anchor "worker-one"
+      And the observability playbook applies and both health endpoints answer
+      When the observability hub is converged
+      Then the observability hub check passes
+      And the observability hub playbook was given targets for every machine
+
+    Scenario: The observability hub refuses a worker that is not the anchor
+      Given the fleet names the anchor "worker-one"
+      When the observability hub is converged on "worker-two"
+      Then the observability hub check fails with "OBSERVABILITY_NOT_ANCHOR"
+
+  Rule: Exporters bind to the tailnet address of their own machine
+    Scenario: A worker installs its exporters on its tailnet address
+      Given the observability agent playbook applies and the exporter is active
+      When the observability agent is converged on "worker-one"
+      Then the observability agent check passes
+      And the observability agent playbook was given the tailnet address of "worker-one"
+
+    Scenario: A fleet with monitoring disabled installs no exporters
+      Given monitoring is disabled
+      When the observability agent is converged on "worker-one"
+      Then there are no checks

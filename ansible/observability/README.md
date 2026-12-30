@@ -1,0 +1,67 @@
+# Native observability: VictoriaMetrics + Grafana
+
+One UI for host, GPU-longevity and inference metrics, with no Docker and
+no local time-series database on workers. It runs **alongside Beszel**;
+retiring Beszel is a separate cutover once the dashboards prove out.
+
+## What runs where
+
+| Host                       | Services                                                                                  | Data                                                  |
+| -------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Anchor (Linux)             | `victoriametrics.service`, `grafana.service` (`hub.yml`)                                  | `/var/lib/homelab/anchor/observability`               |
+| Manager, no anchor (macOS) | `dev.homelab.victoriametrics`, `dev.homelab.grafana` launch agents (`hub-darwin.yml`)     | `~/Library/Application Support/homelab-observability` |
+| Every Linux worker         | `node-exporter.service`, plus `nvidia-gpu-exporter.service` on CUDA workers (`agent.yml`) | none                                                  |
+| Manager (macOS)            | `dev.homelab.node-exporter` launch agent (`agent-darwin.yml`)                             | none                                                  |
+
+VictoriaMetrics and Grafana bind loopback only. Grafana is published
+privately with Tailscale Serve on port 3000; no Funnel, no public
+Cloudflare route, no open port. Exporters bind only to the machine's
+tailnet address, so the hub scrapes over Tailscale.
+
+Pins live once in [`lock.json`](lock.json) (archive SHA-256s) and
+[`policy.json`](policy.json) (ports, 30 s scrapes, 90 day retention,
+resource caps, alert thresholds: GPU warn 80 °C, fail 85 °C).
+
+## What is scraped
+
+- `node_exporter`: CPU, memory, disk, network, systemd and cgroups.
+- `nvidia_gpu_exporter`: GPU temperature, power, VRAM, clocks, throttle.
+- The inference gateway `GET /prometheus` (admin token, loopback): per
+  node/model request and error counters, last latency and decode rate,
+  health, slots, and GPU temperature/power/VRAM from node samples. Only
+  when the hub is on the manager, which owns the gateway loopback.
+- `llama-server` `--metrics` and `ik_llama.cpp` `--metrics`, sampled by
+  `Engine` over the private engine socket and surfaced as `stats.llama`
+  (prompt/predicted tokens per second, context utilisation). vLLM
+  scraping is unchanged.
+
+Metrics are numeric only, with labels bounded to declared nodes and
+models. No prompts, code, paths, users or raw diagnostics are exported.
+
+## Access and secrets
+
+Grafana admin credentials come from the optional secret
+`monitoring-observability-password` (never argv or output; written to a
+0600 file on the hub host). The gateway scrape uses the existing
+`inference-admin` secret as a Bearer `credentials_file`. Without the
+Grafana password, Grafana keeps its first-run default and converge still
+reports the hub; set the secret before sharing the dashboard.
+
+## Dashboards and alerts
+
+Provisioned from source, never clicked into: the datasource, the
+`Homelab fleet` dashboard, and Grafana Alerting rules (node down,
+GPU at 80/85 °C, gateway errors). `grafana/provisioning/` is the only
+source of truth; rebuilding the hub host restores everything except
+retained series.
+
+## Cutover to replace Beszel
+
+1. Run converge on the anchor; verify Grafana at the private
+   `https://<anchor>:3000` URL and that `up{job="node_exporter"}` is 1
+   for every machine.
+2. Confirm GPU and inference panels move with load; confirm alert
+   rules fire on a simulated hot GPU.
+3. Retire Beszel with its existing handover/retire playbooks in a
+   follow-up change; do not delete Beszel data until Grafana has
+   retained series for a full scrape cycle.
