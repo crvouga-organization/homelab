@@ -78,6 +78,7 @@ const artifact = z.union([
   gguf
     .extend({
       dflash2: gguf.optional(),
+      mmproj: gguf.optional(),
       // The other files of a model that is published in several.
       shards: z.array(gguf).min(1).max(31).optional(),
       variants: variants.optional(),
@@ -88,6 +89,7 @@ const artifact = z.union([
         pin,
         ...(pin.shards ?? []),
         ...(pin.dflash2 ? [pin.dflash2] : []),
+        ...(pin.mmproj ? [pin.mmproj] : []),
       ];
       return (
         new Set(files.map((file) => file.sha256)).size === files.length &&
@@ -125,11 +127,13 @@ const model = z.strictObject({
   draft: z.literal('mtp').optional(),
   computeDtype: z.enum(['float16', 'bfloat16']).optional(),
   kvCacheDtype: z
-    .enum(['auto', 'nvfp4_swa_fp8', 'nvfp4', 'fp8', 'bf16'])
+    .enum(['auto', 'nvfp4_swa_fp8', 'nvfp4', 'fp8', 'bf16', 'q8_0', 'q4_0'])
     .optional(),
   gpuMemoryUtilization: z.number().min(0.1).max(0.98).optional(),
   prefixCaching: z.boolean().optional(),
+  slotPromptSimilarity: z.number().min(0).max(1).optional(),
   speculativeTokens: z.int().min(1).max(32).optional(),
+  speculativeSampling: z.enum(['greedy', 'probabilistic']).optional(),
   reasoningParser: z
     .string()
     .regex(/^[a-z0-9_-]{1,64}$/)
@@ -320,6 +324,7 @@ function downloads(
     for (const { sha256, bytes } of [pin, ...(pin.shards ?? [])])
       files.push([sha256, bytes]);
     if (pin.dflash2) files.push([pin.dflash2.sha256, pin.dflash2.bytes]);
+    if (pin.mmproj) files.push([pin.mmproj.sha256, pin.mmproj.bytes]);
   }
   const nativeFile = nativeDownload(instance, backend, pin);
   if (nativeFile) files.push(nativeFile);
@@ -328,24 +333,61 @@ function downloads(
   return files;
 }
 
+const LLAMA_KV_DTYPES = new Set(['q8_0', 'q4_0']);
+const CUDA_KV_DTYPES = new Set(['nvfp4_swa_fp8', 'nvfp4', 'fp8', 'bf16']);
+
 function verifyDrafter(
   id: string,
   instance: z.infer<typeof model>,
   backend: z.infer<typeof node>['backend'],
   pin: Inference['catalog'][string]
 ): void {
+  const hasDflash2 = 'dflash2' in pin && Boolean(pin.dflash2);
   if (
-    'dflash2' in pin &&
-    pin.dflash2 &&
+    hasDflash2 &&
     (instance.engine !== 'llama.cpp' ||
       backend !== 'cuda' ||
       !instance.device.startsWith('CUDA') ||
       instance.draft ||
-      instance.slots !== 1 ||
       !instance.speculativeTokens)
   )
     throw new Error(
-      `single-slot CUDA llama.cpp with speculativeTokens and no MTP for DFlash-2 on ${id}`
+      `CUDA llama.cpp with speculativeTokens and no MTP for DFlash-2 on ${id}`
+    );
+  if (instance.speculativeSampling && !hasDflash2)
+    throw new Error(
+      `a dflash2 catalog artifact for speculativeSampling on ${id}`
+    );
+}
+
+function verifyKvCache(id: string, instance: z.infer<typeof model>): void {
+  const kv = instance.kvCacheDtype;
+  if (!kv) return;
+  if (LLAMA_KV_DTYPES.has(kv) && instance.engine !== 'llama.cpp')
+    throw new Error(
+      `an explicit llama.cpp engine for kvCacheDtype ${kv} on ${id}`
+    );
+  if (
+    CUDA_KV_DTYPES.has(kv) &&
+    (instance.engine === 'llama.cpp' || instance.engine === 'ik_llama.cpp')
+  )
+    throw new Error(`a CUDA serving engine for kvCacheDtype ${kv} on ${id}`);
+}
+
+function verifyLlamaOptions(
+  id: string,
+  instance: z.infer<typeof model>,
+  pin: Inference['catalog'][string]
+): void {
+  if ('mmproj' in pin && pin.mmproj && instance.engine === 'ik_llama.cpp')
+    throw new Error(`llama.cpp rather than ik_llama.cpp for mmproj on ${id}`);
+  verifyKvCache(id, instance);
+  if (
+    instance.slotPromptSimilarity !== undefined &&
+    (instance.engine !== 'llama.cpp' || instance.prefixCaching === false)
+  )
+    throw new Error(
+      `llama.cpp with prefixCaching enabled for slotPromptSimilarity on ${id}`
     );
 }
 
@@ -356,6 +398,7 @@ function verifyCudaPlacement(
   pin: Inference['catalog'][string]
 ): void {
   verifyDrafter(id, instance, backend, pin);
+  verifyLlamaOptions(id, instance, pin);
   if (instance.computeDtype && instance.engine !== 'vllm')
     throw new Error(`an explicit vllm engine for computeDtype on ${id}`);
   if (

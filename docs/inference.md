@@ -173,6 +173,9 @@ node. A switch waits for active requests to finish or returns busy. The old
 model exits before the next one loads, even if both would fit. Each model
 can still serve concurrent requests up to its slot limit. Low memory, engine
 failure, explicit unload and service shutdown can still release the model.
+When a warm dedicated model returns a single 502 or 504 generation error, the
+origin runs one bounded synthetic check before entering recovery so a
+request-local error does not restart the engine for other clients.
 The setting does not affect rental expiration or billing.
 
 ## Change models without a converge
@@ -408,10 +411,21 @@ A model published in several GGUF files is pinned by its first file, with the
 others in order under `shards`, each with its `url`, `sha256` and `bytes`. Qwen4
 keeps a 10.7 GiB lookup table in a file of its own. llama.cpp reads the rows it
 needs from disk, so that file counts towards `cacheMiB` and not `memoryMiB`.
+A multimodal GGUF model may also pin its projector under `mmproj` from the same
+repository revision for `llama.cpp`; automatic projector discovery stays off.
 
 Set `draft` to `mtp` for a model that brings multi-token prediction layers. They
 guess the next tokens and the model keeps those it agrees with, so the output is
-the same. It helps code more than prose: measure it.
+the same. It helps code more than prose: measure it. For a separate DFlash-2
+draft GGUF pinned under `dflash2` on a CUDA `llama.cpp` placement, set
+`speculativeTokens` and optionally `speculativeSampling` (`probabilistic` by
+default, or `greedy`).
+
+For explicit `llama.cpp` placements, `kvCacheDtype` accepts `q8_0` or `q4_0`
+(enabling Flash Attention), `prefixCaching` controls `--cache-prompt` and
+`slotPromptSimilarity` (`0` to `1`, defaulting to `0.35` when prompt caching is
+enabled) controls how closely an incoming prompt must match a slot to reuse its
+cached KV state without evicting unrelated sessions.
 
 Optional `batch` is how many prompt tokens are read at once (32 to 4096,
 512 on Vulkan and on a CPU, 256 for `ik_llama.cpp`). A coding agent sends long
@@ -423,11 +437,14 @@ weights, KV caches for all slots and runtime overhead. Keep `reserveMiB`
 available to T3, Actions runners and the OS. The admission check considers
 available RAM, the selected GPU and Linux user slice limits. It counts
 only inactive file cache as reclaimable within a limited slice. Unified memory and GPU-visible memory
-can overlap. Do not add them together. Linux uses a low-weight user scope,
-a CPU quota in cores equal to `threads`, a memory limit and zero swap.
-Driver allocations can escape a cgroup. macOS uses low priority and admission
-control without a hard memory cap. Idle engines exit after `idleSeconds` or
-earlier under memory pressure. Use conservative budgets on shared machines.
+can overlap. Do not add them together. On Linux, CPU placements run in a
+low-weight user scope (`CPUWeight=10`), while GPU placements keep normal host
+CPU weight (`CPUWeight=100`) so host CPU load does not starve GPU dispatch;
+both keep a CPU quota in cores equal to `threads`, a memory limit and zero
+swap. Driver allocations can escape a cgroup. macOS uses low priority for CPU
+placements and admission control without a hard memory cap. Idle engines exit
+after `idleSeconds` or earlier under memory pressure. Use conservative budgets
+on shared machines.
 
 On Ubuntu with working Bubblewrap network isolation, each llama.cpp
 placement runs the built-in model router inside its resource scope. The
@@ -532,11 +549,18 @@ with urllib.request.urlopen(req, timeout=180) as response:
   saturated. The queue holds eight requests for at most three seconds.
   Requests must fit in 1 MiB including base64 data. A partial generation is never retried.
   User and tool messages can include inline PNG, JPEG or WebP images as
-  `image_url` data URLs. Remote links and local paths are refused. vLLM gets
-  the images first. If it returns 400 or 422 before answering, the engine
-  tries once with an explicit image-unavailable notice in place of each image.
-  Other engines using the shared chat validator receive the notice directly.
-  This preserves text and tool results when a screenshot reappears in history.
+  `image_url` data URLs. Remote links and local paths are refused. vLLM and
+  `llama.cpp` placements with a pinned `mmproj` get the images first. If the
+  backend returns 400 or 422 before answering, the engine tries once with an
+  explicit image-unavailable notice in place of each image. Other engines using
+  the shared chat validator receive the notice directly. This preserves text
+  and tool results when a screenshot reappears in history. Assistant tool-call
+  history is validated before dispatch so malformed arguments return 400
+  without disturbing the engine, while empty arguments for declared no-input
+  tools are normalized to `{}`. Clients can pass
+  `X-Homelab-Priority: background` (and recognized non-tool title-generation
+  prompts are classified automatically) so background tasks yield briefly to
+  interactive turns and run one at a time without preempting active work.
   A stream that has nothing to send yet carries an SSE comment every ten
   seconds, so a proxy does not close it while a model loads or reads a long
   prompt. Use `stream: true` for those: a reply without it stays silent.
@@ -726,10 +750,13 @@ need validation on physical devices.
 `services.inference` fragment for a Cloudflare Worker origin. Merge its
 catalog entry and model into the consumer fleet, replacing `worker-one` with
 the declared worker ID. Keep the gateway hostname, other models, and secret
-references. Set that node's backend to `cuda` and allow space for both GGUF
-files (19,894,843,104 bytes) in addition to any other models. CPU placements
-can still use `device: "cpu"`. The example reserves 28 GiB per running
-instance and uses one 32K slot. The public model ID is `muse-glimmer`.
+references. Set that node's backend to `cuda` and allow space for all three
+GGUF files (19,234,547,392 bytes for target, `dflash2`, and `mmproj`) in
+addition to any other models. CPU placements can still use `device: "cpu"`. The
+example reserves 28 GiB of host RAM for a dedicated `keepOneLoaded` GPU
+placement with 16 slots of 524K context, `q8_0` KV cache, prompt caching with
+`slotPromptSimilarity: 0.35`, and 7-token probabilistic DFlash-2 drafting. The
+public model ID is `muse-glimmer`.
 
 On an amd64 Ubuntu 26.04 generic kernel, `managedNvidiaDriver: true` installs
 the pinned open NVIDIA kernel driver and headless tools from the worker
@@ -739,11 +766,15 @@ enrollment, complete it at the console. Reboot after the first driver install
 if Nouveau owns the card. Homelab never forcibly unbinds an active GPU.
 Omit this option on workers with an independently managed CUDA driver.
 
-Run `homelab converge` with the updated fleet. The worker verifies the
-target and DFlash-2 files against their pinned sizes and SHA-256 digests.
-Both files must come from one revision. Use an explicit `llama.cpp` CUDA
-placement with one slot and `speculativeTokens` (seven in the example).
-The node’s `preload` setting requests a load after the downloads finish.
+Run `homelab converge` with the updated fleet. The worker verifies the target,
+DFlash-2 drafter, and vision projector files against their pinned sizes and
+SHA-256 digests. All three files must come from one revision. Use an explicit
+`llama.cpp` CUDA placement with `speculativeTokens` (seven in the example) and
+`speculativeSampling: "probabilistic"`. The node’s `preload` setting requests a
+load after the downloads finish. On a 96 GiB Blackwell workstation GPU capped
+at 250 W, this configuration keeps about 11 GiB of VRAM free and reaches about
+154–161 tokens/s on single-agent coding turns while preserving prefix-cache
+reuse across interleaved sessions.
 The origin retires the old standalone Muse service when the placement
 takes over. Its previous files remain available for rollback. Allow time
 for the downloads and health checks before expecting the model in

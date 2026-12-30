@@ -289,7 +289,7 @@ class Control:
                     loaded=bool(state.get("loaded")), active=state.get("active", 0),
                     building=bool(status.get("building") and spec.get("engine") == ikllama.NAME),
                     failed=bool(state.get("failed") or state.get("startFailed")),
-                    bytes=sum(file.get("bytes", 0) for file in [pin, *pin.get("shards", []), pin.get("dflash2", {})]),
+                    bytes=sum(file.get("bytes", 0) for file in [pin, *pin.get("shards", []), pin.get("dflash2", {}), pin.get("mmproj", {})]),
                     downloadedBytes=state.get("downloadedBytes", 0),
                     tokensPerSecond=self.router.speed((self.name, name)))
                 if name in self.runtime:
