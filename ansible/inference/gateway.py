@@ -677,9 +677,9 @@ class Handler(BaseHTTPRequestHandler):
 
         queue_node = self.queue_node(model) if stream else None
         priority = self.priority()
-        background = False if priority == "interactive" else _is_background(body, priority == "background")
+        extra = {} if priority is None else {"background": priority == "background"}
         with router.reserve(model, target, body, waiting=waiting if queue_node else None,
-                            background=background) as ((name, _), stats):
+                            **extra) as ((name, _), stats):
             if "max_tokens" not in body and "max_completion_tokens" not in body:
                 context = router.routes[name, model]["context"]
                 native = router.catalog.get(model, {}).get("variants")

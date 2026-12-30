@@ -1352,3 +1352,33 @@ sys.stdin.read()
                         conn.close()
                 finally:
                     server.shutdown()
+
+    def test_handler_stays_compatible_with_four_argument_router_reserve_subclass(self):
+        from contextlib import contextmanager
+
+        class LegacyRouter(gateway.Router):
+            @contextmanager
+            def reserve(self, model, target, body, *, waiting=None):
+                with super().reserve(model, target, body, waiting=waiting) as reserved:
+                    yield reserved
+
+        legacy = LegacyRouter({"nodes": {"first": settings()}, "catalog": {}})
+        session = legacy.sessions["first"]
+        session.status = {"hardware": {"availableMiB": 4096},
+                          "models": {"small": {"cached": True, "loaded": True}}}
+        session.sampled = time.monotonic()
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+            server.router, server.token, server.admin = legacy, b"Bearer client", None
+            with ThreadPoolExecutor(1) as pool, \
+                    patch.object(session, "rpc", return_value=replies(b'{"choices":[]}')):
+                pool.submit(server.serve_forever, 0.01)
+                try:
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                    conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small"}),
+                                 {"Authorization": "Bearer client", "X-Homelab-Node": "first"})
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                        response.read()
+                    conn.close()
+                finally:
+                    server.shutdown()
