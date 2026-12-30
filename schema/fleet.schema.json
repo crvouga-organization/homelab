@@ -689,6 +689,27 @@
                     },
                     "required": ["url", "sha256", "bytes"],
                     "additionalProperties": false
+                  },
+                  "mmproj": {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "pattern": "^https://huggingface\\.co/[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*/resolve/[0-9a-f]{40}/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.gguf$"
+                      },
+                      "sha256": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": 4,
+                        "maximum": 137438953472
+                      }
+                    },
+                    "required": ["url", "sha256", "bytes"],
+                    "additionalProperties": false
                   }
                 },
                 "additionalProperties": false,
@@ -798,8 +819,14 @@
                         "prefixCaching": {
                           "$ref": "#/$defs/modelFields/properties/prefixCaching"
                         },
+                        "slotPromptSimilarity": {
+                          "$ref": "#/$defs/modelFields/properties/slotPromptSimilarity"
+                        },
                         "speculativeTokens": {
                           "$ref": "#/$defs/modelFields/properties/speculativeTokens"
+                        },
+                        "speculativeSampling": {
+                          "$ref": "#/$defs/modelFields/properties/speculativeSampling"
                         },
                         "reasoningParser": {
                           "$ref": "#/$defs/modelFields/properties/reasoningParser"
@@ -885,8 +912,14 @@
                   "prefixCaching": {
                     "$ref": "#/$defs/modelFields/properties/prefixCaching"
                   },
+                  "slotPromptSimilarity": {
+                    "$ref": "#/$defs/modelFields/properties/slotPromptSimilarity"
+                  },
                   "speculativeTokens": {
                     "$ref": "#/$defs/modelFields/properties/speculativeTokens"
+                  },
+                  "speculativeSampling": {
+                    "$ref": "#/$defs/modelFields/properties/speculativeSampling"
                   },
                   "reasoningParser": {
                     "$ref": "#/$defs/modelFields/properties/reasoningParser"
@@ -2038,7 +2071,7 @@
           "enum": ["float16", "bfloat16"]
         },
         "kvCacheDtype": {
-          "enum": ["auto", "nvfp4_swa_fp8", "nvfp4", "fp8", "bf16"]
+          "enum": ["auto", "nvfp4_swa_fp8", "nvfp4", "fp8", "bf16", "q8_0", "q4_0"]
         },
         "gpuMemoryUtilization": {
           "type": "number",
@@ -2048,10 +2081,18 @@
         "prefixCaching": {
           "type": "boolean"
         },
+        "slotPromptSimilarity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
         "speculativeTokens": {
           "type": "integer",
           "minimum": 1,
           "maximum": 32
+        },
+        "speculativeSampling": {
+          "enum": ["greedy", "probabilistic"]
         },
         "reasoningParser": {
           "type": "string",

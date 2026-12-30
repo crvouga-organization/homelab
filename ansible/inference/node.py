@@ -320,6 +320,8 @@ class Node:
         options = dict(spec, engine=name, simple=simple, shards=shards)
         if "dflash2" in pin:
             options["drafter"] = artifacts.locations(pin["dflash2"])[0]
+        if "mmproj" in pin:
+            options["mmproj"] = artifacts.locations(pin["mmproj"])[0]
         engine = Engine(options, paths[name])
         # Startup owns the scheduling lock and can take minutes. Publish a
         # stable inventory for the status thread until the engine is ready.
