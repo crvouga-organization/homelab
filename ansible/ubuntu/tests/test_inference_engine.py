@@ -285,6 +285,9 @@ class InferenceEngine(unittest.TestCase):
             with self.subTest(image=image), self.assertRaises(ValueError):
                 engine._payload({"messages": [{"role": "user", "content": [part]}]}, "demo", images=True)
 
+    def test_llama_and_ik_expose_prometheus_metrics_for_the_hub(self):
+        self.assertIn("--metrics", engine.Engine(dict(MODEL), Path("12"))._llama())
+
     def test_batch_follows_the_placement_and_is_small_by_default_on_vulkan_and_cpu(self):
         for device, batch, expected in (("Vulkan0", None, "512"), ("Vulkan0", 2048, "2048"),
                                         ("cpu", 1024, "1024"), ("cpu", None, "512")):

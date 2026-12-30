@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 645 codes; 161 need a person.
+There are 652 codes; 161 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -976,3 +976,18 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `RENTAL_PROVIDER_HTTP_ERROR`: the cloud GPU provider API returned an unexpected HTTP status during offer lookup or instance inspection. Confirm the provider API key and account status, then rerun `homelab rent`.
 - `RENTAL_PROVIDER_UNREACHABLE`: the cloud GPU provider API could not be reached within the request timeout. Check outbound network access and provider status, then rerun `homelab rent`.
 - `RENTAL_PROVISION_FAILED`: creating the cloud GPU instance failed or returned no instance identifier; any partially created resource is cleaned up automatically. Inspect the provider's availability and rerun `homelab rent --compare`.
+
+## Observability (VictoriaMetrics and Grafana)
+
+- **Meaning:** The native observability hub or an exporter did not converge (`ansible/observability/`, `src/monitoring/observability.ts`). Beszel is unaffected; it keeps running until the cutover.
+- **Confirm:** On the hub host, `curl -fsS http://127.0.0.1:8428/health` and `curl -fsS http://127.0.0.1:3000/api/health`; on a worker, `systemctl status node-exporter.service`.
+- **Fix:** Run `homelab converge`. If a pinned download fails, check outbound access to GitHub and dl.grafana.com; if a health endpoint still fails, read `journalctl -u victoriametrics.service` and `journalctl -u grafana.service` and preserve the data under `/var/lib/homelab/anchor/observability`.
+- **Escalate:** A Grafana password that will not stick means the optional secret `monitoring-observability-password` is not readable on the hub host.
+
+- `OBSERVABILITY_NOT_ANCHOR`: the observability hub was asked to converge on a machine that is not the anchor. Run converge on the anchor.
+- `OBSERVABILITY_NOT_MANAGER`: the manager hub was asked to converge in a fleet that names an anchor. The hub runs on the anchor.
+- `OBSERVABILITY_HUB_INCOMPLETE`: the hub playbook did not apply. Inspect pinned downloads, systemd units and free disk, then rerun `homelab converge`.
+- `OBSERVABILITY_HUB_UNHEALTHY`: the playbook applied but a health endpoint did not answer. Inspect the VictoriaMetrics and Grafana services on the hub host.
+- `OBSERVABILITY_RETIREMENT_FAILED`: a former anchor still runs the observability hub. Stop `victoriametrics.service` and `grafana.service` there, then converge.
+- `OBSERVABILITY_AGENT_INCOMPLETE`: the exporter playbook did not apply on a worker. Inspect pinned artifact access and free disk, then rerun converge.
+- `OBSERVABILITY_AGENT_STOPPED`: node_exporter is not active after the playbook applied. Inspect `systemctl status node-exporter.service` on the worker.

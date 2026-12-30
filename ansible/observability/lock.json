@@ -1,0 +1,40 @@
+{
+  "victoriaMetrics": {
+    "version": "1.159.0",
+    "archives": {
+      "linux-amd64": "0c618112363f0e9e98969f344e3d8f478a523a8e040eb87c386d9d722806127f",
+      "linux-arm64": "84399116f791ab473fb3d9cf0185e8d6cd6f0d2a6cac4f4a251a4613fa04c67d",
+      "darwin-amd64": "076e4fb2b674fa8ced4ea96e37ec15101127042675c868458d77e5d5937d2a29",
+      "darwin-arm64": "28b051ce15d757c5f51777ce8def711f203446ea10d907586ca956ee3057004c"
+    },
+    "source": "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.159.0"
+  },
+  "nodeExporter": {
+    "version": "1.13.1",
+    "archives": {
+      "linux-amd64": "5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477",
+      "linux-arm64": "96d82b3b261803f89815b325601cbbc58f49cd8265617bfde1527211934bdd48",
+      "darwin-amd64": "1357fc8860ac45263678965876dd2827ab5d0a60d7ba41f086cdf102387810f1",
+      "darwin-arm64": "41e8a4bd89901f4da6d31780a126ee7e128c93de09346dcbd7baa4ae168b1f32"
+    },
+    "source": "https://github.com/prometheus/node_exporter/releases/tag/v1.13.1"
+  },
+  "gpuExporter": {
+    "version": "2.2.0",
+    "archives": {
+      "linux-amd64": "51174ff19cb52597d1aeb5605a1df176b9ef97dc71c54a13e1766e69eef3c071",
+      "linux-arm64": "7a091ddeb262f1a8697829469b1ca7193aaaa5bbe8f9321853580a4da6c34b32"
+    },
+    "source": "https://github.com/utkuozdemir/nvidia_gpu_exporter/releases/tag/v2.2.0"
+  },
+  "grafana": {
+    "version": "13.4.1",
+    "archives": {
+      "linux-amd64": "b5b19a018c5cd20bb94b6fdbe248a1572a04a51b060e9cf4ee16275ccc8f32ba",
+      "linux-arm64": "74eeb121a4b5a69802a7d497c0e931d3ba2bc79aa01f91f57863c2d500946e16",
+      "darwin-amd64": "1a15fa335e506537ee0a88bafc38accedc84939705bbb7a04b713dd06980ea0a",
+      "darwin-arm64": "7aeb4f697196144776e235a91f0dfd9d77ee5573c2f63e6af508d563a29203a1"
+    },
+    "source": "https://dl.grafana.com/oss/release/"
+  }
+}

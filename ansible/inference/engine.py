@@ -347,6 +347,92 @@ class _VllmMetrics:
         return {}
 
 
+_LLAMA_FIELDS = {
+    "prompt_tokens_total": "promptTokensTotal",
+    "predicted_tokens_total": "predictedTokensTotal",
+    "time_prompt_ms": "promptTimeMs",
+    "time_predicted_ms": "predictedTimeMs",
+    "n_ctx": "contextSize",
+    "n_ctx_used": "contextUsed",
+}
+
+
+def _llama_values(text):
+    """One private server per replica. Aggregate series and discard labels."""
+    values = {}
+    for line in text.splitlines():
+        match = re.fullmatch(r"llama:(\w+)(?:\{(.*)\})?\s+(\S+)(?:\s+\d+)?", line.strip())
+        if not match:
+            continue
+        key = _LLAMA_FIELDS.get(match.group(1))
+        if not key:
+            continue
+        try:
+            value = float(match.group(3))
+        except ValueError:
+            continue
+        if not 0 <= value <= 2**53 - 1:
+            continue
+        if key not in ("promptTimeMs", "predictedTimeMs"):
+            if not value.is_integer():
+                continue
+            value = int(value)
+        values[key] = values.get(key, 0) + value
+    return values
+
+
+def _llama_measurements(values, previous, seconds):
+    result = dict(values)
+    if values.get("contextSize") and "contextUsed" in values:
+        result["contextUtilization"] = values["contextUsed"] / values["contextSize"]
+    for key, total in (("promptTokens", "promptTokensTotal"), ("predictedTokens", "predictedTokensTotal")):
+        if seconds > 0 and total in previous and total in values and values[total] >= previous[total]:
+            result[key] = values[total] - previous[total]
+            result[key + "PerSecond"] = result[key] / seconds
+    return result
+
+
+class _LlamaMetrics:
+    """Sample llama-server /metrics outside both locks, like _VllmMetrics.
+
+    Telemetry only: a failed scrape yields no sample, never blocks a load.
+    """
+    def __init__(self, path):
+        self.path = path
+        self.stop = threading.Event()
+        self.latest = None
+
+    def _read(self):
+        conn = _Connection(self.path, 1)
+        try:
+            conn.request("GET", "/metrics")
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    return {}
+                body = response.read(MIB + 1)
+                return _llama_values(body.decode()) if len(body) <= MIB else {}
+        except (OSError, http.client.HTTPException, ValueError):
+            return {}
+        finally:
+            conn.close()
+
+    def run(self):
+        previous, last = {}, 0
+        while not self.stop.is_set():
+            values = self._read()
+            now = time.monotonic()
+            sample = _llama_measurements(values, previous, now - last)
+            self.latest = (now, dict(sample, sampledAt=time.time())) if sample else None
+            previous, last = values, now
+            self.stop.wait(10)
+
+    def snapshot(self):
+        sample = self.latest
+        if sample and time.monotonic() - sample[0] <= 25:
+            return {"llama": sample[1]}
+        return {}
+
+
 def _hang_up(sock):
     try:
         sock.shutdown(socket.SHUT_RDWR)
@@ -558,7 +644,7 @@ class Engine:
             if s.get("mmproj"):
                 args.extend(["--mmproj", str(s["mmproj"])])
         args.extend(["--host", self._socket, "--offline", "--verbosity", "4", "--no-ui",
-                     "--no-agent", "--no-mmproj", "--fit", "off", "--cache-ram", "0",
+                     "--metrics", "--no-agent", "--no-mmproj", "--fit", "off", "--cache-ram", "0",
                      # Some models resume a chat from snapshots, tens of MiB each. The
                      # default of 32 outgrows the memory limit during a long chat.
                      "--ctx-checkpoints", "8",
@@ -619,7 +705,7 @@ class Engine:
             name.symlink_to(Path(file).resolve())
         args = [sys.executable, "-I", __file__, *ISOLATE, sys.executable, "-I", __file__, "--relay", self._socket,
                 "8080", IK_SERVER, "--model", names[0], "--alias", s["model"], "--host", "127.0.0.1",
-                "--port", "8080", "--jinja", "--cache-ram", "0", "--ctx-checkpoints", "8",
+                "--port", "8080", "--jinja", "--metrics", "--cache-ram", "0", "--ctx-checkpoints", "8",
                 "--threads", str(s["threads"]), "--parallel", str(s["slots"]),
                 "--ctx-size", str(s["context"] * s["slots"])]
         if s.get("draft") == "mtp":
@@ -741,6 +827,12 @@ class Engine:
                                 self._metrics = None  # Optional telemetry cannot prevent a load.
                         return
                     if self.spec["device"] == "cpu" or offloaded.wait(0.5):
+                        if self.spec.get("engine", "llama.cpp") in ("llama.cpp", IK):
+                            self._metrics = _LlamaMetrics(self._socket)
+                            try:
+                                threading.Thread(target=self._metrics.run, daemon=True).start()
+                            except RuntimeError:
+                                self._metrics = None  # Optional telemetry cannot prevent a load.
                         return
                     raise RuntimeError("full GPU offload unconfirmed")
                 time.sleep(0.1)

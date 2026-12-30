@@ -1,0 +1,129 @@
+---
+# node_exporter on the macOS manager, as a per-user launchd agent (no sudo),
+# bound to the tailnet address so the anchor hub can scrape it.
+- name: Converge the manager's node_exporter as a per-user launchd agent
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: true
+  tags: [observability]
+  vars:
+    obs_lock: "{{ lookup('ansible.builtin.file', 'lock.json') | from_json }}"
+    obs_policy: "{{ lookup('ansible.builtin.file', 'policy.json') | from_json }}"
+    obs_arch: "{{ {'arm64': 'darwin-arm64', 'x86_64': 'darwin-amd64'}.get(ansible_facts.architecture, 'unsupported') }}"
+    obs_home: '{{ ansible_facts.env.HOME }}'
+    obs_base: '{{ obs_home }}/Library/Application Support/homelab-observability'
+    obs_root: '{{ obs_base }}/{{ obs_lock.nodeExporter.version }}'
+    obs_plist: '{{ obs_home }}/Library/LaunchAgents/dev.homelab.node-exporter.plist'
+    obs_domain: 'gui/{{ ansible_facts.user_uid }}'
+    obs_node_archive: node_exporter-{{ obs_lock.nodeExporter.version }}.{{ obs_arch }}.tar.gz
+  tasks:
+    - name: Require macOS, supported architecture and a tailnet bind address
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == 'Darwin'
+          - obs_arch in obs_lock.nodeExporter.archives
+          - obs_bind_address is match('^([a-z0-9.-]+\\.)?([a-z0-9.-]+\\.)?ts\\.net$') or obs_bind_address is match('^([0-9]{1,3}\\.){3}[0-9]{1,3}$')
+    - name: Create private version and state directories
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: directory
+        mode: '0700'
+      loop:
+        - '{{ obs_base }}'
+        - '{{ obs_root }}'
+        - '{{ obs_home }}/Library/LaunchAgents'
+    - name: Download pinned node_exporter with checksum verification
+      ansible.builtin.get_url:
+        url: 'https://github.com/prometheus/node_exporter/releases/download/v{{ obs_lock.nodeExporter.version }}/{{ obs_node_archive }}'
+        dest: '{{ obs_root }}/node_exporter.tar.gz'
+        checksum: 'sha256:{{ obs_lock.nodeExporter.archives[obs_arch] }}'
+        mode: '0644'
+        timeout: 120
+      register: obs_node_archive_download
+    - name: Inspect the extracted executable
+      ansible.builtin.stat:
+        path: '{{ obs_root }}/node_exporter'
+      register: obs_node_binary
+    - name: Extract node_exporter when new or missing
+      ansible.builtin.command:
+        argv:
+          [
+            /usr/bin/tar,
+            -xzf,
+            '{{ obs_root }}/node_exporter.tar.gz',
+            -C,
+            '{{ obs_root }}',
+            '{{ obs_node_archive | regex_replace("\\.tar\\.gz$", "") }}/node_exporter',
+          ]
+      when: obs_node_archive_download.changed or not obs_node_binary.stat.exists or not obs_node_binary.stat.executable
+      changed_when: true
+      notify: Reload node_exporter definition
+    - name: Install the always-on launch agent
+      ansible.builtin.copy:
+        dest: '{{ obs_plist }}'
+        mode: '0644'
+        backup: true
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <!-- Managed by homelab: ansible/observability -->
+          <plist version="1.0"><dict>
+            <key>Label</key><string>dev.homelab.node-exporter</string>
+            <key>ProgramArguments</key><array>
+              <string>{{ obs_root }}/node_exporter</string>
+              <string>--web.listen-address={{ obs_bind_address }}:{{ obs_policy.nodePort }}</string>
+            </array>
+            <key>RunAtLoad</key><true/>
+            <key>KeepAlive</key><true/>
+            <key>ProcessType</key><string>Interactive</string>
+            <key>ThrottleInterval</key><integer>20</integer>
+            <key>Umask</key><integer>63</integer>
+          </dict></plist>
+      notify: Reload node_exporter definition
+    - name: Inspect whether the agent is loaded
+      ansible.builtin.command:
+        argv:
+          [/bin/launchctl, print, '{{ obs_domain }}/dev.homelab.node-exporter']
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: obs_node_loaded
+    - name: Load the agent at login and now
+      ansible.builtin.command:
+        argv: [/bin/launchctl, bootstrap, '{{ obs_domain }}', '{{ obs_plist }}']
+      when: obs_node_loaded.rc != 0
+      changed_when: true
+    - name: Complete any required reload before verification
+      ansible.builtin.meta: flush_handlers
+    - name: Independently check the agent postcondition
+      ansible.builtin.command:
+        argv:
+          [/bin/launchctl, print, '{{ obs_domain }}/dev.homelab.node-exporter']
+      changed_when: false
+      when: not ansible_check_mode
+      register: obs_node_state
+      retries: 5
+      delay: 2
+      until: "'state = running' in obs_node_state.stdout"
+  handlers:
+    - name: Unload the stale definition
+      ansible.builtin.command:
+        argv:
+          [
+            /bin/launchctl,
+            bootout,
+            '{{ obs_domain }}/dev.homelab.node-exporter',
+          ]
+      listen: Reload node_exporter definition
+      failed_when: false
+      changed_when: true
+    - name: Load the current definition
+      ansible.builtin.command:
+        argv: [/bin/launchctl, bootstrap, '{{ obs_domain }}', '{{ obs_plist }}']
+      listen: Reload node_exporter definition
+      until: obs_node_reload.rc == 0
+      retries: 5
+      delay: 2
+      changed_when: true
+      register: obs_node_reload

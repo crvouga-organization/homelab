@@ -844,6 +844,22 @@
       }
     },
     {
+      "id": "observability:agent",
+      "meaning": "The observability exporter runs on this machine.",
+      "severity": "required",
+      "repair": {
+        "manual": "VictoriaMetrics, Grafana and the exporters are converged where they run, the anchor or the manager; follow the remedy, then run converge."
+      }
+    },
+    {
+      "id": "observability:hub",
+      "meaning": "VictoriaMetrics and Grafana run on the host of the singleton services.",
+      "severity": "required",
+      "repair": {
+        "manual": "VictoriaMetrics, Grafana and the exporters are converged where they run, the anchor or the manager; follow the remedy, then run converge."
+      }
+    },
+    {
       "id": "orca:app",
       "meaning": "Orca on the manager answers its CLI.",
       "severity": "advisory",

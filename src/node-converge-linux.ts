@@ -1,5 +1,10 @@
 import { allowsWorkload } from '../bootstrap/worker-workloads';
 import { convergeSingletons } from './anchor';
+import {
+  convergeObservabilityAgent,
+  convergeObservabilityHub,
+  retireObservability,
+} from './monitoring/observability';
 import { convergeInferenceOrigin } from './inference-origin';
 import { workerVersion } from './t3/version';
 import { workerClientSettings } from './t3/client-settings';
@@ -135,6 +140,9 @@ export async function convergeLinux(
     checks.push(
       ...(await attempt('beszel:hub', () =>
         convergeSingletons(root, node, fleet, run)
+      )),
+      ...(await attempt('observability', () =>
+        convergeObservabilityOnWorker(root, node, fleet, run)
       )),
       ...(await attempt('inference:origin', () =>
         convergeInferenceOrigin(root, node, fleet, { run })
@@ -497,4 +505,26 @@ async function enableWorkerRecovery(
         : 'WORKER_RECOVERY_SETUP_FAILED',
     },
   ];
+}
+
+/** The anchor converges the observability hub itself; every worker runs its
+ * exporters; a former anchor retires its hub, keeping its data. */
+async function convergeObservabilityOnWorker(
+  root: string,
+  node: string,
+  definition: typeof fleet,
+  run: Runner
+): Promise<Check[]> {
+  if (definition.services.monitoring.enabled === false) return [];
+  if (definition.anchor === node)
+    return await convergeObservabilityHub(root, definition, run);
+  if (definition.anchor !== undefined && definition.anchor !== node) {
+    // A worker that used to host the hub retires it; exporters stay.
+    const retired = await retireObservability(root, run);
+    return [
+      ...retired,
+      ...(await convergeObservabilityAgent(root, definition, node, run)),
+    ];
+  }
+  return convergeObservabilityAgent(root, definition, node, run);
 }

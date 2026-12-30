@@ -1,0 +1,281 @@
+---
+# VictoriaMetrics + Grafana on the macOS manager of a fleet without an
+# anchor, as per-user launchd agents (no sudo, no Docker Desktop). Data and
+# credentials stay in the user's home; the hub binds loopback and is
+# published privately with Tailscale Serve.
+- name: Converge the native observability hub on the manager
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: true
+  tags: [observability]
+  vars:
+    obs_lock: "{{ lookup('ansible.builtin.file', 'lock.json') | from_json }}"
+    obs_policy: "{{ lookup('ansible.builtin.file', 'policy.json') | from_json }}"
+    obs_arch: "{{ {'arm64': 'darwin-arm64', 'x86_64': 'darwin-amd64'}.get(ansible_facts.architecture, 'unsupported') }}"
+    obs_home: '{{ ansible_facts.env.HOME }}'
+    obs_base: '{{ obs_home }}/Library/Application Support/homelab-observability'
+    obs_root: '{{ obs_base }}/{{ obs_lock.victoriaMetrics.version }}'
+    obs_grafana_root: '{{ obs_base }}/grafana-{{ obs_lock.grafana.version }}'
+    obs_data: '{{ obs_base }}/data'
+    obs_vm_archive: victoria-metrics-{{ obs_arch }}-v{{ obs_lock.victoriaMetrics.version }}.tar.gz
+    obs_grafana_archive: grafana-{{ obs_lock.grafana.version }}.{{ obs_arch }}.tar.gz
+    obs_domain: 'gui/{{ ansible_facts.user_uid }}'
+    obs_targets: '{{ obs_targets | default([]) }}'
+    obs_gpu_targets: '{{ obs_gpu_targets | default([]) }}'
+    obs_gateway_targets: '{{ obs_gateway_targets | default([]) }}'
+    obs_grafana_admin_user: admin
+    obs_gateway_password_file: '{{ obs_data }}/gateway-admin-password'
+  tasks:
+    - name: Require macOS, supported architecture and declared targets
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == 'Darwin'
+          - obs_arch in obs_lock.victoriaMetrics.archives
+          - obs_arch in obs_lock.grafana.archives
+          - obs_targets | length > 0
+          - item.node is match('^[a-z][a-z0-9-]{0,62}$')
+          - item.address is match('^([a-z0-9.-]+\\.)?([a-z0-9.-]+\\.)?ts\\.net$') or item.address is match('^([0-9]{1,3}\\.){3}[0-9]{1,3}$')
+        loop: '{{ obs_targets + obs_gpu_targets + obs_gateway_targets }}'
+        loop_control:
+          label: '{{ item.node }}'
+    - name: Create private data and configuration directories
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: directory
+        mode: '0700'
+      loop:
+        - '{{ obs_base }}'
+        - '{{ obs_root }}'
+        - '{{ obs_data }}'
+        - '{{ obs_data }}/victoriametrics'
+        - '{{ obs_data }}/grafana'
+        - '{{ obs_data }}/grafana/provisioning/datasources'
+        - '{{ obs_data }}/grafana/provisioning/dashboards'
+        - '{{ obs_data }}/grafana/provisioning/alerting'
+        - '{{ obs_home }}/Library/LaunchAgents'
+    - name: Deliver the gateway admin token for the scrape password_file, never argv
+      ansible.builtin.copy:
+        dest: '{{ obs_data }}/gateway-admin-password'
+        content: '{{ obs_gateway_admin_token }}'
+        mode: '0600'
+      when:
+        - obs_gateway_targets | length > 0
+        - obs_gateway_admin_token | default('') | length > 0
+      no_log: true
+      notify: Reload VictoriaMetrics definition
+    - name: Download and verify VictoriaMetrics
+      ansible.builtin.get_url:
+        url: 'https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v{{ obs_lock.victoriaMetrics.version }}/{{ obs_vm_archive }}'
+        dest: '{{ obs_root }}/victoria-metrics.tar.gz'
+        checksum: 'sha256:{{ obs_lock.victoriaMetrics.archives[obs_arch] }}'
+        mode: '0644'
+        timeout: 120
+      register: obs_vm_download
+    - name: Extract VictoriaMetrics
+      ansible.builtin.command:
+        argv:
+          [
+            /usr/bin/tar,
+            -xzf,
+            '{{ obs_root }}/victoria-metrics.tar.gz',
+            -C,
+            '{{ obs_root }}',
+            victoria-metrics-prod,
+          ]
+      when: obs_vm_download.changed
+      changed_when: true
+      notify: Reload VictoriaMetrics definition
+    - name: Download and verify Grafana
+      ansible.builtin.get_url:
+        url: 'https://dl.grafana.com/oss/release/{{ obs_grafana_archive }}'
+        dest: '{{ obs_base }}/grafana.tar.gz'
+        checksum: 'sha256:{{ obs_lock.grafana.archives[obs_arch] }}'
+        mode: '0644'
+        timeout: 180
+      register: obs_grafana_download
+    - name: Extract Grafana
+      ansible.builtin.command:
+        argv:
+          [
+            /usr/bin/tar,
+            -xzf,
+            '{{ obs_base }}/grafana.tar.gz',
+            -C,
+            '{{ obs_base }}',
+          ]
+      when: obs_grafana_download.changed
+      changed_when: true
+      notify: Reload Grafana definition
+    - name: Install the Grafana configuration
+      ansible.builtin.template:
+        src: grafana.ini.j2
+        dest: '{{ obs_data }}/grafana.ini'
+        mode: '0600'
+      vars:
+        obs_grafana_data: '{{ obs_data }}/grafana/data'
+        obs_grafana_logs: '{{ obs_data }}/grafana/logs'
+        obs_grafana_provisioning: '{{ obs_data }}/grafana/provisioning'
+      notify: Reload Grafana definition
+    - name: Provision the datasource, alert rules and dashboard from source
+      ansible.builtin.copy:
+        src: '{{ item.src }}'
+        dest: '{{ item.dest }}'
+        mode: '0644'
+      loop:
+        - {
+            src: grafana/provisioning/datasources/datasources.yml,
+            dest: '{{ obs_data }}/grafana/provisioning/datasources/datasources.yml',
+          }
+        - {
+            src: grafana/provisioning/alerting/rules.yml,
+            dest: '{{ obs_data }}/grafana/provisioning/alerting/rules.yml',
+          }
+        - {
+            src: grafana/provisioning/dashboards/homelab-fleet.json,
+            dest: '{{ obs_data }}/grafana/provisioning/dashboards/homelab-fleet.json',
+          }
+      notify: Reload Grafana definition
+    - name: Render the Grafana dashboard provider for this host
+      ansible.builtin.template:
+        src: grafana/provisioning/dashboards/dashboards.yml.j2
+        dest: '{{ obs_data }}/grafana/provisioning/dashboards/dashboards.yml'
+        mode: '0644'
+      vars:
+        obs_dashboard_dir: '{{ obs_data }}/grafana/provisioning/dashboards'
+      notify: Reload Grafana definition
+    - name: Render the VictoriaMetrics scrape configuration
+      ansible.builtin.template:
+        src: scrape.yml.j2
+        dest: '{{ obs_data }}/scrape.yml'
+        mode: '0600'
+      notify: Reload VictoriaMetrics definition
+    - name: Install the VictoriaMetrics launch agent
+      ansible.builtin.copy:
+        dest: '{{ obs_home }}/Library/LaunchAgents/dev.homelab.victoriametrics.plist'
+        mode: '0644'
+        backup: true
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <!-- Managed by homelab: ansible/observability -->
+          <plist version="1.0"><dict>
+            <key>Label</key><string>dev.homelab.victoriametrics</string>
+            <key>ProgramArguments</key><array>
+              <string>{{ obs_root }}/victoria-metrics-prod</string>
+              <string>-storageDataPath={{ obs_data }}/victoriametrics</string>
+              <string>-retentionPeriod={{ obs_policy.retention }}</string>
+              <string>-httpListenAddr=127.0.0.1:{{ obs_policy.vmPort }}</string>
+              <string>-promscrape.config={{ obs_data }}/scrape.yml</string>
+            </array>
+            <key>RunAtLoad</key><true/>
+            <key>KeepAlive</key><true/>
+            <key>ProcessType</key><string>Interactive</string>
+            <key>ThrottleInterval</key><integer>20</integer>
+            <key>Umask</key><integer>63</integer>
+          </dict></plist>
+      notify: Reload VictoriaMetrics definition
+    - name: Install the Grafana launch agent
+      ansible.builtin.copy:
+        dest: '{{ obs_home }}/Library/LaunchAgents/dev.homelab.grafana.plist'
+        mode: '0644'
+        backup: true
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <!-- Managed by homelab: ansible/observability -->
+          <plist version="1.0"><dict>
+            <key>Label</key><string>dev.homelab.grafana</string>
+            <key>ProgramArguments</key><array>
+              <string>{{ obs_grafana_root }}/bin/grafana-server</string>
+              <string>--config={{ obs_data }}/grafana.ini</string>
+              <string>--homepath={{ obs_grafana_root }}</string>
+              <string>--packaging=standalone</string>
+            </array>
+            <key>RunAtLoad</key><true/>
+            <key>KeepAlive</key><true/>
+            <key>ProcessType</key><string>Interactive</string>
+            <key>ThrottleInterval</key><integer>20</integer>
+            <key>Umask</key><integer>63</integer>
+          </dict></plist>
+      notify: Reload Grafana definition
+    - name: Inspect whether the launch agents are loaded
+      ansible.builtin.command:
+        argv:
+          [
+            /bin/launchctl,
+            print,
+            '{{ obs_domain }}/dev.homelab.victoriametrics',
+          ]
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: obs_agents_loaded
+    - name: Load the launch agents
+      ansible.builtin.command:
+        argv: [/bin/launchctl, bootstrap, '{{ obs_domain }}', '{{ item }}']
+      when: obs_agents_loaded.rc != 0
+      changed_when: true
+      loop:
+        - '{{ obs_home }}/Library/LaunchAgents/dev.homelab.victoriametrics.plist'
+        - '{{ obs_home }}/Library/LaunchAgents/dev.homelab.grafana.plist'
+    - name: Independently verify the hub health endpoints
+      ansible.builtin.uri:
+        url: '{{ item }}'
+        status_code: 200
+        return_content: false
+      loop:
+        - http://127.0.0.1:{{ obs_policy.vmPort }}/health
+        - http://127.0.0.1:{{ obs_policy.grafanaPort }}/api/health
+      retries: 15
+      delay: 2
+      until: item is successful
+      when: not ansible_check_mode
+  handlers:
+    - name: Unload the stale VictoriaMetrics definition
+      ansible.builtin.command:
+        argv:
+          [
+            /bin/launchctl,
+            bootout,
+            '{{ obs_domain }}/dev.homelab.victoriametrics',
+          ]
+      listen: Reload VictoriaMetrics definition
+      failed_when: false
+      changed_when: true
+    - name: Load the current VictoriaMetrics definition
+      ansible.builtin.command:
+        argv:
+          [
+            /bin/launchctl,
+            bootstrap,
+            '{{ obs_domain }}',
+            '{{ obs_home }}/Library/LaunchAgents/dev.homelab.victoriametrics.plist',
+          ]
+      listen: Reload VictoriaMetrics definition
+      until: obs_vm_reload.rc == 0
+      retries: 5
+      delay: 2
+      changed_when: true
+      register: obs_vm_reload
+    - name: Unload the stale Grafana definition
+      ansible.builtin.command:
+        argv: [/bin/launchctl, bootout, '{{ obs_domain }}/dev.homelab.grafana']
+      listen: Reload Grafana definition
+      failed_when: false
+      changed_when: true
+    - name: Load the current Grafana definition
+      ansible.builtin.command:
+        argv:
+          [
+            /bin/launchctl,
+            bootstrap,
+            '{{ obs_domain }}',
+            '{{ obs_home }}/Library/LaunchAgents/dev.homelab.grafana.plist',
+          ]
+      listen: Reload Grafana definition
+      until: obs_grafana_reload.rc == 0
+      retries: 5
+      delay: 2
+      changed_when: true
+      register: obs_grafana_reload

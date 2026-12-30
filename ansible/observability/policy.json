@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "scrapeInterval": "30s",
+  "retention": "90d",
+  "vmPort": 8428,
+  "grafanaPort": 3000,
+  "nodePort": 9100,
+  "gpuPort": 9835,
+  "gatewayPort": 11435,
+  "limits": {
+    "vmMemoryMax": "512M",
+    "vmCPUQuota": "50%",
+    "grafanaMemoryMax": "256M",
+    "grafanaCPUQuota": "50%",
+    "nodeMemoryMax": "64M",
+    "nodeCPUQuota": "10%",
+    "gpuMemoryMax": "128M",
+    "gpuCPUQuota": "10%"
+  },
+  "alerts": {
+    "gpuWarnC": 80,
+    "gpuFailC": 85,
+    "powerCapWatts": 250,
+    "nodeDownMinutes": 5,
+    "vmDownMinutes": 2,
+    "inferenceErrorMinutes": 5
+  }
+}

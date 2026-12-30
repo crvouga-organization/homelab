@@ -571,7 +571,8 @@ with urllib.request.urlopen(req, timeout=180) as response:
   Closing the connection cancels the generation and frees its slot within
   seconds, also while the model reads the prompt.
 - Administrator GET `/catalog` lists every approved artifact, including offline ones.
-- Administrator GET `/metrics` returns JSON for hardware and per-instance
+- Administrator GET `/prometheus` returns the same numbers as numeric-only
+  Prometheus exposition for the VictoriaMetrics hub; GET `/metrics` returns JSON for hardware and per-instance
   readiness, loaded state, traffic, errors, latest latency and generation
   speed when the engine reports it. A model's `preTokenRetries` counts
   retries after keepalives, and `lastError` retains only the most recent
