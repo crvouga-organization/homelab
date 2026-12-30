@@ -56,6 +56,29 @@ class Nodes(unittest.TestCase):
             engine.return_value.start.assert_called_once()
             self.assertEqual(worker.active["muse-glimmer"], 0)
 
+    def test_uncensored_example_preloads_its_own_drafter_and_projector(self):
+        config = json.loads((Path(__file__).parents[3] / "examples/muse-glimmer-uncensored.json").read_text())
+        worker = node.Node(config["nodes"]["worker-one"], config["catalog"])
+        pin = config["catalog"]["muse-glimmer-uncensored"]
+        # Every pinned file comes from one revision, with distinct digests.
+        pieces = node.artifacts.pieces(pin)
+        self.assertEqual({file["url"].split("/")[6] for file in pieces}, {"e7a89419e5ef0e888720dd2eca9c7e76fdbfb9a2"})
+        self.assertEqual(len({file["sha256"] for file in pieces}), len(pieces))
+        self.hardware.return_value = {"deviceFreeMiB": {"CUDA0": 96000}}
+        self.memory.return_value = (64000, 48000)
+        with patch.object(node.artifacts, "fetch", return_value=Path("target")) as fetch, \
+                patch.object(node, "Engine") as engine:
+            worker.reconcile()
+            worker.reconcile()
+            fetch.assert_called_once()
+            self.assertEqual(fetch.call_args.args[0], pin)
+            spec, path = engine.call_args.args
+            self.assertEqual(path, Path("target"))
+            self.assertEqual(spec["model"], "muse-glimmer-uncensored")
+            self.assertEqual(spec["drafter"].name, pin["dflash2"]["sha256"])
+            self.assertEqual(spec["mmproj"].name, pin["mmproj"]["sha256"])
+            self.assertEqual(worker.active["muse-glimmer-uncensored"], 0)
+
     def test_cold_start_reports_fresh_hardware_without_waiting_for_the_engine(self):
         entered, release = threading.Event(), threading.Event()
         self.engine.start.side_effect = lambda: (entered.set(), release.wait(5))

@@ -779,3 +779,20 @@ The origin retires the old standalone Muse service when the placement
 takes over. Its previous files remain available for rollback. Allow time
 for the downloads and health checks before expecting the model in
 `GET /v1/models`. T3 Code and OpenCode client preferences remain separate.
+
+## Uncensored Muse Glimmer
+
+[The uncensored example](../examples/muse-glimmer-uncensored.json) serves
+the same Muse Glimmer 1.5 30B architecture with its refusal behaviour
+removed, as `muse-glimmer-uncensored`. It pins AtomicChat's Q6_K GGUF
+(22,867,239,904 bytes, 96.848% top-1 agreement and mean KL 0.00944 against
+the original BF16 model) with the Q8_0 DFlash-2 drafter and the BF16 vision
+projector, all from one revision. AtomicChat's repository is public, which
+the unauthenticated downloader requires: Xylolabs publishes the same
+uncensored weights as a gated GGUF and as NVFP4, and NVFP4 needs a CUDA
+serving engine rather than llama.cpp. Merge its catalog entry and model
+into the same node as `muse-glimmer`, keeping `preload` on
+`muse-glimmer` and `keepOneLoaded: true`, so only one of the two is loaded
+at a time. Allow space for 29,679,553,536 bytes in addition to the other
+model. The client model ID is `muse-glimmer-uncensored`; add it to the
+client provider with the same limits as `muse-glimmer`.
