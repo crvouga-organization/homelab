@@ -996,6 +996,11 @@
               "pattern": "^https://[A-Za-z0-9.-]+$",
               "description": "Public dashboard origin."
             },
+            "observabilityPublicUrl": {
+              "type": "string",
+              "pattern": "^https://[A-Za-z0-9.-]+$",
+              "description": "Public Grafana origin, when the observability hub is published through a Cloudflare tunnel; omitted, only the tailnet route."
+            },
             "managerAccount": {
               "type": "string",
               "format": "email",

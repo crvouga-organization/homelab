@@ -2,6 +2,7 @@ apiVersion: 1
 groups:
   - orgId: 1
     name: homelab
+    folder: Homelab
     interval: 1m
     rules:
       - uid: homelab-node-down
@@ -13,7 +14,11 @@ groups:
             model:
               expr: up{job="node_exporter"} == 0
               interval: 30s
+              range: 300
               refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
         for: 5m
         labels:
           severity: warning
@@ -28,7 +33,11 @@ groups:
             model:
               expr: 'homelab_inference_gpu_temperature_celsius >= 80 or DCGM_FI_DEV_GPU_TEMP >= 80'
               interval: 30s
+              range: 300
               refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
         for: 2m
         labels:
           severity: warning
@@ -43,7 +52,11 @@ groups:
             model:
               expr: 'homelab_inference_gpu_temperature_celsius >= 85 or DCGM_FI_DEV_GPU_TEMP >= 85'
               interval: 30s
+              range: 300
               refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
         for: 1m
         labels:
           severity: critical
@@ -58,7 +71,11 @@ groups:
             model:
               expr: 'rate(homelab_inference_errors_total[5m]) > 0'
               interval: 30s
+              range: 300
               refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
         for: 5m
         labels:
           severity: warning

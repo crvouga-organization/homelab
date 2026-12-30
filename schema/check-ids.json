@@ -860,6 +860,14 @@
       }
     },
     {
+      "id": "observability:public-endpoint",
+      "meaning": "The public Grafana origin answers through the Cloudflare tunnel.",
+      "severity": "required",
+      "repair": {
+        "manual": "VictoriaMetrics, Grafana and the exporters are converged where they run, the anchor or the manager; follow the remedy, then run converge."
+      }
+    },
+    {
       "id": "orca:app",
       "meaning": "Orca on the manager answers its CLI.",
       "severity": "advisory",

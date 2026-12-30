@@ -190,6 +190,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
   'observability:agent': 'The observability exporter runs on this machine.',
   'observability:hub':
     'VictoriaMetrics and Grafana run on the host of the singleton services.',
+  'observability:public-endpoint':
+    'The public Grafana origin answers through the Cloudflare tunnel.',
   'beszel:hub-connection': 'The monitoring agent reaches the hub.',
   'beszel:installation':
     'The monitoring agent is installed at its pinned version.',

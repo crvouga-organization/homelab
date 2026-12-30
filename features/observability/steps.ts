@@ -56,6 +56,36 @@ Given(
   }
 );
 
+Given(
+  'the fleet declares the observability public URL {string}',
+  (world, url: string) => {
+    world.definition = {
+      ...need(world),
+      services: {
+        ...need(world).services,
+        monitoring: {
+          ...need(world).services.monitoring,
+          observabilityPublicUrl: url,
+        },
+      },
+    };
+  }
+);
+
+Given('the public Grafana origin answers', (world) => {
+  world.commands.answer(
+    (command) => command.join(' ').includes('grafana.example.com'),
+    succeeded('200')
+  );
+});
+
+Given('the public Grafana origin answers with a tunnel error', (world) => {
+  world.commands.answer(
+    (command) => command.join(' ').includes('grafana.example.com'),
+    succeeded('530')
+  );
+});
+
 Given('monitoring is disabled', (world) => {
   world.definition = {
     ...need(world),
@@ -218,4 +248,22 @@ Then(
 
 Then('there are no checks', (world) => {
   expect(world.checks).toEqual([]);
+});
+
+Then('the observability public-endpoint check passes', (world) => {
+  expect(world.checks[1]?.id).toBe('observability:public-endpoint');
+  expect(world.checks[1]?.status).toBe('pass');
+});
+
+Then(
+  'the observability public-endpoint check fails with {string}',
+  (world, summary: string) => {
+    expect(world.checks[1]?.id).toBe('observability:public-endpoint');
+    expect(world.checks[1]?.status).toBe('fail');
+    expect(world.checks[1]?.summary).toBe(summary);
+  }
+);
+
+Then('there is one check', (world) => {
+  expect(world.checks).toHaveLength(1);
 });
