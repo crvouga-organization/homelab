@@ -1382,3 +1382,59 @@ sys.stdin.read()
                     conn.close()
                 finally:
                     server.shutdown()
+
+    def test_thermal_threshold_aligns_with_longevity_policy(self):
+        self.assertEqual(gateway.HOT_C, 85)
+        session = self.router.sessions["first"]
+        self.router.routes["first", "small"]["slots"] = 4
+        with patch.dict(session.status["hardware"], gpuTemperatureC=79.5):
+            self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "healthy")
+        with patch.dict(session.status["hardware"], gpuTemperatureC=82.0), \
+                patch.dict(session.status["models"]["small"], degraded=True):
+            summary = self.router.snapshot()["nodes"]["first"]
+            self.assertEqual(summary["health"], "degraded")
+            self.assertEqual(summary["models"]["small"]["effectiveSlots"], 2)
+        with patch.dict(session.status["hardware"], gpuTemperatureC=85.0):
+            self.assertEqual(self.router.snapshot()["nodes"]["first"]["health"], "unavailable")
+
+    def test_large_request_bodies_up_to_limit_are_accepted_while_oversize_sse_events_fail(self):
+        self.assertEqual(gateway.MAX_BODY, 16 << 20)
+        self.assertEqual(gateway.MAX_EVENT, 1 << 20)
+        session = self.router.sessions["first"]
+        session.status["models"]["small"]["loaded"] = True
+        payload = json.dumps({"model": "small", "messages": [{"role": "user", "content": "x" * (2 << 20)}]}).encode()
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:
+            server.router, server.token, server.admin = self.router, b"Bearer client", None
+            with ThreadPoolExecutor(1) as pool, \
+                    patch.object(session, "rpc", return_value=replies(b'{"choices":[]}')):
+                pool.submit(server.serve_forever, 0.01)
+                try:
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=5)
+                    conn.request("POST", "/v1/chat/completions", payload,
+                                 {"Authorization": "Bearer client", "X-Homelab-Node": "first"})
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                        response.read()
+                    conn.close()
+                finally:
+                    server.shutdown()
+        with self.assertRaises(gateway.Failure) as oversize:
+            list(gateway.stream_events([b"data: " + b"x" * (gateway.MAX_EVENT + 1) + b"\n\n"]))
+        self.assertEqual(oversize.exception.status, 502)
+
+    def test_dedicated_probe_allows_reasoning_token_headroom(self):
+        session = self.router.sessions["first"]
+        session.node.update(keepOneLoaded=True)
+        self.router.routes["first", "small"]["context"] = 8192
+        session.status["models"]["small"]["loaded"] = True
+        seen = []
+
+        def probe_rpc(action, model, body=None, **kwargs):
+            seen.append(body)
+            return [b'{"choices":[{"message":{"content":"OK"},"finish_reason":"content_filter"}]}']
+
+        with patch.object(session, "rpc", side_effect=probe_rpc):
+            self.router.verify_loaded(("first", "small"))
+        self.assertEqual(seen[0]["max_tokens"], 512)
+        self.assertEqual(self.router.metrics["first", "small"]["lastGenerationCheck"], "failed")
+        self.assertGreater(self.router.metrics["first", "small"]["backoff"], 0)

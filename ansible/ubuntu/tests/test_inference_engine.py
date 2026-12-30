@@ -409,6 +409,31 @@ class InferenceEngine(unittest.TestCase):
                 list(instance.chat(dict(BODY, stream=False)))
         self.assertEqual(instance.stats()["lastEngineFailure"], "socket-timeout")
 
+    def test_empty_assistant_turn_and_empty_refusal_are_normalized(self):
+        history = [
+            {"role": "user", "content": "start"},
+            {"role": "assistant", "content": None, "refusal": ""},
+            {"role": "user", "content": "resume"},
+        ]
+        payload = json.loads(engine._payload({"messages": history}, "demo"))
+        self.assertEqual(payload["messages"][1], {"role": "assistant", "content": ""})
+        self.assertIsNone(history[1]["content"])
+        self.assertEqual(history[1]["refusal"], "")
+
+    def test_health_check_retries_once_on_transient_timeout_without_evicting_live_engine(self):
+        instance = self.instance()
+        instance._process = Mock()
+        instance._process.poll.return_value = None
+        instance._socket = "/tmp/fake.sock"
+        with patch.object(instance, "_probe_state", side_effect=[(None, True), ("loaded", False)]) as probe, \
+                patch.object(engine.time, "sleep"):
+            self.assertTrue(instance.healthy())
+            self.assertEqual(probe.call_count, 2)
+        with patch.object(instance, "_probe_state", return_value=(None, False)) as probe, \
+                patch.object(engine.time, "sleep"):
+            self.assertFalse(instance.healthy())
+            self.assertEqual(probe.call_count, 1)
+
     def test_only_a_placement_that_asks_drafts(self):
         args = engine.Engine(dict(MODEL, draft="mtp"), Path("12"))._llama()
         self.assertEqual(args[args.index("--spec-type") + 1], "draft-mtp")
