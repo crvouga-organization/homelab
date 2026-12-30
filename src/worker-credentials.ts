@@ -38,6 +38,7 @@ export const workerPolicyName = (node: string): string =>
 const ANCHOR_SECRETS: SecretName[] = [
   'monitoring-account-password',
   'monitoring-tunnel-token',
+  'monitoring-observability-password',
   'monitoring-backup-access-key',
   'monitoring-backup-secret-key',
   'notify-webhook-url',

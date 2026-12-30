@@ -70,8 +70,10 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    depends_on:
-      - hub
+    # Host networking: the connector only dials out to Cloudflare, and
+    # both origins it serves (the Beszel hub and the native Grafana) are
+    # loopback-only on the host, so no bridge address can reach them.
+    network_mode: host
     read_only: true
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']

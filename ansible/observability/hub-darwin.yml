@@ -36,9 +36,9 @@
           - obs_targets | length > 0
           - item.node is match('^[a-z][a-z0-9-]{0,62}$')
           - item.address is match('^([a-z0-9.-]+\\.)?([a-z0-9.-]+\\.)?ts\\.net$') or item.address is match('^([0-9]{1,3}\\.){3}[0-9]{1,3}$')
-        loop: '{{ obs_targets + obs_gpu_targets + obs_gateway_targets }}'
-        loop_control:
-          label: '{{ item.node }}'
+      loop: '{{ obs_targets + obs_gpu_targets + obs_gateway_targets }}'
+      loop_control:
+        label: '{{ item.node }}'
     - name: Create private data and configuration directories
       ansible.builtin.file:
         path: '{{ item }}'
@@ -72,6 +72,10 @@
         mode: '0644'
         timeout: 120
       register: obs_vm_download
+    - name: Check the extracted VictoriaMetrics
+      ansible.builtin.stat:
+        path: '{{ obs_root }}/victoria-metrics-prod'
+      register: obs_vm_extracted
     - name: Extract VictoriaMetrics
       ansible.builtin.command:
         argv:
@@ -83,7 +87,7 @@
             '{{ obs_root }}',
             victoria-metrics-prod,
           ]
-      when: obs_vm_download.changed
+      when: obs_vm_download.changed or not obs_vm_extracted.stat.exists
       changed_when: true
       notify: Reload VictoriaMetrics definition
     - name: Download and verify Grafana
@@ -94,6 +98,10 @@
         mode: '0644'
         timeout: 180
       register: obs_grafana_download
+    - name: Check the extracted Grafana
+      ansible.builtin.stat:
+        path: '{{ obs_base }}/grafana-{{ obs_lock.grafana.version }}/bin/grafana'
+      register: obs_grafana_extracted
     - name: Extract Grafana
       ansible.builtin.command:
         argv:
@@ -104,7 +112,7 @@
             -C,
             '{{ obs_base }}',
           ]
-      when: obs_grafana_download.changed
+      when: obs_grafana_download.changed or not obs_grafana_extracted.stat.exists
       changed_when: true
       notify: Reload Grafana definition
     - name: Install the Grafana configuration

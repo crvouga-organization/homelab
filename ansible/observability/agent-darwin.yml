@@ -17,6 +17,7 @@
     obs_plist: '{{ obs_home }}/Library/LaunchAgents/dev.homelab.node-exporter.plist'
     obs_domain: 'gui/{{ ansible_facts.user_uid }}'
     obs_node_archive: node_exporter-{{ obs_lock.nodeExporter.version }}.{{ obs_arch }}.tar.gz
+    obs_node_dir: node_exporter-{{ obs_lock.nodeExporter.version }}.{{ obs_arch }}
   tasks:
     - name: Require macOS, supported architecture and a tailnet bind address
       ansible.builtin.assert:
@@ -54,10 +55,18 @@
             '{{ obs_root }}/node_exporter.tar.gz',
             -C,
             '{{ obs_root }}',
-            '{{ obs_node_archive | regex_replace("\\.tar\\.gz$", "") }}/node_exporter',
+            '{{ obs_node_dir }}/node_exporter',
           ]
       when: obs_node_archive_download.changed or not obs_node_binary.stat.exists or not obs_node_binary.stat.executable
       changed_when: true
+      notify: Reload node_exporter definition
+    - name: Install the extracted node_exporter where the launch agent runs it
+      ansible.builtin.copy:
+        src: '{{ obs_root }}/{{ obs_node_dir }}/node_exporter'
+        dest: '{{ obs_root }}/node_exporter'
+        remote_src: true
+        mode: '0755'
+        force: true
       notify: Reload node_exporter definition
     - name: Install the always-on launch agent
       ansible.builtin.copy:
