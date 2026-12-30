@@ -1,5 +1,5 @@
 /* global AbortSignal, Response, TextDecoder, URL, fetch, setTimeout, clearTimeout */
-const MAX_BODY = 1024 * 1024;
+const MAX_BODY = 16 * 1024 * 1024;
 const NODE_ID = /^[a-z][a-z0-9-]{0,62}$/;
 const responseHeaders = { 'Cache-Control': 'no-store, no-transform' };
 const serving = new Set(['healthy', 'degraded', 'busy']);

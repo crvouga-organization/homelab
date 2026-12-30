@@ -547,7 +547,7 @@ with urllib.request.urlopen(req, timeout=180) as response:
   the configured context. The engine validates prompt fit.
   A 404 means no compatible placement, 503 means unavailable and 429 means
   saturated. The queue holds eight requests for at most three seconds.
-  Requests must fit in 1 MiB including base64 data. A partial generation is never retried.
+  Requests must fit in 16 MiB including base64 data. A partial generation is never retried.
   User and tool messages can include inline PNG, JPEG or WebP images as
   `image_url` data URLs. Remote links and local paths are refused. vLLM and
   `llama.cpp` placements with a pinned `mmproj` get the images first. If the

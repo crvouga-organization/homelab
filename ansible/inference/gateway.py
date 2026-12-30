@@ -16,13 +16,16 @@ from deploy import ADMISSION
 from session import Failure, Session, VLLM_START_SECONDS
 
 ROOT = Path(__file__).resolve().parent
-MAX_BODY = 1 << 20
+MAX_BODY = 16 << 20
+MAX_EVENT = 1 << 20
 # A proxy gives up on a reply that stays silent, Cloudflare after about 100
 # seconds. Loading a model and reading a long prompt can take longer.
 BEAT = 10
 LOOK = 1  # Seconds without output before looking whether the client is still there.
 STALE = 45
-HOT_C = 78
+# Match longevity gpuFailC (85 C) so node-level degraded slot halving at 80 C
+# cools the GPU before new admissions pause.
+HOT_C = 85
 KV_LIMIT = .95
 COOLDOWN = 15
 QUEUE_LIMIT = 8
@@ -81,7 +84,7 @@ def stream_events(reply):
         start = max(0, len(pending) - 3)
         pending.extend(chunk)
         while match := EVENT_END.search(pending, start):
-            if match.end() > MAX_BODY:
+            if match.end() > MAX_EVENT:
                 raise Failure(502)
             event = bytes(pending[:match.end()])
             del pending[:match.end()]
@@ -92,7 +95,7 @@ def stream_events(reply):
                 continue
             check_event(lines)
             yield event
-        if len(pending) > MAX_BODY:
+        if len(pending) > MAX_EVENT:
             raise Failure(502)
     if pending.strip():
         raise Failure(502)
@@ -417,7 +420,7 @@ class Router:
                 self.lock.notify_all()
                 return
             body = dict(model=model, temperature=0,
-                        max_tokens=min(128, max(1, spec["context"] // 4)),
+                        max_tokens=min(512, max(1, spec["context"] // 4)),
                         stream=False,
                         messages=[dict(role="user", content="Reply only OK.")])
             if spec.get("tools"):
@@ -430,7 +433,8 @@ class Router:
                     reply = self.sessions[name].rpc("targeted-chat", model, body, timeout=45)
                     choice = json.loads(b"".join(reply))["choices"][0]
                     content = choice["message"].get("content")
-                    if not isinstance(content, str) or not content.strip() or choice.get("finish_reason") == "error":
+                    if (not isinstance(content, str) or not content.strip()
+                            or choice.get("finish_reason") in ("error", "content_filter")):
                         raise Failure(502)
                 except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                     raise Failure(502) from None
@@ -770,8 +774,8 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     self.wfile.write(chunk)
                     sample.extend(chunk)
-                    if len(sample) > MAX_BODY:
-                        del sample[:-MAX_BODY]
+                    if len(sample) > MAX_EVENT:
+                        del sample[:-MAX_EVENT]
             if not self.started:
                 raise Failure(502)
             for line in reversed(sample.splitlines()):
@@ -789,7 +793,7 @@ class Server(ThreadingHTTPServer):
     slots = threading.BoundedSemaphore(48)
 
     def process_request(self, request, address):
-        request.settimeout(15)
+        request.settimeout(60)
         if self.slots.acquire(False):
             super().process_request(request, address)
         else:

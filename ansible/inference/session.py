@@ -63,7 +63,7 @@ class Session:
                     stream = self.pending.get(key)
                 if stream:
                     try:
-                        stream.put((data, error), timeout=2)
+                        stream.put((data, error), timeout=10)
                     except queue.Full:
                         # A stalled client must not block every stream indefinitely.
                         with self.lock:
@@ -98,7 +98,7 @@ class Session:
         if timeout is None:
             timeout = self.request_timeout(action, model)
         key = uuid.uuid4().hex
-        stream = queue.Queue(32)
+        stream = queue.Queue(256)
         proc = None
         ended = False
         try:

@@ -457,7 +457,7 @@ def _message(message, images):
         raise ValueError("unsupported message")
     out = message.copy()
     if out.get("role") == "assistant":
-        if out.get("refusal") is None:
+        if out.get("refusal") in (None, ""):
             out.pop("refusal", None)
         reasoning = out.pop("reasoning", None)
         if reasoning is not None:
@@ -469,6 +469,8 @@ def _message(message, images):
                 raise ValueError("unsupported reasoning")
             if out.get("content") is None:
                 out["content"] = ""
+        elif out.get("content") is None and not out.get("tool_calls"):
+            out["content"] = ""
     if out.keys() - {"role", "content", "name", "tool_calls", "tool_call_id", "reasoning_content"}:
         raise ValueError("unsupported message")
     content = out.get("content")
@@ -788,21 +790,30 @@ class Engine:
         # A serialized native server services health probes between generations.
         if self._active and self.spec.get("engine") in ("mlx", "onnx"):
             return True
-        return self._state() == "loaded"
+        state, transient = self._probe_state(timeout=2)
+        if state is None and transient and process.poll() is None:
+            time.sleep(0.1)
+            state, _ = self._probe_state(timeout=2)
+        return state == "loaded"
 
-    def _state(self):
-        conn = _Connection(self._socket, 1)
+    def _state(self, timeout=1):
+        return self._probe_state(timeout=timeout)[0]
+
+    def _probe_state(self, timeout=1):
+        conn = _Connection(self._socket, timeout)
         try:
             conn.request("GET", "/models" if self._router else "/health")
             with conn.getresponse() as response:
                 if response.status != 200:
-                    return None
+                    return None, False
                 if not self._router:
-                    return "loaded"
+                    return "loaded", False
                 return next((model["status"]["value"] for model in json.load(response)["data"]
-                             if model["id"] == self.spec["model"]), None)
+                             if model["id"] == self.spec["model"]), None), False
+        except TimeoutError:
+            return None, True
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
-            return None
+            return None, False
         finally:
             conn.close()
 
