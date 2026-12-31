@@ -1,5 +1,6 @@
 import { expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
 import { convergeChat } from '../../../src/chat';
@@ -69,6 +70,14 @@ Given('the fleet runs its chat on {string}', (world, node: string) => {
   declare(world, { chat: { node } });
 });
 
+Given(
+  'the chat calls the API on port {int} with the key file {string}',
+  (world, port: number, keyFile: string) => {
+    const { node } = world.definition!.services.chat!;
+    declare(world, { chat: { node, api: { port, keyFile } } });
+  }
+);
+
 When(
   'the worker {string} converges the chat',
   async (world, worker: string) => {
@@ -85,6 +94,17 @@ Then('the chat was given the models {string}', (world, models: string) => {
   const variables = world.playbooks[0]?.variables as Record<string, unknown>;
   expect(variables['chat_models']).toEqual(models.split(', '));
 });
+
+Then(
+  'the chat calls port {int} with the key in {string}',
+  (world, port: number, file: string) => {
+    const variables = world.playbooks[0]?.variables as Record<string, unknown>;
+    expect(variables['chat_origin_port']).toBe(port);
+    expect(variables['chat_origin_token_file']).toBe(
+      file.replace('~', homedir())
+    );
+  }
+);
 
 Then('the checks hold back no deployment', (world) => {
   expect(world.checks.some(deploymentBlocking)).toBe(false);

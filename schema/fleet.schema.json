@@ -473,6 +473,20 @@
             "node": {
               "type": "string",
               "description": "The worker that runs the chat. It serves a model with tools behind an inference gateway."
+            },
+            "api": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["port", "keyFile"],
+              "description": "Another OpenAI-compatible API on that worker's loopback address, instead of its own inference origin.",
+              "properties": {
+                "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                "keyFile": {
+                  "type": "string",
+                  "pattern": "^(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]+(?:/(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]+)*$",
+                  "description": "The file with the API's key, relative to the worker's home directory. The key itself is never part of the configuration."
+                }
+              }
             }
           }
         },
