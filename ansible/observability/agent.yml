@@ -78,6 +78,9 @@
         mode: '0755'
         force: true
       notify: Restart node_exporter
+    # An inference origin writes to a directory of its own beside
+    # textfile_collector (ansible/inference/edge/origins.yml). The pattern
+    # also holds on a worker without one, where a missing path is an error.
     - name: Install the node_exporter service
       ansible.builtin.copy:
         dest: /etc/systemd/system/node-exporter.service
@@ -93,7 +96,7 @@
           Type=simple
           User=node-exporter
           Group=node-exporter
-          ExecStart=/usr/local/bin/node_exporter --web.listen-address={{ obs_bind_address }}:{{ obs_policy.nodePort }} --collector.textfile.directory=/var/lib/node_exporter/textfile_collector --collector.systemd --collector.systemd.unit-include=^(ssh|tailscaled|docker|t3code-desktop|personal-fleet-sync|personal-t3-stability|homelab-fault@.+|grafana|victoriametrics)\\.service$$
+          ExecStart=/usr/local/bin/node_exporter --web.listen-address={{ obs_bind_address }}:{{ obs_policy.nodePort }} --collector.textfile.directory=/var/lib/node_exporter/* --collector.systemd --collector.systemd.unit-include=^(ssh|tailscaled|docker|t3code-desktop|personal-fleet-sync|personal-t3-stability|homelab-fault@.+|grafana|victoriametrics)\\.service$$
           Restart=always
           RestartSec=10
           TimeoutStopSec=20

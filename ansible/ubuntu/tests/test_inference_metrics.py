@@ -140,40 +140,42 @@ vllm:request_success_total{finished_reason="error"} 3
         self.assertNotIn("generatedTokensPerSecond", snapshots[3]["vllm"])
 
     def test_llama_metrics_parsing_and_rates(self):
+        # As llama-server prints them, not as its documentation might suggest.
         sample = """
-# HELP llama:prompt_tokens_total prompt tokens
-llama:prompt_tokens_total{model="private"} 1200
-llama:predicted_tokens_total 450
-llama:time_prompt_ms 2000
-llama:time_predicted_ms 3000
-llama:n_ctx 8192
-llama:n_ctx_used 2048
-llama:private{label="secret"} 99
+# HELP llamacpp:prompt_tokens_total Number of prompt tokens processed, excluding cached tokens
+# TYPE llamacpp:prompt_tokens_total counter
+llamacpp:prompt_tokens_total 1200
+llamacpp:prompt_tokens_cached_total 4800
+llamacpp:prompt_seconds_total 955.633
+llamacpp:tokens_predicted_total 450
+llamacpp:tokens_predicted_seconds_total 2493.33
+llamacpp:n_busy_slots_per_decode 1.60787
+llamacpp:prompt_cache_disk_skips_total{reason="secret"} 99
 """
         values = engine._llama_values(sample)
-        self.assertEqual(values, {"promptTokensTotal": 1200, "predictedTokensTotal": 450,
-                                  "promptTimeMs": 2000.0, "predictedTimeMs": 3000.0,
-                                  "contextSize": 8192, "contextUsed": 2048})
+        self.assertEqual(values, {"promptTokensTotal": 1200, "cachedPromptTokensTotal": 4800,
+                                  "predictedTokensTotal": 450})
         measured = engine._llama_measurements(values, {"promptTokensTotal": 200, "predictedTokensTotal": 250}, 10)
         self.assertEqual(measured["promptTokensPerSecond"], 100)
         self.assertEqual(measured["predictedTokensPerSecond"], 20)
-        self.assertEqual(measured["contextUtilization"], 0.25)
-        self.assertNotIn("private", json.dumps(measured, allow_nan=False))
+        self.assertNotIn("secret", json.dumps(measured, allow_nan=False))
         # A counter reset must not manufacture a rate; an unchanged counter is a zero rate.
         self.assertNotIn("promptTokensPerSecond", engine._llama_measurements(values, {"promptTokensTotal": 2000, "predictedTokensTotal": 900}, 10))
         self.assertEqual(engine._llama_measurements(values, values, 10)["promptTokensPerSecond"], 0.0)
 
     @patch.object(engine, "_Connection")
     def test_llama_sampler_uses_only_the_owned_socket_and_is_bounded(self, factory):
-        sampler = engine._LlamaMetrics("server.sock")
         conn = factory.return_value
         response = conn.getresponse.return_value.__enter__.return_value
         response.status = 200
-        response.read.return_value = b'llama:prompt_tokens_total 7\n'
-        self.assertEqual(sampler._read(), {"promptTokensTotal": 7})
-        factory.assert_called_once_with("server.sock", 1)
-        conn.request.assert_called_once_with("GET", "/metrics")
-        response.read.assert_called_with(engine.MIB + 1)
+        response.read.return_value = b'llamacpp:prompt_tokens_total 7\n'
+        # A router refuses the question without the name of a model.
+        for model, asked in ((None, "/metrics"), ("muse-glimmer", "/metrics?model=muse-glimmer")):
+            with self.subTest(model=model):
+                self.assertEqual(engine._LlamaMetrics("server.sock", model)._read(), {"promptTokensTotal": 7})
+                factory.assert_called_with("server.sock", 1)
+                conn.request.assert_called_with("GET", asked)
+                response.read.assert_called_with(engine.MIB + 1)
 
     def test_status_does_not_wait_for_the_first_scrape_and_close_stops_sampling(self):
         instance = engine.Engine(dict(engine="vllm", device="CUDA0", slots=2), {"assistant": {"method": "dflash"}})

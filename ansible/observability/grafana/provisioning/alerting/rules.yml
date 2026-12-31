@@ -1,7 +1,7 @@
 apiVersion: 1
 # Each query is the condition itself: Grafana fires on any value but 0, so a
 # comparison needs `bool` (`up == 0` alone would answer 0 for a machine that
-# is down). A fleet without a GPU, or a hub that cannot reach the gateway,
+# is down). A fleet without a GPU, or without inference,
 # has no such series: that is not an alert.
 groups:
   - orgId: 1
@@ -113,6 +113,29 @@ groups:
           severity: critical
         annotations:
           summary: 'The inference gateway has not answered a scrape for 2 minutes.'
+      # An origin writes its measurements every 10 seconds, and a stopped one
+      # leaves none: compare with the last time the hub saw them.
+      - uid: homelab-inference-origin-silent
+        title: Inference origin stopped reporting
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: '(time() - max by (node) (max_over_time(node_textfile_mtime_seconds{file=~".*/homelab-inference.prom"}[6h]))) > bool 120'
+              interval: 30s
+              instant: true
+              range: false
+              refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+        noDataState: OK
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The inference origin of {{ $labels.node }} has not reported for 2 minutes.'
       - uid: homelab-inference-queue
         title: Requests waiting for a slot
         condition: A

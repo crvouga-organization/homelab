@@ -349,11 +349,8 @@ class _VllmMetrics:
 
 _LLAMA_FIELDS = {
     "prompt_tokens_total": "promptTokensTotal",
-    "predicted_tokens_total": "predictedTokensTotal",
-    "time_prompt_ms": "promptTimeMs",
-    "time_predicted_ms": "predictedTimeMs",
-    "n_ctx": "contextSize",
-    "n_ctx_used": "contextUsed",
+    "prompt_tokens_cached_total": "cachedPromptTokensTotal",
+    "tokens_predicted_total": "predictedTokensTotal",
 }
 
 
@@ -361,7 +358,7 @@ def _llama_values(text):
     """One private server per replica. Aggregate series and discard labels."""
     values = {}
     for line in text.splitlines():
-        match = re.fullmatch(r"llama:(\w+)(?:\{(.*)\})?\s+(\S+)(?:\s+\d+)?", line.strip())
+        match = re.fullmatch(r"llamacpp:(\w+)(?:\{(.*)\})?\s+(\S+)(?:\s+\d+)?", line.strip())
         if not match:
             continue
         key = _LLAMA_FIELDS.get(match.group(1))
@@ -371,20 +368,14 @@ def _llama_values(text):
             value = float(match.group(3))
         except ValueError:
             continue
-        if not 0 <= value <= 2**53 - 1:
+        if not 0 <= value <= 2**53 - 1 or not value.is_integer():
             continue
-        if key not in ("promptTimeMs", "predictedTimeMs"):
-            if not value.is_integer():
-                continue
-            value = int(value)
-        values[key] = values.get(key, 0) + value
+        values[key] = values.get(key, 0) + int(value)
     return values
 
 
 def _llama_measurements(values, previous, seconds):
     result = dict(values)
-    if values.get("contextSize") and "contextUsed" in values:
-        result["contextUtilization"] = values["contextUsed"] / values["contextSize"]
     for key, total in (("promptTokens", "promptTokensTotal"), ("predictedTokens", "predictedTokensTotal")):
         if seconds > 0 and total in previous and total in values and values[total] >= previous[total]:
             result[key] = values[total] - previous[total]
@@ -396,16 +387,18 @@ class _LlamaMetrics:
     """Sample llama-server /metrics outside both locks, like _VllmMetrics.
 
     Telemetry only: a failed scrape yields no sample, never blocks a load.
+    A router answers only for a model it is asked about by name.
     """
-    def __init__(self, path):
+    def __init__(self, path, model=None):
         self.path = path
+        self.query = f"/metrics?model={model}" if model else "/metrics"
         self.stop = threading.Event()
         self.latest = None
 
     def _read(self):
         conn = _Connection(self.path, 1)
         try:
-            conn.request("GET", "/metrics")
+            conn.request("GET", self.query)
             with conn.getresponse() as response:
                 if response.status != 200:
                     return {}
@@ -828,7 +821,7 @@ class Engine:
                         return
                     if self.spec["device"] == "cpu" or offloaded.wait(0.5):
                         if self.spec.get("engine", "llama.cpp") in ("llama.cpp", IK):
-                            self._metrics = _LlamaMetrics(self._socket)
+                            self._metrics = _LlamaMetrics(self._socket, self.spec["model"] if self._router else None)
                             try:
                                 threading.Thread(target=self._metrics.run, daemon=True).start()
                             except RuntimeError:
