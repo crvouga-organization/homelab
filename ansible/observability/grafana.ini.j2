@@ -33,5 +33,10 @@ admin_password = {{ obs_grafana_admin_password }}
 {% endif %}
 [users]
 allow_sign_up = false
+default_theme = light
+[plugins]
+# Bundled with Grafana. All it does is add an Assistant menu item that
+# advertises a Grafana Cloud service.
+disable_plugins = grafana-assistantonboarding-app
 [unified_alerting]
 enabled = true

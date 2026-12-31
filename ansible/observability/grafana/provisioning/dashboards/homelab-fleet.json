@@ -1,16 +1,36 @@
 {
-  "annotations": { "list": [] },
+  "annotations": {
+    "list": []
+  },
   "editable": false,
   "panels": [
     {
-      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
       "description": "Node exporter scrape health.",
-      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
       "id": 1,
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom" },
-        "tooltip": { "mode": "multi" }
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -24,14 +44,32 @@
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
       "description": "CPU utilisation by node.",
-      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
       "id": 2,
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom" },
-        "tooltip": { "mode": "multi" }
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -45,51 +83,100 @@
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
-      "description": "GPU temperature reported by the inference gateway and by the GPU exporter.",
-      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 6 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "description": "GPU temperature from the GPU exporter.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
       "id": 3,
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom" },
-        "tooltip": { "mode": "multi" }
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       },
       "pluginVersion": "13.4.1",
       "targets": [
         {
-          "expr": "homelab_inference_gpu_temperature_celsius",
-          "legendFormat": "{{node}} gateway",
+          "expr": "nvidia_smi_temperature_gpu",
+          "legendFormat": "{{node}}",
           "refId": "A"
-        },
-        {
-          "expr": "DCGM_FI_DEV_GPU_TEMP",
-          "legendFormat": "{{node}} exporter",
-          "refId": "B"
         }
       ],
       "title": "GPU temperature C",
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
-      "description": "GPU power draw and free VRAM from the inference gateway.",
-      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 6 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "description": "GPU power draw and free VRAM from the GPU exporter.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "unit": "watt"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
       "id": 4,
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom" },
-        "tooltip": { "mode": "multi" }
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       },
       "pluginVersion": "13.4.1",
       "targets": [
         {
-          "expr": "homelab_inference_gpu_power_watts",
+          "expr": "nvidia_smi_power_draw_watts",
           "legendFormat": "{{node}} watts",
           "refId": "A"
         },
         {
-          "expr": "homelab_inference_vram_free_mib",
-          "legendFormat": "{{node}} VRAM free MiB",
+          "expr": "nvidia_smi_memory_free_bytes",
+          "legendFormat": "{{node}} VRAM free",
           "refId": "B"
         }
       ],
@@ -97,14 +184,33 @@
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
       "description": "Gateway request rate by node and model.",
-      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 12 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
       "id": 5,
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom" },
-        "tooltip": { "mode": "multi" }
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -118,14 +224,33 @@
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
       "description": "Gateway error rate by node and model.",
-      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 12 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
       "id": 6,
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom" },
-        "tooltip": { "mode": "multi" }
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -139,14 +264,33 @@
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
       "description": "llama.cpp predicted tokens per second sampled from the private engine socket.",
-      "fieldConfig": { "defaults": { "mappings": [] }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 18 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 18
+      },
       "id": 7,
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom" },
-        "tooltip": { "mode": "multi" }
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -163,8 +307,13 @@
   "refresh": "30s",
   "schemaVersion": 39,
   "tags": ["homelab"],
-  "templating": { "list": [] },
-  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
   "title": "Homelab fleet",
   "uid": "homelab-fleet"
 }

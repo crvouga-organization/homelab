@@ -75,6 +75,27 @@ Feature: Native observability alongside Beszel
     Scenario: Nobody signs in to the public Grafana with a password
       Then Grafana accepts no password
 
+    Scenario: Grafana opens in its light theme
+      Then Grafana uses the "light" theme by default
+
+    Scenario: The menu does not advertise the Grafana Cloud assistant
+      Then Grafana does not load the plugin "grafana-assistantonboarding-app"
+
+  Rule: Alert rules are ones Grafana can evaluate
+    Grafana refuses a query whose range is not true or false, and fires on
+    any answer but 0. A comparison without "bool" answers 0 for a machine
+    that is down, and so would never fire.
+
+    Scenario: Every alert asks for one value that says whether to fire
+      Then every alert rule is an instant query
+      And every alert rule compares with "bool"
+
+    Scenario: GPU alerts and panels read what the GPU exporter reports
+      Then the alert "homelab-gpu-hot" reads "nvidia_smi_temperature_gpu"
+      And the alert "homelab-gpu-failing" reads "nvidia_smi_temperature_gpu"
+      And the panel "GPU temperature C" reads "nvidia_smi_temperature_gpu"
+      And the panel "GPU power and free VRAM" reads "nvidia_smi_power_draw_watts"
+
   Rule: The public Grafana origin is measured when declared
     Scenario: A declared public origin that answers passes
       Given the fleet names the anchor "worker-one"

@@ -69,6 +69,12 @@ GPU at 80/85 °C, gateway errors). `grafana/provisioning/` is the only
 source of truth; rebuilding the hub host restores everything except
 retained series.
 
+The hub on an anchor cannot reach the gateway, so the three inference
+panels say that nothing is collected and the gateway error rule stays
+quiet. GPU panels and rules read `nvidia_gpu_exporter`. Grafana opens in
+its light theme, without the bundled plugin that advertises Grafana Cloud's
+Assistant.
+
 ## Cutover to replace Beszel
 
 1. Run converge on the anchor; verify Grafana at the private
