@@ -24,7 +24,9 @@
         that:
           - ansible_facts.os_family == 'Darwin'
           - obs_arch in obs_lock.nodeExporter.archives
-          - obs_bind_address is match('^([a-z0-9.-]+\\.)?([a-z0-9.-]+\\.)?ts\\.net$') or obs_bind_address is match('^([0-9]{1,3}\\.){3}[0-9]{1,3}$')
+          # A tailnet DNS name, or a Tailscale CGNAT address (100.64.0.0/10)
+          # only: never a public or private LAN address, never 0.0.0.0.
+          - obs_bind_address is match('^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+ts\\.net$') or obs_bind_address is match('^100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$')
     - name: Create private version and state directories
       ansible.builtin.file:
         path: '{{ item }}'
@@ -51,6 +53,7 @@
         argv:
           [
             /usr/bin/tar,
+            --no-same-owner,
             -xzf,
             '{{ obs_root }}/node_exporter.tar.gz',
             -C,

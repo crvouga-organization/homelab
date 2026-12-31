@@ -2,6 +2,7 @@ import { expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import beszelPolicy from '../../ansible/monitoring/policy.json';
+import observabilityPolicy from '../../ansible/observability/policy.json';
 import { loadDefinition, type FleetDefinition } from '../../src/definition';
 import {
   convergeObservabilityAgent,
@@ -12,7 +13,7 @@ import {
   observabilityTargets,
 } from '../../src/monitoring/observability';
 import { convergeObservabilityOnWorker } from '../../src/node-converge-linux';
-import { succeeded } from '../support/commands';
+import { failed, succeeded } from '../support/commands';
 import { steps, type DataTable } from '../support/gherkin';
 import { CommandWorld, commandSteps } from '../support/command-steps';
 
@@ -77,16 +78,48 @@ Given(
 Given('the public Grafana origin answers', (world) => {
   world.commands.answer(
     (command) => command.join(' ').includes('grafana.example.com'),
-    succeeded('200')
+    succeeded('{"database":"ok","version":"13.4.1"}\n200')
   );
 });
 
 Given('the public Grafana origin answers with a tunnel error', (world) => {
   world.commands.answer(
     (command) => command.join(' ').includes('grafana.example.com'),
-    succeeded('530')
+    succeeded('error\n530')
   );
 });
+
+Given('the public Grafana origin answers without Grafana health', (world) => {
+  world.commands.answer(
+    (command) => command.join(' ').includes('grafana.example.com'),
+    succeeded('ok\n200')
+  );
+});
+
+Given(
+  'the observability playbook applies but Grafana does not answer',
+  (world) => {
+    world.commands.answer(
+      (command) => command.includes('hub.yml'),
+      (command) => {
+        const file = command.find((arg) => arg.startsWith('@'));
+        if (file)
+          world.playbookVariables = JSON.parse(
+            readFileSync(file.slice(1), 'utf8')
+          ) as Record<string, unknown>;
+        return succeeded('');
+      }
+    );
+    world.commands.answer(
+      (command) => command.join(' ').includes('127.0.0.1:3000/api/health'),
+      failed()
+    );
+    world.commands.answer(
+      (command) => command.join(' ').includes('127.0.0.1:8428/health'),
+      succeeded('')
+    );
+  }
+);
 
 Given('monitoring is disabled', (world) => {
   world.definition = {
@@ -139,6 +172,10 @@ Given(
       (command) =>
         command.join(' ').includes('systemctl is-active node-exporter.service'),
       succeeded('active')
+    );
+    world.commands.answer(
+      (command) => command.join(' ').includes('/metrics'),
+      succeeded('')
     );
   }
 );
@@ -336,6 +373,99 @@ Then('Grafana uses the {string} theme by default', (_world, theme: string) => {
 
 Then('Grafana does not load the plugin {string}', (_world, plugin: string) => {
   expect(grafanaIniSections()['plugins']?.['disable_plugins']).toBe(plugin);
+});
+
+Then('Grafana accepts no password over HTTP basic auth', () => {
+  expect(grafanaIniSections()['auth.basic']?.['enabled']).toBe('false');
+});
+
+Then('Grafana creates no default admin when no password secret is set', () => {
+  const template = readFileSync(
+    resolve(root, 'ansible/observability/grafana.ini.j2'),
+    'utf8'
+  );
+  const [beforeElse, afterElse] = template.split('{% else %}', 2);
+  expect(afterElse?.split('{% endif %}')[0]).toContain(
+    'disable_initial_admin_creation = true'
+  );
+  expect(beforeElse).not.toContain('disable_initial_admin_creation');
+  expect(beforeElse).toContain('admin_password');
+});
+
+Then('Grafana sends no usage reports', () => {
+  expect(grafanaIniSections()['analytics']?.['reporting_enabled']).toBe(
+    'false'
+  );
+  expect(grafanaIniSections()['analytics']?.['check_versions']).toBe('false');
+});
+
+Then('Grafana session cookies require HTTPS', () => {
+  expect(grafanaIniSections()['security']?.['cookie_secure']).toBe('true');
+});
+
+Then(
+  'the observability hub check fails with a remedy naming {string}',
+  (world, detail: string) => {
+    expect(world.checks[0]?.id).toBe('observability:hub');
+    expect(world.checks[0]?.status).toBe('fail');
+    expect(world.checks[0]?.summary).toBe('OBSERVABILITY_HUB_UNHEALTHY');
+    expect(world.checks[0]?.remedy?.action).toContain(detail);
+  }
+);
+
+const observabilityPlaybook = (name: string): string =>
+  readFileSync(resolve(root, 'ansible/observability', name), 'utf8');
+
+Then('every observability playbook extracts archives without ownership', () => {
+  for (const name of [
+    'hub.yml',
+    'hub-darwin.yml',
+    'agent.yml',
+    'agent-darwin.yml',
+  ]) {
+    const lines = observabilityPlaybook(name).split('\n');
+    for (const [index, line] of lines.entries())
+      if (line.trim() === '/usr/bin/tar,')
+        expect(lines[index + 1]).toContain('--no-same-owner');
+  }
+});
+
+Then('the datasource reads its port from policy', () => {
+  const template = provisioned('datasources/datasources.yml.j2');
+  expect(template).toContain('http://127.0.0.1:{{ obs_policy.vmPort }}');
+  expect(template).not.toContain('8428');
+});
+
+Then('the scrape configuration times out a hung exporter', () => {
+  expect(
+    readFileSync(resolve(root, 'ansible/observability/scrape.yml.j2'), 'utf8')
+  ).toContain('scrape_timeout: 10s');
+});
+
+Then('a worker without a GPU stops a stale GPU exporter', () => {
+  const playbook = observabilityPlaybook('agent.yml');
+  expect(playbook).toContain(
+    'Stop a GPU exporter the fleet no longer declares'
+  );
+  expect(playbook).toContain('when: not obs_gpu');
+});
+
+Then('the hub removes a gateway token the scrape no longer uses', () => {
+  for (const name of ['hub.yml', 'hub-darwin.yml'])
+    expect(observabilityPlaybook(name)).toContain(
+      'Remove a gateway token the scrape no longer uses'
+    );
+});
+
+Then('the GPU alert thresholds come from policy', () => {
+  const warn = alertRules().find((rule) => rule.uid === 'homelab-gpu-hot');
+  const fail = alertRules().find((rule) => rule.uid === 'homelab-gpu-failing');
+  expect(warn?.data[0]?.model.expr).toContain(
+    `>= bool ${observabilityPolicy.alerts.gpuWarnC}`
+  );
+  expect(fail?.data[0]?.model.expr).toContain(
+    `>= bool ${observabilityPolicy.alerts.gpuFailC}`
+  );
 });
 
 interface AlertRule {

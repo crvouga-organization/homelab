@@ -36,7 +36,9 @@
           - obs_lock_key in obs_lock.grafana.archives
           - obs_targets | length > 0
           - item.node is match('^[a-z][a-z0-9-]{0,62}$')
-          - item.address is match('^([a-z0-9.-]+\\.)?([a-z0-9.-]+\\.)?ts\\.net$') or item.address is match('^([0-9]{1,3}\\.){3}[0-9]{1,3}$')
+          # A tailnet DNS name, or a Tailscale CGNAT address (100.64.0.0/10)
+          # only: never a public or private LAN address, never 0.0.0.0.
+          - item.address is match('^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+ts\\.net$') or item.address is match('^100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$')
       loop: '{{ obs_targets + obs_gpu_targets + obs_gateway_targets }}'
       loop_control:
         label: '{{ item.node }}'
@@ -99,6 +101,13 @@
         - obs_gateway_admin_token | default('') | length > 0
       no_log: true
       notify: Restart VictoriaMetrics
+    - name: Remove a gateway token the scrape no longer uses
+      ansible.builtin.file:
+        path: '{{ obs_gateway_password_file }}'
+        state: absent
+      when: not (obs_gateway_targets | length > 0 and obs_gateway_admin_token | default('') | length > 0)
+      no_log: true
+      notify: Restart VictoriaMetrics
     - name: Download and verify VictoriaMetrics
       ansible.builtin.get_url:
         url: >-
@@ -117,6 +126,7 @@
         argv:
           [
             /usr/bin/tar,
+            --no-same-owner,
             -xzf,
             '/tmp/{{ obs_vm_archive }}',
             -C,
@@ -153,6 +163,7 @@
         argv:
           [
             /usr/bin/tar,
+            --no-same-owner,
             -xzf,
             '/tmp/{{ obs_grafana_archive }}',
             -C,
@@ -179,7 +190,15 @@
         obs_grafana_logs: '{{ obs_root }}/grafana/logs'
         obs_grafana_provisioning: '{{ obs_root }}/grafana/provisioning'
       notify: Restart Grafana
-    - name: Provision the datasource, dashboards and alert rules from source
+    - name: Render the VictoriaMetrics datasource for this host
+      ansible.builtin.template:
+        src: grafana/provisioning/datasources/datasources.yml.j2
+        dest: '{{ obs_root }}/grafana/provisioning/datasources/datasources.yml'
+        owner: grafana
+        group: grafana
+        mode: '0644'
+      notify: Restart Grafana
+    - name: Provision the dashboards and alert rules from source
       ansible.builtin.copy:
         src: '{{ item.src }}'
         dest: '{{ item.dest }}'
@@ -187,10 +206,6 @@
         group: grafana
         mode: '0644'
       loop:
-        - {
-            src: grafana/provisioning/datasources/datasources.yml,
-            dest: '{{ obs_root }}/grafana/provisioning/datasources/datasources.yml',
-          }
         - {
             src: grafana/provisioning/alerting/rules.yml,
             dest: '{{ obs_root }}/grafana/provisioning/alerting/rules.yml',
@@ -227,6 +242,8 @@
           Description=VictoriaMetrics single-node time-series database
           Wants=network-online.target
           After=network-online.target
+          StartLimitIntervalSec=300
+          StartLimitBurst=5
           [Service]
           Type=simple
           User=victoriametrics
@@ -249,6 +266,13 @@
           CPUQuota={{ obs_policy.limits.vmCPUQuota }}
           TasksMax=128
           UMask=0077
+          ProtectHostname=true
+          ProtectKernelLogs=true
+          ProtectClock=true
+          RestrictRealtime=true
+          PrivateDevices=true
+          CapabilityBoundingSet=
+          SystemCallArchitectures=native
           [Install]
           WantedBy=multi-user.target
         mode: '0644'
@@ -262,6 +286,8 @@
           Description=Grafana observability dashboard
           Wants=network-online.target victoriametrics.service
           After=network-online.target victoriametrics.service
+          StartLimitIntervalSec=300
+          StartLimitBurst=5
           [Service]
           Type=simple
           User=grafana
@@ -285,6 +311,13 @@
           CPUQuota={{ obs_policy.limits.grafanaCPUQuota }}
           TasksMax=128
           UMask=0077
+          ProtectHostname=true
+          ProtectKernelLogs=true
+          ProtectClock=true
+          RestrictRealtime=true
+          PrivateDevices=true
+          CapabilityBoundingSet=
+          SystemCallArchitectures=native
           [Install]
           WantedBy=multi-user.target
         mode: '0644'

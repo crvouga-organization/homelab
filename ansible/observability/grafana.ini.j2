@@ -7,8 +7,12 @@ http_addr = 127.0.0.1
 http_port = {{ obs_policy.grafanaPort }}
 [auth]
 disable_login_form = true
-# No password signs anyone in, over HTTP basic auth either.
+# No password signs anyone in: the built-in login is disabled and HTTP
+# basic auth is off in its own section below, so neither the form nor an
+# Authorization header can sign in with the admin account.
 disable_login = true
+[auth.basic]
+enabled = false
 [auth.anonymous]
 enabled = true
 org_name = Main Org.
@@ -27,10 +31,23 @@ token_url = http://127.0.0.1:9/
 api_url = http://127.0.0.1:9/
 [security]
 disable_gravatar = true
+# Access is HTTPS only (Tailscale Serve and the public tunnel), so session
+# cookies must never travel over plain HTTP.
+cookie_secure = true
 admin_user = {{ obs_grafana_admin_user }}
 {% if obs_grafana_admin_password | default('') | length > 0 %}
 admin_password = {{ obs_grafana_admin_password }}
+{% else %}
+# No password secret was given, so Grafana must not create an account with
+# its well-known default password on first start. With a secret, the
+# account above is created with that password and still cannot sign in
+# (see [auth] and [auth.basic]).
+disable_initial_admin_creation = true
 {% endif %}
+[analytics]
+# No usage reporting or version checks leave this hub.
+reporting_enabled = false
+check_versions = false
 [dashboards]
 default_home_dashboard_path = {{ obs_grafana_provisioning }}/dashboards/homelab-fleet.json
 [users]

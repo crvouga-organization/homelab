@@ -36,6 +36,12 @@ Feature: Native observability alongside Beszel
     Scenario: Only tailnet addresses bind an exporter
       Then "manager-mac-1.tail0a1b2c.ts.net" is a tailnet address
       And "100.64.0.1" is a tailnet address
+      And "100.127.255.254" is a tailnet address
+      And "100.128.0.1" is not a tailnet address
+      And "8.8.8.8" is not a tailnet address
+      And "192.168.1.1" is not a tailnet address
+      And "10.0.0.1" is not a tailnet address
+      And "999.1.1.1" is not a tailnet address
       And "0.0.0.0" is not a tailnet address
       And "example.com" is not a tailnet address
 
@@ -74,6 +80,14 @@ Feature: Native observability alongside Beszel
 
     Scenario: Nobody signs in to the public Grafana with a password
       Then Grafana accepts no password
+      And Grafana accepts no password over HTTP basic auth
+
+    Scenario: No password secret means no default admin account
+      Then Grafana creates no default admin when no password secret is set
+
+    Scenario: Grafana sends no usage reports and cookies need HTTPS
+      Then Grafana sends no usage reports
+      And Grafana session cookies require HTTPS
 
     Scenario: Grafana opens in its light theme
       Then Grafana uses the "light" theme by default
@@ -145,6 +159,15 @@ Feature: Native observability alongside Beszel
       Then the observability hub check passes
       And the observability public-endpoint check fails with "OBSERVABILITY_PUBLIC_ENDPOINT_OFFLINE"
 
+    Scenario: A declared public origin answering without Grafana health fails
+      Given the fleet names the anchor "worker-one"
+      And the fleet declares the observability public URL "https://grafana.example.com"
+      And the observability playbook applies and both health endpoints answer
+      And the public Grafana origin answers without Grafana health
+      When the observability hub is converged
+      Then the observability hub check passes
+      And the observability public-endpoint check fails with "OBSERVABILITY_PUBLIC_ENDPOINT_OFFLINE"
+
     Scenario: No declared public origin adds no public-endpoint check
       Given the fleet names the anchor "worker-one"
       And the observability playbook applies and both health endpoints answer
@@ -162,3 +185,25 @@ Feature: Native observability alongside Beszel
       Given monitoring is disabled
       When the observability agent is converged on "worker-one"
       Then there are no checks
+
+  Rule: A failure says which service is down and how to fix it
+    Scenario: Grafana down names Grafana, its probe and its journal
+      Given the fleet names the anchor "worker-one"
+      And the observability playbook applies but Grafana does not answer
+      When the observability hub is converged
+      Then the observability hub check fails with a remedy naming "journalctl -u grafana.service -n 100"
+
+  Rule: Playbooks do not widen what a pinned artifact or stale state can do
+    Scenario: Extracted archives keep the extracting user's ownership
+      Then every observability playbook extracts archives without ownership
+
+    Scenario: Provisioned configuration comes from policy, not copied ports
+      Then the datasource reads its port from policy
+      And the scrape configuration times out a hung exporter
+
+    Scenario: Stale exporters and gateway tokens are removed
+      Then a worker without a GPU stops a stale GPU exporter
+      And the hub removes a gateway token the scrape no longer uses
+
+    Scenario: GPU thresholds track policy
+      Then the GPU alert thresholds come from policy

@@ -1,5 +1,7 @@
 global:
   scrape_interval: {{ obs_policy.scrapeInterval }}
+  # A hung exporter must not hold a scrape slot: fail it and move on.
+  scrape_timeout: 10s
 scrape_configs:
   - job_name: node_exporter
     metrics_path: /metrics

@@ -27,8 +27,11 @@ plus a proxied DNS record. Converge then measures it with
 tailnet route exists.
 
 Pins live once in [`lock.json`](lock.json) (archive SHA-256s) and
-[`policy.json`](policy.json) (ports, 30 s scrapes, 90 day retention,
-resource caps, alert thresholds: GPU warn 80 °C, fail 85 °C).
+[`policy.json`](policy.json) (ports, 30 s scrapes with a 10 s timeout,
+90 day retention, resource caps, and the GPU alert thresholds: warn
+80 °C, fail 85 °C). The datasource port and the hub health probes read
+the same `policy.json`, so a port change moves all three together.
+Extracted archives are never extracted with the archive's ownership.
 
 ## What is scraped
 
@@ -53,14 +56,17 @@ Grafana is public: `grafana.ini` enables anonymous access as a read-only
 Viewer in the Main Org., so anyone who reaches it — tailnet or the public
 tunnel origin — sees the dashboards without logging in. There is no login
 screen: `/login` leads to the dashboards, through a placeholder OAuth
-provider whose sign-in address is the home page. Password sign-in is off,
-over HTTP basic auth too, so nobody is an administrator: change dashboards
-and alerts in source. The optional secret
-`monitoring-observability-password` (never argv or output; written to a
-0600 file on the hub host) only sets the unused built-in admin account's
-password when Grafana first creates its database. The gateway
+provider whose sign-in address is the home page. Password sign-in is off
+in both places Grafana offers it: `[auth] disable_login` and
+`[auth.basic] enabled = false`, so neither the form nor an
+`Authorization` header can sign in. Without the optional secret
+`monitoring-observability-password` Grafana creates no admin account at
+all on first start (`disable_initial_admin_creation`); with it, the
+account is created with that password (never argv or output) and still
+cannot sign in. Change dashboards and alerts in source. The gateway
 scrape uses the existing `inference-admin` secret as a Bearer
-`credentials_file`.
+`credentials_file`, written to a 0600 file on the hub host and removed
+when the scrape no longer uses it.
 
 ## Dashboards and alerts
 
