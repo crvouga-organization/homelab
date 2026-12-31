@@ -1,0 +1,11 @@
+apiVersion: 1
+datasources:
+  - uid: victoriametrics
+    name: VictoriaMetrics
+    type: prometheus
+    access: proxy
+    # Loopback only: the hub binds VictoriaMetrics to 127.0.0.1, so the
+    # datasource needs no credentials. Port comes from policy.json.
+    url: http://127.0.0.1:{{ obs_policy.vmPort }}
+    isDefault: true
+    editable: false

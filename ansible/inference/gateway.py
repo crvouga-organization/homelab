@@ -210,10 +210,22 @@ class Router:
             lines.append(f"{name}{{{label}}} {number:g}")
 
         def counter(name, help_text, labels, value):
-            gauge(name, help_text, labels, value)
+            if value is None:
+                return
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return
+            if number != number or number in (float("inf"), float("-inf")):
+                return
+            label = ",".join(f'{key}="{str(val).replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"'
+                             for key, val in labels.items())
+            lines.append(f"# HELP {name} {help_text}")
+            lines.append(f"# TYPE {name} counter")
+            lines.append(f"{name}{{{label}}} {number:g}")
 
         gauge("homelab_inference_queue", "Gateway requests waiting for a slot.", {}, snap.get("queue"))
-        gauge("homelab_inference_rejected", "Gateway requests rejected for queue capacity.", {}, snap.get("rejected"))
+        counter("homelab_inference_rejected", "Gateway requests rejected for queue capacity.", {}, snap.get("rejected"))
         for node, state in snap.get("nodes", {}).items():
             gauge("homelab_inference_up", "Node reported healthy by the gateway.", {"node": node},
                   1 if state.get("health") == "healthy" else 0)
