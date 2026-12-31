@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -980,12 +981,39 @@ sys.stdin.read()
                                 self.assertIn('# TYPE homelab_inference_requests_total counter', body)
                                 self.assertIn('# TYPE homelab_inference_rejected counter', body)
                                 self.assertIn('# TYPE homelab_inference_queue gauge', body)
-                                self.assertIn('homelab_inference_requests_total{node="first",model="small",health="healthy"} 3', body)
-                                self.assertIn('homelab_inference_errors_total{node="first",model="small",health="healthy"} 1', body)
+                                self.assertIn('homelab_inference_requests_total{node="first",model="small"} 3', body)
+                                self.assertIn('homelab_inference_errors_total{node="first",model="small"} 1', body)
                                 self.assertIn("text/plain; version=0.0.4", response.getheader("Content-Type"))
                     # The public handler never exposes the exposition.
                 finally:
                     server.shutdown()
+
+    def test_the_exposition_is_one_node_exporter_accepts_and_a_rate_can_use(self):
+        llama = dict(promptTokensTotal=2038398, cachedPromptTokensTotal=26951627, predictedTokensTotal=95445)
+        for name, session in self.router.sessions.items():
+            session.status["models"]["small"]["stats"] = {"llama": llama}
+        lines = self.router.prometheus().splitlines()
+        headers = [line for line in lines if line.startswith("#")]
+        self.assertGreater(len(self.router.sessions), 1)
+        self.assertEqual(len(headers), len(set(headers)))
+        # Rounded to six digits, a total this large would hide what is added to it.
+        self.assertIn('homelab_inference_llama_prompt_tokens_total{node="first",model="small"} 2038398', lines)
+        self.assertIn('homelab_inference_llama_cached_prompt_tokens_total{node="first",model="small"} 26951627', lines)
+        self.assertIn('homelab_inference_llama_predicted_tokens_total{node="first",model="small"} 95445', lines)
+        # A model that turns busy goes on counting in the same series.
+        self.assertEqual([line for line in lines if "health=" in line and "homelab_inference_model_loaded{" not in line], [])
+
+    def test_an_origin_hands_its_measurements_to_the_exporter_as_a_readable_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory, "homelab-inference.prom")
+            previous = os.umask(0o077)  # As the origin runs.
+            try:
+                self.router.expose(target)
+            finally:
+                os.umask(previous)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+            self.assertEqual([path.name for path in Path(directory).iterdir()], [target.name])
+            self.assertIn("homelab_inference_requests_total", target.read_text())
 
     def test_http_authorization_and_discovery(self):
         with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server:

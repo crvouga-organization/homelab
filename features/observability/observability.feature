@@ -33,6 +33,15 @@ Feature: Native observability alongside Beszel
       Given the fleet names the anchor "worker-one"
       Then the gateway targets are empty
 
+    Scenario Outline: Without a gateway on the manager there is none to scrape
+      Given the workers serve inference themselves behind the gateway "<gateway>"
+      Then the gateway targets are empty
+
+      Examples:
+        | gateway           |
+        | cloudflare-worker |
+        | private           |
+
     Scenario: Only tailnet addresses bind an exporter
       Then "manager-mac-1.tail0a1b2c.ts.net" is a tailnet address
       And "100.64.0.1" is a tailnet address
@@ -208,11 +217,36 @@ Feature: Native observability alongside Beszel
     Scenario: GPU thresholds track policy
       Then the GPU alert thresholds come from policy
 
+  Rule: A worker's inference origin is measured wherever the hub runs
+    The origin listens on loopback and its credential stays on the worker, so
+    the hub cannot ask it. It writes its measurements to a file, which the
+    worker's exporter serves to the hub with everything else.
+
+    Scenario: The exporter serves the file the origin writes
+      Then the origin writes its measurements to "/var/lib/node_exporter/inference/homelab-inference.prom"
+      And the origin may write to the directory "/var/lib/node_exporter/inference"
+      And the exporter serves the files of "/var/lib/node_exporter/inference"
+      And the exporter serves the files of "/var/lib/node_exporter/textfile_collector"
+
+    Scenario: A stopped origin leaves no measurements that look current
+      Then a stopped origin removes "/var/lib/node_exporter/inference/homelab-inference.prom"
+      And the alert "homelab-inference-origin-silent" reads "homelab-inference.prom"
+
+    Scenario: A model is shown under the machine that serves it
+      Then the hub keeps the machine that these jobs report for a model:
+        | job             |
+        | node_exporter   |
+        | homelab_gateway |
+
   Rule: Inference throughput and concurrency are visible
+    Scenario: The inference panels do not blame the place of the hub
+      Then every inference panel without data says "No inference measurements in this period."
+
     Scenario: Decode speed is shown for every engine, not only llama.cpp
       Then the inference panel "Decode tokens per second" shows "homelab_inference_tokens_per_second"
-      And the inference panel "Prompt tokens per second" shows "homelab_inference_llama_prompt_tokens_per_second"
-      And the inference panel "Context use" shows "homelab_inference_llama_context_utilization"
+      And the inference panel "Generated tokens per second" shows "homelab_inference_llama_predicted_tokens_total"
+      And the inference panel "Prompt tokens per second" shows "homelab_inference_llama_prompt_tokens_total"
+      And the inference panel "Prompt tokens from cache" shows "homelab_inference_llama_cached_prompt_tokens_total"
 
     Scenario: Concurrency is shown against slot capacity
       Then the inference panel "Concurrency (requests in flight)" shows "homelab_inference_active_requests"

@@ -3,7 +3,9 @@ global:
   # A hung exporter must not hold a scrape slot: fail it and move on.
   scrape_timeout: 10s
 scrape_configs:
+  # Inference measurements name the node that serves the model: keep it.
   - job_name: node_exporter
+    honor_labels: true
     metrics_path: /metrics
     static_configs:
 {% for target in obs_targets %}
@@ -23,6 +25,7 @@ scrape_configs:
 {% endif %}
 {% if obs_gateway_targets is defined and obs_gateway_targets | length > 0 %}
   - job_name: homelab_gateway
+    honor_labels: true
     metrics_path: /prometheus
     authorization:
       type: Bearer

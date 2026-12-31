@@ -2,16 +2,20 @@
 
 ## Prometheus exposition
 
-The gateway's admin-only `GET /prometheus` (loopback) exposes numeric
+The manager's gateway and each worker's inference origin expose numeric
 counters and gauges per node and model: requests, errors, recoveries,
 pre-token retries, last latency, decode rate, health, effective slots,
-and GPU temperature, power and free VRAM from node samples. The
-VictoriaMetrics hub scrapes it when it runs on the manager. llama.cpp
+and GPU temperature, power and free VRAM from node samples. The gateway
+answers its admin-only `GET /prometheus` (loopback), which the
+VictoriaMetrics hub scrapes when it runs on the manager. An origin writes
+the same text to a file that the worker's `node_exporter` serves to the
+hub, wherever that runs. llama.cpp
 and ik_llama.cpp engines also run with `--metrics`; the worker samples
 their private Prometheus endpoint every ten seconds into
-`stats.llama` (`promptTokensPerSecond`, `predictedTokensPerSecond`,
-`contextUtilization`), with the same no-labels, bounded-response rules
-as vLLM. See [ansible/observability/README.md](../ansible/observability/README.md).
+`stats.llama` (`promptTokensTotal`, `cachedPromptTokensTotal`,
+`predictedTokensTotal`, and `promptTokensPerSecond` and
+`predictedTokensPerSecond` over the last ten seconds), with the same
+no-labels, bounded-response rules as vLLM. See [ansible/observability/README.md](../ansible/observability/README.md).
 
 ## vLLM measurements
 
