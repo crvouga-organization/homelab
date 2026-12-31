@@ -158,10 +158,7 @@ export async function workerHostChecks(
       `${name}.service`,
       '--property=UnitFileState,ActiveState,Restart',
     ]);
-    const active =
-      name === 'beszel-agent'
-        ? /^ActiveState=active$/m.test(unit.stdout)
-        : audit.services[name] === true;
+    const active = audit.services[name] === true;
     const ok =
       unit.ok &&
       active &&

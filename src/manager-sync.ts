@@ -17,7 +17,6 @@ import { matchComputers } from './tailnet-matching';
 import { maintenanceStopsRollout } from './worker-reboot';
 import { sshArgs, sshFailure } from './ssh';
 import type { FleetDefinition, MachineDefinition } from './definition';
-import { publicHubUrl } from './monitoring/beszel';
 import {
   evaluateEnvironment,
   evaluateMachineClass,
@@ -28,6 +27,8 @@ import {
 } from './machine/platform';
 import { clockOffsetCheck } from './clock';
 import type { RevisionSelection } from './revision-selection';
+import { fleet } from './fleet-config';
+import { publicDashboardUrl } from './topology';
 
 export interface WorkerDeployment extends NodeReport {
   /** The manager published the deployment and has no fresh worker result yet. */
@@ -204,7 +205,7 @@ export async function synchronizeManager(
         : []),
     ],
     // Printed for people: the stable public name, never a tailnet address.
-    dashboardUrl: publicHubUrl(),
+    dashboardUrl: publicDashboardUrl(fleet),
     nodes: [],
     candidates: tailnet.computers.filter(
       (peer) => !peer.self && !matches.get(peer.id)?.length

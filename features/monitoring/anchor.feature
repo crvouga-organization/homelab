@@ -227,3 +227,43 @@ Feature: The anchor hosts the singleton services
       When the manager hands its hub over
       Then the summary of the check is "ANCHOR_SECRETS_NOT_GRANTED"
       And the playbook "hub-handover-darwin.yml" was not run
+
+  Rule: A fleet can leave monitoring to Grafana alone
+
+    Background:
+      Given the fleet runs no Beszel
+      And the fleet publishes Grafana at "https://grafana.example.com"
+      And these commands answer:
+        | command                                                                                                 | answer                           |
+        | vault token lookup -address=https://vault.example.com -format=json                                      | succeeds                         |
+        | vault kv get -address=https://vault.example.com -mount=secret -field=TUNNEL_TOKEN beszel/tunnel         | prints never-output-tunnel-token |
+        | docker ps … --format {{.Names}}                                                                         | prints personal-beszel-hub-1\n   |
+        | systemctl cat beszel-agent.service                                                                      | succeeds                         |
+      And the playbook "hub-retire.yml" succeeds
+      And the playbook "connector.yml" succeeds
+      And the playbook "agent-retire.yml" succeeds
+
+    Scenario: The anchor retires its hub and keeps the connector Grafana needs
+      When the worker "worker-one" converges the singleton services
+      Then these playbooks were run: "hub-retire.yml, connector.yml, agent-retire.yml"
+      And the hub was retired without its connector
+      And these checks are reported:
+        | check          | status |
+        | beszel:hub     | pass   |
+        | beszel:service | pass   |
+      And no command contains "never-output"
+
+    Scenario: Another worker only loses its agent
+      Given these commands answer:
+        | command                         | answer  |
+        | docker ps … --format {{.Names}} | succeeds |
+      When the worker "worker-two" converges the singleton services
+      Then these playbooks were run: "agent-retire.yml"
+
+    Scenario: People are pointed to Grafana
+      Then the dashboard people are shown is "https://grafana.example.com"
+
+    Scenario: A fleet without an anchor cannot retire Beszel
+      Its hub, tunnel and Docker Desktop are the manager's own.
+      Given the fleet names no anchor
+      Then the fleet is refused at "$.services.monitoring.beszel"

@@ -24,7 +24,8 @@ import {
   installManagerObservability,
 } from '../monitoring/observability';
 import { handOver } from '../monitoring/handover';
-import { hostsHub } from '../topology';
+import { retireManagerAgent } from '../monitoring/retire-beszel';
+import { hostsHub, runsBeszel } from '../topology';
 import { enrollManagerMonitoring } from './fleet-sync-monitoring';
 import { installConfig, secretVia } from '../fleet-config';
 import { IDES } from '../ide';
@@ -101,7 +102,9 @@ export async function convergeManager(
       );
       checks.push(...hub);
       // The manager is always a monitored system on its own hub.
-      if (!hub.some(blocking)) {
+      if (!runsBeszel(definition))
+        checks.push(...(await retireManagerAgent(input.workspace, run)));
+      else if (!hub.some(blocking)) {
         say('Enrolling the manager in monitoring');
         checks.push(
           ...(await timed(() =>

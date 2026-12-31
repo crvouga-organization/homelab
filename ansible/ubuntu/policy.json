@@ -112,7 +112,7 @@
     "slowProbeFraction": 0.05,
     "minProbes": 60
   },
-  "alwaysOnServices": ["ssh", "tailscaled", "docker", "beszel-agent"],
+  "alwaysOnServices": ["ssh", "tailscaled", "docker"],
   "remoteAccessServices": ["ssh", "tailscaled"],
   "unattendedRecovery": {
     "kernelPanicSeconds": 10,

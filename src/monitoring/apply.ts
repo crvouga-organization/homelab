@@ -2,7 +2,7 @@ import { runAnsibleWithReceipt } from '../platform/ansible-receipt';
 import { convergeManagerHub } from './manager-hub';
 import { resolve } from 'node:path';
 import { fleet, fleetJson } from '../fleet-config';
-import { hubUrl, roleOf } from '../topology';
+import { hubUrl, roleOf, runsBeszel } from '../topology';
 import { record } from '../config';
 import { isRevision } from '../machine/state';
 import { privateHub } from './beszel';
@@ -18,7 +18,7 @@ export async function applyAgent(
 ): Promise<Check[]> {
   const request = validateRequest(value);
   const definition = fleet;
-  if (definition.services.monitoring.enabled === false) return [];
+  if (!runsBeszel(definition)) return [];
   await validateSource(request, root, run);
   const role = roleOf(definition, request.node);
   if (role === null) throw new Error('BESZEL_NOT_ENROLLED');

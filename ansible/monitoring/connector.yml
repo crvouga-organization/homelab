@@ -1,0 +1,52 @@
+---
+# The public connector of an anchor that runs Grafana without Beszel. Runtime
+# variables arrive through a private 0600 variables file, never argv.
+- name: Keep the public connector running on the anchor
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+  vars:
+    connector_token_file: /var/lib/homelab/anchor/beszel-tunnel/token
+  tasks:
+    - name: Create the connector's directory
+      ansible.builtin.file:
+        path: '{{ connector_token_file | dirname }}'
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+    # The connector runs as user 1000 of its image and reads only this file.
+    - name: Write the connector's token
+      ansible.builtin.copy:
+        dest: '{{ connector_token_file }}'
+        content: '{{ connector_token }}'
+        owner: '1000'
+        group: root
+        mode: '0600'
+      when: connector_token | default('') | length > 0
+      no_log: true
+      register: connector_token_written
+    - name: Start the pinned connector
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - '-f'
+          - '{{ playbook_dir }}/tunnel.yml'
+          - '--profile'
+          - public-endpoint
+          - up
+          - '-d'
+          - '--pull'
+          - missing
+          - cloudflared
+      environment:
+        BESZEL_TUNNEL_TOKEN_FILE: '{{ connector_token_file }}'
+      register: connector
+      changed_when: "'Started' in connector.stderr or 'Created' in connector.stderr or 'Recreated' in connector.stderr"
+    - name: Restart a connector whose token was replaced
+      ansible.builtin.command:
+        argv: [docker, restart, personal-beszel-cloudflared-1]
+      when: connector_token_written.changed | default(false)
+      changed_when: true

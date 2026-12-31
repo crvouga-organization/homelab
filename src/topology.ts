@@ -36,6 +36,23 @@ export function hostsHub(
   );
 }
 
+/** Whether this fleet runs Beszel beside Grafana. */
+export function runsBeszel(
+  definition: Pick<FleetDefinition, 'services'>
+): boolean {
+  const { enabled, beszel } = definition.services.monitoring;
+  return enabled !== false && beszel !== false;
+}
+
+/** The dashboard people are shown: Beszel's public name while it runs, else
+ * Grafana's, else none. */
+export function publicDashboardUrl(
+  definition: Pick<FleetDefinition, 'services'>
+): string | null {
+  const { publicUrl, observabilityPublicUrl } = definition.services.monitoring;
+  return runsBeszel(definition) ? publicUrl : (observabilityPublicUrl ?? null);
+}
+
 /** Private Beszel hub URL on the host of the singleton services; agents never
  * use the public name. */
 export function hubUrl(definition: FleetDefinition): string {

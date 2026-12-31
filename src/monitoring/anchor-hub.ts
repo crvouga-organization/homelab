@@ -112,21 +112,25 @@ export async function convergeAnchorHub(
  * nothing to report on a worker that never was. */
 export async function retireAnchorHub(
   root: string,
-  run: Runner
+  run: Runner,
+  { keepConnector = false }: { keepConnector?: boolean } = {}
 ): Promise<Check[]> {
   const found = await run([
     'docker',
     'ps',
     '--all',
     '--filter',
-    `name=^${HUB_CONTAINER}$`,
+    // Without Beszel a former anchor may hold the connector alone.
+    keepConnector
+      ? `name=^${HUB_CONTAINER}$`
+      : 'name=^personal-beszel-(hub|cloudflared)-1$',
     '--format',
     '{{.Names}}',
   ]);
-  if (!found.ok || found.stdout.trim() !== HUB_CONTAINER) return [];
+  if (!found.ok || !found.stdout.includes('personal-beszel-')) return [];
   const result = await runAnsible(run, 'hub-retire.yml', {
     cwd: resolve(root, 'ansible/monitoring'),
-    input: '{}',
+    input: JSON.stringify(keepConnector ? { beszel_keep_connector: true } : {}),
     timeoutMs: 180_000,
   });
   return result.ok
@@ -134,8 +138,9 @@ export async function retireAnchorHub(
         {
           id: 'beszel:hub',
           status: 'pass',
-          summary:
-            'This worker is no longer the anchor: its hub is stopped and its data kept.',
+          summary: keepConnector
+            ? 'This fleet no longer runs Beszel: its hub is stopped and its data kept.'
+            : 'This worker is no longer the anchor: its hub is stopped and its data kept.',
         },
       ]
     : failure(

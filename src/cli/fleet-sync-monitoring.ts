@@ -2,7 +2,7 @@ import pWaitFor from 'p-wait-for';
 import type { FleetNode, Runner, Check } from '../types';
 import type { FleetDefinition } from '../definition';
 import { fleet } from '../fleet-config';
-import { hubUrl, roleOf } from '../topology';
+import { hubUrl, roleOf, runsBeszel } from '../topology';
 import { discoverTailnet } from '../tailscale';
 import { fleetIdentity, hubAccess } from '../monitoring/hub-access';
 import { ensureAlerts } from '../monitoring/alerts';
@@ -29,7 +29,7 @@ export function synchronizeMonitoringWith(
     revision: string,
     run: Runner
   ): Promise<Check[]> {
-    if (definition.services.monitoring.enabled === false) return [];
+    if (!runsBeszel(definition)) return [];
     try {
       return await enrollWorker(node, definition, {
         revision,
@@ -52,7 +52,7 @@ export async function convergePulledMonitoring(
   run: Runner,
   dependencies: MonitoringDependencies = {}
 ): Promise<Check[]> {
-  if (definition.services.monitoring.enabled === false) return [];
+  if (!runsBeszel(definition)) return [];
   try {
     const hub = hubUrl(definition);
     const access = await (dependencies.access ?? hubAccess)(hub, run);

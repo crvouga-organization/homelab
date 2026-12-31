@@ -2,6 +2,9 @@
 # A worker that is no longer the anchor stops the singletons it hosted: two
 # hubs would split the public tunnel between them. The data stays on its disk,
 # set aside: named the anchor again, it restores the newest backup instead.
+#
+# The anchor of a fleet without Beszel retires its hub the same way, with
+# `beszel_keep_connector`: Grafana is published through that connector.
 - name: Stop the singleton services of a former anchor
   hosts: localhost
   connection: local
@@ -17,7 +20,7 @@
     - name: Remove the hub and its connector
       ansible.builtin.command:
         argv: [docker, rm, '--force', '{{ item }}']
-      loop: [personal-beszel-cloudflared-1, personal-beszel-hub-1]
+      loop: "{{ ['personal-beszel-hub-1'] + ([] if beszel_keep_connector | default(false) | bool else ['personal-beszel-cloudflared-1']) }}"
       register: removed
       changed_when: removed.stdout | length > 0
       failed_when: removed.rc != 0 and 'No such container' not in removed.stderr

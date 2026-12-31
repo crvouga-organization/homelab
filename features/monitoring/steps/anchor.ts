@@ -1,10 +1,10 @@
 import { expect } from 'bun:test';
 import { resolve } from 'node:path';
 import { convergeSingletons } from '../../../src/anchor';
-import type { FleetDefinition } from '../../../src/definition';
+import { parseDefinition, type FleetDefinition } from '../../../src/definition';
 import { convergeAnchorHub } from '../../../src/monitoring/anchor-hub';
 import { handOver } from '../../../src/monitoring/handover';
-import { hostsHub, hubUrl } from '../../../src/topology';
+import { hostsHub, hubUrl, publicDashboardUrl } from '../../../src/topology';
 import {
   workerPolicyName,
   workerVaultPolicy,
@@ -44,6 +44,37 @@ Given('the fleet names the anchor {string}', (world, anchor: string) => {
 
 Given('the fleet names no anchor', (world) => {
   change(world, ({ anchor: _, ...definition }) => definition);
+});
+
+Given('the fleet runs no Beszel', (world) => {
+  monitoringService(world, (service) => ({ ...service, beszel: false }));
+});
+
+Given('the fleet publishes Grafana at {string}', (world, url: string) => {
+  monitoringService(world, (service) => ({
+    ...service,
+    observabilityPublicUrl: url,
+  }));
+});
+
+Then('these playbooks were run: {string}', (world, names: string) => {
+  expect(world.playbooks.map(({ playbook }) => playbook).join(', ')).toBe(
+    names
+  );
+});
+
+Then('the hub was retired without its connector', (world) => {
+  expect(world.playbooks[0]?.variables).toEqual({
+    beszel_keep_connector: true,
+  });
+});
+
+Then('the dashboard people are shown is {string}', (world, url: string) => {
+  expect(publicDashboardUrl(world.definition!)).toBe(url);
+});
+
+Then('the fleet is refused at {string}', (world, path: string) => {
+  expect(() => parseDefinition(world.definition!)).toThrow(path);
 });
 
 Given('the fleet declares no hub backups', (world) => {

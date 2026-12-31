@@ -18,7 +18,7 @@ import { idesOf } from '../ide/definition';
 import { removeParadevHost } from '../ide/remote-mesh';
 import { removeSuperWorkspace } from '../ide/super';
 import { changeWorkers, readPins, readWorkerStates } from '../state/workers';
-import { hubUrl } from '../topology';
+import { hubUrl, runsBeszel } from '../topology';
 import { blockedBySecretsLogin, blockedCode } from '../secrets-blocked';
 import { FleetUsageError } from '../errors';
 import { fleet, secret } from '../fleet-config';
@@ -102,7 +102,9 @@ export function lifecycleServices(roster: string): NodeLifecycleServices {
         })
       ).ok,
     now: () => new Date(),
-    monitoring: async () => (await hubAccess(hubUrl(fleet))).request,
+    ...(runsBeszel(fleet)
+      ? { monitoring: async () => (await hubAccess(hubUrl(fleet))).request }
+      : {}),
     // Only a fleet that declares a tailnet control plane removes devices.
     ...(fleet.tailnet
       ? { tailnet: tailnetCleanup(fleet.tailnet, secret) }
