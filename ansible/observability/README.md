@@ -49,12 +49,15 @@ models. No prompts, code, paths, users or raw diagnostics are exported.
 ## Access and secrets
 
 Grafana is public: `grafana.ini` enables anonymous access as a read-only
-Viewer in the Main Org. and hides the login form, so anyone who reaches
-it — tailnet or the public tunnel origin — sees the dashboards without
-logging in. The optional secret `monitoring-observability-password`
-(never argv or output; written to a 0600 file on the hub host) only sets
-the built-in admin account's password; visitors need no password.
-Without it, the admin account keeps its first-run default. The gateway
+Viewer in the Main Org., so anyone who reaches it — tailnet or the public
+tunnel origin — sees the dashboards without logging in. There is no login
+screen: `/login` leads to the dashboards, through a placeholder OAuth
+provider whose sign-in address is the home page. Password sign-in is off,
+over HTTP basic auth too, so nobody is an administrator: change dashboards
+and alerts in source. The optional secret
+`monitoring-observability-password` (never argv or output; written to a
+0600 file on the hub host) only sets the unused built-in admin account's
+password when Grafana first creates its database. The gateway
 scrape uses the existing `inference-admin` secret as a Bearer
 `credentials_file`.
 

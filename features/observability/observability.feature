@@ -63,11 +63,17 @@ Feature: Native observability alongside Beszel
   Rule: Grafana is public without a login
     The hub is published through the Cloudflare tunnel, so anyone who
     reaches it sees the dashboards directly: anonymous visitors are
-    read-only Viewers and there is no login form to reach.
+    read-only Viewers and there is no login screen to reach.
 
     Scenario: Anonymous visitors may view dashboards, and no login form is shown
       Then Grafana lets anyone view dashboards without logging in
       And Grafana shows no login form
+
+    Scenario: The login address leads to the dashboards
+      Then Grafana sends visitors of its login page to "/"
+
+    Scenario: Nobody signs in to the public Grafana with a password
+      Then Grafana accepts no password
 
   Rule: The public Grafana origin is measured when declared
     Scenario: A declared public origin that answers passes

@@ -37,8 +37,7 @@ export const OPTIONAL_SECRET_NAMES = [
   'github-runners-app-key',
   // The password of the built-in admin account of the native
   // observability hub (ansible/observability). Grafana itself is public
-  // (anonymous Viewer, no login form); absent, the admin account keeps
-  // its first-run default.
+  // (anonymous Viewer) and accepts no password, so nobody signs in with it.
   'monitoring-observability-password',
   // The off-machine storage of the monitoring hub's backups
   // (services.monitoring.backups).
