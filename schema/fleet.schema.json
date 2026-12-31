@@ -464,6 +464,18 @@
       "required": ["monitoring"],
       "description": "Services configured by the manager.",
       "properties": {
+        "chat": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["node"],
+          "description": "A private chat about the fleet, on the tailnet only. It answers with a model of its worker and reads the fleet's metrics through Grafana.",
+          "properties": {
+            "node": {
+              "type": "string",
+              "description": "The worker that runs the chat. It serves a model with tools behind an inference gateway."
+            }
+          }
+        },
         "inference": {
           "type": "object",
           "properties": {

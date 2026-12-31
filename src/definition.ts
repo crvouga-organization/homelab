@@ -26,6 +26,7 @@ import {
   type IdeId,
   type T3Definition,
 } from './ide/definition';
+import { chatModels } from './chat-models';
 import { parseInference, type Inference } from './inference';
 import { parseNotify, type NotifyConfig } from './notify';
 import { UBUNTU_RELEASES, ubuntuRelease } from './platform/ubuntu-release';
@@ -203,6 +204,9 @@ export interface FleetDefinition {
   anchor?: string;
   services: {
     inference?: Inference;
+    /** The private chat, on the worker `node` beside its models. It reads
+     * the fleet's metrics and is reachable on the tailnet only. */
+    chat?: { node: string };
     monitoring: {
       enabled?: boolean;
       /** `false`: Grafana alone monitors the fleet. Converge retires the
@@ -1315,7 +1319,7 @@ function services(
   anchored: boolean
 ): FleetDefinition['services'] {
   const fields = object(value, '$.services');
-  keys(fields, ['monitoring', 'inference'], '$.services');
+  keys(fields, ['monitoring', 'inference', 'chat'], '$.services');
   const monitoring = monitoringService(fields['monitoring']);
   if (monitoring.beszel === false && !anchored)
     fail(
@@ -1323,16 +1327,42 @@ function services(
       'true or absent in a fleet without an anchor',
       false
     );
-  return {
-    monitoring,
-    ...(fields['inference'] === undefined
-      ? {}
-      : {
-          inference: block('$.services.inference', () =>
-            parseInference(fields['inference'], ids, managerId)
-          ),
-        }),
-  };
+  const inference =
+    fields['inference'] === undefined
+      ? undefined
+      : block('$.services.inference', () =>
+          parseInference(fields['inference'], ids, managerId)
+        );
+  const parsed = { monitoring, ...(inference ? { inference } : {}) };
+  return fields['chat'] === undefined
+    ? parsed
+    : { ...parsed, chat: chat(fields['chat'], parsed, managerId) };
+}
+/** The chat runs beside a worker's own inference origin, with at least one
+ * model that can call its metrics tools, and Grafana has those metrics. */
+function chat(
+  value: unknown,
+  services: FleetDefinition['services'],
+  managerId: string
+): { node: string } {
+  const path = '$.services.chat';
+  const fields = object(value, path);
+  keys(fields, ['node'], path);
+  const node = fields['node'];
+  if (services.monitoring.enabled === false)
+    return fail(path, 'absent in a fleet without monitoring', value);
+  if (
+    typeof node !== 'string' ||
+    node === managerId ||
+    !services.inference?.gateway ||
+    chatModels(services, node).length === 0
+  )
+    return fail(
+      `${path}.node`,
+      'a worker that serves a model with tools behind an inference gateway',
+      node
+    );
+  return { node };
 }
 /** A block parsed elsewhere: its own message says what it expects. */
 function block<T>(path: string, parse: () => T): T {

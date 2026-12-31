@@ -74,6 +74,11 @@ export const CHECK_OWNERS: CheckOwner[] = [
       'VictoriaMetrics, Grafana and the exporters are converged where they run, the anchor or the manager; follow the remedy, then run converge.',
   },
   {
+    pattern: 'chat:service',
+    manual:
+      'The chat is converged by its own worker: read its container logs there, then run converge.',
+  },
+  {
     pattern: 'inference:public',
     manual:
       'The public inference hostname, its DNS and the Cloudflare Worker are the operator’s: restore them, then run check --workers.',

@@ -1,3 +1,4 @@
+import { convergeChat } from './chat';
 import { allowsWorkload } from '../bootstrap/worker-workloads';
 import { convergeSingletons } from './anchor';
 import {
@@ -149,6 +150,9 @@ export async function convergeLinux(
       )),
       ...(await attempt('inference:origin', () =>
         convergeInferenceOrigin(root, node, fleet, { run })
+      )),
+      ...(await attempt('chat:service', () =>
+        convergeChat(root, node, fleet, run)
       ))
     );
   checks.push(

@@ -165,6 +165,27 @@ that. Start it with this to leave them out and to show the speed of each reply:
 DEFAULT_MODEL_METADATA='{"capabilities":{"builtin_tools":false,"usage":true}}'
 ```
 
+## Chat about your machines
+
+homelab can run a private Open WebUI beside the models of one worker, set up
+to answer questions about the fleet from Grafana's metrics:
+
+```json
+"services": { "chat": { "node": "WORKER" } }
+```
+
+The worker needs a model with `tools: true` and a declared `gateway`. After
+`homelab converge` the chat is at `https://WORKER:8445` under the worker's
+tailnet name. There is no login: whoever can reach that worker on your tailnet
+can use it and read all its conversations. It has no public address.
+
+Questions, metrics and answers stay on your machines. The chat calls the
+worker's own origin on loopback, and Grafana's MCP server with every write tool
+off, so it can read metrics and alerts and change nothing. What the model is
+told is in `ansible/chat/instructions.md`. Conversations are kept in
+`/var/lib/homelab/chat` and are not backed up. Remove `services.chat` to stop
+the chat and keep them.
+
 ## Dedicated inference machines
 
 Set `keepOneLoaded: true` on a node under `services.inference.nodes` to

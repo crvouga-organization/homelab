@@ -1,0 +1,150 @@
+---
+# The private chat on the worker services.chat names: Open WebUI in front of
+# that worker's own inference origin, with read-only metrics from Grafana.
+# The worker applies this to itself (src/chat.ts). Every setting comes from
+# here on each start; only conversations are kept.
+- name: Converge the private chat
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+  vars:
+    chat_config: /etc/homelab-chat
+    chat_data: /var/lib/homelab/chat
+    chat_api: 'http://127.0.0.1:{{ chat_port }}'
+    chat_suggestions:
+      - title: ['Is everything OK?', 'across all machines']
+        content: Is anything wrong with my machines right now?
+      - title: ['Which disk fills up,', 'and how fast?']
+        content: Which machine has the fullest disk, and how did it change over the last day?
+      - title: ['What is running hot?', 'now and today']
+        content: Which machine is the hottest now, and how hot did it get in the last 24 hours?
+  tasks:
+    - name: Check the request
+      ansible.builtin.assert:
+        that:
+          - chat_models | length > 0
+          - "chat_url is match('^https://[a-z0-9.-]+:[0-9]+$')"
+          - "chat_grafana_url is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?$')"
+          - "chat_origin_token_file is match('^/')"
+    # The credential the origin on this machine accepts, as its own playbook
+    # installed it, so the two cannot differ.
+    - name: Read this worker's origin credential
+      ansible.builtin.slurp:
+        src: '{{ chat_origin_token_file }}'
+      register: chat_origin_token
+      no_log: true
+    - name: Create the configuration directory
+      ansible.builtin.file:
+        path: '{{ chat_config }}'
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+    - name: Create the directory of the conversations
+      ansible.builtin.file:
+        path: '{{ chat_data }}'
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+    - name: Write the chat's settings
+      ansible.builtin.template:
+        src: chat.env.j2
+        dest: '{{ chat_config }}/chat.env'
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+    - name: Start the pinned chat and its metrics tools
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - '-f'
+          - '{{ playbook_dir }}/compose.yml'
+          - up
+          - '-d'
+          - '--pull'
+          - missing
+          - '--remove-orphans'
+      environment:
+        CHAT_ENV_FILE: '{{ chat_config }}/chat.env'
+        CHAT_DATA_DIR: '{{ chat_data }}'
+        CHAT_GRAFANA_URL: '{{ chat_grafana_url }}'
+        CHAT_METRICS_PORT: '{{ chat_metrics_port }}'
+      register: chat_started
+      changed_when: "'Started' in chat_started.stderr or 'Created' in chat_started.stderr or 'Recreated' in chat_started.stderr"
+    - name: Wait for the chat and its metrics tools
+      ansible.builtin.uri:
+        url: '{{ item }}'
+      loop:
+        - '{{ chat_api }}/health'
+        - 'http://127.0.0.1:{{ chat_metrics_port }}/healthz'
+      register: chat_health
+      until: chat_health is succeeded
+      retries: 60
+      delay: 2
+      when: not ansible_check_mode
+    # Open WebUI takes a model's instructions from its own store, never from
+    # its environment.
+    - name: Open the chat's only account
+      ansible.builtin.uri:
+        url: '{{ chat_api }}/api/v1/auths/signin'
+        method: POST
+        body_format: json
+        body: { email: '', password: '' }
+      register: chat_session
+      when: not ansible_check_mode
+      no_log: true
+    - name: Read the instructions the models have
+      ansible.builtin.uri:
+        url: '{{ chat_api }}/api/v1/models/model?id={{ item | urlencode }}'
+        headers:
+          Authorization: 'Bearer {{ chat_session.json.token }}'
+        status_code: [200, 401, 404]
+      loop: '{{ chat_models }}'
+      register: chat_saved
+      when: not ansible_check_mode
+      no_log: true
+    - name: Give the models their instructions and tools
+      ansible.builtin.uri:
+        url: "{{ chat_api }}/api/v1/models/{{ (item.status == 200) | ternary('model/update', 'create') }}"
+        method: POST
+        headers:
+          Authorization: 'Bearer {{ chat_session.json.token }}'
+        body_format: json
+        body: '{{ chat_model }}'
+      loop: '{{ chat_saved.results }}'
+      when:
+        - not ansible_check_mode
+        - item.status != 200 or item.json.params.system | default('') != chat_model.params.system or item.json.meta.toolIds | default([]) != chat_model.meta.toolIds
+      changed_when: true
+      no_log: true
+      vars:
+        chat_model:
+          id: '{{ item.item }}'
+          base_model_id: null
+          name: '{{ item.item }}'
+          meta:
+            capabilities: { builtin_tools: false, usage: true }
+            toolIds: ['server:mcp:homelab']
+          params:
+            system: "{{ lookup('ansible.builtin.file', 'instructions.md') }}"
+            function_calling: native
+    - name: Decide whether the chat's tailnet port is free for the route
+      ansible.builtin.import_tasks: ../monitoring/tasks/serve-route.yml
+      vars:
+        serve_cli: tailscale
+        serve_port: '{{ chat_route_port }}'
+        serve_target: '{{ chat_api }}'
+    - name: Publish the chat on its tailnet HTTPS port
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - serve
+          - --bg
+          - '--https={{ chat_route_port }}'
+          - '{{ chat_api }}'
+      when: serve_route_free
+      changed_when: true

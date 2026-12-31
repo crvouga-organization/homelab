@@ -53,6 +53,8 @@ is missing from it.
 | `ansible/inference/edge/close-tunnel.yml`                                | The tunnel of a private or a retired origin, stopped and removed                 |
 | `ansible/inference/edge/retire-muse.yml`                                 | Replace the standalone Muse service with a declared origin placement             |
 | `ansible/inference/edge/origins-retire.yml`                              | The origin and tunnel of a worker without a placement, stopped                   |
+| `ansible/chat/chat.yml`                                                  | The private chat of a fleet, beside the models of the worker that hosts it       |
+| `ansible/chat/chat-retire.yml`                                           | The chat of a worker that no longer hosts it, stopped with its data kept         |
 | `ansible/macos/manager.yml`                                              | The manager's power settings, network time and notify job, unattended            |
 | `ansible/macos/t3-policy.yml`                                            | T3's administrator policy on the manager: its own updater on                     |
 | `ansible/macos/manager-privilege.yml`                                    | The one administrator grant: sudoers, job log rotation and the T3 policy         |
