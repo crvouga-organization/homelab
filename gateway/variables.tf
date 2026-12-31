@@ -53,3 +53,14 @@ variable "vault_prefix" {
   default     = "inference"
   description = "Documents land at <prefix>/origins/<worker> and <prefix>/tunnels/<worker>, the paths fleet.json's inference-origin-token and inference-tunnel-token name."
 }
+
+variable "client_token" {
+  type        = string
+  sensitive   = true
+  default     = null
+  description = "Optional gateway bearer. Omit to allow anonymous clients."
+  validation {
+    condition     = var.client_token == null ? true : can(regex("^[!-~]{32,}$", var.client_token))
+    error_message = "Use at least 32 printable ASCII characters without spaces."
+  }
+}

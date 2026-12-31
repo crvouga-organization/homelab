@@ -87,8 +87,28 @@ these bindings.
 | `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` | Gateway's Access service credential                             |
 | `ALLOW_ANONYMOUS`                             | `true`: clients may omit the API token                          |
 
-To require a client token, add a `CLIENT_TOKEN` binding to `gateway/main.tf`
-and drop `ALLOW_ANONYMOUS`.
+To require authentication, supply a random bearer token of at least 32
+characters through `TF_VAR_client_token`. OpenTofu then sets the secret
+`CLIENT_TOKEN` binding and omits `ALLOW_ANONYMOUS`. Leaving the variable
+unset preserves anonymous access. Protect the state and keep this client
+credential separate from origin, Access and tunnel credentials.
+
+### Check a repair worker before it claims issues
+
+Run `python3 gateway/check_client.py` in the protected job that will call
+inference. Set `INFERENCE_HOST` to the trusted gateway hostname,
+`INFERENCE_MODEL` to the model ID and `INFERENCE_TOKEN` from the job's secret
+store. Keep the hostname and model independent of issue text. The check
+sends a fixed chat request and requires the expected answer. It never
+prints the bearer, response body or model output.
+
+A successful model listing alone cannot prove that generation works.
+An empty secret stops the check before any network request. For a missing
+secret, check the job's environment and reusable workflow secret scope.
+For HTTP 401, verify the client binding and update the matching secret
+from a protected file over stdin. Keep claims paused until the same job
+can generate. Run this check at activation or credential rotation to avoid
+spending generation capacity on every idle tick.
 
 The gateway compares live readiness from worker origins. Among replicas
 with room it favors healthy workers, then owned capacity. It uses comparable
