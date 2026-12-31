@@ -10,7 +10,11 @@ locals {
     { type = "secret_text", name = "ORIGIN_TOKENS", text = jsonencode({ for id, token in random_password.origin : id => token.result }) },
     { type = "secret_text", name = "ACCESS_CLIENT_ID", text = cloudflare_zero_trust_access_service_token.gateway.client_id },
     { type = "secret_text", name = "ACCESS_CLIENT_SECRET", text = cloudflare_zero_trust_access_service_token.gateway.client_secret },
-    { type = "plain_text", name = "ALLOW_ANONYMOUS", text = "true" },
+    {
+      type = var.client_token == null ? "plain_text" : "secret_text"
+      name = var.client_token == null ? "ALLOW_ANONYMOUS" : "CLIENT_TOKEN"
+      text = var.client_token == null ? "true" : var.client_token
+    },
   ]
 }
 
