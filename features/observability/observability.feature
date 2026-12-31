@@ -60,6 +60,15 @@ Feature: Native observability alongside Beszel
       When the observability hub is converged on "worker-two"
       Then the observability hub check fails with "OBSERVABILITY_NOT_ANCHOR"
 
+  Rule: Grafana is public without a login
+    The hub is published through the Cloudflare tunnel, so anyone who
+    reaches it sees the dashboards directly: anonymous visitors are
+    read-only Viewers and there is no login form to reach.
+
+    Scenario: Anonymous visitors may view dashboards, and no login form is shown
+      Then Grafana lets anyone view dashboards without logging in
+      And Grafana shows no login form
+
   Rule: The public Grafana origin is measured when declared
     Scenario: A declared public origin that answers passes
       Given the fleet names the anchor "worker-one"

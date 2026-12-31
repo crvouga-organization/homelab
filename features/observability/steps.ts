@@ -285,3 +285,32 @@ Then(
 Then('there is one check', (world) => {
   expect(world.checks).toHaveLength(1);
 });
+
+function grafanaIniSections(): Record<string, Record<string, string>> {
+  const sections: Record<string, Record<string, string>> = {};
+  let current: Record<string, string> | undefined;
+  for (const line of readFileSync(
+    resolve(root, 'ansible/observability/grafana.ini.j2'),
+    'utf8'
+  ).split('\n')) {
+    const section = line.match(/^\[([^\]]+)\]$/);
+    if (section) {
+      current = sections[section[1]!] ??= {};
+      continue;
+    }
+    const setting = line.match(/^([a-z_]+)\s*=\s*(.+)$/);
+    if (current && setting) current[setting[1]!] = setting[2]!.trim();
+  }
+  return sections;
+}
+
+Then('Grafana lets anyone view dashboards without logging in', () => {
+  const anonymous = grafanaIniSections()['auth.anonymous'];
+  expect(anonymous?.['enabled']).toBe('true');
+  expect(anonymous?.['org_role']).toBe('Viewer');
+  expect(anonymous?.['org_name']).toBe('Main Org.');
+});
+
+Then('Grafana shows no login form', () => {
+  expect(grafanaIniSections()['auth']?.['disable_login_form']).toBe('true');
+});
