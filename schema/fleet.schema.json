@@ -1542,6 +1542,22 @@
                     }
                   }
                 },
+                "github-actions-token": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "field"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]+$"
+                    },
+                    "field": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_]+$"
+                    }
+                  },
+                  "description": "Optional: a token with actions: write on this repository, for the anchor alone. It starts catch-up.yml when main has moved past the newest release. The file provider keeps it at github-actions-token."
+                },
                 "github-runners-app-key": {
                   "type": "object",
                   "additionalProperties": false,

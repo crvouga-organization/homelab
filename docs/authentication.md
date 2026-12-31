@@ -94,6 +94,7 @@ Every failure code is in [the runbooks](runbooks.md).
 | `monitoring-account-password`       | yes                          | `HOMELAB_SECRET_MONITORING_ACCOUNT_PASSWORD`       | `~/.config/homelab/secrets/monitoring-account-password`       |
 | `monitoring-tunnel-token`           | yes                          | `HOMELAB_SECRET_MONITORING_TUNNEL_TOKEN`           | `~/.config/homelab/secrets/monitoring-tunnel-token`           |
 | `github-token`                      | when its feature is declared | `HOMELAB_SECRET_GITHUB_TOKEN`                      | `~/.config/homelab/secrets/github-token`                      |
+| `github-actions-token`              | when its feature is declared | `HOMELAB_SECRET_GITHUB_ACTIONS_TOKEN`              | `~/.config/homelab/secrets/github-actions-token`              |
 | `turbo-cache`                       | when its feature is declared | `HOMELAB_SECRET_TURBO_CACHE`                       | `~/.config/homelab/secrets/turbo-cache`                       |
 | `inference-token`                   | when its feature is declared | `HOMELAB_SECRET_INFERENCE_TOKEN`                   | `~/.config/homelab/secrets/inference-token`                   |
 | `inference-admin`                   | when its feature is declared | `HOMELAB_SECRET_INFERENCE_ADMIN`                   | `~/.config/homelab/secrets/inference-admin`                   |
