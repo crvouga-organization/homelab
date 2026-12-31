@@ -20,4 +20,4 @@ These queries give one number per machine:
 - Uptime, seconds: time() - max by (node) (node_boot_time_seconds)
 - Failed services and known faults, one row each: node_systemd_unit_state{state="failed"} == 1
 
-A unit named homelab-fault@KIND.service that is failed is not a broken service. It means homelab knows of a fault of that kind on the machine: converge (an update did not apply), drives (a disk is worn or failing), gpu, hardware (heat, power or the clock battery) or services (another service failed or keeps restarting).
+A failed unit such as homelab-fault@drives.service is not a broken service. It means homelab knows of a fault on the machine, of the kind named after the @: converge (an update did not apply), drives (a disk is worn or failing), gpu, hardware (heat, power or the clock battery) or services (another service failed or keeps restarting).
