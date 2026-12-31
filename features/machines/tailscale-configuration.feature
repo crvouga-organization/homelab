@@ -27,7 +27,18 @@ Feature: A worker's Tailscale is reported by the code its play stopped on
       | TAILSCALE_UPGRADE_PENDING       | homelab converge --maintenance-reboot |
       | TAILSCALE_SOURCE_OWNER_CONFLICT | /etc/apt/sources.list.d/tailscale.list   |
 
-  Scenario Outline: A play that stopped on no code of its own, on a worker <state>, reports <code>
+  Scenario: A play stopped on a held package lock reports the lock, not a login
+    Unattended updates hold the lock while they install, and the next
+    converge goes on: the check names the lock without asking the worker
+    whether it is logged in.
+    Given the Tailscale play stops, printing "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (unattended-upgrade)"
+    When the Tailscale configuration of the worker is measured
+    Then the check fails
+    And the summary of the check is "APT_LOCK_HELD"
+    And the remedy of the check contains "unattended updates may be installing"
+    And the worker was not asked whether it is logged in
+
+Scenario Outline: A play that stopped on no code of its own, on a worker <state>, reports <code>
     The login assertion hides its output, so the worker is asked instead.
     Given the Tailscale play stops, printing "FAILED! censored: the output has been hidden"
     And the worker is <state> on the tailnet

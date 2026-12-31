@@ -88,7 +88,7 @@
     state: absent
     purge: true
     autoremove: false
-    lock_timeout: '{{ aptLockTimeoutSeconds }}'
+    lock_timeout: '{{ apt_lock_timeout_seconds | default(aptLockTimeoutSeconds) }}'
   when: headless_present | length > 0
 - name: Simulate removing what nothing needs
   ansible.builtin.command:
@@ -131,5 +131,5 @@
   ansible.builtin.apt:
     autoremove: true
     purge: true
-    lock_timeout: '{{ aptLockTimeoutSeconds }}'
+    lock_timeout: '{{ apt_lock_timeout_seconds | default(aptLockTimeoutSeconds) }}'
   when: orphans_simulated.stdout_lines | select('match', '^(Remv|Purg) ') | list | length > 0

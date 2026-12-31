@@ -114,7 +114,7 @@
         state: absent
         purge: true
         autoremove: false
-        lock_timeout: '{{ aptLockTimeoutSeconds }}'
+        lock_timeout: '{{ apt_lock_timeout_seconds | default(aptLockTimeoutSeconds) }}'
     - name: Create the user unit directory
       ansible.builtin.file:
         path: '{{ development_home }}/.config/systemd/user'

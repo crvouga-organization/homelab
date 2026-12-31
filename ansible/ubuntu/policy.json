@@ -93,6 +93,7 @@
     "keySha256": "3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39"
   },
   "aptLockTimeoutSeconds": 120,
+  "aptLockLongTimeoutSeconds": 600,
   "minimumFreeInodes": 10000,
   "t3RestartMaxDeferralHours": 24,
   "t3Service": {

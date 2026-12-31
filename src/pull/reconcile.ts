@@ -658,6 +658,7 @@ async function runLocalConverge(
       options.node,
       manifest.revision,
       manifest.restartBusy ? 'restart-busy' : 'keep-turns',
+      'pull',
     ],
     {
       cwd: checkout,

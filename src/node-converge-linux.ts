@@ -44,6 +44,7 @@ import { upsHost, upsShared } from './ups';
 import { featuresCheck, presentParts, workerFeatures } from './worker-features';
 import { headlessCheck } from './platform/headless';
 import { toolchainChecks } from './toolchain-checks';
+import policy from '../ansible/ubuntu/policy.json';
 import { userInfo } from 'node:os';
 import { resolve } from 'node:path';
 import { auditUbuntu } from './platform/ubuntu-audit';
@@ -67,10 +68,12 @@ export async function convergeLinux(
     revision: string;
     restartBusy?: boolean;
     clientSettings?: string;
+    /** The pull agent, not a person waiting on the result. */
+    pull?: boolean;
   },
   run: Runner
 ): Promise<Check[]> {
-  const { node } = target;
+  const { node, pull } = target;
   const restartBusy = target.restartBusy === true;
   const audit = await auditUbuntu(run);
   if (!audit.supported || !audit.passwordlessSudo)
@@ -90,7 +93,7 @@ export async function convergeLinux(
   const checks: Check[] = [];
   checks.push(
     ...(await attempt('tailscale:configuration', async () => [
-      await applyTailscale(root, node, run),
+      await applyTailscale(root, node, run, pull),
     ]))
   );
   const features = workerFeatures(fleet, node);
@@ -125,7 +128,7 @@ export async function convergeLinux(
       ];
   }
   const before = await presentParts(run, userInfo().username, features);
-  const { baseline, verified } = await baselineStep(root, run, node);
+  const { baseline, verified } = await baselineStep(root, run, node, pull);
   checks.push(...baseline, ...verified);
   checks.push(
     featuresCheck(
@@ -190,7 +193,8 @@ export async function convergeLinux(
 async function baselineStep(
   root: string,
   run: Runner,
-  node: string
+  node: string,
+  pull?: boolean
 ): Promise<{ baseline: Check[]; verified: Check[] }> {
   const { machine } = await detectMachineClass(run);
   const measure = async () => [
@@ -209,14 +213,14 @@ async function baselineStep(
   let cached = false;
   let baseline = await attempt('ubuntu:baseline', async () => {
     await stableWorkspace(root);
-    const applied = await applyBaseline(root, run, false, node);
+    const applied = await applyBaseline(root, run, false, node, pull);
     cached = applied.cached;
     return applied.checks;
   });
   let verified = await measure();
   if (cached && verified.some((check) => check.status === 'fail')) {
     baseline = await attempt('ubuntu:baseline', async () => {
-      return (await applyBaseline(root, run, true, node)).checks;
+      return (await applyBaseline(root, run, true, node, pull)).checks;
     });
     verified = await measure();
   }
@@ -227,7 +231,8 @@ async function applyBaseline(
   root: string,
   run: Runner,
   force: boolean,
-  node: string
+  node: string,
+  pull?: boolean
 ): Promise<{ cached: boolean; checks: Check[] }> {
   const user = userInfo();
   const features = workerFeatures(fleet, node);
@@ -241,6 +246,12 @@ async function applyBaseline(
     {
       cwd: ubuntu,
       input: JSON.stringify({
+        // A push waits for the result, so it waits out unattended updates
+        // holding the package lock; the pull retries in two minutes and
+        // keeps the short wait.
+        apt_lock_timeout_seconds: pull
+          ? policy.aptLockTimeoutSeconds
+          : policy.aptLockLongTimeoutSeconds,
         development_source: stablePath(root),
         development_user: user.username,
         development_uid: user.uid,
@@ -289,7 +300,8 @@ async function applyBaseline(
 async function applyTailscale(
   root: string,
   node: string,
-  run: Runner
+  run: Runner,
+  pull?: boolean
 ): Promise<Check> {
   const ubuntu = resolve(root, 'ansible/ubuntu');
   const running = async () => {
@@ -307,6 +319,9 @@ async function applyTailscale(
       cwd: ubuntu,
       timeoutMs: 300_000,
       input: JSON.stringify({
+        apt_lock_timeout_seconds: pull
+          ? policy.aptLockTimeoutSeconds
+          : policy.aptLockLongTimeoutSeconds,
         tailnet_hostname: node,
         tailnet_login_server: loginServer(fleet.tailnet) ?? '',
       }),

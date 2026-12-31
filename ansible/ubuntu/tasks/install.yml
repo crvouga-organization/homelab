@@ -29,7 +29,7 @@
   ansible.builtin.apt:
     name: '{{ item }}={{ install_pins[item] }}'
     state: present
-    lock_timeout: '{{ aptLockTimeoutSeconds }}'
+    lock_timeout: '{{ apt_lock_timeout_seconds | default(aptLockTimeoutSeconds) }}'
     allow_downgrade: false
     allow_unauthenticated: false
     fail_on_autoremove: true

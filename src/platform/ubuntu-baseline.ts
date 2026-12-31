@@ -2,6 +2,7 @@ import policy from '../../ansible/ubuntu/policy.json';
 import type { Check, CommandOptions, Runner } from '../types';
 import type { WorkerFeatures } from '../worker-features';
 import { runAnsibleWithReceipt, type Receipt } from './ansible-receipt';
+import { aptLockHeld, APT_LOCK_HELD_REMEDY } from './apt-lock';
 
 /** The name of the receipt a worker's baseline leaves. */
 export const BASELINE_RECEIPT = 'ubuntu-baseline';
@@ -22,13 +23,16 @@ export async function ubuntuBaseline(
     { ...options, timeoutMs: 30 * 60_000 },
     receipt
   );
+  const held = !result.ok && aptLockHeld(result.stdout, result.stderr);
   const summary = result.ok
     ? result.cached
       ? 'Ubuntu baseline unchanged since its last successful apply and its services are active (re-applied in full at least daily).'
       : 'Ubuntu baseline tasks completed, including always-on service recovery; effective boot/session policies require separate verification.'
     : result.reason === 'timeout'
       ? 'UBUNTU_BASELINE_TIMEOUT'
-      : 'UBUNTU_BASELINE_INCOMPLETE';
+      : held
+        ? 'APT_LOCK_HELD'
+        : 'UBUNTU_BASELINE_INCOMPLETE';
   return {
     cached: result.cached,
     checks: [
@@ -42,6 +46,14 @@ export async function ubuntuBaseline(
               remedy: {
                 action:
                   'The Ubuntu baseline reached its bounded installation deadline. Check snapshot connectivity and package-manager activity, then run homelab converge.',
+                command: 'homelab converge',
+              },
+            }
+          : {}),
+        ...(held
+          ? {
+              remedy: {
+                action: APT_LOCK_HELD_REMEDY,
                 command: 'homelab converge',
               },
             }

@@ -15,19 +15,23 @@ export function requested(argv: string[]): {
   node: string;
   revision: string;
   restartBusy: boolean;
+  /** The pull agent, not a person waiting on the result. */
+  pull: boolean;
 } {
-  const [node, revision, t3Restart = 'restart-busy'] = argv;
+  const [node, revision, t3Restart = 'restart-busy', origin = 'push'] = argv;
   if (
     !node ||
     !/^[a-z][a-z0-9-]{0,62}$/.test(node) ||
     !isRevision(revision) ||
-    !(T3_RESTART_MODES as readonly string[]).includes(t3Restart)
+    !(T3_RESTART_MODES as readonly string[]).includes(t3Restart) ||
+    !['push', 'pull'].includes(origin)
   )
     throw new Error();
   return {
     node: currentId(fleet, node),
     revision,
     restartBusy: t3Restart === 'restart-busy',
+    pull: origin === 'pull',
   };
 }
 
@@ -36,7 +40,9 @@ export function requested(argv: string[]): {
  * prints child output. Workers are Linux.
  */
 async function main(): Promise<Check[]> {
-  const { node, revision, restartBusy } = requested(process.argv.slice(2));
+  const { node, revision, restartBusy, pull } = requested(
+    process.argv.slice(2)
+  );
   const root = process.cwd();
   const head = await runCommand(['git', 'rev-parse', 'HEAD']);
   if (!head.ok || head.stdout.trim() !== revision) throw new Error();
@@ -54,6 +60,7 @@ async function main(): Promise<Check[]> {
         node,
         revision,
         restartBusy,
+        pull,
         ...(encoded
           ? { clientSettings: Buffer.from(encoded, 'base64').toString('utf8') }
           : {}),
