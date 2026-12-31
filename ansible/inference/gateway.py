@@ -1,9 +1,11 @@
 """Loopback OpenAI chat gateway. Only the manager has access to fleet SSH."""
 from collections import defaultdict
 from contextlib import closing, contextmanager
+from functools import partial
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -192,38 +194,24 @@ class Router:
         counts; gauges are the last sampled values of ``snapshot()``.
         """
         snap = self.snapshot()
-        lines = []
+        families = {}
 
-        def gauge(name, help_text, labels, value):
-            if value is None:
-                return
+        def sample(kind, name, help_text, labels, value):
             try:
                 number = float(value)
             except (TypeError, ValueError):
                 return
-            if number != number or number in (float("inf"), float("-inf")):
-                return
-            label = ",".join(f'{key}="{str(val).replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"'
-                               for key, val in labels.items())
-            lines.append(f"# HELP {name} {help_text}")
-            lines.append(f"# TYPE {name} gauge")
-            lines.append(f"{name}{{{label}}} {number:g}")
-
-        def counter(name, help_text, labels, value):
-            if value is None:
-                return
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
-                return
-            if number != number or number in (float("inf"), float("-inf")):
+            if not math.isfinite(number):
                 return
             label = ",".join(f'{key}="{str(val).replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"'
                              for key, val in labels.items())
-            lines.append(f"# HELP {name} {help_text}")
-            lines.append(f"# TYPE {name} counter")
-            lines.append(f"{name}{{{label}}} {number:g}")
+            # Every digit counts: a rate is the difference of two large totals.
+            number = int(number) if number.is_integer() else number
+            # One header per family: node_exporter refuses a file that repeats it.
+            family = families.setdefault(name, [f"# HELP {name} {help_text}", f"# TYPE {name} {kind}"])
+            family.append(f"{name}{{{label}}} {number}" if label else f"{name} {number}")
 
+        gauge, counter = partial(sample, "gauge"), partial(sample, "counter")
         gauge("homelab_inference_queue", "Gateway requests waiting for a slot.", {}, snap.get("queue"))
         counter("homelab_inference_rejected", "Gateway requests rejected for queue capacity.", {}, snap.get("rejected"))
         for node, state in snap.get("nodes", {}).items():
@@ -240,9 +228,11 @@ class Router:
                 gauge("homelab_inference_vram_free_mib", "Free VRAM from the node sample.",
                       {"node": node}, hardware["vramFreeMiB"])
             for model, mstate in state.get("models", {}).items():
-                labels = {"node": node, "model": model, "health": str(mstate.get("health", "unknown"))}
-                gauge("homelab_inference_model_loaded", "Model is loaded on the node.", labels,
-                      1 if mstate.get("loaded") else 0)
+                labels = {"node": node, "model": model}
+                # Health changes with load. On a counter it would start a new
+                # series each time, and lose what was counted in between.
+                gauge("homelab_inference_model_loaded", "Model is loaded on the node.",
+                      {**labels, "health": str(mstate.get("health", "unknown"))}, 1 if mstate.get("loaded") else 0)
                 gauge("homelab_inference_effective_slots", "Slots available for the model.", labels,
                       mstate.get("effectiveSlots"))
                 gauge("homelab_inference_active_requests", "Requests in flight for the model.", labels,
@@ -260,18 +250,24 @@ class Router:
                 gauge("homelab_inference_tokens_per_second", "Last measured decode rate for the model.", labels,
                       mstate.get("tokensPerSecond"))
                 native = (mstate.get("stats") or {}).get("llama") or {}
-                if native:
-                    gauge("homelab_inference_llama_prompt_tokens_per_second",
-                          "Prompt tokens per second over the last sample window.", labels,
-                          native.get("promptTokensPerSecond"))
-                    gauge("homelab_inference_llama_predicted_tokens_per_second",
-                          "Predicted tokens per second over the last sample window.", labels,
-                          native.get("predictedTokensPerSecond"))
-                    gauge("homelab_inference_llama_context_utilization",
-                          "Fraction of the model context in use.", labels, native.get("contextUtilization"))
-        return "\n".join(lines) + "\n"
+                counter("homelab_inference_llama_prompt_tokens_total", "Prompt tokens processed since the model was loaded.",
+                        labels, native.get("promptTokensTotal"))
+                counter("homelab_inference_llama_cached_prompt_tokens_total",
+                        "Prompt tokens reused from the cache since the model was loaded.",
+                        labels, native.get("cachedPromptTokensTotal"))
+                counter("homelab_inference_llama_predicted_tokens_total",
+                        "Tokens generated since the model was loaded.", labels, native.get("predictedTokensTotal"))
+        return "".join(line + "\n" for family in families.values() for line in family)
 
-    def monitor(self, config=ROOT / "config.json"):
+    def expose(self, path):
+        """Hand the exposition to the machine's node_exporter, which runs as
+        another user and reads every *.prom file of the directory."""
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(self.prometheus())
+        tmp.chmod(0o644)
+        tmp.replace(path)
+
+    def monitor(self, config=ROOT / "config.json", exposition=None):
         for session in self.sessions.values():
             threading.Thread(target=session.monitor, daemon=True).start()
         while True:
@@ -286,6 +282,11 @@ class Router:
                 tmp.replace(ROOT / "metrics.json")
             except OSError:
                 pass
+            if exposition:
+                try:
+                    self.expose(exposition)
+                except OSError:
+                    pass  # Its age tells the hub (homelab-inference-origin-silent).
             time.sleep(10)
 
     def recovery_capacity(self, key, *, switch=True):

@@ -9,6 +9,10 @@ import control
 from gateway import Failure, Handler, Router, Server
 
 
+# Where the worker's node_exporter looks (ansible/observability/agent.yml).
+EXPOSITION = Path("/var/lib/node_exporter/inference/homelab-inference.prom")
+
+
 class OriginServer(Server):
     # ThreadingHTTPServer normally abandons requests when the listener exits.
     # Keep the session reader and engine alive until the last handler returns.
@@ -92,7 +96,7 @@ def main():
         runtime = control.restore(placement, catalog)
         server.router = Router(dict(nodes={node: placement}, catalog=catalog))
         control.serve(control.Control(server.router, node, runtime))
-        threading.Thread(target=server.router.monitor, args=(root / "edge-origin.json",), daemon=True).start()
+        threading.Thread(target=server.router.monitor, args=(root / "edge-origin.json", EXPOSITION), daemon=True).start()
         signal.signal(signal.SIGTERM, server.stop)
         server.serve_forever()
 

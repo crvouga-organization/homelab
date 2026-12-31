@@ -191,6 +191,14 @@
       when: edge_origin_token | default('') | length > 0
       register: edge_origin_credential
       no_log: true
+    # The origin writes its measurements here, and the worker's node_exporter
+    # serves them to the hub (ansible/observability/agent.yml).
+    - name: Create the directory of the origin's measurements
+      ansible.builtin.file:
+        path: /var/lib/node_exporter/inference
+        owner: '{{ edge_user }}'
+        mode: '0755'
+        state: directory
     - name: Declare the inference origin service
       become: true
       become_user: '{{ edge_user }}'

@@ -60,6 +60,19 @@ Given(
 );
 
 Given(
+  'the workers serve inference themselves behind the gateway {string}',
+  (world, gateway: string) => {
+    world.definition = {
+      ...need(world),
+      services: {
+        ...need(world).services,
+        inference: { gateway, catalog: {}, nodes: {} },
+      },
+    } as FleetDefinition;
+  }
+);
+
+Given(
   'the fleet declares the observability public URL {string}',
   (world, url: string) => {
     world.definition = {
@@ -535,25 +548,92 @@ Then(
   }
 );
 
+interface InferencePanel {
+  title: string;
+  targets: { expr: string }[];
+  fieldConfig: { defaults: { noValue?: string } };
+}
+
+function inferencePanels(): InferencePanel[] {
+  const { panels } = JSON.parse(
+    provisioned('dashboards/homelab-fleet.json')
+  ) as { panels: { title: string; panels?: InferencePanel[] }[] };
+  return panels.find(({ title }) => title === 'Inference')?.panels ?? [];
+}
+
 Then(
   'the inference panel {string} shows {string}',
   (_world, title: string, metric: string) => {
-    const { panels } = JSON.parse(
-      provisioned('dashboards/homelab-fleet.json')
-    ) as {
-      panels: {
-        title: string;
-        panels?: { title: string; targets: { expr: string }[] }[];
-      }[];
-    };
-    const row = panels.find((candidate) =>
-      candidate.title.startsWith('Inference gateway')
-    );
-    const found = row?.panels?.find((candidate) => candidate.title === title);
+    const found = inferencePanels().find((panel) => panel.title === title);
     expect(found, `no inference panel titled ${title}`).toBeDefined();
     expect(found?.targets.map((target) => target.expr).join('\n')).toContain(
       metric
     );
+  }
+);
+
+Then(
+  'every inference panel without data says {string}',
+  (_world, text: string) => {
+    const said = inferencePanels().map(
+      (panel) => panel.fieldConfig.defaults.noValue
+    );
+    expect(said.length).toBeGreaterThan(0);
+    expect(new Set(said)).toEqual(new Set([text]));
+  }
+);
+
+const inferenceSource = (path: string): string =>
+  readFileSync(resolve(root, 'ansible/inference', path), 'utf8');
+
+Then(
+  'the origin writes its measurements to {string}',
+  (_world, path: string) => {
+    expect(inferenceSource('origin.py')).toContain(
+      `EXPOSITION = Path("${path}")`
+    );
+  }
+);
+
+Then(
+  'the origin may write to the directory {string}',
+  (_world, path: string) => {
+    const [play] = Bun.YAML.parse(inferenceSource('edge/origins.yml')) as [
+      { tasks: Record<string, Record<string, string> | undefined>[] },
+    ];
+    const directory = play.tasks
+      .map((task) => task['ansible.builtin.file'])
+      .find((file) => file?.['path'] === path);
+    expect(directory).toEqual({
+      path,
+      owner: '{{ edge_user }}',
+      mode: '0755',
+      state: 'directory',
+    });
+  }
+);
+
+Then('the exporter serves the files of {string}', (_world, path: string) => {
+  const pattern = observabilityPlaybook('agent.yml').match(
+    /--collector\.textfile\.directory=(\S+)/
+  )?.[1];
+  expect(new Bun.Glob(pattern ?? '').match(path)).toBe(true);
+});
+
+Then('a stopped origin removes {string}', (_world, path: string) => {
+  expect(inferenceSource('edge/origin.service.j2').split('\n')).toContain(
+    `ExecStopPost=-/usr/bin/rm -f ${path}`
+  );
+});
+
+Then(
+  'the hub keeps the machine that these jobs report for a model:',
+  (_world, table: DataTable) => {
+    const jobs = observabilityPlaybook('scrape.yml.j2').split('- job_name: ');
+    for (const { job } of table.hashes())
+      expect(jobs.find((text) => text.startsWith(`${job}\n`))).toContain(
+        'honor_labels: true'
+      );
   }
 );
 

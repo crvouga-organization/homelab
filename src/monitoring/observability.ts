@@ -71,12 +71,15 @@ export function observabilityGpuTargets(
   );
 }
 
-/** The gateway's /prometheus is loopback-only on the manager, so only a hub
- * on the manager (a fleet without an anchor) can scrape it. */
+/** The manager's gateway answers /prometheus on loopback only, so only a hub
+ * on the manager (a fleet without an anchor) can scrape it. Where workers run
+ * origins there is no such gateway: each origin's measurements come with the
+ * worker's node_exporter. */
 export function observabilityGatewayTargets(
   definition: FleetDefinition
 ): ObservabilityTarget[] {
-  return definition.anchor === undefined && definition.services.inference
+  const { inference } = definition.services;
+  return definition.anchor === undefined && inference && !inference.gateway
     ? [{ node: definition.manager.id, address: '127.0.0.1' }]
     : [];
 }

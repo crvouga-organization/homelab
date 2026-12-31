@@ -38,14 +38,18 @@ Extracted archives are never extracted with the archive's ownership.
 - `node_exporter`: CPU, memory, disk, network, and the state of a few
   systemd services, among them `homelab-fault@*`, the faults homelab finds.
 - `nvidia_gpu_exporter`: GPU temperature, power, VRAM, clocks, throttle.
-- The inference gateway `GET /prometheus` (admin token, loopback): per
-  node/model request and error counters, last latency and decode rate,
-  health, slots, and GPU temperature/power/VRAM from node samples. Only
-  when the hub is on the manager, which owns the gateway loopback.
+- Inference: per node/model request and error counters, last latency and
+  decode rate, health, slots, and GPU temperature/power/VRAM from node
+  samples. Where workers run their own origins (`services.inference.gateway`
+  is set), each origin writes them every 10 seconds to
+  `/var/lib/node_exporter/inference/homelab-inference.prom`, and the worker's
+  `node_exporter` serves that file with everything else. This needs no port
+  and no credential on the hub, so it works wherever the hub runs. Without
+  origins the manager is the gateway, and the hub scrapes its
+  `GET /prometheus` (admin token, loopback), only when it runs there too.
 - `llama-server` `--metrics` and `ik_llama.cpp` `--metrics`, sampled by
   `Engine` over the private engine socket and surfaced as `stats.llama`
-  (prompt/predicted tokens per second, context utilisation). vLLM
-  scraping is unchanged.
+  (prompt, cached prompt and predicted tokens). vLLM scraping is unchanged.
 
 Metrics are numeric only, with labels bounded to declared nodes and
 models. No prompts, code, paths, users or raw diagnostics are exported.
@@ -79,18 +83,18 @@ they send nothing. `grafana/provisioning/` is the only
 source of truth; rebuilding the hub host restores everything except
 retained series.
 
-The hub on an anchor cannot reach the gateway, so the inference row, in a
-closed row, says that nothing is collected and the gateway rules stay
-quiet. GPU panels and rules read `nvidia_gpu_exporter`. Grafana opens in
+The inference row is closed until you open it. Its panels are empty in a
+fleet without inference, and in one whose manager is the gateway while the
+hub runs on an anchor, which cannot reach it. GPU panels and rules read `nvidia_gpu_exporter`. Grafana opens in
 its light theme, without the bundled plugin that advertises Grafana Cloud's
 Assistant.
 
-The inference row shows what the gateway exports: decode tokens per
-second for every engine (last measured, plus llama.cpp's windowed
-predicted and prompt rates and context use), concurrency as requests in
+The inference row shows decode tokens per second for every engine (last
+measured, plus the tokens llama.cpp generated and read, and the share of the
+prompt it had cached), concurrency as requests in
 flight against effective slot use, last request latency, the queue waiting
 for a slot, error ratio and recoveries per second. Alerts fire on the
-gateway scrape going down, a queue backlog and a model held at full slot
+gateway scrape going down, an origin that stopped reporting, a queue backlog and a model held at full slot
 use, beside the existing gateway-error rule.
 
 ## Retire Beszel
