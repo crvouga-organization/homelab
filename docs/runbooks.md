@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 656 codes; 161 need a person.
+There are 657 codes; 161 need a person.
 
 ## Bootstrap of a new or returning worker
 
