@@ -31,6 +31,8 @@ admin_user = {{ obs_grafana_admin_user }}
 {% if obs_grafana_admin_password | default('') | length > 0 %}
 admin_password = {{ obs_grafana_admin_password }}
 {% endif %}
+[dashboards]
+default_home_dashboard_path = {{ obs_grafana_provisioning }}/dashboards/homelab-fleet.json
 [users]
 allow_sign_up = false
 default_theme = light

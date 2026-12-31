@@ -93,8 +93,38 @@ Feature: Native observability alongside Beszel
     Scenario: GPU alerts and panels read what the GPU exporter reports
       Then the alert "homelab-gpu-hot" reads "nvidia_smi_temperature_gpu"
       And the alert "homelab-gpu-failing" reads "nvidia_smi_temperature_gpu"
-      And the panel "GPU temperature C" reads "nvidia_smi_temperature_gpu"
-      And the panel "GPU power and free VRAM" reads "nvidia_smi_power_draw_watts"
+      And the panel "Temperature" reads "nvidia_smi_temperature_gpu"
+      And the panel "GPU power" reads "nvidia_smi_power_draw_watts"
+
+    Scenario: Grafana alerts on everything the Beszel hub alerts on
+      Then these alerts watch what each Beszel alert watches:
+        | Beszel        | alert             | for |
+        | Status        | homelab-node-down | 10m |
+        | Temperature   | homelab-hot       | 2m  |
+        | Disk          | homelab-disk-full | 10m |
+        | Memory        | homelab-memory    | 10m |
+        | LoadAvg15     | homelab-load      | 15m |
+        | SystemdFailed | homelab-fault     | 0s  |
+
+  Rule: One overview shows the whole fleet
+    Scenario: The home page is the fleet overview
+      Then Grafana opens on the dashboard "homelab-fleet"
+      And its first panel is a table with these columns:
+        | column  |
+        | Machine |
+        | Status  |
+        | CPU     |
+        | Memory  |
+        | Disk    |
+        | Temp    |
+        | GPU     |
+        | Load    |
+        | Faults  |
+        | Uptime  |
+
+    Scenario: The faults homelab finds reach Grafana
+      Then the exporter reports the state of "homelab-fault@drives.service"
+      And the exporter does not report the state of "cron.service"
 
   Rule: The public Grafana origin is measured when declared
     Scenario: A declared public origin that answers passes

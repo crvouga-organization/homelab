@@ -88,7 +88,7 @@
           Type=simple
           User=node-exporter
           Group=node-exporter
-          ExecStart=/usr/local/bin/node_exporter --web.listen-address={{ obs_bind_address }}:{{ obs_policy.nodePort }} --collector.textfile.directory=/var/lib/node_exporter/textfile_collector --no-collector.systemd
+          ExecStart=/usr/local/bin/node_exporter --web.listen-address={{ obs_bind_address }}:{{ obs_policy.nodePort }} --collector.textfile.directory=/var/lib/node_exporter/textfile_collector --collector.systemd --collector.systemd.unit-include=^(ssh|tailscaled|docker|t3code-desktop|personal-fleet-sync|personal-t3-stability|homelab-fault@.+|grafana|victoriametrics)\\.service$$
           Restart=always
           RestartSec=10
           TimeoutStopSec=20

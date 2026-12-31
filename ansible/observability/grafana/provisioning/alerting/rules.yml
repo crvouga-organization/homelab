@@ -24,11 +24,11 @@ groups:
             relativeTimeRange:
               from: 300
               to: 0
-        for: 5m
+        for: 10m
         labels:
           severity: warning
         annotations:
-          summary: 'Node exporter {{ $labels.node }} has not answered for 5 minutes.'
+          summary: 'Node exporter {{ $labels.node }} has not answered for 10 minutes.'
       - uid: homelab-gpu-hot
         title: GPU at longevity warning temperature
         condition: A
@@ -92,3 +92,108 @@ groups:
           severity: warning
         annotations:
           summary: 'The inference gateway is recording errors for {{ $labels.node }} / {{ $labels.model }}.'
+      - uid: homelab-hot
+        title: Machine running hot
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: 'max by (node) (node_hwmon_temp_celsius) > bool 78'
+              interval: 30s
+              instant: true
+              range: false
+              refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+        noDataState: OK
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A sensor of {{ $labels.node }} is above 78 C.'
+      - uid: homelab-disk-full
+        title: Disk filling up
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: 'max by (node) (100 - 100 * node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay|squashfs|vfat|efivarfs",mountpoint!~"/System/.*|/Volumes/Recovery|/boot"} / node_filesystem_size_bytes) > bool 75'
+              interval: 30s
+              instant: true
+              range: false
+              refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+        noDataState: OK
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A file system of {{ $labels.node }} is more than 75% full.'
+      - uid: homelab-memory
+        title: Memory nearly full
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: '(max by (node) (100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) or max by (node) (100 * (node_memory_internal_bytes - node_memory_purgeable_bytes + node_memory_wired_bytes + node_memory_compressed_bytes) / node_memory_total_bytes)) > bool 90'
+              interval: 30s
+              instant: true
+              range: false
+              refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+        noDataState: OK
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.node }} uses more than 90% of its memory.'
+      - uid: homelab-load
+        title: Load above what the machine can take
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: '(max by (node) (node_load15) / count by (node) (node_cpu_seconds_total{mode="idle"})) > bool 0.75'
+              interval: 30s
+              instant: true
+              range: false
+              refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+        noDataState: OK
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The load of {{ $labels.node }} is above 0.75 per CPU thread.'
+      - uid: homelab-fault
+        title: Failed service or known fault
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: 'max by (node, name) (node_systemd_unit_state{state="failed"}) > bool 0'
+              interval: 30s
+              instant: true
+              range: false
+              refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+        noDataState: OK
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.name }} failed on {{ $labels.node }}.'

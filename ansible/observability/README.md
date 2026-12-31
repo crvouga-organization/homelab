@@ -32,7 +32,8 @@ resource caps, alert thresholds: GPU warn 80 °C, fail 85 °C).
 
 ## What is scraped
 
-- `node_exporter`: CPU, memory, disk, network, systemd and cgroups.
+- `node_exporter`: CPU, memory, disk, network, and the state of a few
+  systemd services, among them `homelab-fault@*`, the faults homelab finds.
 - `nvidia_gpu_exporter`: GPU temperature, power, VRAM, clocks, throttle.
 - The inference gateway `GET /prometheus` (admin token, loopback): per
   node/model request and error counters, last latency and decode rate,
@@ -64,13 +65,16 @@ scrape uses the existing `inference-admin` secret as a Bearer
 ## Dashboards and alerts
 
 Provisioned from source, never clicked into: the datasource, the
-`Homelab fleet` dashboard, and Grafana Alerting rules (node down,
-GPU at 80/85 °C, gateway errors). `grafana/provisioning/` is the only
+`Homelab fleet` dashboard, which is the home page, and Grafana Alerting
+rules: everything Beszel alerts on, at its thresholds (machine down,
+temperature, disk, memory, load, failed services), GPU at 80/85 °C and
+gateway errors. The rules show in Grafana; no contact point is set, so
+they send nothing. `grafana/provisioning/` is the only
 source of truth; rebuilding the hub host restores everything except
 retained series.
 
 The hub on an anchor cannot reach the gateway, so the three inference
-panels say that nothing is collected and the gateway error rule stays
+panels, in a closed row, say that nothing is collected and the gateway error rule stays
 quiet. GPU panels and rules read `nvidia_gpu_exporter`. Grafana opens in
 its light theme, without the bundled plugin that advertises Grafana Cloud's
 Assistant.

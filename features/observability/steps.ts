@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import beszelPolicy from '../../ansible/monitoring/policy.json';
 import { loadDefinition, type FleetDefinition } from '../../src/definition';
 import {
   convergeObservabilityAgent,
@@ -339,6 +340,7 @@ Then('Grafana does not load the plugin {string}', (_world, plugin: string) => {
 
 interface AlertRule {
   uid: string;
+  for: string;
   data: { model: { expr: string; instant?: unknown; range?: unknown } }[];
 }
 
@@ -383,6 +385,81 @@ Then(
       provisioned('dashboards/homelab-fleet.json')
     ) as { panels: { title: string; targets: { expr: string }[] }[] };
     const panel = panels.find((candidate) => candidate.title === title);
-    expect(panel?.targets.map((target) => target.expr)).toContain(metric);
+    expect(panel?.targets.map((target) => target.expr).join('\n')).toContain(
+      metric
+    );
+  }
+);
+
+Then(
+  'these alerts watch what each Beszel alert watches:',
+  (_world, table: DataTable) => {
+    const rows = table.hashes();
+    expect(rows.map((row) => row['Beszel']!)).toEqual(
+      Object.keys(beszelPolicy.alerts)
+    );
+    for (const row of rows) {
+      const rule = alertRules().find(({ uid }) => uid === row['alert']);
+      expect(rule?.for).toBe(row['for']!);
+      const declared = (
+        beszelPolicy.alerts as Record<
+          string,
+          { above?: number; abovePerThread?: number }
+        >
+      )[row['Beszel']!];
+      const threshold = declared?.above ?? declared?.abovePerThread;
+      if (threshold !== undefined)
+        expect(rule?.data[0]?.model.expr).toEndWith(`> bool ${threshold}`);
+    }
+  }
+);
+
+interface Overview {
+  panels: {
+    type: string;
+    transformations?: { options: { renameByName?: Record<string, string> } }[];
+  }[];
+}
+
+Then('Grafana opens on the dashboard {string}', (_world, uid: string) => {
+  expect(
+    grafanaIniSections()['dashboards']?.['default_home_dashboard_path']
+  ).toEndWith(`/dashboards/${uid}.json`);
+});
+
+Then(
+  'its first panel is a table with these columns:',
+  (_world, table: DataTable) => {
+    const overview = JSON.parse(
+      provisioned('dashboards/homelab-fleet.json')
+    ) as Overview;
+    const [first] = overview.panels;
+    expect(first?.type).toBe('table');
+    const names = (first?.transformations ?? []).flatMap((step) =>
+      Object.values(step.options.renameByName ?? {})
+    );
+    for (const row of table.hashes()) expect(names).toContain(row['column']!);
+  }
+);
+
+/** The units the exporter's service names, as systemd hands them over. */
+function exportedUnits(): RegExp {
+  const playbook = readFileSync(
+    resolve(root, 'ansible/observability/agent.yml'),
+    'utf8'
+  );
+  const include = playbook.match(/--collector\.systemd\.unit-include=(\S+)/);
+  if (!include) throw new Error('The exporter reports no units');
+  return new RegExp(include[1]!.replaceAll('$$', '$').replaceAll('\\\\', '\\'));
+}
+
+Then('the exporter reports the state of {string}', (_world, unit: string) => {
+  expect(unit).toMatch(exportedUnits());
+});
+
+Then(
+  'the exporter does not report the state of {string}',
+  (_world, unit: string) => {
+    expect(unit).not.toMatch(exportedUnits());
   }
 );
