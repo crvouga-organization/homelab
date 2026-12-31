@@ -436,6 +436,14 @@
       }
     },
     {
+      "id": "chat:service",
+      "meaning": "The private chat runs on the worker services.chat names, or is stopped on one that no longer hosts it.",
+      "severity": "required",
+      "repair": {
+        "manual": "The chat is converged by its own worker: read its container logs there, then run converge."
+      }
+    },
+    {
       "id": "configuration:operation",
       "meaning": "The remote configuration operation completed.",
       "severity": "required",

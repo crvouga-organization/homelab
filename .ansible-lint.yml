@@ -3,6 +3,7 @@
 profile: production
 offline: true
 exclude_paths:
+  - ansible/chat/compose.yml
   - ansible/monitoring/compose.yml
   - ansible/monitoring/tunnel.yml
   - .github/

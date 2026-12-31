@@ -1,0 +1,34 @@
+---
+# Stops the private chat of a worker services.chat no longer names. The
+# conversations stay in /var/lib/homelab/chat.
+- name: Retire the private chat
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Remove the chat and its metrics tools
+      ansible.builtin.command:
+        argv: [docker, rm, '--force', '{{ item }}']
+      loop: [homelab-chat, homelab-chat-metrics]
+      register: removed
+      changed_when: removed.stdout | length > 0
+      failed_when: removed.rc != 0 and 'No such container' not in removed.stderr
+    - name: Remove the chat's settings and credential
+      ansible.builtin.file:
+        path: /etc/homelab-chat
+        state: absent
+    - name: Read this node's Serve configuration
+      ansible.builtin.command:
+        argv: [tailscale, serve, status, --json]
+      register: chat_serve
+      changed_when: false
+      check_mode: false
+    - name: Withdraw the chat's private route
+      ansible.builtin.command:
+        argv: [tailscale, serve, '--https={{ chat_route_port }}', 'off']
+      when: chat_routes | selectattr('value.Handlers', 'equalto', chat_handler) | list | length > 0
+      changed_when: true
+      vars:
+        chat_handler: { '/': { Proxy: 'http://127.0.0.1:{{ chat_port }}' } }
+        chat_routes: "{{ (chat_serve.stdout | default('{}', true) | from_json).Web | default({}, true) | dict2items | selectattr('key', 'search', ':' ~ chat_route_port ~ '$') | list }}"

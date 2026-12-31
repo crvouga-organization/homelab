@@ -10,6 +10,7 @@ import './steps/origin-box';
 import './steps/anchor';
 import './steps/inference-origin';
 import './steps/inference-public';
+import './steps/chat';
 import './steps/hub';
 import './steps/backups';
 import './steps/watchdog';

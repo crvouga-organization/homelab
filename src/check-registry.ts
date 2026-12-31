@@ -279,6 +279,8 @@ export const CHECK_MEANINGS: Record<string, string> = {
     'state --github-token verified the fleet GitHub token, stored it in the secrets provider and read it back.',
   'github:workflow':
     'check-github completed clone, branch, commit, push, pull request, checks and comment on the sandbox repository.',
+  'chat:service':
+    'The private chat runs on the worker services.chat names, or is stopped on one that no longer hosts it.',
   'inference:origin':
     "The worker's declared inference origin and its tunnel run, or a worker without a placement runs neither.",
   'inference:public':

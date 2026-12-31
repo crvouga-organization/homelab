@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 654 codes; 161 need a person.
+There are 656 codes; 161 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -976,6 +976,16 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `RENTAL_PROVIDER_HTTP_ERROR`: the cloud GPU provider API returned an unexpected HTTP status during offer lookup or instance inspection. Confirm the provider API key and account status, then rerun `homelab rent`.
 - `RENTAL_PROVIDER_UNREACHABLE`: the cloud GPU provider API could not be reached within the request timeout. Check outbound network access and provider status, then rerun `homelab rent`.
 - `RENTAL_PROVISION_FAILED`: creating the cloud GPU instance failed or returned no instance identifier; any partially created resource is cleaned up automatically. Inspect the provider's availability and rerun `homelab rent --compare`.
+
+## Private chat
+
+- **Meaning:** The chat `services.chat` declares did not converge (`ansible/chat/`, `src/chat.ts`). Both codes are warnings: the worker, its models and Grafana are unaffected.
+- **Confirm:** On that worker, `docker ps --filter name=homelab-chat` and `curl -fsS http://127.0.0.1:11437/health`.
+- **Fix:** Run `homelab converge`. Conversations stay in `/var/lib/homelab/chat`.
+- **Escalate:** A chat that opens but gets no answer has a model problem: read `journalctl --user -u homelab-inference-origin` on that worker.
+
+- `CHAT_INCOMPLETE`: the chat or its metrics tools did not start, or did not take their settings. Read `docker logs homelab-chat` and `docker logs homelab-chat-metrics`, check that the inference origin runs and that nothing else holds tailnet port 8445.
+- `CHAT_RETIREMENT_FAILED`: a worker still runs the chat although `services.chat` names another or none. Remove the containers `homelab-chat` and `homelab-chat-metrics` there, then converge.
 
 ## Observability (VictoriaMetrics and Grafana)
 

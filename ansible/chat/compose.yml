@@ -1,0 +1,56 @@
+# The private chat of a fleet, on the worker services.chat names (chat.yml).
+# Host networking: the model's origin and both services here listen on
+# loopback only, so no bridge address can reach them. The tailnet route is
+# the only way in.
+name: homelab-chat
+services:
+  # Grafana's own MCP server without write tools or a credential: it reads
+  # what Grafana shows any visitor.
+  metrics:
+    image: grafana/mcp-grafana:2.10.0@sha256:9386f8f1779b6bdbe25e50b54754348bbea39f1e37894f4e1601c18e2cef983d
+    container_name: homelab-chat-metrics
+    restart: unless-stopped
+    command:
+      - '-t'
+      - streamable-http
+      - '--address'
+      - '127.0.0.1:${CHAT_METRICS_PORT:?required}'
+      - '--disable-write'
+      - '--enabled-tools'
+      - prometheus,alerting
+    environment:
+      GRAFANA_URL: '${CHAT_GRAFANA_URL:?required}'
+      GRAFANA_ORG_ID: '1'
+      GRAFANA_USAGE_STATS: disabled
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    logging: &logging
+      driver: local
+      options:
+        max-size: '5m'
+        max-file: '2'
+  chat:
+    image: ghcr.io/open-webui/open-webui:v0.14.3-slim@sha256:89dc128359c27d7380dc6096b03a53d3a5e9740289e859086b25acd1a3762b47
+    container_name: homelab-chat
+    restart: unless-stopped
+    env_file:
+      - path: '${CHAT_ENV_FILE:?required}'
+        format: raw
+    volumes:
+      - type: bind
+        source: '${CHAT_DATA_DIR:?required}'
+        target: /app/backend/data
+        bind:
+          create_host_path: false
+    network_mode: host
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 512
+    logging: *logging
