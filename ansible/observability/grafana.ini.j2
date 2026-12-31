@@ -5,6 +5,12 @@ provisioning = {{ obs_grafana_provisioning }}
 [server]
 http_addr = 127.0.0.1
 http_port = {{ obs_policy.grafanaPort }}
+[auth]
+disable_login_form = true
+[auth.anonymous]
+enabled = true
+org_name = Main Org.
+org_role = Viewer
 [security]
 disable_gravatar = true
 admin_user = {{ obs_grafana_admin_user }}
