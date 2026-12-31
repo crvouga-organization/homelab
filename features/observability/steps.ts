@@ -328,3 +328,61 @@ Then(
 Then('Grafana accepts no password', () => {
   expect(grafanaIniSections()['auth']?.['disable_login']).toBe('true');
 });
+
+Then('Grafana uses the {string} theme by default', (_world, theme: string) => {
+  expect(grafanaIniSections()['users']?.['default_theme']).toBe(theme);
+});
+
+Then('Grafana does not load the plugin {string}', (_world, plugin: string) => {
+  expect(grafanaIniSections()['plugins']?.['disable_plugins']).toBe(plugin);
+});
+
+interface AlertRule {
+  uid: string;
+  data: { model: { expr: string; instant?: unknown; range?: unknown } }[];
+}
+
+const provisioned = (path: string): string =>
+  readFileSync(
+    resolve(root, 'ansible/observability/grafana/provisioning', path),
+    'utf8'
+  );
+
+function alertRules(): AlertRule[] {
+  const file = Bun.YAML.parse(provisioned('alerting/rules.yml')) as {
+    groups: { rules: AlertRule[] }[];
+  };
+  return file.groups.flatMap((group) => group.rules);
+}
+
+Then('every alert rule is an instant query', () => {
+  const models = alertRules().flatMap((rule) => rule.data.map((d) => d.model));
+  expect(models.length).toBeGreaterThan(0);
+  for (const model of models)
+    expect([model.instant, model.range]).toEqual([true, false]);
+});
+
+Then('every alert rule compares with {string}', (_world, word: string) => {
+  for (const rule of alertRules())
+    for (const { model } of rule.data)
+      expect(model.expr).toMatch(new RegExp(`(==|>=?|<=?) ${word} `));
+});
+
+Then(
+  'the alert {string} reads {string}',
+  (_world, uid: string, metric: string) => {
+    const rule = alertRules().find((candidate) => candidate.uid === uid);
+    expect(rule?.data[0]?.model.expr).toContain(metric);
+  }
+);
+
+Then(
+  'the panel {string} reads {string}',
+  (_world, title: string, metric: string) => {
+    const { panels } = JSON.parse(
+      provisioned('dashboards/homelab-fleet.json')
+    ) as { panels: { title: string; targets: { expr: string }[] }[] };
+    const panel = panels.find((candidate) => candidate.title === title);
+    expect(panel?.targets.map((target) => target.expr)).toContain(metric);
+  }
+);

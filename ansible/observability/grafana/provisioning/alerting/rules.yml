@@ -1,4 +1,8 @@
 apiVersion: 1
+# Each query is the condition itself: Grafana fires on any value but 0, so a
+# comparison needs `bool` (`up == 0` alone would answer 0 for a machine that
+# is down). A fleet without a GPU, or a hub that cannot reach the gateway,
+# has no such series: that is not an alert.
 groups:
   - orgId: 1
     name: homelab
@@ -12,9 +16,10 @@ groups:
           - refId: A
             datasourceUid: victoriametrics
             model:
-              expr: up{job="node_exporter"} == 0
+              expr: 'up{job="node_exporter"} == bool 0'
               interval: 30s
-              range: 300
+              instant: true
+              range: false
               refId: A
             relativeTimeRange:
               from: 300
@@ -31,13 +36,15 @@ groups:
           - refId: A
             datasourceUid: victoriametrics
             model:
-              expr: 'homelab_inference_gpu_temperature_celsius >= 80 or DCGM_FI_DEV_GPU_TEMP >= 80'
+              expr: 'nvidia_smi_temperature_gpu >= bool 80'
               interval: 30s
-              range: 300
+              instant: true
+              range: false
               refId: A
             relativeTimeRange:
               from: 300
               to: 0
+        noDataState: OK
         for: 2m
         labels:
           severity: warning
@@ -50,13 +57,15 @@ groups:
           - refId: A
             datasourceUid: victoriametrics
             model:
-              expr: 'homelab_inference_gpu_temperature_celsius >= 85 or DCGM_FI_DEV_GPU_TEMP >= 85'
+              expr: 'nvidia_smi_temperature_gpu >= bool 85'
               interval: 30s
-              range: 300
+              instant: true
+              range: false
               refId: A
             relativeTimeRange:
               from: 300
               to: 0
+        noDataState: OK
         for: 1m
         labels:
           severity: critical
@@ -69,13 +78,15 @@ groups:
           - refId: A
             datasourceUid: victoriametrics
             model:
-              expr: 'rate(homelab_inference_errors_total[5m]) > 0'
+              expr: 'rate(homelab_inference_errors_total[5m]) > bool 0'
               interval: 30s
-              range: 300
+              instant: true
+              range: false
               refId: A
             relativeTimeRange:
               from: 300
               to: 0
+        noDataState: OK
         for: 5m
         labels:
           severity: warning
