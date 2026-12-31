@@ -7,10 +7,24 @@ http_addr = 127.0.0.1
 http_port = {{ obs_policy.grafanaPort }}
 [auth]
 disable_login_form = true
+# No password signs anyone in, over HTTP basic auth either.
+disable_login = true
 [auth.anonymous]
 enabled = true
 org_name = Main Org.
 org_role = Viewer
+# Grafana serves its login screen at /login even with the form hidden. This
+# provider only sends that page to the dashboards: its sign-in address is the
+# home page, and it can sign nobody in (nothing listens on port 9).
+[auth.generic_oauth]
+enabled = true
+auto_login = true
+allow_sign_up = false
+name = Dashboards
+client_id = public
+auth_url = /
+token_url = http://127.0.0.1:9/
+api_url = http://127.0.0.1:9/
 [security]
 disable_gravatar = true
 admin_user = {{ obs_grafana_admin_user }}

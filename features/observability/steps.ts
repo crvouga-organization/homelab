@@ -314,3 +314,17 @@ Then('Grafana lets anyone view dashboards without logging in', () => {
 Then('Grafana shows no login form', () => {
   expect(grafanaIniSections()['auth']?.['disable_login_form']).toBe('true');
 });
+
+Then(
+  'Grafana sends visitors of its login page to {string}',
+  (_world, address: string) => {
+    const provider = grafanaIniSections()['auth.generic_oauth'];
+    expect(provider?.['enabled']).toBe('true');
+    expect(provider?.['auto_login']).toBe('true');
+    expect(provider?.['auth_url']).toBe(address);
+  }
+);
+
+Then('Grafana accepts no password', () => {
+  expect(grafanaIniSections()['auth']?.['disable_login']).toBe('true');
+});
