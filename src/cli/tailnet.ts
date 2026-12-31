@@ -13,12 +13,12 @@ import { appendInferencePublic } from '../inference-public';
 import { tailnetHealth } from '../tailnet-health';
 import { makeReport, renderReport, reportExitCode } from '../report';
 import { readRoster } from './roster';
-import { publicHubUrl } from '../monitoring/beszel';
 import { stableUrls } from './fleet-sync-output';
 import { timeout } from './options';
 import { appendUsage } from './worker-usage-report';
 import { appendTailnetLeftovers } from '../tailnet-cleanup';
 import { fleet } from '../fleet-config';
+import { publicDashboardUrl, runsBeszel } from '../topology';
 import { withUsage } from '../worker-activity';
 import type { FleetServices } from './fleet';
 import type { Settings } from './settings';
@@ -129,7 +129,7 @@ async function workerFleetEvidence(
 
 /** Shown to people: the stable public name, never the tailnet address. */
 function publicDashboard(privateHub: string | null): string | null {
-  return privateHub ? publicHubUrl() : null;
+  return privateHub || !runsBeszel(fleet) ? publicDashboardUrl(fleet) : null;
 }
 
 async function healthContext(

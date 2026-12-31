@@ -1,8 +1,8 @@
 # Native observability: VictoriaMetrics + Grafana
 
 One UI for host, GPU-longevity and inference metrics, with no Docker and
-no local time-series database on workers. It runs **alongside Beszel**;
-retiring Beszel is a separate cutover once the dashboards prove out.
+no local time-series database on workers. It runs alongside Beszel until
+the fleet says `services.monitoring.beszel: false`.
 
 ## What runs where
 
@@ -79,13 +79,19 @@ quiet. GPU panels and rules read `nvidia_gpu_exporter`. Grafana opens in
 its light theme, without the bundled plugin that advertises Grafana Cloud's
 Assistant.
 
-## Cutover to replace Beszel
+## Retire Beszel
 
-1. Run converge on the anchor; verify Grafana at the private
-   `https://<anchor>:3000` URL and that `up{job="node_exporter"}` is 1
-   for every machine.
-2. Confirm GPU and inference panels move with load; confirm alert
-   rules fire on a simulated hot GPU.
-3. Retire Beszel with its existing handover/retire playbooks in a
-   follow-up change; do not delete Beszel data until Grafana has
-   retained series for a full scrape cycle.
+1. Check in Grafana that every machine is up, that the GPU panels move with
+   load and that the Faults column has data.
+2. Set `services.monitoring.beszel` to `false` in `fleet.json` and run
+   `homelab converge` on the manager. This needs an anchor.
+
+Every machine then loses its Beszel agent, and the anchor its hub, its private
+route on port 8443 and its watchdog. The hub's data is set aside as
+`/var/lib/homelab/anchor/beszel-retired-<time>`, and off-machine backups are
+left alone. The Cloudflare connector keeps running, because Grafana is
+published through it. Its container and token keep their Beszel names.
+
+`homelab workload` reads machine history from the Beszel hub, so its reports
+lack that part afterwards. Remove the public Beszel hostname from Cloudflare
+yourself: homelab does not own it.

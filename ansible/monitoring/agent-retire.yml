@@ -1,0 +1,42 @@
+---
+# Removes the Beszel agent from a worker of a fleet that no longer runs Beszel.
+# Only a unit homelab wrote is touched.
+- name: Retire the Beszel agent
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the ownership marker of the service
+      ansible.builtin.command:
+        argv:
+          [
+            grep,
+            '-c',
+            '^# Managed by',
+            /etc/systemd/system/beszel-agent.service,
+          ]
+      register: agent_owned
+      changed_when: false
+      check_mode: false
+      failed_when: agent_owned.rc not in [0, 1, 2]
+    - name: Retire an agent homelab installed
+      when: agent_owned.rc == 0
+      block:
+        - name: Stop the agent
+          ansible.builtin.systemd_service:
+            name: beszel-agent.service
+            enabled: false
+            state: stopped
+        - name: Remove the agent, its credentials and its identity
+          ansible.builtin.file:
+            path: '{{ item }}'
+            state: absent
+          loop:
+            - /etc/systemd/system/beszel-agent.service
+            - /etc/personal-beszel
+            - /usr/local/lib/personal-beszel
+            - /var/lib/beszel-agent
+        - name: Forget the removed service
+          ansible.builtin.systemd_service:
+            daemon_reload: true

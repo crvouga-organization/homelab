@@ -14,6 +14,8 @@
       - compose
       - '-f'
       - '{{ playbook_dir }}/compose.yml'
+      - '-f'
+      - '{{ playbook_dir }}/tunnel.yml'
     watchdog_policy: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../macos/policy.json') | from_json).containerWatchdog }}"
     watchdog_label: dev.homelab.container-watchdog
     watchdog_root: '{{ ansible_facts.env.HOME }}/Library/Application Support/homelab/container-watchdog'

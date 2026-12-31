@@ -19,7 +19,13 @@
     # so an interrupted restore is finished and never taken for a new hub.
     beszel_restore_marker: '{{ beszel_root }}/beszel-restore-pending'
     beszel_api: http://127.0.0.1:8090
-    beszel_compose: [docker, compose, '-f', '{{ playbook_dir }}/compose.yml']
+    beszel_compose:
+      - docker
+      - compose
+      - '-f'
+      - '{{ playbook_dir }}/compose.yml'
+      - '-f'
+      - '{{ playbook_dir }}/tunnel.yml'
     watchdog_policy: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../macos/policy.json') | from_json).containerWatchdog }}"
     beszel_environment:
       BESZEL_HUB_URL: '{{ beszel_hub_url }}'

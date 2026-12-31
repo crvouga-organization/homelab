@@ -48,7 +48,7 @@ import { renameInState } from '../state/rename';
 import { readDocument } from '../state/store';
 import { stateContext, type StateContext } from '../state/sync';
 import { readParked, readPins } from '../state/workers';
-import { hubUrl } from '../topology';
+import { hubUrl, runsBeszel } from '../topology';
 import type { Check, FleetNode, Runner } from '../types';
 import { usesVault } from '../vault-config';
 import {
@@ -101,7 +101,9 @@ export function renameServices(roster: string): NodeRenameServices {
     state: () => stateContext(runCommand),
     deployments: () => pullStore(connection().bucket),
     revision: () => releaseIdentity().revision,
-    monitoring: async () => (await hubAccess(hubUrl(fleet))).request,
+    ...(runsBeszel(fleet)
+      ? { monitoring: async () => (await hubAccess(hubUrl(fleet))).request }
+      : {}),
   };
 }
 

@@ -205,6 +205,9 @@ export interface FleetDefinition {
     inference?: Inference;
     monitoring: {
       enabled?: boolean;
+      /** `false`: Grafana alone monitors the fleet. Converge retires the
+       * Beszel hub and its agents, keeping the hub's data. */
+      beszel?: boolean;
       hubPort: 8443;
       /** Public dashboard origin. */
       publicUrl: string;
@@ -1036,7 +1039,12 @@ export function parseDefinition(value: unknown): FleetDefinition {
     manager: lead,
     workers,
     ...chosenWorkers(fields, workers),
-    services: services(fields['services'], seen, lead.id),
+    services: services(
+      fields['services'],
+      seen,
+      lead.id,
+      fields['anchor'] !== undefined
+    ),
     ubuntu: baseline(fields['ubuntu']),
     ...(fields['worker'] === undefined
       ? {}
@@ -1303,12 +1311,20 @@ function anchor(
 function services(
   value: unknown,
   ids: ReadonlySet<string>,
-  managerId: string
+  managerId: string,
+  anchored: boolean
 ): FleetDefinition['services'] {
   const fields = object(value, '$.services');
   keys(fields, ['monitoring', 'inference'], '$.services');
+  const monitoring = monitoringService(fields['monitoring']);
+  if (monitoring.beszel === false && !anchored)
+    fail(
+      '$.services.monitoring.beszel',
+      'true or absent in a fleet without an anchor',
+      false
+    );
   return {
-    monitoring: monitoringService(fields['monitoring']),
+    monitoring,
     ...(fields['inference'] === undefined
       ? {}
       : {
@@ -1337,6 +1353,7 @@ function monitoringService(
     fields,
     [
       'enabled',
+      'beszel',
       'hubPort',
       'publicUrl',
       'observabilityPublicUrl',
@@ -1350,8 +1367,12 @@ function monitoringService(
   const enabled = fields['enabled'];
   if (enabled !== undefined && typeof enabled !== 'boolean')
     return fail(`${path}.enabled`, 'a boolean', enabled);
+  const beszel = fields['beszel'];
+  if (beszel !== undefined && typeof beszel !== 'boolean')
+    return fail(`${path}.beszel`, 'a boolean', beszel);
   return {
     ...(enabled === undefined ? {} : { enabled }),
+    ...(beszel === undefined ? {} : { beszel }),
     hubPort: 8443,
     publicUrl: text(
       fields['publicUrl'],

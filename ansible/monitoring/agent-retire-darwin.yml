@@ -1,0 +1,38 @@
+---
+# Removes the Beszel agent from the manager of a fleet that no longer runs
+# Beszel. Only a launch agent homelab wrote is touched.
+- name: Retire the manager's Beszel agent
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: true
+  vars_files:
+    - ../macos/policy.json
+  vars:
+    beszel_plist: '{{ ansible_facts.env.HOME }}/Library/LaunchAgents/{{ beszelDaemon }}.plist'
+  tasks:
+    - name: Read the ownership marker of the launch agent
+      ansible.builtin.command:
+        argv: [grep, '-c', 'Managed by', '{{ beszel_plist }}']
+      register: agent_owned
+      changed_when: false
+      check_mode: false
+      failed_when: agent_owned.rc not in [0, 1, 2]
+    - name: Retire an agent homelab installed
+      when: agent_owned.rc == 0
+      block:
+        - name: Unload the agent
+          ansible.builtin.command:
+            argv:
+              - /bin/launchctl
+              - bootout
+              - 'gui/{{ ansible_facts.user_uid }}/{{ beszelDaemon }}'
+          failed_when: false
+          changed_when: true
+        - name: Remove the agent and its credentials
+          ansible.builtin.file:
+            path: '{{ item }}'
+            state: absent
+          loop:
+            - '{{ beszel_plist }}'
+            - '{{ ansible_facts.env.HOME }}/Library/Application Support/personal-beszel-agent/credentials'

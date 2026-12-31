@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 652 codes; 161 need a person.
+There are 654 codes; 161 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -564,6 +564,7 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `BESZEL_DOCKER_DESKTOP_REQUIRED`: beszel docker desktop required.
 - `BESZEL_ENROLLMENT_INCOMPLETE`: beszel enrollment incomplete.
 - `BESZEL_HOST_CONFLICT`: beszel host conflict.
+- `BESZEL_AGENT_RETIREMENT_FAILED`: the fleet no longer runs Beszel (`services.monitoring.beszel: false`) and a machine still has its agent. It does no harm; the next `homelab converge` tries again.
 - `BESZEL_HUB_INSTALLATION_INCOMPLETE`: beszel hub installation incomplete.
 - `BESZEL_HUB_HANDOVER_INCOMPLETE`: the fleet names an anchor and the hub on the manager was not backed up off the machine, so it was not stopped and nothing was lost. Declare `services.monitoring.backups` with its two secrets, log the manager in to the secrets provider, connect Tailscale, then run `homelab converge`.
 - `BESZEL_HUB_MISMATCH`: beszel hub mismatch.
@@ -986,6 +987,7 @@ To authorize every enrolled environment's agents to work with full access on eve
 - `OBSERVABILITY_NOT_ANCHOR`: the observability hub was asked to converge on a machine that is not the anchor. Run converge on the anchor.
 - `OBSERVABILITY_NOT_MANAGER`: the manager hub was asked to converge in a fleet that names an anchor. The hub runs on the anchor.
 - `OBSERVABILITY_HUB_INCOMPLETE`: the hub playbook did not apply. Inspect pinned downloads, systemd units and free disk, then rerun `homelab converge`.
+- `OBSERVABILITY_CONNECTOR_INCOMPLETE`: the anchor of a fleet without Beszel could not start the Cloudflare connector that publishes Grafana. Read `docker logs personal-beszel-cloudflared-1` there and check that the secret `monitoring-tunnel-token` is readable. The tailnet route is unaffected.
 - `OBSERVABILITY_HUB_UNHEALTHY`: the playbook applied but a health endpoint did not answer. Inspect the VictoriaMetrics and Grafana services on the hub host.
 - `OBSERVABILITY_RETIREMENT_FAILED`: a former anchor still runs the observability hub. Stop `victoriametrics.service` and `grafana.service` there, then converge.
 - `OBSERVABILITY_AGENT_INCOMPLETE`: the exporter playbook did not apply on a worker. Inspect pinned artifact access and free disk, then rerun converge.

@@ -4,7 +4,11 @@ import {
   followHub,
   retireAnchorHub,
 } from './monitoring/anchor-hub';
-import { hostsHub } from './topology';
+import {
+  convergeConnector,
+  retireWorkerAgent,
+} from './monitoring/retire-beszel';
+import { hostsHub, runsBeszel } from './topology';
 import type { Check, Runner } from './types';
 
 /** The anchor is the one always-on worker that hosts every singleton service:
@@ -54,6 +58,8 @@ export async function convergeSingletons(
   definition: FleetDefinition,
   run: Runner
 ): Promise<Check[]> {
+  if (!runsBeszel(definition))
+    return withoutBeszel(root, node, definition, run);
   const checks: Check[] = [];
   for (const service of SINGLETONS)
     checks.push(
@@ -61,7 +67,24 @@ export async function convergeSingletons(
         ? await service.converge(root, definition, run)
         : await service.retire(root, run))
     );
-  if (definition.services.monitoring.enabled !== false)
-    checks.push(...(await followHub(root, definition, run)));
+  checks.push(...(await followHub(root, definition, run)));
   return checks;
+}
+
+/** Beszel's part in a fleet that does not run it: gone from every machine.
+ * The anchor's connector stays, because Grafana is published through it. */
+async function withoutBeszel(
+  root: string,
+  node: string,
+  definition: FleetDefinition,
+  run: Runner
+): Promise<Check[]> {
+  const publishes = hostsHub(definition, node);
+  const checks = await retireAnchorHub(root, run, { keepConnector: publishes });
+  if (definition.services.monitoring.enabled === false) return checks;
+  return [
+    ...checks,
+    ...(publishes ? await convergeConnector(root, definition, run) : []),
+    ...(await retireWorkerAgent(root, run)),
+  ];
 }

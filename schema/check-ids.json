@@ -2375,14 +2375,6 @@
       }
     },
     {
-      "id": "worker:service:beszel-agent",
-      "meaning": "A service every worker runs is active, enabled for boot and restarts unconditionally.",
-      "severity": "required",
-      "repair": {
-        "manual": "Re-converge the worker with converge: it applies the whole worker policy at the approved revision."
-      }
-    },
-    {
       "id": "worker:service:docker",
       "meaning": "A service every worker runs is active, enabled for boot and restarts unconditionally.",
       "severity": "required",

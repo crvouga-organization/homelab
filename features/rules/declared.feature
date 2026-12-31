@@ -76,7 +76,7 @@ Feature: What a machine becomes is declared, once
 
     Scenario: The Beszel release is named once, in its lock
       Then the "hub" service in "ansible/monitoring/compose.yml" runs the image "image" of the Beszel lock
-      And the "cloudflared" service in "ansible/monitoring/compose.yml" runs the image "tunnelImage" of the Beszel lock
+      And the "cloudflared" service in "ansible/monitoring/tunnel.yml" runs the image "tunnelImage" of the Beszel lock
       And the hub image of the Beszel lock is the locked version, pinned by digest
       And the agent unit starts the agent from the directory of the locked version
       And none of these files names the locked Beszel version:

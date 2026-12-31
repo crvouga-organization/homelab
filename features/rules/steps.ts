@@ -165,7 +165,7 @@ const moduleOf = (task: Task): string =>
 
 async function playbooks(): Promise<string[]> {
   return (await files('ansible/**/*.yml')).filter(
-    (path) => !path.endsWith('compose.yml')
+    (path) => !/(compose|monitoring\/tunnel)\.yml$/.test(path)
   );
 }
 

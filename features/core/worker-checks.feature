@@ -551,7 +551,6 @@ Feature: What is measured on a worker
         | worker:service:ssh          |
         | worker:service:tailscaled   |
         | worker:service:docker       |
-        | worker:service:beszel-agent |
         | worker:reboot-pending       |
         | worker:updates-pending      |
         | worker:features             |

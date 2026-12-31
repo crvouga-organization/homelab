@@ -38,6 +38,9 @@ is missing from it.
 | `ansible/monitoring/hub-handover-darwin.yml`                             | The manager's hub, backed up and stopped once the fleet has an anchor            |
 | `ansible/monitoring/agent-hub.yml`                                       | The hub address a worker's Beszel agent reports to                               |
 | `ansible/monitoring/hub-route-darwin.yml`                                | The hub's private tailnet route                                                  |
+| `ansible/monitoring/connector.yml`                                       | The public Cloudflare connector alone, on the anchor of a fleet without Beszel   |
+| `ansible/monitoring/agent-retire.yml`                                    | Removes the Beszel agent from a worker of a fleet without Beszel                 |
+| `ansible/monitoring/agent-retire-darwin.yml`                             | Removes the Beszel agent from the manager of a fleet without Beszel              |
 | `ansible/observability/hub.yml`                                          | VictoriaMetrics and Grafana on the anchor, native systemd units                  |
 | `ansible/observability/hub-darwin.yml`                                   | VictoriaMetrics and Grafana on the manager of a fleet without an anchor          |
 | `ansible/observability/agent.yml`                                        | node_exporter and the GPU exporter on a worker                                   |

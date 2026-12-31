@@ -15,7 +15,7 @@ import {
   type BeszelRequest,
 } from '../monitoring/beszel';
 import { hubAccess } from '../monitoring/hub-access';
-import { hubUrl, singletonHost } from '../topology';
+import { hubUrl, runsBeszel, singletonHost } from '../topology';
 import { leftoverSystems, listSystems } from '../monitoring/systems';
 import { blockedBySecretsLogin, blockedCode } from '../secrets-blocked';
 
@@ -27,7 +27,7 @@ export interface DashboardAccess {
  * MagicDNS name. */
 export function dashboardUrl(tailnet: Tailnet): string | null {
   const canonical = definition;
-  if (canonical.services.monitoring.enabled === false) return null;
+  if (!runsBeszel(canonical)) return null;
   const visible = tailnet.computers.some(
     (computer) =>
       computer.dns.replace(/\.$/, '') === singletonHost(canonical).tailscaleName
@@ -44,7 +44,7 @@ export async function appendDashboardEvidence(
   tailnet: Tailnet,
   options: { access?: DashboardAccess; fetcher?: typeof fetch } = {}
 ): Promise<string | null> {
-  if (definition.services.monitoring.enabled === false) return null;
+  if (!runsBeszel(definition)) return null;
   const hub = dashboardUrl(tailnet);
   const dashboard: NodeReport = { node: 'dashboard', checks: [] };
   reports.push(dashboard);
