@@ -40,4 +40,4 @@
     state: absent
     purge: false
     autoremove: false
-    lock_timeout: '{{ aptLockTimeoutSeconds }}'
+    lock_timeout: '{{ apt_lock_timeout_seconds | default(aptLockTimeoutSeconds) }}'

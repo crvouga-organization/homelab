@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 651 codes; 161 need a person.
+There are 652 codes; 161 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -178,6 +178,7 @@ There are 651 codes; 161 need a person.
 - `WORKLOAD_EVIDENCE_INTERVAL_DRIFT`: `personal-fleet-workload-evidence.timer` does not match `resourceSafety.t3Workloads.sampleIntervalSeconds`. Run `homelab converge` to update the timer.
 - `SWAP_MISSING`: swap missing.
 - `TMP_QUOTA_EXHAUSTED`: tmp quota exhausted.
+- `APT_LOCK_HELD`: another package process holds the dpkg lock past the wait (unattended updates may be installing). Wait for the update to finish and run `homelab converge` again; the pull retries on its own. Never remove package lock files. A push waits `aptLockLongTimeoutSeconds` (600 s) for the lock, the pull `aptLockTimeoutSeconds` (120 s).
 - `UBUNTU_BASELINE_TIMEOUT`: the Ubuntu baseline reached its thirty-minute installation deadline. Inspect snapshot connectivity and package-manager activity before retrying converge. The earlier fifteen-minute budget could expire during cold snapshot downloads.
 - `UBUNTU_BASELINE_INCOMPLETE`: ubuntu baseline incomplete.
 - `UBUNTU_BASELINE_MISMATCH`: ubuntu baseline mismatch. **Needs a person.**

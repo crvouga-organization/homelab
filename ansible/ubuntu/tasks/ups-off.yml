@@ -72,7 +72,7 @@
         state: absent
         purge: true
         autoremove: false
-        lock_timeout: '{{ aptLockTimeoutSeconds }}'
+        lock_timeout: '{{ apt_lock_timeout_seconds | default(aptLockTimeoutSeconds) }}'
     - name: Remove what the packages leave of their units
       ansible.builtin.file:
         path: '/etc/systemd/system/{{ item }}'

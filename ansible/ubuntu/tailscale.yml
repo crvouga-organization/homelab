@@ -80,7 +80,7 @@
             state: present
             update_cache: true
             cache_valid_time: 0
-            lock_timeout: '{{ aptLockTimeoutSeconds }}'
+            lock_timeout: '{{ apt_lock_timeout_seconds | default(aptLockTimeoutSeconds) }}'
             allow_downgrade: false
             allow_unauthenticated: false
           when: >-

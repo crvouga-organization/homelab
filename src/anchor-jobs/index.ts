@@ -5,10 +5,13 @@ import {
   type FleetWatchServices,
 } from '../cli/fleet-watch';
 import type { FleetDefinition } from '../definition';
+import { secretVia } from '../fleet-config';
 import type { PullStore } from '../pull/store';
+import { sourceRepository } from '../release-install';
 import { scheduleIntervals } from '../schedule-check';
 import type { Bucket } from '../state/bucket';
 import type { Runner } from '../types';
+import { dispatchCatchUp, type CatchUpServices } from './catch-up';
 import {
   due,
   failedLook,
@@ -35,6 +38,9 @@ export interface AnchorJobServices {
   now: () => Date;
   /** Writes one line to the journal of the pull agent. */
   log: (line: string) => void;
+  /** Starts catch-up.yml when main has moved past the newest release.
+   * Absent, the anchor never dispatches. */
+  catchUp?: CatchUpServices;
 }
 
 export function anchorJobServices(
@@ -52,6 +58,12 @@ export function anchorJobServices(
     watch: reportedWatchServices(bucket, store, run),
     now: () => new Date(),
     log: (line) => process.stderr.write(`homelab-worker-pull: ${line}\n`),
+    // Only with a token that may dispatch workflows does the anchor start
+    // catch-up; without one, the half-hour schedule and pull requests do.
+    catchUp: {
+      repository: () => sourceRepository(),
+      token: () => secretVia(run)('github-actions-token'),
+    },
   };
 }
 
@@ -86,7 +98,7 @@ export async function runAnchorJobs(
     schedule?.followReleases &&
     due(jobs.releases?.checkedAt, syncSeconds, now)
   )
-    await keep({ releases: await look(services, jobs.releases, now) });
+    await releasesLook(services, jobs.releases, now, keep);
   if (due(jobs.watchedAt, watchMinutes * 60, now)) {
     const failing = watchFailures(await fleetWatch({}, services.watch));
     if (failing.length)
@@ -94,6 +106,23 @@ export async function runAnchorJobs(
     await keep({ watchedAt: now.toISOString(), watchFailing: failing });
   }
   return jobs;
+}
+
+/** One release look does both jobs: the newest release, and whether main
+ * has moved past it without CI or a release. */
+async function releasesLook(
+  services: AnchorJobServices,
+  last: ReleaseRecord | undefined,
+  now: Date,
+  keep: (next: Partial<AnchorJobs>) => Promise<void>
+): Promise<void> {
+  const releases = await look(services, last, now);
+  await keep({ releases });
+  if (!services.catchUp) return;
+  const caughtUp = await dispatchCatchUp(releases, services.catchUp, now).catch(
+    () => null
+  );
+  if (caughtUp) await keep({ releases: caughtUp });
 }
 
 const look = (

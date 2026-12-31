@@ -1,3 +1,4 @@
+import { aptLockHeld, APT_LOCK_HELD_REMEDY } from './platform/apt-lock';
 import type { Check } from './types';
 
 /** The codes ansible/ubuntu/tailscale.yml stops on in its own assertions,
@@ -20,11 +21,20 @@ const PASSED =
  * (`running` asks it), and TAILSCALE_CONFIGURATION_INCOMPLETE otherwise.
  */
 export async function tailscaleConfiguration(
-  play: { ok: boolean; stdout: string },
+  play: { ok: boolean; stdout: string; stderr?: string },
   running: () => Promise<boolean>
 ): Promise<Check> {
   const id = 'tailscale:configuration';
   if (play.ok) return { id, status: 'pass', summary: PASSED };
+  // A held package lock is not a login problem: unattended updates hold it
+  // while they install, and the next converge goes on.
+  if (aptLockHeld(play.stdout, play.stderr ?? ''))
+    return {
+      id,
+      status: 'fail',
+      summary: 'APT_LOCK_HELD',
+      remedy: { action: APT_LOCK_HELD_REMEDY },
+    };
   const code = Object.keys(PLAY_STOPS).find((name) =>
     play.stdout.includes(name)
   );

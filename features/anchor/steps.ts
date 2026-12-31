@@ -82,6 +82,12 @@ export class AnchorWorld extends World {
   webhook: { ok: boolean; address: boolean } | null = null;
   told: string[] = [];
   journal: string[] = [];
+  /** The github-actions-token the anchor holds; null: it holds none. */
+  catchUpToken: string | null = null;
+  /** The newest commit on main, as GitHub answers it. */
+  mainHead: string | undefined;
+  /** The catch-up dispatches the anchor started, as `ref` values. */
+  dispatched: string[] = [];
 
   get store(): PullStore {
     if (!this.directory) {
@@ -365,8 +371,56 @@ async function wake(world: AnchorWorld, node: string, at: string) {
       ...(world.webhook ? target(world, world.webhook) : {}),
       status: async () => (world.reports = await watch.status()),
     },
+    catchUp: {
+      repository: () => 'crvouga-organization/homelab',
+      token: () => Promise.resolve(world.catchUpToken),
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        const text = String(url);
+        const headers = new Headers(init?.headers);
+        expect(headers.get('authorization')).toBe(
+          `Bearer ${world.catchUpToken}`
+        );
+        if (text.endsWith('/actions/workflows/catch-up.yml/dispatches')) {
+          world.dispatched.push(
+            (JSON.parse(init?.body as string) as { ref: string }).ref
+          );
+          return new Response(null, { status: 204 });
+        }
+        if (text.endsWith('/commits/main'))
+          return new Response(JSON.stringify({ sha: world.mainHead }), {
+            status: world.mainHead ? 200 : 404,
+          });
+        if (text.endsWith('/repos/crvouga-organization/homelab'))
+          return new Response(JSON.stringify({ default_branch: 'main' }), {
+            status: 200,
+          });
+        return new Response(null, { status: 404 });
+      }) as typeof fetch,
+    },
   });
 }
+
+Given('the anchor holds a token that may dispatch workflows', (world) => {
+  world.catchUpToken = 'PRIVATE_CATCH_UP_TOKEN';
+});
+Given('the newest commit on main is {string}', (world, commit: string) => {
+  world.mainHead = commit;
+});
+Then('the anchor started catch-up for {string}', (world, ref: string) => {
+  expect(world.dispatched).toEqual([ref]);
+});
+Then('the anchor started catch-up twice for {string}', (world, ref: string) => {
+  expect(world.dispatched).toEqual([ref, ref]);
+});
+Then('the anchor started no catch-up', (world) => {
+  expect(world.dispatched).toEqual([]);
+});
+Then(
+  'the anchor recorded catch-up for the commit {string}',
+  async (world, commit: string) => {
+    expect((await readJobs(world.store))?.releases?.catchUpHead).toBe(commit);
+  }
+);
 
 Given('the pull agent of {string} woke at {string}', wake);
 When('the pull agent of {string} wakes at {string}', wake);

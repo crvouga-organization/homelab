@@ -41,6 +41,9 @@ const JobsSchema = z.object({
       /** The newest release the anchor dealt with, and its commit. */
       release: z.string().optional(),
       revision: revision.optional(),
+      /** The main commit the anchor last started catch-up for, and when. */
+      catchUpHead: revision.optional(),
+      catchUpAt: time.optional(),
       /** `failed`: when the first of the failed looks in a row was. */
       failingSince: time.optional(),
     })
@@ -93,7 +96,7 @@ export function failedLook(
   checkedAt: string,
   code: string
 ): ReleaseRecord {
-  const { release, revision } = last ?? {};
+  const { release, revision, catchUpHead, catchUpAt } = last ?? {};
   return {
     checkedAt,
     outcome: 'failed',
@@ -104,6 +107,8 @@ export function failedLook(
         : checkedAt,
     ...(release ? { release } : {}),
     ...(revision ? { revision } : {}),
+    ...(catchUpHead ? { catchUpHead } : {}),
+    ...(catchUpAt ? { catchUpAt } : {}),
   };
 }
 

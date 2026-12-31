@@ -80,6 +80,12 @@ starts it when the newest commit on `main` has no run: each time a pull
 request opens (called by `auto-merge.yml`), on a half-hour schedule, after
 the hourly Pins and Renovate workflows, and after a release. GitHub does not
 keep to a half-hour schedule, so those other runs start catch-up as well.
+When the anchor follows releases and the fleet declares the
+`github-actions-token` secret (a token with `actions: write` on this
+repository), the anchor starts catch-up itself at each release look when
+main has moved past the newest release, so the last merge of a day does not
+wait for the next pull request or schedule. Without that secret the anchor
+dispatches nothing and the other starts stand.
 GitHub can also accept a run and never start it. A run of CI or Release that
 has not started within 20 minutes therefore counts as none, and catch-up
 starts another. A commit that has had no CI run for more than 45 minutes is

@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -112,10 +113,21 @@ def probe(engine, spec, call):
 
 
 class Node:
-    def __init__(self, config, catalog):
+    def __init__(self, config, catalog, last_model_path=None):
         self.config = config
         self.catalog = catalog
+        self.last_model_path = Path(last_model_path) if last_model_path else Path(__file__).resolve().with_name('last-model')
         self.specs = {s["model"]: s for s in config["models"]}
+        # The last model served, remembered across restarts so the first
+        # request after a power cut does not wait for a whole load. Only a
+        # model this node still serves is remembered.
+        self.last_used = None
+        try:
+            remembered = self.last_model_path.read_text().strip()
+        except OSError:
+            remembered = None
+        if remembered in self.specs and self.specs[remembered]["state"] == "serve":
+            self.last_used = remembered
         self.lock = threading.RLock()
         self.engines = {}
         self.starting = None
@@ -132,6 +144,26 @@ class Node:
         self.building = False
         self.changed = threading.Event()
 
+    def preload_target(self):
+        """The model to load as soon as its weights are ready: the declared
+        preload, else the last model served. None when neither is served."""
+        for name in (self.config.get("preload"), self.last_used):
+            if name in self.specs and self.specs[name]["state"] == "serve":
+                return name
+        return None
+
+    def remember(self, model):
+        """Keep `model` as the last one served, for the next restart."""
+        if self.last_used == model:
+            return
+        self.last_used = model
+        try:
+            pending = self.last_model_path.with_suffix('.tmp')
+            pending.write_text(model + '\n')
+            pending.replace(self.last_model_path)
+        except OSError:
+            pass  # Preloading is a kindness, not a reason to fail a request.
+
     def add(self, spec, pin):
         with self.lock:
             model = spec["model"]
@@ -143,6 +175,12 @@ class Node:
     def remove(self, model):
         with self.lock:
             self.stop(model)
+            if self.last_used == model:
+                self.last_used = None
+                try:
+                    self.last_model_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
             # A download in progress notices, and ends.
             del self.specs[model], self.active[model]
             pin = self.catalog.pop(model)
@@ -245,7 +283,7 @@ class Node:
                         else:
                             self.partial.discard(model)
                 self.failures.discard(model)
-                if (model == self.config.get("preload") and spec["state"] == "serve"
+                if (model == self.preload_target() and spec["state"] == "serve"
                         and not self.config.get("draining") and model not in self.engines):
                     # Admission may be busy. Keep verified weights ready for
                     # ordinary requests and let the gateway recover failures.
@@ -414,6 +452,8 @@ class Node:
                 self.last[model] = time.monotonic()
                 if model in self.unavailable:
                     self.stop(model)
+                else:
+                    self.remember(model)
 
     def model_states(self, *, starting=False):
         models = {}
@@ -470,6 +510,7 @@ class Node:
                 with self.lock:
                     self.active[model] -= 1
                     self.last[model] = time.monotonic()
+                    self.remember(model)
         else:
             raise ValueError()
 

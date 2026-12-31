@@ -26,3 +26,21 @@ Feature: A cold worker has a bounded installation budget and a clear timeout
     Then the check fails
     And the summary of the check is "UBUNTU_BASELINE_INCOMPLETE"
     And the baseline report contains no "PRIVATE_SENTINEL"
+
+Scenario Outline: A package lock held past the wait reports the lock, however it is worded
+    Unattended updates hold the lock while they install; the next converge
+    goes on, so the failure names the lock and not an incomplete baseline.
+    Given every other command fails printing "<message>"
+    When the Ubuntu baseline is applied
+    Then the check fails
+    And the summary of the check is "APT_LOCK_HELD"
+    And the remedy of the check contains "unattended updates may be installing"
+    And the baseline report contains no "PRIVATE_SENTINEL"
+
+    Examples:
+      | message                                                                                                                 |
+      | E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (unattended-upgrade)                      |
+      | E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?                  |
+      | E: Unable to lock the administration directory (/var/lib/dpkg/), is another process using it?                            |
+      | dpkg: error: dpkg frontend lock was locked by another process with pid 4242                                             |
+      | fatal: APT_LOCK_HELD; another package process holds the dpkg lock past the wait; PRIVATE_SENTINEL                         |

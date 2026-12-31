@@ -18,6 +18,10 @@ export const SECRET_NAMES = [
  */
 export const OPTIONAL_SECRET_NAMES = [
   'github-token',
+  // A token with `actions: write` on this repository, for the anchor alone:
+  // it starts catch-up.yml when main has moved past the newest release
+  // (src/anchor-jobs/catch-up.ts). Absent, the anchor dispatches nothing.
+  'github-actions-token',
   'turbo-cache',
   'inference-token',
   'inference-admin',

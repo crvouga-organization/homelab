@@ -1,22 +1,31 @@
 ---
 # A package database left inconsistent by an interrupted run is repaired
 # before any package task runs, or stops the play with APT_STATE_BROKEN.
+# The wait is the caller's apt lock timeout (apt_lock_timeout_seconds, set
+# by converge; the pull keeps the short policy wait), so a push that waits
+# for a result waits for unattended updates too.
 - name: Wait for legitimate package transactions before inspecting dpkg
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/python3
-      - '-c'
-      - |
-        import fcntl
-        files = [open(path, 'a') for path in ['/var/lib/dpkg/lock-frontend', '/var/lib/dpkg/lock']]
-        for handle in files:
-            fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-  register: apt_idle
-  changed_when: false
-  check_mode: false
-  retries: 24
-  delay: 5
-  until: apt_idle.rc == 0
+  block:
+    - name: Take the package locks without waiting
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - '-c'
+          - |
+            import fcntl
+            files = [open(path, 'a') for path in ['/var/lib/dpkg/lock-frontend', '/var/lib/dpkg/lock']]
+            for handle in files:
+                fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      register: apt_idle
+      changed_when: false
+      check_mode: false
+      retries: '{{ ((apt_lock_timeout_seconds | default(aptLockTimeoutSeconds) | int) / 5) | int }}'
+      delay: 5
+      until: apt_idle.rc == 0
+  rescue:
+    - name: Report a package lock held past the wait
+      ansible.builtin.fail:
+        msg: 'APT_LOCK_HELD; another package process holds the dpkg lock past the wait (unattended updates may be installing). The next converge goes on; never remove package lock files.'
 - name: Inspect package database consistency
   ansible.builtin.command: dpkg --audit
   changed_when: false
