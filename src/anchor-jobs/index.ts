@@ -97,17 +97,8 @@ export async function runAnchorJobs(
   if (
     schedule?.followReleases &&
     due(jobs.releases?.checkedAt, syncSeconds, now)
-  ) {
-    const releases = await look(services, jobs.releases, now);
-    await keep({ releases });
-    if (services.catchUp) {
-      // One look does both jobs: the newest release, and whether main has
-      // moved past it without CI or a release.
-      const caughtUp = await dispatchCatchUp(releases, services.catchUp, now)
-        .catch(() => null);
-      if (caughtUp) await keep({ releases: caughtUp });
-    }
-  }
+  )
+    await releasesLook(services, jobs.releases, now, keep);
   if (due(jobs.watchedAt, watchMinutes * 60, now)) {
     const failing = watchFailures(await fleetWatch({}, services.watch));
     if (failing.length)
@@ -115,6 +106,23 @@ export async function runAnchorJobs(
     await keep({ watchedAt: now.toISOString(), watchFailing: failing });
   }
   return jobs;
+}
+
+/** One release look does both jobs: the newest release, and whether main
+ * has moved past it without CI or a release. */
+async function releasesLook(
+  services: AnchorJobServices,
+  last: ReleaseRecord | undefined,
+  now: Date,
+  keep: (next: Partial<AnchorJobs>) => Promise<void>
+): Promise<void> {
+  const releases = await look(services, last, now);
+  await keep({ releases });
+  if (!services.catchUp) return;
+  const caughtUp = await dispatchCatchUp(releases, services.catchUp, now).catch(
+    () => null
+  );
+  if (caughtUp) await keep({ releases: caughtUp });
 }
 
 const look = (

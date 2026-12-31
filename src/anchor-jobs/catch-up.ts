@@ -14,6 +14,12 @@ export interface CatchUpServices {
   fetch?: typeof fetch;
 }
 
+type Client = {
+  api: string;
+  headers: Record<string, string>;
+  send: typeof fetch;
+};
+
 /** Start `catch-up.yml` when main's newest commit is past the newest release
  * the anchor dealt with, so a merge made with a workflow's own token still
  * gets CI and its release within one look instead of waiting for the next
@@ -32,35 +38,64 @@ export async function dispatchCatchUp(
   const repository = services.repository();
   const token = repository && (await services.token().catch(() => null));
   if (!repository || !token || !last?.revision) return null;
-  const send = services.fetch ?? fetch;
-  const api = `https://api.github.com/repos/${repository}`;
-  const headers = {
-    Accept: 'application/vnd.github+json',
-    Authorization: `Bearer ${token}`,
-    'X-GitHub-Api-Version': '2022-11-28',
+  const client: Client = {
+    api: `https://api.github.com/repos/${repository}`,
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+    send: services.fetch ?? fetch,
   };
+  const head = await mainHead(client);
+  if (
+    !head ||
+    head.sha === last.revision ||
+    recentlyDispatched(last, head.sha, now)
+  )
+    return null;
+  const response = await client.send(
+    `${client.api}/actions/workflows/catch-up.yml/dispatches`,
+    {
+      method: 'POST',
+      headers: { ...client.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: head.branch }),
+    }
+  );
+  return response.ok
+    ? { ...last, catchUpHead: head.sha, catchUpAt: now.toISOString() }
+    : null;
+}
+
+/** Main's branch and newest commit, or null when GitHub does not say. */
+async function mainHead(
+  client: Client
+): Promise<{ branch: string; sha: string } | null> {
   const getJson = async (path: string): Promise<Record<string, unknown>> => {
-    const response = await send(`${api}${path}`, { headers });
+    const response = await client.send(`${client.api}${path}`, {
+      headers: client.headers,
+    });
     if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
     return (await response.json()) as Record<string, unknown>;
   };
   const branch = (await getJson(''))['default_branch'];
-  if (typeof branch !== 'string') return null;
-  const head = (await getJson(`/commits/${encodeURIComponent(branch)}`))['sha'];
-  if (typeof head !== 'string' || head === last.revision) return null;
-  if (
+  const sha =
+    typeof branch === 'string'
+      ? (await getJson(`/commits/${encodeURIComponent(branch)}`))['sha']
+      : undefined;
+  return typeof branch === 'string' && typeof sha === 'string'
+    ? { branch, sha }
+    : null;
+}
+
+/** Whether this commit was already dispatched within the retry wait. */
+function recentlyDispatched(
+  last: ReleaseRecord,
+  head: string,
+  now: Date
+): boolean {
+  return (
     last.catchUpHead === head &&
     now.getTime() - Date.parse(last.catchUpAt ?? '') < CATCH_UP_RETRY_MS
-  )
-    return null;
-  const response = await send(
-    `${api}/actions/workflows/catch-up.yml/dispatches`,
-    {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ref: branch }),
-    }
   );
-  if (!response.ok) return null;
-  return { ...last, catchUpHead: head, catchUpAt: now.toISOString() };
 }

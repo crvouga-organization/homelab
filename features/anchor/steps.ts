@@ -400,18 +400,12 @@ async function wake(world: AnchorWorld, node: string, at: string) {
   });
 }
 
-Given(
-  'the anchor holds a token that may dispatch workflows',
-  (world) => {
-    world.catchUpToken = 'PRIVATE_CATCH_UP_TOKEN';
-  }
-);
-Given(
-  'the newest commit on main is {string}',
-  (world, commit: string) => {
-    world.mainHead = commit;
-  }
-);
+Given('the anchor holds a token that may dispatch workflows', (world) => {
+  world.catchUpToken = 'PRIVATE_CATCH_UP_TOKEN';
+});
+Given('the newest commit on main is {string}', (world, commit: string) => {
+  world.mainHead = commit;
+});
 Then('the anchor started catch-up for {string}', (world, ref: string) => {
   expect(world.dispatched).toEqual([ref]);
 });

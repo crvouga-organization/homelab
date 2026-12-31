@@ -213,27 +213,40 @@ async function baselineStep(
   let cached = false;
   let baseline = await attempt('ubuntu:baseline', async () => {
     await stableWorkspace(root);
-    const applied = await applyBaseline(root, run, false, node, pull);
+    const applied = await applyBaseline({
+      root,
+      run,
+      force: false,
+      node,
+      pull,
+    });
     cached = applied.cached;
     return applied.checks;
   });
   let verified = await measure();
   if (cached && verified.some((check) => check.status === 'fail')) {
     baseline = await attempt('ubuntu:baseline', async () => {
-      return (await applyBaseline(root, run, true, node, pull)).checks;
+      return (await applyBaseline({ root, run, force: true, node, pull }))
+        .checks;
     });
     verified = await measure();
   }
   return { baseline, verified };
 }
 
-async function applyBaseline(
-  root: string,
-  run: Runner,
-  force: boolean,
-  node: string,
-  pull?: boolean
-): Promise<{ cached: boolean; checks: Check[] }> {
+async function applyBaseline({
+  root,
+  run,
+  force,
+  node,
+  pull,
+}: {
+  root: string;
+  run: Runner;
+  force: boolean;
+  node: string;
+  pull?: boolean | undefined;
+}): Promise<{ cached: boolean; checks: Check[] }> {
   const user = userInfo();
   const features = workerFeatures(fleet, node);
   const runners = hasWorkerRunners(fleet, node);

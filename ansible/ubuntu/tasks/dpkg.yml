@@ -19,13 +19,13 @@
       register: apt_idle
       changed_when: false
       check_mode: false
-      retries: "{{ ((apt_lock_timeout_seconds | default(aptLockTimeoutSeconds) | int) / 5) | int }}"
+      retries: '{{ ((apt_lock_timeout_seconds | default(aptLockTimeoutSeconds) | int) / 5) | int }}'
       delay: 5
       until: apt_idle.rc == 0
   rescue:
     - name: Report a package lock held past the wait
       ansible.builtin.fail:
-        msg: "APT_LOCK_HELD; another package process holds the dpkg lock past the wait (unattended updates may be installing). The next converge goes on; never remove package lock files."
+        msg: 'APT_LOCK_HELD; another package process holds the dpkg lock past the wait (unattended updates may be installing). The next converge goes on; never remove package lock files.'
 - name: Inspect package database consistency
   ansible.builtin.command: dpkg --audit
   changed_when: false
