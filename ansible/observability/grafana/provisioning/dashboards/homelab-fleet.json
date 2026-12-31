@@ -1203,6 +1203,429 @@
               "refId": "A"
             }
           ]
+        },
+        {
+          "id": 15,
+          "title": "Concurrency (requests in flight)",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "description": "Requests in flight per model. Compare with Slot use to see how close a model is to its cap.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 37
+          },
+          "pluginVersion": "13.4.1",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "mappings": [],
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              },
+              "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "homelab_inference_active_requests",
+              "legendFormat": "{{node}} {{model}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 16,
+          "title": "Slot use",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "description": "In-flight requests as a percentage of the model's effective slots. 100% means new requests queue. Effective slots halve while a model is degraded.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 37
+          },
+          "pluginVersion": "13.4.1",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "mappings": [],
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              },
+              "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "100 * homelab_inference_active_requests / clamp_min(homelab_inference_effective_slots, 1)",
+              "legendFormat": "{{node}} {{model}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "title": "Last request latency",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "description": "Total latency of the most recent request per model, in milliseconds. A single last sample: read it with requests per second.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 37
+          },
+          "pluginVersion": "13.4.1",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ms",
+              "mappings": [],
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              },
+              "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "homelab_inference_last_latency_ms",
+              "legendFormat": "{{node}} {{model}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 18,
+          "title": "Decode tokens per second",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "description": "Last measured decode rate per model, for every engine (vLLM and llama.cpp). The llama.cpp windowed rate is the panel below; this one is the last completed request's rate.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 44
+          },
+          "pluginVersion": "13.4.1",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "mappings": [],
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              },
+              "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "homelab_inference_tokens_per_second",
+              "legendFormat": "{{node}} {{model}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 19,
+          "title": "Prompt tokens per second",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "description": "Prompt (prefill) tokens per second over the last sample window, llama.cpp only.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 44
+          },
+          "pluginVersion": "13.4.1",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "mappings": [],
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              },
+              "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "homelab_inference_llama_prompt_tokens_per_second",
+              "legendFormat": "{{node}} {{model}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 20,
+          "title": "Context use",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "description": "Share of the model's context in use, llama.cpp only. Near 100% leaves no room for the next prompt.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 44
+          },
+          "pluginVersion": "13.4.1",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "mappings": [],
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              },
+              "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "100 * homelab_inference_llama_context_utilization",
+              "legendFormat": "{{node}} {{model}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "title": "Error ratio",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "description": "Errors as a percentage of requests over the last 5 minutes.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 51
+          },
+          "pluginVersion": "13.4.1",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "mappings": [],
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              },
+              "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "rate(homelab_inference_errors_total[5m]) / clamp_min(rate(homelab_inference_requests_total[5m]), 0.001)",
+              "legendFormat": "{{node}} {{model}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 22,
+          "title": "Requests waiting for a slot",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "description": "Requests waiting for a free slot at the gateway, across all models. Above zero while Slot use is at 100%.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 51
+          },
+          "pluginVersion": "13.4.1",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "mappings": [],
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              },
+              "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "homelab_inference_queue",
+              "legendFormat": "waiting for a slot",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 23,
+          "title": "Recoveries per second",
+          "type": "timeseries",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "description": "Successful model recoveries per second. A steady rate means a model is flapping, not merely busy.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 51
+          },
+          "pluginVersion": "13.4.1",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "mappings": [],
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              },
+              "noValue": "Not collected: only a hub on the manager can reach the inference gateway."
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "rate(homelab_inference_recoveries_total[5m])",
+              "legendFormat": "{{node}} {{model}}",
+              "refId": "A"
+            }
+          ]
         }
       ]
     }
