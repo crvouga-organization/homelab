@@ -206,7 +206,7 @@ export interface FleetDefinition {
     inference?: Inference;
     /** The private chat, on the worker `node` beside its models. It reads
      * the fleet's metrics and is reachable on the tailnet only. */
-    chat?: { node: string };
+    chat?: Chat;
     monitoring: {
       enabled?: boolean;
       /** `false`: Grafana alone monitors the fleet. Converge retires the
@@ -259,6 +259,14 @@ export interface FleetDefinition {
 /** rebootWhileBusy: a worker whose reboot for updates has waited longer than
  * `updates.idleReboot.deadlineDays` (ansible/ubuntu/policy.json) reboots even
  * while it runs an agent turn. Absent or false, it waits until it is idle. */
+export interface Chat {
+  node: string;
+  /** Another OpenAI-compatible API on the worker's loopback, for a worker
+   * whose own origin does not take the chat's credential. `keyFile` is
+   * relative to the worker's home; its content never enters the fleet. */
+  api?: { port: number; keyFile: string };
+}
+
 export interface UpdatesPolicy {
   rebootWhileBusy?: boolean;
 }
@@ -1344,10 +1352,10 @@ function chat(
   value: unknown,
   services: FleetDefinition['services'],
   managerId: string
-): { node: string } {
+): Chat {
   const path = '$.services.chat';
   const fields = object(value, path);
-  keys(fields, ['node'], path);
+  keys(fields, ['node', 'api'], path);
   const node = fields['node'];
   if (services.monitoring.enabled === false)
     return fail(path, 'absent in a fleet without monitoring', value);
@@ -1362,7 +1370,24 @@ function chat(
       'a worker that serves a model with tools behind an inference gateway',
       node
     );
-  return { node };
+  if (fields['api'] === undefined) return { node };
+  const api = object(fields['api'], `${path}.api`);
+  keys(api, ['port', 'keyFile'], `${path}.api`);
+  const { keyFile } = api;
+  if (
+    typeof keyFile !== 'string' ||
+    !/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(keyFile) ||
+    keyFile.split('/').some((part) => part === '.' || part === '..')
+  )
+    return fail(
+      `${path}.api.keyFile`,
+      "a file path relative to the worker's home directory",
+      keyFile
+    );
+  return {
+    node,
+    api: { port: port(api['port'], `${path}.api.port`), keyFile },
+  };
 }
 /** A block parsed elsewhere: its own message says what it expects. */
 function block<T>(path: string, parse: () => T): T {

@@ -982,7 +982,7 @@ To authorize every enrolled environment's agents to work with full access on eve
 - **Meaning:** The chat `services.chat` declares did not converge (`ansible/chat/`, `src/chat.ts`). Both codes are warnings: the worker, its models and Grafana are unaffected.
 - **Confirm:** On that worker, `docker ps --filter name=homelab-chat` and `curl -fsS http://127.0.0.1:11437/health`.
 - **Fix:** Run `homelab converge`. Conversations stay in `/var/lib/homelab/chat`.
-- **Escalate:** A chat that opens but gets no answer has a model problem: read `journalctl --user -u homelab-inference-origin` on that worker.
+- **Escalate:** A chat that opens but gets no answer has a model problem: read `journalctl --user -u homelab-inference-origin` on that worker. If every answer is "Forbidden" or "Unauthorized", the API refuses the chat's key: set `services.chat.api` (docs/inference.md).
 
 - `CHAT_INCOMPLETE`: the chat or its metrics tools did not start, or did not take their settings. Read `docker logs homelab-chat` and `docker logs homelab-chat-metrics`, check that the inference origin runs and that nothing else holds tailnet port 8445.
 - `CHAT_RETIREMENT_FAILED`: a worker still runs the chat although `services.chat` names another or none. Remove the containers `homelab-chat` and `homelab-chat-metrics` there, then converge.

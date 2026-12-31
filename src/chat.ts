@@ -17,7 +17,11 @@ const PORTS = {
   chat_metrics_port: 11438,
   chat_route_port: 8445,
 };
-const ORIGIN_PORT = 11436;
+/** The worker's own origin, and the credential its playbook installed. */
+const ORIGIN = {
+  port: 11436,
+  keyFile: '.local/share/homelab/inference-edge/edge-origin-token',
+};
 const GRAFANA_PORT = 3000;
 
 type ChatFleet = Pick<
@@ -44,17 +48,15 @@ export async function convergeChat(
 ): Promise<Check[]> {
   const url = chatUrl(definition);
   if (definition.services.chat?.node !== node || !url) return retire(root, run);
+  const api = definition.services.chat.api ?? ORIGIN;
   const result = await runAnsible(run, 'chat.yml', {
     cwd: resolve(root, 'ansible/chat'),
     input: JSON.stringify({
       ...PORTS,
       chat_url: url,
       chat_models: chatModels(definition.services, node),
-      chat_origin_port: ORIGIN_PORT,
-      chat_origin_token_file: join(
-        homedir(),
-        '.local/share/homelab/inference-edge/edge-origin-token'
-      ),
+      chat_origin_port: api.port,
+      chat_origin_token_file: join(homedir(), api.keyFile),
       chat_grafana_url: `https://${singletonHost(definition).tailscaleName}:${GRAFANA_PORT}`,
     }),
     timeoutMs: 900_000,
@@ -73,7 +75,7 @@ export async function convergeChat(
           summary: 'CHAT_INCOMPLETE',
           remedy: {
             action:
-              'The private chat did not start. On this worker, read docker logs homelab-chat and docker logs homelab-chat-metrics, check that homelab-inference-origin.service runs and that no other route holds tailnet port 8445, then run converge.',
+              'The private chat did not start. On this worker, read docker logs homelab-chat and docker logs homelab-chat-metrics, check that homelab-inference-origin.service runs, that the key file of services.chat.api exists if you set one, and that no other route holds tailnet port 8445, then run converge.',
           },
         },
   ];

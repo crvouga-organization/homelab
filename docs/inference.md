@@ -186,6 +186,17 @@ told is in `ansible/chat/instructions.md`. Conversations are kept in
 `/var/lib/homelab/chat` and are not backed up. Remove `services.chat` to stop
 the chat and keep them.
 
+A worker whose origin you replaced may refuse homelab's credential. Name
+another OpenAI-compatible API on that worker's loopback address, and the file
+in its home directory that holds a key for it:
+
+```json
+"chat": { "node": "WORKER", "api": { "port": 18094, "keyFile": ".config/example/key" } }
+```
+
+Only the path is configuration. The worker reads the key itself. Everyone who
+can open the chat then uses that API with this key.
+
 ## Dedicated inference machines
 
 Set `keepOneLoaded: true` on a node under `services.inference.nodes` to

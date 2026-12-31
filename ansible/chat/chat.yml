@@ -27,9 +27,9 @@
           - "chat_url is match('^https://[a-z0-9.-]+:[0-9]+$')"
           - "chat_grafana_url is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?$')"
           - "chat_origin_token_file is match('^/')"
-    # The credential the origin on this machine accepts, as its own playbook
-    # installed it, so the two cannot differ.
-    - name: Read this worker's origin credential
+    # The credential of the API on this machine, from the file its owner
+    # wrote (the origin's own playbook by default), so the two cannot differ.
+    - name: Read the credential of the models' API
       ansible.builtin.slurp:
         src: '{{ chat_origin_token_file }}'
       register: chat_origin_token

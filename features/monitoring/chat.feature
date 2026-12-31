@@ -28,6 +28,15 @@ Feature: A private chat about the fleet
         | chat_grafana_url | https://worker-two.tail0a1b2c.ts.net:3000 |
       And the chat was given the models "capable"
 
+    Scenario: The chat uses the worker's own origin unless told otherwise
+      When the worker "worker-one" converges the chat
+      Then the chat calls port 11436 with the key in "~/.local/share/homelab/inference-edge/edge-origin-token"
+
+    Scenario: A worker with its own private API lends the chat its key file
+      Given the chat calls the API on port 18094 with the key file ".config/example/key"
+      When the worker "worker-one" converges the chat
+      Then the chat calls port 18094 with the key in "~/.config/example/key"
+
     Scenario: A chat that does not start leaves the worker ready
       Given the command "… chat.yml …" fails
       When the worker "worker-one" converges the chat
@@ -77,6 +86,23 @@ Feature: A private chat about the fleet
         | a worker without a model  | worker-two  |
         | the manager               | manager-mac |
         | a machine nobody declared | nobody      |
+
+    Scenario: Another API on the worker is accepted
+      Given the fleet runs its chat on "worker-one"
+      And the chat calls the API on port 18094 with the key file ".config/example/key"
+      Then the fleet's services are accepted
+
+    Scenario Outline: An API with <what> is refused
+      Given the fleet runs its chat on "worker-one"
+      And the chat calls the API on port <port> with the key file "<file>"
+      Then the fleet's services are refused at "$.services.chat.api.<field>"
+
+      Examples:
+        | what                         | port  | file              | field   |
+        | no such port                 | 70000 | .config/key       | port    |
+        | a key outside the home       | 18094 | ../other/key      | keyFile |
+        | a key at an absolute path    | 18094 | /etc/key          | keyFile |
+        | a key that is not a path     | 18094 | {{ lookup }}      | keyFile |
 
   Rule: The chat can only read, and only the tailnet reaches it
 
