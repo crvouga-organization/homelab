@@ -7,6 +7,7 @@ interface Edge {
   attempts: string[];
   retries: string[];
   waits: number;
+  released: number;
   recoverAfter?: number;
   unavailableUntil?: number;
   cancelDuringWait?: boolean;
@@ -67,7 +68,12 @@ Given(
       if (url.pathname === '/status') {
         const edge = edges.get(world)!;
         if (edge.waits < (edge.unavailableUntil ?? 0)) {
-          return new Response(null, { status: 503 });
+          const body = new ReadableStream({
+            cancel() {
+              edge.released++;
+            },
+          });
+          return new Response(body, { status: 503 });
         }
         const rows = placements.filter((row) => row['worker'] === worker);
         const node = rows[0]!;
@@ -125,6 +131,7 @@ Given(
     edges.set(world, {
       attempts,
       waits: 0,
+      released: 0,
       queued: [],
       retries: [],
       reclaims,
@@ -181,6 +188,13 @@ Then(
 Given('the worker recovers after {int} waits', (world, waits: number) => {
   edges.get(world)!.recoverAfter = waits;
 });
+
+Then(
+  'the gateway released {int} unavailable readiness responses',
+  (world, count: number) => {
+    expect(edges.get(world)!.released).toBe(count);
+  }
+);
 
 Given('the client leaves during backoff', (world) => {
   edges.get(world)!.cancelDuringWait = true;

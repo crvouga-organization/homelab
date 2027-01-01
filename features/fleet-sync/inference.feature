@@ -309,7 +309,8 @@ Feature: The manager configures inference for active nodes
       | worker-one | small | true   | 0      | 1     |
     And readiness is unavailable for 5 checks
     When the Cloudflare gateway receives a streaming chat request for "small"
-    Then the Cloudflare response is 200 and reports worker "worker-one"
+    Then the gateway released 5 unavailable readiness responses
+    And the Cloudflare response is 200 and reports worker "worker-one"
     And the gateway sent generation requests in this order to "worker-one"
 
   Scenario: A stream can outlast the gateway's short retry window during a cold start
