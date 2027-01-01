@@ -76,7 +76,10 @@ async function status(origin) {
       redirect: 'error',
       signal: AbortSignal.timeout(2000),
     });
-    if (!reply.ok) return [];
+    if (!reply.ok) {
+      await reply.body?.cancel();
+      return [];
+    }
     const data = await reply.json();
     if (data.node !== origin.id || !Array.isArray(data.models)) return [];
     const age = Date.now() / 1000 - data.sampledAt;
