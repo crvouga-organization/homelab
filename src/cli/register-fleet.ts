@@ -22,6 +22,7 @@ import { registerRunners } from './runners';
 import { registerModels } from './models';
 import { registerRent } from './rent';
 import { registerWorkload } from './workload';
+import { registerEval } from './eval';
 import { fleetRestore, type FleetRestoreOptions } from './fleet-restore';
 import { fleetValidate, type FleetValidateOptions } from './fleet-validate';
 import {
@@ -699,4 +700,5 @@ export function registerFleet(
   registerModels(program, complete);
   registerRent(program, complete);
   registerWorkload(program, complete);
+  registerEval(program, complete);
 }

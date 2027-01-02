@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/crvouga-organization/homelab/schema/output/eval-bundle.schema.json",
+  "title": "Homelab Local LLM Inference Evaluation Bundle",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "metadata",
+    "summary",
+    "perf",
+    "sweep",
+    "replay",
+    "soak",
+    "quality",
+    "thermal",
+    "telemetry",
+    "requests",
+    "benchmarks",
+    "evaluations"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "metadata": {
+      "type": "object",
+      "required": [
+        "runId",
+        "startedAt",
+        "finishedAt",
+        "durationSeconds",
+        "endpoint",
+        "sanitized",
+        "modes",
+        "labels",
+        "model",
+        "hardware",
+        "software",
+        "config"
+      ],
+      "properties": {
+        "runId": { "type": "string" },
+        "experiment": { "type": ["string", "null"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "finishedAt": { "type": "string", "format": "date-time" },
+        "durationSeconds": { "type": "number", "minimum": 0 },
+        "endpoint": { "type": "string" },
+        "sanitized": { "type": "boolean" },
+        "modes": {
+          "type": "array",
+          "items": { "enum": ["perf", "sweep", "replay", "soak", "quality"] }
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "notes": { "type": ["string", "null"] },
+        "model": {
+          "type": "object",
+          "required": ["name", "quantization", "kvCacheDtype", "artifacts"],
+          "properties": {
+            "name": { "type": "string" },
+            "quantization": { "type": ["string", "null"] },
+            "kvCacheDtype": { "type": ["string", "null"] },
+            "draftModel": { "type": ["string", "null"] },
+            "visionAdapter": { "type": ["string", "null"] },
+            "speculative": { "type": ["string", "null"] },
+            "artifacts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["role", "name", "sha256", "sizeBytes"],
+                "properties": {
+                  "role": {
+                    "enum": ["weights", "draft", "vision", "tokenizer", "other"]
+                  },
+                  "name": { "type": "string" },
+                  "sha256": { "type": ["string", "null"] },
+                  "sizeBytes": { "type": ["integer", "null"] }
+                }
+              }
+            }
+          }
+        },
+        "hardware": {
+          "type": "object",
+          "required": ["name", "gpus", "cpu", "memoryTotalGiB", "cooling"],
+          "properties": {
+            "name": { "type": ["string", "null"] },
+            "gpus": { "type": "array" },
+            "cpu": { "type": "object" },
+            "memoryTotalGiB": { "type": ["number", "null"] },
+            "cooling": { "type": ["string", "null"] }
+          }
+        },
+        "software": {
+          "type": "object",
+          "required": [
+            "os",
+            "kernel",
+            "driverVersion",
+            "cudaVersion",
+            "vulkanVersion",
+            "metalVersion",
+            "engine"
+          ],
+          "properties": {
+            "os": { "type": ["string", "null"] },
+            "kernel": { "type": ["string", "null"] },
+            "driverVersion": { "type": ["string", "null"] },
+            "cudaVersion": { "type": ["string", "null"] },
+            "vulkanVersion": { "type": ["string", "null"] },
+            "metalVersion": { "type": ["string", "null"] },
+            "engine": {
+              "type": "object",
+              "required": ["kind", "launchFlags"],
+              "properties": {
+                "kind": {
+                  "enum": ["llama.cpp", "vllm", "sglang", "mlx", "onnx", "other"]
+                },
+                "version": { "type": ["string", "null"] },
+                "build": { "type": ["string", "null"] },
+                "host": { "type": ["string", "null"] },
+                "residencyRules": {
+                  "enum": ["verified", "unverified", "violated", null]
+                },
+                "residencyReasons": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "launchFlags": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "config": { "type": "object" }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["status"]
+    },
+    "perf": { "type": ["object", "null"] },
+    "sweep": { "type": ["object", "null"] },
+    "replay": { "type": ["object", "null"] },
+    "soak": { "type": ["object", "null"] },
+    "quality": { "type": ["object", "null"] },
+    "thermal": { "type": ["object", "null"] },
+    "telemetry": { "type": "array" },
+    "requests": { "type": "array" },
+    "benchmarks": { "type": "array" },
+    "evaluations": { "type": "array" },
+    "rawFiles": {
+      "type": "object",
+      "properties": {
+        "requests": { "type": "string" },
+        "telemetry": { "type": ["string", "null"] },
+        "summary": { "type": "string" },
+        "assumptions": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

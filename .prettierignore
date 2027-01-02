@@ -2,3 +2,4 @@ node_modules
 *.lock
 .mise/locks/
 docs/reports/
+data/
