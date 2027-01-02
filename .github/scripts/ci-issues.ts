@@ -74,8 +74,8 @@ function gh(args: string[]): { ok: boolean; stdout: string } {
 
 type Github = typeof gh;
 
-// The required check sits on the path to every merge. Read the tier once,
-// including unlabelled issues left by a run without permission to label.
+// Read the tier once, including unlabelled issues left by a run without
+// permission to label.
 function openIssues(tier: string, run: Github): Map<string, number> | null {
   const listed = run([
     'issue',

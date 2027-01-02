@@ -1,49 +1,50 @@
 Feature: A pull request reaches a release with nobody attending
-  Most changes are made by agents, many at once. A pull request is merged the
-  moment its checks pass, and the merge is checked on main and released.
+  Most changes are made by agents, many at once. Pull requests run no checks
+  and never block a merge (optimistic CI/CD): a ready pull request is
+  squash-merged immediately, and the merge is checked asynchronously on main
+  and released.
 
-  Scenario: One check stands for every job of a pull request
-    The ruleset of main requires this one check, so a job that is added,
-    renamed or split is required from the pull request that does it. A job
-    the diff does not affect is skipped, and a skipped job still lets the
-    pull request pass. A job that failed does not.
-    Then every other job of the "CI" workflow is needed by its "required" job
-    And its "required" job runs whatever became of them
-    And its "required" job runs "all(.[]; .result == \"success\" or .result == \"skipped\")"
+  Scenario: CI never runs on pull requests and one gate stands for every job on main
+    Pull requests run no checks. On main, the gate job runs after every other
+    job, queues failures as issues, and gates the release without blocking any
+    merge.
+    Then the "CI" workflow does not run on "pull_request"
+    And every other job of the "CI" workflow is needed by its "gate" job
+    And its "gate" job runs whatever became of them
+    And its "gate" job runs "all(.[]; .result == \"success\" or .result == \"skipped\")"
 
-  Scenario: A newer push replaces the run of a pull request, and a run on main is never cut short
+  Scenario: A run of CI on main is never cut short
     A run that is cut short on main releases nothing, so merges that follow
     one another closely would never be released.
-    Then the "CI" workflow cancels a run in progress only for "pull_request"
+    Then the "CI" workflow never cancels a run in progress
 
-  Scenario: Adding a label to a pull request does not start its checks again
-    Then the "CI" workflow runs on "pull_request" only when one is:
+  Scenario: Every pull request from a branch of the repository merges itself immediately
+    Ready pull requests from this repository are squash-merged without waiting
+    for checks; nothing polls for pull requests to merge.
+    Then the "Auto-merge" workflow runs on "pull_request"
+    And the "Auto-merge" workflow runs on "pull_request" only when one is:
       | opened           |
       | synchronize      |
       | reopened         |
       | ready_for_review |
-
-  Scenario: Every pull request from a branch of the repository merges itself
-    GitHub's native auto-merge is enabled when a pull request opens; nothing
-    polls for pull requests to merge.
-    Then the "Auto-merge" workflow runs on "pull_request"
-    And the "Auto-merge" workflow runs on "pull_request" only when one is:
-      | opened           |
-      | reopened         |
-      | ready_for_review |
-    And its "enable" job runs "gh pr merge --auto --squash"
+    And its "merge" job runs "gh pr merge --squash"
+    And no step of the "Auto-merge" workflow runs "gh pr merge --auto"
+    And the "Auto-merge" workflow's "catch-up" job needs "merge"
+    And the "Auto-merge" workflow's "catch-up" job uses "./.github/workflows/catch-up.yml"
 
   Scenario: A merge that started no checks on main gets them, and its release
-    A merge made with a workflow's own token starts no workflow. Each pull
-    request that opens, and a half-hour schedule, start CI on main when its newest
-    commit has no run. That run, started with the same token, starts no
-    release when it ends, so its last job starts the release.
+    A merge made with a workflow's own token starts no workflow. Catch-up runs
+    after each auto-merge, after Pins and Renovate, after a release, and on a
+    half-hour schedule to start CI on main when its newest commit has no run.
+    That run, started with the same token, starts no release when it ends, so
+    its last job starts the release.
     Then the "Catch up main" workflow runs on "schedule"
     And its "reconcile" job runs "gh workflow run ci.yml"
     And its "reconcile" job runs "MAIN_CI_STALE"
+    And the "CI" workflow runs on "push"
     And the "CI" workflow runs on "workflow_dispatch"
-    And the "CI" workflow runs on "pull_request"
-    And its "required" job runs "gh workflow run release.yml"
+    And the "CI" workflow does not run on "pull_request"
+    And its "gate" job runs "gh workflow run release.yml"
     And the "Release" workflow runs on "workflow_dispatch"
     And the "Release" workflow follows the "CI" workflow
     And the "Release" workflow's "queue" job runs "gh workflow run catch-up.yml"
@@ -88,10 +89,14 @@ Feature: A pull request reaches a release with nobody attending
     And its "reconcile" job runs "gh issue close"
     And its "reconcile" job runs "closingIssuesReferences"
 
-  Scenario: A pull request a workflow opens is checked like any other
+  Scenario: A pull request a workflow opens merges itself without PR checks
     Then the "Pins" workflow runs on "schedule"
-    And its "pin" job runs "gh workflow run ci.yml --ref \"$branch\""
-    And its "pin" job runs "gh pr merge --auto --squash"
+    And no step of the "Pins" workflow runs "gh workflow run ci.yml"
+    And no step of the "Pins" workflow runs "gh pr merge --auto"
+    And its "pin" job runs "gh pr merge --squash"
+    And no step of the "Renovate" workflow runs "gh workflow run ci.yml"
+    And no step of the "Renovate" workflow runs "gh pr merge --auto"
+    And the "Renovate" workflow's "merge" job runs "gh pr merge --squash"
 
   Scenario: Hourly pin updates preserve an unchanged branch and refuse to overwrite a concurrent push
     When the "Open the pull request" step of the "Pins" workflow is read

@@ -1,4 +1,4 @@
-Feature: Every pull request is checked the way machines run
+Feature: Every merge to main is checked the way machines run
 
   Scenario: A service a check starts is pinned by digest
     When the service images of the "CI" workflow are read
@@ -6,13 +6,13 @@ Feature: Every pull request is checked the way machines run
     And each is pinned by tag and SHA-256 digest
 
   Scenario: The fleet state check runs when the diff affects it and cannot skip the tools
-    Then the "CI" workflow runs on "pull_request"
+    Then the "CI" workflow runs on "push"
     And its "state" job runs when the affected job selects "state"
     And its "state" job sets "HOMELAB_TEST_LITESTREAM" to "required"
     And its "state" job points "HOMELAB_TEST_S3" at a local S3 service
 
   Scenario Outline: The <job> check runs when the diff affects it
-    Then the "CI" workflow runs on "pull_request"
+    Then the "CI" workflow runs on "push"
     And its "<job>" job runs when the affected job selects "<output>"
 
     Examples:
@@ -29,14 +29,14 @@ Feature: Every pull request is checked the way machines run
     every machine runs. A missing tool fails its scenarios instead of
     skipping them. The shard of a diff that reaches no feature is empty and
     runs nothing.
-    Then the "CI" workflow runs on "pull_request"
+    Then the "CI" workflow runs on "push"
     And its "features" job takes its shards from the affected job
     And its "features" job runs "bun test --parallel"
     And its "features" job sets "HOMELAB_TEST_VAULT" to "required"
     And its "features" job sets "HOMELAB_TEST_PNPM" to "required"
 
   Scenario: Format, types and lint run beside the features
-    Then the "CI" workflow runs on "pull_request"
+    Then the "CI" workflow runs on "push"
     And its "static" job runs "bun run format"
     And its "static" job runs "bun run tc"
     And its "static" job runs "bun run lint"
@@ -60,12 +60,12 @@ Feature: Every pull request is checked the way machines run
     And its "agent-box" job sets "HOMELAB_TEST_AGENT_BOX" to "required"
 
   Scenario: The Ansible scenarios of the features cannot skip when the diff affects them
-    Then the "CI" workflow runs on "pull_request"
+    Then the "CI" workflow runs on "push"
     And its "features" job runs when the affected job selects "check"
     And its "features" job sets "HOMELAB_TEST_ANSIBLE" to "required"
 
   Scenario: Every playbook is linted in the production profile, which syntax-checks it
-    Then the "CI" workflow runs on "pull_request"
+    Then the "CI" workflow runs on "push"
     And its "ansible" job runs when the affected job selects "ansible"
     And its "ansible" job runs "ansible-lint"
     And ".ansible-lint.yml" requires the profile "production"
@@ -73,7 +73,7 @@ Feature: Every pull request is checked the way machines run
   Scenario: Every pinned Ubuntu package is found in the pinned snapshot when the diff affects it
     A pin moved without its snapshot has no installation candidate, which a
     machine only learns when its baseline fails.
-    Then the "CI" workflow runs on "pull_request"
+    Then the "CI" workflow runs on "push"
     And its "ansible" job runs when the affected job selects "ansible"
     And its "ansible" job runs "ansible/ubuntu/tests/snapshot-pins.py"
 
@@ -160,5 +160,5 @@ Feature: Every pull request is checked the way machines run
     Then it runs "gh release create" before "--notes-file"
 
   Scenario: Fixture setup and snapshot example updates are tested without a machine
-    Then the "CI" workflow runs on "pull_request"
+    Then the "CI" workflow runs on "push"
     And its "python" job runs "bun run test:vm-setup"

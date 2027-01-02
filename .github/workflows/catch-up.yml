@@ -11,8 +11,8 @@ name: Catch up main
 # within 20 minutes counts as none. A commit that then passes twice is
 # released once.
 #
-# It runs each time a pull request from this repository opens (called by
-# auto-merge.yml, in the same run) and on a half-hour schedule.
+# It runs right after auto-merge.yml merges a pull request from this repository
+# and on a half-hour schedule.
 on:
   schedule:
     - cron: '*/30 * * * *'

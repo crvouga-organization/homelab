@@ -1,13 +1,13 @@
-Feature: Checks run in tiers, inside hard time limits, and a failure stays queued
+Feature: Checks run asynchronously in tiers, inside hard time limits, and a failure stays queued
 
-  A pull request finishes in two minutes, a release in five and a night in
-  thirty. Those minutes are limits, not goals: every job of the workflow is
-  stopped when its tier's limit is reached, and a stopped job fails and is
-  queued like any other failure. What does not fit a limit moves to a slower
-  tier: a pull request starts no machine, a release starts none either, and
-  the night is where every real machine is tested. The night is its own
-  workflow, so a green night does not publish a release, and a red one never
-  holds a pull request or a release.
+  Pull requests run no checks and never block a merge (optimistic CI/CD).
+  Checks run asynchronously on main (a release finishes in five minutes) and
+  at night (thirty minutes). Those minutes are limits, not goals: every job
+  of the workflow is stopped when its tier's limit is reached, and a stopped
+  job fails and is queued like any other failure. What does not fit a limit
+  moves to a slower tier: a release starts no machine, and the night is where
+  every real machine is tested. The night is its own workflow, so a green
+  night does not publish a release, and a red one never holds a release.
 
   Scenario: A readme change checks the repository and skips the slow machines
     When the pull request tier is planned for:
@@ -133,14 +133,15 @@ Feature: Checks run in tiers, inside hard time limits, and a failure stays queue
     And a "skipped" result is "leave"
     And the issue for tier "pr" and job "check" is titled "CI failure: pr / check"
 
-  Scenario: CI checks a pull request, a push to main and a dispatch, and a night is its own workflow
-    Then the "CI" workflow runs on "pull_request"
+  Scenario: CI checks pushes to main and manual dispatches, never pull requests, and a night is its own workflow
+    Then the "CI" workflow does not run on "pull_request"
     And the "CI" workflow runs on "push"
     And the "CI" workflow runs on "workflow_dispatch"
     And the "CI" workflow does not run on "schedule"
     And its "affected" job has no condition
     And its "affected" job runs "bun .github/scripts/affected.ts"
-    And its "required" job runs "bun .github/scripts/ci-issues.ts"
+    And its "gate" job runs "bun .github/scripts/ci-issues.ts"
+    And ".github/workflows/ci.yml" does not contain "Required checks"
     And its "features" job takes its shards from the affected job
     And the "Nightly" workflow runs on "schedule"
     And the "Nightly" workflow runs on "workflow_dispatch"
@@ -151,13 +152,12 @@ Feature: Checks run in tiers, inside hard time limits, and a failure stays queue
     And ".github/workflows/nightly.yml" does not contain "Required checks"
     And ".github/workflows/nightly.yml" does not contain "release.yml"
 
-  Scenario: Every job of a pull request or a release is stopped at the tier's limit
-    The limit is the planned tier's: two minutes for a pull request and five
-    for a release. A job that runs longer fails instead of holding the merge.
-    Then the "CI" workflow runs on "pull_request"
+  Scenario: Every job of CI is stopped at the tier's limit
+    The limit is the planned tier's: five minutes for a release on main. A job
+    that runs longer fails and queues an issue.
+    Then the "CI" workflow runs on "push"
     And every job of it is stopped after at most 5 minutes
     And its "features" job is stopped at the limit the affected job plans
-    And the readme names the "Pull request" limit as "2 minutes"
     And the readme names the "Release" limit as "5 minutes"
 
   Scenario: Every job of a night is stopped at thirty minutes
@@ -210,9 +210,9 @@ Feature: Checks run in tiers, inside hard time limits, and a failure stays queue
     And its "queue" job may write issues
 
   Scenario: A failed check of a release is queued with the tier it ran in
-    Then the "CI" workflow's "required" job needs "affected", "static", "features", "python", "state", "workflows" and "ansible"
-    And its "required" job sets "TIER" to "${{ needs.affected.outputs.tier }}"
-    And its "required" job may write issues
+    Then the "CI" workflow's "gate" job needs "affected", "static", "features", "python", "state", "workflows" and "ansible"
+    And its "gate" job sets "TIER" to "${{ needs.affected.outputs.tier }}"
+    And its "gate" job may write issues
 
   Scenario: A machine test of the night queues a failure of its own
     A night's machine test never holds a release, so a failure is work
@@ -258,7 +258,7 @@ Feature: Checks run in tiers, inside hard time limits, and a failure stays queue
     And its "queue" job sets "TIER" to "pins"
     And its "queue" job runs whatever became of them
     And its "queue" job may write issues
-    Then the "Renovate" workflow's "queue" job needs "update" and "checks"
+    Then the "Renovate" workflow's "queue" job needs "update" and "merge"
     And its "queue" job runs "bun .github/scripts/ci-issues.ts"
     And its "queue" job sets "TIER" to "renovate"
     And its "queue" job runs whatever became of them
