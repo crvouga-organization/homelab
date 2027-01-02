@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 
 import artifacts
+import handoff
 import ikllama
 from session import Failure, VLLM_START_SECONDS
 
@@ -252,6 +253,11 @@ class Control:
             action = request.get("action") if isinstance(request, dict) else None
             if action == "list":
                 return dict(ok=True, **self.list())
+            if action == "reload":
+                with self.lock:
+                    if not handoff.replace(self.router):
+                        raise Refused("ORIGIN_NOT_REPLACED")
+                return dict(ok=True)
             if action not in ("load", "unload", "add", "remove"):
                 raise Refused("INVALID_REQUEST")
             with self.lock:
@@ -428,6 +434,9 @@ class Handler(socketserver.StreamRequestHandler):
             self.wfile.write(json.dumps(self.server.control.answer(request)).encode() + b"\n")
         except OSError:
             pass  # The client left; the change stands.
+        finally:
+            if handoff.retired.is_set():
+                handoff.retire()  # After the answer, which an idle origin would not live to give.
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

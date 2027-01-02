@@ -15,6 +15,7 @@ import threading
 import time
 
 from deploy import ADMISSION
+import handoff
 from session import Failure, Session, VLLM_START_SECONDS
 
 ROOT = Path(__file__).resolve().parent
@@ -112,6 +113,8 @@ class Router:
                        for s in node["models"] if s["state"] == "serve"}
         self.lock = threading.Condition()
         self.queue = self.rejected = 0
+        # Requests by model that the origin we replaced still has to finish.
+        self.elsewhere = {}
         self._checking = set()
         self._bg_queue = 0
         self._bg_active = False
@@ -138,7 +141,13 @@ class Router:
         name, model = key
         state = self.sessions[name].status.get("models", {}).get(model, {})
         slots = self.routes[key]["slots"]
-        return max(1, slots // 2) if state.get("degraded") else slots
+        slots = max(1, slots // 2) if state.get("degraded") else slots
+        return max(0, slots - self.elsewhere.get(model, 0))
+
+    def queue_limit(self):
+        # Everyone waits while a node is replaced, not only who found no slot.
+        replacing = any(session.status.get("replacing") for session in self.sessions.values())
+        return Server.CONNECTIONS if replacing else QUEUE_LIMIT
 
     def speed(self, key):
         name, model = key
@@ -275,7 +284,7 @@ class Router:
     def monitor(self, config=ROOT / "config.json", exposition=None):
         for session in self.sessions.values():
             threading.Thread(target=session.monitor, daemon=True).start()
-        while True:
+        while not handoff.retired.is_set():
             try:
                 self.reload_admission(config)
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -374,6 +383,9 @@ class Router:
         free = hw.get("availableMiB", 0)
         headroom = hw.get("admissionMiB", free)
         native = state.get("stats", {}).get("vllm", {})
+        if (status.get("replacing") and not state.get("failed") and not session.node.get("draining")
+                and now - session.sampled < STALE):
+            return "busy"  # The node is being replaced and comes back. Callers wait.
         if (state.get("thermalPause") or session.node.get("draining") or not state.get("cached") or state.get("failed")
                 or now - session.sampled >= STALE or (hw.get("gpuTemperatureC") or 0) >= HOT_C
                 or min(free, headroom) < max(1, session.node["reserveMiB"])
@@ -572,11 +584,12 @@ class Router:
             with self.background_gate(is_background, waiting):
                 with self.lock:
                     until = time.monotonic() + (VLLM_START_SECONDS if waiting else 3)
+                    queued = False  # Who was let in stays, whatever the limit is later.
                     while True:
                         ready = [k for k in candidates if self.ready(k, targeted=target is not None)]
                         recovery = self.recovery_capacity((target, model)) if target and not ready else None
                         if recovery == "degraded" and (not waiting or (
-                                self.queue < QUEUE_LIMIT and time.monotonic() < until)):
+                                (queued or self.queue < self.queue_limit()) and time.monotonic() < until)):
                             self.schedule_recovery((target, model))
                         if not ready and not (waiting and (recovery or any(
                                 self.capacity(k, targeted=target is not None) == "busy" for k in candidates))):
@@ -597,10 +610,11 @@ class Router:
                             stats = self.metrics[key]
                             break
                         remaining = until - time.monotonic()
-                        if remaining <= 0 or self.queue >= QUEUE_LIMIT:
+                        if remaining <= 0 or not queued and self.queue >= self.queue_limit():
                             self.rejected += 1
                             raise Failure(429)
                         self.queue += 1
+                        queued = True
                         try:
                             self.lock.wait(min(remaining, LOOK) if waiting else remaining)
                             if waiting:
@@ -901,7 +915,23 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
-    slots = threading.BoundedSemaphore(48)
+    CONNECTIONS = 48
+    slots = threading.BoundedSemaphore(CONNECTIONS)
+
+    def server_bind(self):
+        listener = handoff.adopt(self.server_address)
+        if listener is None:
+            super().server_bind()
+        else:
+            self.socket.close()
+            self.socket = listener
+            self.server_address = listener.getsockname()
+            self.server_name, self.server_port = self.server_address[:2]
+        handoff.register(self)
+
+    def server_close(self):
+        handoff.forget(self)
+        super().server_close()
 
     def process_request(self, request, address):
         request.settimeout(60)

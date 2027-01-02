@@ -3,9 +3,13 @@ import json
 import os
 from pathlib import Path
 import signal
+import sys
 import threading
+import time
 
 import control
+import handoff
+import host
 from gateway import Failure, Handler, Router, Server
 
 
@@ -81,6 +85,18 @@ class OriginHandler(Handler):
                         ("health", "sampledAt", "rented", "hourlyRate", "currency") if k in summary}))
 
 
+def measured(session):
+    """Return once the node has answered, whatever it is doing."""
+    until = time.monotonic() + handoff.READY_SECONDS - 10
+    while True:
+        try:
+            return session.refresh()
+        except Failure:
+            if time.monotonic() >= until:
+                raise SystemExit("the node does not answer") from None
+            time.sleep(1)
+
+
 def main():
     os.umask(0o077)
     root = Path(__file__).resolve().parent
@@ -89,16 +105,24 @@ def main():
     if len(token) < 32:
         raise ValueError("invalid origin credential")
     node = config["id"]
+    # Vulkan engines need the render group, which a unit of their own lacks.
+    if sys.platform == "linux" and config["node"]["backend"] != "vulkan":
+        os.environ[host.MODE] = "attach"
     with OriginServer(("127.0.0.1", config["port"]), OriginHandler) as server:
         server.node = node
         server.token, server.admin = b"Bearer " + token, None
         placement, catalog = dict(config["node"], ssh=None), config["catalog"]
         runtime = control.restore(placement, catalog)
         server.router = Router(dict(nodes={node: placement}, catalog=catalog))
+        ended = handoff.take_over(server.router, lambda: measured(server.router.sessions[node]))
         control.serve(control.Control(server.router, node, runtime))
         threading.Thread(target=server.router.monitor, args=(root / "edge-origin.json", EXPOSITION), daemon=True).start()
         signal.signal(signal.SIGTERM, server.stop)
+        handoff.notify("READY=1")
+        handoff.settled()
         server.serve_forever()
+    # systemd ends the whole unit with us. Our predecessor is part of it.
+    ended.wait()
 
 
 if __name__ == "__main__":

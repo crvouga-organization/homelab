@@ -220,3 +220,49 @@ Then(
     );
   }
 );
+
+Then(
+  'an update leaves the inference origin in these states:',
+  async (world, table: DataTable) => {
+    const [play] = parse(
+      await readFile(join(root, 'ansible/inference/edge/origins.yml'), 'utf8')
+    ) as [{ tasks: Task[] }];
+    const start = play.tasks.find(
+      (task) => task.name === 'Start or update the inference origin'
+    )!;
+    const { state } = start['ansible.builtin.systemd_service'] as {
+      state: string;
+    };
+    const scratch = await mkdtemp(join(tmpdir(), 'fleet-origin-state-'));
+    world.defer(() => rm(scratch, { recursive: true, force: true }));
+    await playTasks(
+      scratch,
+      table.hashes().map(({ changed, backend, state: expected }) => ({
+        vars: {
+          edge_node: { backend },
+          edge_muse_removed: { changed: false },
+          edge_runtime: { changed: changed === 'the runtime' },
+          edge_engines: { changed: false },
+          edge_origin_credential: { changed: changed === 'the credential' },
+          edge_origin_unit: { changed: changed === 'the unit' },
+          edge_config: {
+            changed: ['the placement', 'only its price'].includes(changed!),
+          },
+          edge_replacement: {
+            stdout: changed === 'the placement' ? 'replace' : 'keep',
+          },
+          ...(start['vars'] as object),
+          chosen: state,
+        },
+        tasks: [
+          {
+            name: `After a change of ${changed} on ${backend}`,
+            'ansible.builtin.assert': {
+              that: [`chosen | trim == '${expected}'`],
+            },
+          },
+        ],
+      }))
+    );
+  }
+);

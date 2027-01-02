@@ -1,4 +1,5 @@
-"""One private stdio session per node. EOF releases every model on the node."""
+"""The engines of one node. Without a host (host.py) it serves one private
+stdio session, and EOF releases every model on the node."""
 import base64
 import json
 import os
@@ -142,6 +143,8 @@ class Node:
         self.unavailable = set()
         self.downloaded = {}
         self.building = False
+        self.retiring = False
+        self.resuming = False
         self.changed = threading.Event()
 
     def preload_target(self):
@@ -163,6 +166,23 @@ class Node:
             pending.replace(self.last_model_path)
         except OSError:
             pass  # Preloading is a kindness, not a reason to fail a request.
+
+    def reconfigure(self, config, catalog):
+        """Take over what a running engine does not depend on. False when the
+        rest differs, which needs another node."""
+        def fixed(spec):
+            return {k: v for k, v in spec.items() if k not in ("memoryMiB", "idleSeconds")}
+
+        with self.lock:
+            specs = {s["model"]: s for s in config["models"]}
+            if (config["backend"] != self.config["backend"] or catalog != self.catalog
+                    or {m: fixed(s) for m, s in specs.items()} != {m: fixed(s) for m, s in self.specs.items()}):
+                return False
+            for model, engine in self.engines.items():
+                if specs[model]["memoryMiB"] != self.specs[model]["memoryMiB"]:
+                    engine.resize(specs[model]["memoryMiB"])
+            self.config, self.specs = config, specs
+            return True
 
     def add(self, spec, pin):
         with self.lock:
@@ -291,6 +311,8 @@ class Node:
                         list(self.run("load", model, None))
                     except (Busy, RuntimeError):
                         pass
+                    finally:
+                        self.resuming = False
             except Removed:
                 # What arrived after the removal has no owner.
                 try:
@@ -384,7 +406,7 @@ class Node:
             time.sleep(0.02)
         with self.lock:
             s = self.specs[model]
-            if model not in self.paths or s["state"] != "serve":
+            if model not in self.paths or s["state"] != "serve" or self.retiring:
                 raise Busy()
             level = heat_level()
             if level >= 2 or self.active[model] >= (max(1, s["slots"] // 2) if level else s["slots"]):
@@ -486,7 +508,10 @@ class Node:
             models = self.model_states()
         finally:
             self.lock.release()
-        return dict(hardware=hardware(), building=self.building, models=models)
+        # Until the model is back, or cannot be, callers of the last node wait.
+        target = self.preload_target() if self.resuming else None
+        back = {"replacing": True} if target and target not in self.engines and target not in self.failures else {}
+        return dict(hardware=hardware(), building=self.building, models=models, **back)
 
     def run(self, action, model, body, call=None):
         if action == "status":
@@ -515,16 +540,30 @@ class Node:
             raise ValueError()
 
 
-def main():
-    os.umask(0o077)
-    policy = json.loads(sys.stdin.buffer.readline())
-    node = Node(policy["node"], policy["catalog"])
+def start(config, catalog, resume=False):
+    node = Node(config, catalog)
+    node.resuming = resume
+
+    def maintain():
+        while True:
+            time.sleep(3)
+            node.expire()
+
+    # Do not suspend eviction during a long download.
+    threading.Thread(target=node.downloads, daemon=True).start()
+    threading.Thread(target=maintain, daemon=True).start()
+    return node
+
+
+def converse(node, source, sink):
+    """Answer one gateway until it leaves. What it still waits for ends with it."""
     output = threading.Lock()
     calls = {}
 
     def send(key, data=None, error=None):
         with output:
-            print(json.dumps([key, data, error]), flush=True)
+            sink.write(json.dumps([key, data, error]).encode() + b"\n")
+            sink.flush()
 
     def request(key, action, model, body, call):
         error = None
@@ -539,18 +578,13 @@ def main():
             error = 502
         finally:
             calls.pop(key, None)
-        send(key, error=error)
+        try:
+            send(key, error=error)
+        except (OSError, ValueError):
+            pass  # The gateway left.
 
-    def maintain():
-        while True:
-            time.sleep(3)
-            node.expire()
-
-    # Do not suspend eviction during a long download.
-    threading.Thread(target=node.downloads, daemon=True).start()
-    threading.Thread(target=maintain, daemon=True).start()
     try:
-        for line in sys.stdin.buffer:
+        for line in source:
             args = json.loads(line)
             if args[1] == "cancel":
                 call = calls.get(args[0])
@@ -561,6 +595,21 @@ def main():
                 threading.Thread(target=request, args=(*args, call), daemon=True).start()
             else:
                 send(args[0], error=429)
+    finally:
+        for call in list(calls.values()):
+            call.cancel()
+
+
+def main():
+    os.umask(0o077)
+    mode = os.environ.pop("HOMELAB_INFERENCE_NODE", None)
+    if mode:
+        import host
+        return host.attach() if mode == "attach" else host.serve(start, converse)
+    policy = json.loads(sys.stdin.buffer.readline())
+    node = start(policy["node"], policy["catalog"])
+    try:
+        converse(node, sys.stdin.buffer, sys.stdout.buffer)
     finally:
         with node.lock:
             for engine in node.engines.values():

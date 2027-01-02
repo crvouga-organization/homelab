@@ -127,6 +127,8 @@
         - deploy.py
         - engine.py
         - gateway.py
+        - handoff.py
+        - host.py
         - ikllama.py
         - mlx.lock
         - mlx_adapter.py
@@ -221,7 +223,16 @@
         scope: user
         enabled: true
         daemon_reload: '{{ edge_origin_unit.changed or edge_muse_removed.changed | default(false) }}'
-        state: "{{ (edge_muse_removed.changed | default(false) or edge_runtime.changed or (edge_config.changed and edge_replacement.stdout | default('replace') == 'replace') or edge_engines.changed or edge_origin_credential.changed or edge_origin_unit.changed) | ternary('restarted', 'started') }}"
+        # A reload interrupts nobody. Only another unit needs a restart, and
+        # a Vulkan origin, whose engines are its own processes.
+        state: >-
+          {{ 'restarted' if edge_muse_removed.changed | default(false) or edge_origin_unit.changed
+                            or (edge_changed and edge_node.backend == 'vulkan')
+             else 'reloaded' if edge_changed else 'started' }}
+      vars:
+        edge_changed: >-
+          {{ edge_runtime.changed or edge_engines.changed or edge_origin_credential.changed
+             or (edge_config.changed and edge_replacement.stdout | default('replace') == 'replace') }}
     # A program the operator put in the origin's place may refuse everyone,
     # which is as safe behind a tunnel as asking for a credential.
     - name: Verify the local origin refuses a caller without a credential
