@@ -73,6 +73,7 @@
               deploy.py,
               session.py,
               gateway.py,
+              handoff.py,
               connector.py,
             ]
           register: inference_code

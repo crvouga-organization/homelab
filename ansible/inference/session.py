@@ -10,6 +10,7 @@ import time
 import uuid
 
 import deploy
+import handoff
 from engine import VLLM_START_SECONDS
 
 
@@ -107,6 +108,10 @@ class Session:
                     if self.closed:
                         raise Failure(503)
                     initial = self.proc is None
+                    if initial and handoff.retired.is_set():
+                        # Our settings are old. They must not replace the node
+                        # that our successor uses.
+                        raise Failure(503)
                     if initial:
                         self.proc = subprocess.Popen(command(self.node, self.version), stdin=subprocess.PIPE,
                                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -176,7 +181,7 @@ class Session:
             except Failure:
                 pass
             models = self.status.get("models", {}).values()
-            warming = any(m["state"] != "absent" and not m["cached"] and not m["failed"] for m in models)
+            warming = self.status.get("replacing") or self.status.get("starting") or any(m["state"] != "absent" and not m["cached"] and not m["failed"] for m in models)
             time.sleep(2 if warming else 10)
 
     def close(self):
