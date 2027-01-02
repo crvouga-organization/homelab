@@ -78,6 +78,7 @@ const WEIGHT: Record<string, number> = {
   orchestration: 4,
   pull: 3,
   rental: 3,
+  eval: 2,
   rules: 2,
 };
 

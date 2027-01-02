@@ -298,6 +298,11 @@ above are examples. Nothing is assumed when you leave them out.
 The commands are the same for a rented and for a bought machine. homelab
 rents nothing and starts no engine: you do, and you stop the bill.
 
+For unified model, engine, configuration, thermal/cooling soak, and A/B
+comparison experiments against any local OpenAI-compatible endpoint (including
+durable sanitized `data/` bundles and `assumptions.json` exports compatible
+with `--assumptions`), see [`homelab eval`](eval.md).
+
 ### 1. Start one engine on one GPU
 
 Rent or use a machine with exactly the card you mean to buy. A Max-Q card is

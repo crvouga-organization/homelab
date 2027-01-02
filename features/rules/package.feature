@@ -16,6 +16,7 @@ Feature: The published package is the whole CLI and nothing else
       | schema/fleet.schema.json       |
       | schema/check-ids.json          |
       | schema/output/fleet-sync.schema.json |
+      | schema/output/eval-bundle.schema.json |
       | mise.toml                      |
       | mise.lock                      |
 
@@ -46,9 +47,10 @@ Feature: The published package is the whole CLI and nothing else
       | types   |
       | typings |
 
-  Scenario: The package carries no tests
+  Scenario: The package carries no tests or raw experiment data
     When the package is packed
     Then it contains no test file, no test directory and no feature
+    And it contains no files under "data/"
 
   Scenario: The launcher starts the CLI through Bun and reports the manifest version
     When "node bin/homelab.mjs --version" is run in the checkout
