@@ -2,6 +2,7 @@ import type { FleetDefinition } from './definition';
 import { idesOf } from './ide/definition';
 import type { ManagerNode, ManagerReport } from './manager-sync';
 import policy from '../ansible/ubuntu/policy.json';
+import { runsBeszel } from './topology';
 
 /** Advisory tool checks (ADVISORY_CHECKS in check-registry.ts): they report
  * where a coding agent's executable resolves, which T3 Code owns, not a
@@ -43,10 +44,15 @@ export function pendingVersions(
     'tool:mise',
     'tool:bun',
     'tool:node',
-    'beszel:version',
-    'beszel:connection',
-    'beszel:freshness',
-    'beszel:agent-version',
+    // A fleet without Beszel reports none of these.
+    ...(runsBeszel(definition)
+      ? [
+          'beszel:version',
+          'beszel:connection',
+          'beszel:freshness',
+          'beszel:agent-version',
+        ]
+      : []),
     // The manager's desktop updates itself, so only workers hold the pin.
     ...(idesOf(definition).includes('t3') && !manager
       ? ['t3:version', 't3:running-version']

@@ -154,10 +154,30 @@ Feature: Native observability alongside Beszel
       Given the fleet names the anchor "worker-one"
       And the fleet declares the observability public URL "https://grafana.example.com"
       And the observability playbook applies and both health endpoints answer
-      And the public Grafana origin answers
+      And the public Grafana origin answers with this health:
+        """
+        {
+          "database": "ok",
+          "version": "13.4.1"
+        }
+        """
       When the observability hub is converged
       Then the observability hub check passes
       And the observability public-endpoint check passes
+
+    Scenario: A declared public origin whose Grafana lost its database fails
+      Given the fleet names the anchor "worker-one"
+      And the fleet declares the observability public URL "https://grafana.example.com"
+      And the observability playbook applies and both health endpoints answer
+      And the public Grafana origin answers with this health:
+        """
+        {
+          "database": "failing",
+          "version": "13.4.1"
+        }
+        """
+      When the observability hub is converged
+      Then the observability public-endpoint check fails with "OBSERVABILITY_PUBLIC_ENDPOINT_OFFLINE"
 
     Scenario: A declared public origin that answers a tunnel error fails
       Given the fleet names the anchor "worker-one"
