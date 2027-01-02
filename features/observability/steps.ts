@@ -88,12 +88,15 @@ Given(
   }
 );
 
-Given('the public Grafana origin answers', (world) => {
-  world.commands.answer(
-    (command) => command.join(' ').includes('grafana.example.com'),
-    succeeded('{"database":"ok","version":"13.4.1"}\n200')
-  );
-});
+Given(
+  'the public Grafana origin answers with this health:',
+  (world, body: string) => {
+    world.commands.answer(
+      (command) => command.join(' ').includes('grafana.example.com'),
+      succeeded(`${body}\n200`)
+    );
+  }
+);
 
 Given('the public Grafana origin answers with a tunnel error', (world) => {
   world.commands.answer(

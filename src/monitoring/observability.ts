@@ -4,6 +4,7 @@ import type { FleetDefinition } from '../definition';
 import { secretVia } from '../fleet-config';
 import { runAnsible } from '../platform/ansible';
 import { runAnsibleWithReceipt } from '../platform/ansible-receipt';
+import { record } from '../config';
 import { hostsHub } from '../topology';
 import type { Check, Runner } from '../types';
 
@@ -163,6 +164,16 @@ function hubUnhealthyRemedy(
   return `The hub playbook applied but ${what} did not answer. On the manager run: launchctl print gui/$(id -u)/dev.homelab.victoriametrics; launchctl print gui/$(id -u)/dev.homelab.grafana; tail -n 100 ~/Library/Application\\ Support/homelab-observability/data/grafana/logs/grafana.log. Preserve ~/Library/Application Support/homelab-observability. Fix the failing agent, then run homelab converge.`;
 }
 
+/** Whether this is the body of Grafana's health endpoint, which it indents. */
+function grafanaHealthy(body: string): boolean {
+  try {
+    const health: unknown = JSON.parse(body);
+    return record(health) && health['database'] === 'ok';
+  } catch {
+    return false;
+  }
+}
+
 /** observability:public-endpoint: the declared public Grafana origin
  * answers through the Cloudflare tunnel. Read-only; the route can take a
  * few seconds to register, so an answer is tried a bounded number of
@@ -199,9 +210,7 @@ export async function publicEndpointCheck(
     const split = out.lastIndexOf('\n');
     code = answer.ok ? Number(out.slice(split + 1)) || 0 : 0;
     grafanaHealth =
-      answer.ok &&
-      code === 200 &&
-      out.slice(0, split).includes('"database":"ok"');
+      answer.ok && code === 200 && grafanaHealthy(out.slice(0, split));
     if (grafanaHealth) break;
   }
   if (grafanaHealth)

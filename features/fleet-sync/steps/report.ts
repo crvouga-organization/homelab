@@ -259,6 +259,34 @@ Given('the manager also warns {string}', (world, id: string) => {
   )!;
   manager.checks.push({ id, status: 'warn', summary: 'advisory' });
 });
+When(
+  'version parity is measured for a fleet whose Beszel is {string}',
+  (world, beszel: string) => {
+    const report = state(world).report!;
+    const { services } = fleet;
+    report.versionParity = measureParity(
+      {
+        ...fleet,
+        services: {
+          ...services,
+          monitoring: { ...services.monitoring, beszel: beszel === 'on' },
+        },
+      },
+      report
+    );
+  }
+);
+Then(
+  "the manager's pending versions are {string}",
+  (world, pending: string) => {
+    const parity = state(world).report!.versionParity!;
+    expect(
+      parity.nodes
+        .find((node) => node.node === fleet.manager.id)
+        ?.pending.join(', ')
+    ).toBe(pending);
+  }
+);
 Then('the manager has no pending version', (world) => {
   const parity = state(world).report!.versionParity!;
   expect(

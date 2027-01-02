@@ -209,6 +209,21 @@ Feature: converge prints a short report that is the same every time
       Then worker parity remains incomplete and publication acceptance is true
       And the manager has no pending version
 
+  Rule: Only a fleet that runs Beszel waits for its versions
+
+    Scenario Outline: A manager that reports no Beszel version
+      Given the manager verified its revision and these versions:
+        | tool:mise |
+        | tool:bun |
+        | tool:node |
+      When version parity is measured for a fleet whose Beszel is "<beszel>"
+      Then the manager's pending versions are "<pending>"
+
+      Examples:
+        | beszel | pending |
+        | off    |         |
+        | on     | beszel:version, beszel:connection, beszel:freshness, beszel:agent-version |
+
   Rule: Ubuntu package pins are minimums
 
     Scenario Outline: Only a verified newer package warning satisfies the minimum
