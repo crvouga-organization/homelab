@@ -74,11 +74,12 @@ since the last tag. The same holds for CI on `main`, which the release waits
 for. CI on `main` is the release tier: every job is stopped after five
 minutes, and a stopped job fails and is queued like any other.
 
-A pull request is merged by a workflow, and a merge made with a workflow's
-own token starts no CI on `main`. [`catch-up.yml`](../.github/workflows/catch-up.yml)
-starts it when the newest commit on `main` has no run: each time a pull
-request opens (called by `auto-merge.yml`), on a half-hour schedule, after
-the hourly Pins and Renovate workflows, and after a release. GitHub does not
+A pull request is squash-merged immediately without PR checks by a workflow,
+and a merge made with a workflow's own token starts no CI on `main`.
+[`catch-up.yml`](../.github/workflows/catch-up.yml) starts it when the newest
+commit on `main` has no run: right after `auto-merge.yml` merges a pull
+request, on a half-hour schedule, after the hourly Pins and Renovate
+workflows, and after a release. GitHub does not
 keep to a half-hour schedule, so those other runs start catch-up as well.
 When the anchor follows releases and the fleet declares the
 `github-actions-token` secret (a token with `actions: write` on this
@@ -106,7 +107,6 @@ workflows write access for its full set of updates.
 
 Run Pins again after restoring access. If the proposed tree is unchanged,
 the workflow reuses the existing branch and opens the missing pull request.
-An open pull request with the same tree keeps its checks.
 
 ## One-time setup
 

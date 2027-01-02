@@ -1,31 +1,29 @@
 name: CI
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-  # By hand, by catch-up.yml for a merge to main that started no run of its
-  # own, and by pins.yml for the pull request it opens. A dispatch on the
-  # default branch is the release tier. A dispatch on any other branch is
-  # the pull request tier.
+  # Every push to main, by hand, or by catch-up.yml for a merge to main that
+  # started no run of its own. Pull requests run no checks: all checks run
+  # asynchronously on main and never block a merge. A dispatch on the default
+  # branch is the release tier; a manual dispatch on another branch checks
+  # only the paths its diff affects.
   workflow_dispatch: {}
   push:
     branches: [main]
 permissions:
   contents: read
-# A newer push to a pull request replaces the run of the older one. A run on
-# main is never cut short: a merge waits for the run before it, and only a
-# merge that is still waiting gives way to a newer one, whose release carries
-# everything since the last tag.
+# A run on main is never cut short: a merge waits for the run before it, and
+# only a merge that is still waiting gives way to a newer one, whose release
+# carries everything since the last tag.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 jobs:
   affected:
     name: Affected paths
     # The tier, and which jobs this diff needs. The time limits are hard: a
-    # pull request finishes in two minutes and a release in five, so every job
-    # of this workflow is stopped (and fails) at its tier's limit. A check
-    # that cannot fit runs in the night (.github/workflows/nightly.yml,
-    # thirty minutes), which queues its failure as an issue.
+    # release finishes in five minutes, so every job of this workflow is
+    # stopped (and fails) at its tier's limit. A check that cannot fit runs in
+    # the night (.github/workflows/nightly.yml, thirty minutes), which queues
+    # its failure as an issue.
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
@@ -47,23 +45,11 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          fetch=false
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            fetch=true
-          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
-            fetch=true
-          fi
-          if [ "$fetch" = true ]; then
-            if [ -n "${BASE_SHA:-}" ]; then
-              git fetch --no-tags --depth=1 origin "$BASE_SHA"
-              git diff --name-only "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"
-            else
-              git fetch --no-tags --depth=1 origin "$DEFAULT_BRANCH"
-              git diff --name-only "origin/$DEFAULT_BRANCH" HEAD > "$RUNNER_TEMP/changed.txt"
-            fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
+            git fetch --no-tags --depth=1 origin "$DEFAULT_BRANCH"
+            git diff --name-only "origin/$DEFAULT_BRANCH" HEAD > "$RUNNER_TEMP/changed.txt"
           else
             : > "$RUNNER_TEMP/changed.txt"
           fi
@@ -251,12 +237,12 @@ jobs:
         env:
           SNAPSHOT_CACHE: ${{ github.workspace }}/.cache/devfleet-snapshot-indexes
         run: python3 -I ansible/ubuntu/tests/snapshot-pins.py
-  required:
-    name: Required checks
-    # The one check the ruleset of main requires. It passes when every job
-    # above passed or was skipped, so a job the diff does not affect still
-    # lets the pull request pass, and a job that failed does not. A skipped
-    # job whose dependency failed does not hide that failure.
+  gate:
+    name: CI result
+    # Summarizes the run, queues failures as issues, and gates the release on
+    # main (never pull request merges). It passes when every job above passed
+    # or was skipped; a skipped job whose dependency failed does not hide that
+    # failure.
     if: always()
     needs: [affected, static, features, python, state, workflows, ansible]
     runs-on: ubuntu-latest

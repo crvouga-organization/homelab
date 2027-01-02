@@ -1,13 +1,11 @@
 name: Pins
 # The pins Renovate cannot move because a digest is written beside each
 # version: mise itself. bootstrap/pins.ts moves one to its newest
-# release, digests included, and this opens the pull request; CI, the fresh
-# workers and the VM test then decide like for any other change. A push made
-# with the workflow's own token starts no CI, so this workflow starts CI on
-# the branch itself; its checks count for the pull request, and auto-merge.yml
-# has it merged when they pass. With the PINS_TOKEN secret (a fine-grained token
-# or an app's, with contents and pull requests write) the push starts CI as
-# any other does.
+# release, digests included, and this opens and squash-merges the pull request
+# immediately without PR checks; CI and the nightly machine tests then verify
+# main asynchronously and queue an issue on failure. With the PINS_TOKEN secret
+# (a fine-grained token or an app's, with contents and pull requests write)
+# the merge starts CI on main directly; otherwise catch-up starts it.
 on:
   schedule:
     - cron: '23 5 * * 1'
@@ -15,7 +13,6 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  actions: write
 concurrency:
   group: pins
   cancel-in-progress: false
@@ -58,7 +55,6 @@ jobs:
           GH_TOKEN: ${{ secrets.PINS_TOKEN || github.token }}
           PIN: ${{ matrix.pin }}
           SUMMARY: ${{ steps.update.outputs.summary }}
-          OWN_TOKEN: ${{ secrets.PINS_TOKEN == '' }}
         run: |
           set -euo pipefail
           git diff --quiet && { echo "$SUMMARY"; exit 0; }
@@ -94,11 +90,11 @@ jobs:
             echo "$branch already has the same update under review."
             exit 0
           fi
-          # A pull request opened with the workflow's own token starts no
-          # auto-merge.yml run, so auto-merge is enabled here.
-          gh pr merge --auto --squash "$branch" ||
-            echo "::warning::Auto-merge could not be enabled on $branch."
-          if [ "$OWN_TOKEN" = true ]; then gh workflow run ci.yml --ref "$branch"; fi
+          # Pull requests run no checks (optimistic CI/CD). A pull request
+          # opened with the workflow's own token starts no auto-merge.yml run,
+          # so squash-merge it here; catch-up starts CI on main afterward.
+          gh pr merge --squash "$branch" ||
+            echo "::warning::Could not squash-merge $branch."
   # A pin that could not move is work to queue: one open issue, closed by the
   # next run in which every pin moved or was already current.
   catch-up:

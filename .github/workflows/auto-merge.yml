@@ -1,47 +1,57 @@
 name: Auto-merge
-# Every pull request from a branch of this repository has GitHub's native
-# auto-merge enabled when it is opened or marked ready, so it is squash-merged
-# as soon as its checks pass; the branch is deleted by the repository setting.
-# Pull requests from forks and drafts are left to a person. Nothing here polls:
-# no schedule and no workflow_run.
+# Every pull request from a branch of this repository is squash-merged
+# immediately when it is opened, updated, reopened or marked ready: pull
+# requests run no checks, and all verification runs asynchronously on main
+# (optimistic CI/CD). The branch is deleted by the repository setting.
+# Pull requests from forks and drafts are left to a person.
 #
-# Auto-merge is enabled with AUTO_MERGE_TOKEN (a maintainer's token) when it
-# is set, and with the workflow's own token otherwise. A merge made with the
-# workflow's own token starts no workflow at all: no CI on main, and so no
-# release. So each pull request that opens also starts CI on main when the
-# newest commit there has no run (catch-up.yml, also scheduled half-hourly),
-# and CI on main started that way starts the release itself when it passes.
-# Set AUTO_MERGE_TOKEN to have every merge start CI and its release at once.
+# Merges use AUTO_MERGE_TOKEN (a maintainer's token) when it is set, and the
+# workflow's own token otherwise. A merge made with the workflow's own token
+# starts no workflow at all: no CI on main, and so no release. So after
+# merging, this workflow runs catch-up.yml (also scheduled half-hourly) to
+# start CI on main immediately, and CI on main started that way starts the
+# release itself when it passes.
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  enable:
-    name: Enable auto-merge
+  merge:
+    name: Squash-merge pull request
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft &&
-      github.event.pull_request.auto_merge == null
+      !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - name: Enable squash auto-merge
+      - name: Squash-merge without waiting for checks
         env:
           GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: |
+          set -euo pipefail
+          for _ in $(seq 6); do
+            IFS=$'\t' read -r state mergeable <<< "$(gh pr view "$PR_URL" --json state,mergeable --jq '[.state, .mergeable] | @tsv')"
+            [ "$state" = OPEN ] || exit 0
+            [ "$mergeable" != UNKNOWN ] && break
+            sleep 5
+          done
+          gh pr merge --squash "$PR_URL"
 
   catch-up:
     name: Catch up main
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    needs: [merge]
+    if: >-
+      always() &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
     permissions:
       contents: read
       pull-requests: read

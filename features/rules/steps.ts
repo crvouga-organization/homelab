@@ -886,10 +886,10 @@ Then('its {string} job runs whatever became of them', (world, name: string) => {
 });
 
 Then(
-  'the {string} workflow cancels a run in progress only for {string}',
-  async (_world, name: string, event: string) => {
+  'the {string} workflow never cancels a run in progress',
+  async (_world, name: string) => {
     expect((await workflow(name)).concurrency?.['cancel-in-progress']).toBe(
-      `\${{ github.event_name == '${event}' }}`
+      false
     );
   }
 );

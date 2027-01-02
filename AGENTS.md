@@ -88,8 +88,9 @@ overlap unknown. Leave other worktrees alone.
   `HOMELAB_TEST_FRESH_BOX=1 bun test features/fresh-box` from the commit
   under test (disposable Ubuntu over SSH, nightly in CI).
 - Add new feature areas to `WEIGHT` in `.github/scripts/affected.ts`. Move
-  slow checks to slower tiers. Never extend job limits (PR 2 minutes,
-  release 5, nightly 30).
-- Open ready PRs with Conventional Commits titles. The required check
-  triggers squash merge, main CI and release (`features/rules/pull-requests.feature`).
+  slow checks to slower tiers. Never extend job limits (release 5 minutes,
+  nightly 30).
+- Open ready PRs with Conventional Commits titles. Pull requests run no checks
+  and squash-merge immediately (`features/rules/pull-requests.feature`); main
+  CI and release run asynchronously after merge.
   File issues for findings left unfixed.

@@ -770,28 +770,30 @@ words and the steps beside it check it. There are no other TypeScript tests.
 package's Python tests. Features run against `examples/fleet.json` and never
 contact a real machine.
 
-Checks run in three tiers ([`ci.yml`](.github/workflows/ci.yml),
+Pull requests run no checks and never block a merge (optimistic CI/CD). All
+checks run asynchronously after merge in two tiers
+([`ci.yml`](.github/workflows/ci.yml),
 [`nightly.yml`](.github/workflows/nightly.yml)), each inside a hard time
 limit:
 
-| Tier         | When                                             | Limit      | What runs                                                                                                                                                                                                                   |
-| ------------ | ------------------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pull request | A pull request, or a dispatch off `main`         | 2 minutes  | Format, typecheck, lint and the features the diff affects, split over four jobs. Fleet state, workflows, playbooks and the proxy run only when the diff reaches them. No machine is started.                                |
-| Release      | A push to `main`, or a dispatch on `main`        | 5 minutes  | The pull request checks over every feature, then the package packed, installed on Node 22 and 24, published and tagged. No machine is started.                                                                              |
-| Nightly      | 07:17 UTC, or a dispatch of the Nightly workflow | 30 minutes | Every accepted Ubuntu release and architecture, both fresh-worker features, the monitoring agent and the manager on macOS. The Ubuntu VM (04:17) and the tailnet test (04:41) are workflows of their own on the same night. |
+| Tier    | When                                             | Limit      | What runs                                                                                                                                                                                                                   |
+| ------- | ------------------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Release | A push to `main`, or a dispatch on `main`        | 5 minutes  | Format, typecheck, lint, every feature (split over four jobs), fleet state, workflows, playbooks and Python tests, then the package packed, installed on Node 22 and 24, published and tagged. No machine is started.       |
+| Nightly | 07:17 UTC, or a dispatch of the Nightly workflow | 30 minutes | Every accepted Ubuntu release and architecture, both fresh-worker features, the monitoring agent and the manager on macOS. The Ubuntu VM (04:17) and the tailnet test (04:41) are workflows of their own on the same night. |
 
 The limits are hard. Every job of a workflow is stopped when its tier's limit
 is reached and fails like any failed job, so a check that grows past a limit
 is found the day it does. What does not fit moves to a slower tier, never to
 a longer limit: a bare Ubuntu machine over SSH takes six minutes and the
-Ubuntu VM twenty, so they run at night. A failure at night never holds a pull
-request or a release: it is queued as an issue (below) for whoever picks it up.
+Ubuntu VM twenty, so they run at night. A failure never blocks a merge: it is
+queued as an issue (below) for whoever picks it up, and a failure on `main`
+holds only the release until fixed.
 The load soak (`soak.yml`) is longer than a night and runs weekly.
 
 | Check                 | What it proves                                                                                                                        |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Format, types, lint   | Prettier, `tsc` and ESLint pass                                                                                                       |
-| Features              | The features the diff affects pass, in four jobs of about the same length                                                             |
+| Features              | Every feature passes, in four jobs of about the same length                                                                           |
 | Python tests          | The VM setup and snapshot examples, and the proxy package when it changes                                                             |
 | Fleet state           | The pinned Litestream replicates the fleet state to a directory and to an S3 API, and a second manager restores it                    |
 | Fresh worker over SSH | (night) A new Ubuntu machine with only an SSH server and sudo is bootstrapped by the production code over real SSH                    |
@@ -800,12 +802,12 @@ The load soak (`soak.yml`) is longer than a night and runs weekly.
 | Manager on macOS      | (night) The macOS features, and the manager playbook converged, then re-run and checked with no change                                |
 | Monitoring agent      | (night) The agent playbook applied on a machine running systemd, and the verified T3 server's session limit                           |
 
-The ruleset of `main` requires one check, **Required checks**, which passes
-when every job passed or was skipped, and fails when one failed. A job that
-is added, renamed or split is required from the pull request that does it.
+The ruleset of `main` requires no status checks. On `main`, the `gate` job
+(**CI result**) passes when every job passed or was skipped and fails when one
+failed, gating only the release.
 A failed job opens or updates one issue, `CI failure: <tier> / <job>`, and
-the next green run of that same job and tier closes it. A pull request is
-`pr`, CI on `main` is `release` and a night is `nightly`. The same queue
+the next green run of that same job and tier closes it. CI on `main` is
+`release` and a night is `nightly`. The same queue
 covers the workflows that follow: the publish workflow (`publish`), the
 nightly Ubuntu VM (`vm`), the nightly tailnet test (`tailnet`), the weekly
 load soak (`soak`) and catch-up (`catch-up`). A publish run that releases
@@ -817,14 +819,15 @@ their own failures.
 A pull request needs nobody attending
 ([`pull-requests.feature`](features/rules/pull-requests.feature)):
 
-- A pull request from a branch of this repository is squash-merged as soon as
-  **Required checks** passes ([`auto-merge.yml`](.github/workflows/auto-merge.yml)).
+- A pull request from a branch of this repository is squash-merged immediately
+  without waiting for checks ([`auto-merge.yml`](.github/workflows/auto-merge.yml)).
   A draft is left alone until it is marked ready; a fork's is left to a person.
-- The merge is checked again on `main` and then released. A merge made with
-  the workflow's own token starts no workflow, so
-  [`catch-up.yml`](.github/workflows/catch-up.yml) starts CI on `main` when
-  the newest commit there has no run (each time a pull request opens, and
-  on a half-hour schedule), and that run starts the release when it passes.
+- The merge is checked asynchronously on `main` and then released. A merge made
+  with the workflow's own token starts no workflow, so
+  [`catch-up.yml`](.github/workflows/catch-up.yml) runs right after auto-merge
+  (and after Pins, Renovate, a release, and on a half-hour schedule) to start
+  CI on `main` when the newest commit there has no run, and that run starts
+  the release when it passes.
 
 Some scenarios need something a laptop may not have, and are skipped there:
 
