@@ -12,3 +12,18 @@ Feature: Manager convergence retires the replaced monitoring job safely
       | missing     | apply   | fails   | loaded |
       | waiting     | apply   | fails   | loaded |
       | changes     | apply   | fails   | absent |
+
+  @ansible @slow
+  Scenario Outline: A manager without the replaced job needs no replacement
+    A fleet that no longer runs Beszel has neither job on its manager.
+
+    Given a legacy monitoring fixture whose replacement is "<replacement>"
+    But the legacy monitoring job was retired before
+    When the monitoring migration play runs in mode "<mode>"
+    Then the monitoring migration "passes" and leaves the legacy job "absent"
+
+    Examples:
+      | replacement | mode    |
+      | missing     | preview |
+      | missing     | apply   |
+      | waiting     | apply   |
