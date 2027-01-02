@@ -1,0 +1,223 @@
+{
+  "baseline_label": "fans-off",
+  "treatment_label": "fans-on-max",
+  "comparison": [
+    {
+      "metric": "baseline_temp_c",
+      "unit": "\u00b0C",
+      "description": "starting idle GPU temp (confounder check)",
+      "baseline": 38.46,
+      "treatment": 37.292,
+      "delta": -1.168,
+      "pct_change": -3.04
+    },
+    {
+      "metric": "overall_peak_temp_c",
+      "unit": "\u00b0C",
+      "description": "peak GPU temp",
+      "baseline": 74.566,
+      "treatment": 73.281,
+      "delta": -1.285,
+      "pct_change": -1.72
+    },
+    {
+      "metric": "soak_steady_temp_c",
+      "unit": "\u00b0C",
+      "description": "steady-state GPU temp (final 120s of soak)",
+      "baseline": 72.734,
+      "treatment": 71.503,
+      "delta": -1.231,
+      "pct_change": -1.69
+    },
+    {
+      "metric": "steady_rise_above_baseline_c",
+      "unit": "\u00b0C",
+      "description": "steady-state temp rise above baseline",
+      "baseline": 34.274,
+      "treatment": 34.211,
+      "delta": -0.063,
+      "pct_change": -0.18
+    },
+    {
+      "metric": "thermal_resistance_c_per_w",
+      "unit": "\u00b0C/W",
+      "description": "power-normalized thermal resistance",
+      "baseline": 0.137,
+      "treatment": 0.1369,
+      "delta": -0.0001,
+      "pct_change": -0.07
+    },
+    {
+      "metric": "min_tlimit_margin_c",
+      "unit": "\u00b0C",
+      "description": "minimum T.Limit thermal headroom",
+      "baseline": 17.0,
+      "treatment": 19.0,
+      "delta": 2.0,
+      "pct_change": 11.76
+    },
+    {
+      "metric": "soak_steady_fan_pct",
+      "unit": "%",
+      "description": "steady-state GPU blower fan %",
+      "baseline": 66.008,
+      "treatment": 59.367,
+      "delta": -6.641,
+      "pct_change": -10.06
+    },
+    {
+      "metric": "soak_steady_fan_rpm",
+      "unit": "RPM",
+      "description": "steady-state GPU blower fan RPM",
+      "baseline": 2208.9,
+      "treatment": 1984.0,
+      "delta": -224.9,
+      "pct_change": -10.18
+    },
+    {
+      "metric": "soak_peak_fan_rpm",
+      "unit": "RPM",
+      "description": "peak GPU blower fan RPM",
+      "baseline": 2381.0,
+      "treatment": 2184.0,
+      "delta": -197.0,
+      "pct_change": -8.27
+    },
+    {
+      "metric": "soak_steady_power_w",
+      "unit": "W",
+      "description": "steady-state GPU power draw",
+      "baseline": 250.097,
+      "treatment": 249.96,
+      "delta": -0.137,
+      "pct_change": -0.05
+    },
+    {
+      "metric": "soak_steady_clock_gr_mhz",
+      "unit": "MHz",
+      "description": "steady-state graphics clock",
+      "baseline": 1814.4,
+      "treatment": 1848.9,
+      "delta": 34.5,
+      "pct_change": 1.9
+    },
+    {
+      "metric": "soak_agg_completion_tok_per_s",
+      "unit": "tok/s",
+      "description": "soak decode throughput",
+      "baseline": 152.57,
+      "treatment": 152.95,
+      "delta": 0.38,
+      "pct_change": 0.25
+    },
+    {
+      "metric": "soak_agg_total_tok_per_s",
+      "unit": "tok/s",
+      "description": "soak total throughput",
+      "baseline": 1104.95,
+      "treatment": 1107.73,
+      "delta": 2.78,
+      "pct_change": 0.25
+    },
+    {
+      "metric": "cooldown_half_life_s",
+      "unit": "s",
+      "description": "cooldown half-life",
+      "baseline": 56.01,
+      "treatment": 48.43,
+      "delta": -7.58,
+      "pct_change": -13.53
+    },
+    {
+      "metric": "cooldown_tau_s",
+      "unit": "s",
+      "description": "cooldown exponential tau",
+      "baseline": 141.16,
+      "treatment": 139.75,
+      "delta": -1.41,
+      "pct_change": -1.0
+    },
+    {
+      "metric": "cooldown_drop_60s_c",
+      "unit": "\u00b0C",
+      "description": "temperature drop 60s after load",
+      "baseline": 16.945,
+      "treatment": 18.566,
+      "delta": 1.621,
+      "pct_change": 9.57
+    }
+  ],
+  "host_baseline_deltas_c": {},
+  "baseline_requests": {
+    "mix": {
+      "total": 44,
+      "ok": 44,
+      "failed": 0,
+      "prompt_tokens": 172751,
+      "uncached_prompt_tokens": 155222,
+      "cached_tokens": 17529,
+      "completion_tokens": 22528,
+      "wall_seconds": 183.27,
+      "agg_completion_tok_per_s": 122.92,
+      "agg_prompt_tok_per_s": 846.96,
+      "agg_total_tok_per_s": 969.89,
+      "latency_s_p50": 16.901,
+      "latency_s_p95": 21.432,
+      "engine_pred_tok_per_s_median": 35.24,
+      "engine_prompt_tok_per_s_median": 2282.94
+    },
+    "soak": {
+      "total": 87,
+      "ok": 87,
+      "failed": 0,
+      "prompt_tokens": 429728,
+      "uncached_prompt_tokens": 417098,
+      "cached_tokens": 12630,
+      "completion_tokens": 66816,
+      "wall_seconds": 437.95,
+      "agg_completion_tok_per_s": 152.57,
+      "agg_prompt_tok_per_s": 952.39,
+      "agg_total_tok_per_s": 1104.95,
+      "latency_s_p50": 39.439,
+      "latency_s_p95": 50.731,
+      "engine_pred_tok_per_s_median": 20.93,
+      "engine_prompt_tok_per_s_median": 2015.4
+    }
+  },
+  "treatment_requests": {
+    "mix": {
+      "total": 45,
+      "ok": 45,
+      "failed": 0,
+      "prompt_tokens": 176683,
+      "uncached_prompt_tokens": 170149,
+      "cached_tokens": 6534,
+      "completion_tokens": 23040,
+      "wall_seconds": 185.63,
+      "agg_completion_tok_per_s": 124.12,
+      "agg_prompt_tok_per_s": 916.6,
+      "agg_total_tok_per_s": 1040.72,
+      "latency_s_p50": 15.714,
+      "latency_s_p95": 20.576,
+      "engine_pred_tok_per_s_median": 37.5,
+      "engine_prompt_tok_per_s_median": 2277.47
+    },
+    "soak": {
+      "total": 87,
+      "ok": 87,
+      "failed": 0,
+      "prompt_tokens": 429728,
+      "uncached_prompt_tokens": 417098,
+      "cached_tokens": 12630,
+      "completion_tokens": 66816,
+      "wall_seconds": 436.85,
+      "agg_completion_tok_per_s": 152.95,
+      "agg_prompt_tok_per_s": 954.79,
+      "agg_total_tok_per_s": 1107.73,
+      "latency_s_p50": 39.496,
+      "latency_s_p95": 52.646,
+      "engine_pred_tok_per_s_median": 21.34,
+      "engine_prompt_tok_per_s_median": 1991.51
+    }
+  }
+}

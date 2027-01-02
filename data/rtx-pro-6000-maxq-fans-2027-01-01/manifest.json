@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "experiment_id": "rtx-pro-6000-maxq-fans-2027-01-01",
+  "date_utc": "2027-01-02",
+  "date_local": "2027-01-01",
+  "objective": "Empirical before/after evaluation of whether an AC Infinity CLOUDPLATE T9-N (3U rack-mount intake fan panel) meaningfully cools an NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition during sustained homelab LLM inference.",
+  "hardware": {
+    "host_role": "gpu-worker-1",
+    "cpu": "AMD Ryzen 9 9955HX 16-Core Processor (16 cores / 32 threads)",
+    "system_memory_gib": 60,
+    "gpu": {
+      "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+      "vbios_version": "98.02.6A.00.03",
+      "vram_total_mib": 97887,
+      "vram_used_mib": 86176,
+      "cooler_type": "blower",
+      "pcie_link": {
+        "current_gen": 2,
+        "max_gen": 4,
+        "current_width": 4,
+        "max_width": 16,
+        "interconnect_note": "External GPU over 4-lane OCuLink (PCIe Gen 4 x4 under load)"
+      },
+      "power_limits_w": {
+        "configured_cap": 250.0,
+        "default": 300.0,
+        "min": 250.0,
+        "max": 300.0
+      },
+      "thermal_thresholds_c": {
+        "max_operating": 92,
+        "slowdown": 95,
+        "shutdown": 98
+      }
+    },
+    "external_cooling": {
+      "product": "AC Infinity CLOUDPLATE T9-N",
+      "form_factor": "3U Rack Mount Fan Panel",
+      "airflow_direction": "Intake",
+      "conditions_tested": [
+        {
+          "run": "run-1-fans-off",
+          "label": "fans-off",
+          "setting": "OFF"
+        },
+        {
+          "run": "run-2-fans-on-max",
+          "label": "fans-on-max",
+          "setting": "ON at MAX speed (level 6)"
+        }
+      ]
+    }
+  },
+  "software": {
+    "os": "Ubuntu 26.04.1 LTS",
+    "kernel": "7.0.0-56-generic x86_64",
+    "nvidia_driver": "620.85.02",
+    "cuda_version": "13.5",
+    "inference_engine": {
+      "name": "llama.cpp (llama-server)",
+      "version": "1.2.0-dev (build 13810, commit 2bbde6cd1)",
+      "compiler": "GNU 13.3.0 for Linux x86_64",
+      "flags": [
+        "--device CUDA0",
+        "--n-gpu-layers all",
+        "--split-mode none",
+        "--parallel 16",
+        "--ctx-size 8388608",
+        "--no-kv-unified",
+        "--cache-type-k q8_0",
+        "--cache-type-v q8_0",
+        "--flash-attn on",
+        "--cache-ram 0",
+        "--cache-prompt",
+        "--slot-prompt-similarity 0.05",
+        "--spec-type draft-dflash2",
+        "--spec-draft-n-max 7",
+        "--n-gpu-layers-draft all",
+        "--spec-draft-sampling probabilistic",
+        "--threads 4"
+      ]
+    },
+    "telemetry_sources": [
+      "nvidia-smi --query-gpu (1 Hz)",
+      "nvidia_gpu_exporter Prometheus endpoint (1 Hz, 1/256 C temp & fan RPM)",
+      "Linux /sys/class/hwmon (host CPU/RAM/NVMe ambient check)"
+    ],
+    "eval_harness": "ansible/ubuntu/tests/gpu_thermal_eval.py"
+  },
+  "model": {
+    "alias": "muse-glimmer",
+    "weights": {
+      "name": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+      "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+      "bytes": 15686273440
+    },
+    "draft_model": {
+      "type": "dflash2",
+      "sha256": "b261158ba7a3944c723da189adaa5f0f92fefe71310b4e7ae4bdd96c02331235",
+      "bytes": 2959526912
+    },
+    "vision_projector": {
+      "type": "mmproj",
+      "sha256": "96ae317bb6741636efe642451abe709c223b6d435977b0ba3134e0483ad2f057",
+      "bytes": 3852786720
+    },
+    "request_parameters": {
+      "temperature": 0,
+      "reasoning_effort": "low",
+      "seeded_deterministic_prompts": true
+    }
+  },
+  "protocol": {
+    "baseline_idle_seconds": 60,
+    "mix_phase": {
+      "seconds": 180,
+      "concurrency": 4,
+      "prompt_words": 1600,
+      "approx_prompt_tokens": 4100,
+      "max_tokens": 512
+    },
+    "soak_phase": {
+      "seconds": 420,
+      "concurrency": 8,
+      "prompt_words": 2000,
+      "approx_prompt_tokens": 5100,
+      "max_tokens": 768
+    },
+    "cooldown_phase_seconds": 180,
+    "sample_interval_seconds": 1.0,
+    "thermal_safety_abort_c": 91.0
+  },
+  "runs": {
+    "baseline": "run-1-fans-off",
+    "treatment": "run-2-fans-on-max"
+  },
+  "caveats": [
+    "Run 2 experienced an SSH client disconnect right at the end of soak_drain (~t=683s). All 60s baseline, 180s mix, 420s soak, and all 132 inference requests completed uninterrupted. Cooldown sampling resumed ~10s later with timestamps anchored to run t=0.",
+    "At the end of Run 2, two unrelated host CPU test suites ran on the worker CPU (load average ~10.9), explaining the +8-10 C higher host CPU/RAM hwmon readings in Run 2's post-run snapshot; GPU inference remained completely isolated on the external OCuLink card with zero competing GPU load."
+  ]
+}
