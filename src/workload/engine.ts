@@ -13,7 +13,7 @@ grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
 echo '#engines'
 for d in /proc/[0-9]*; do
   [ -r "$d/cmdline" ] || continue
-  tr '\\0' '\\n' <"$d/cmdline" 2>/dev/null | grep -qE '(^|/)(vllm|llama-server|sglang)$|^(vllm|sglang)\\.' || continue
+  tr '\\0' '\\n' <"$d/cmdline" 2>/dev/null | grep -qE '(^|/)(vllm|llama-server|sglang|mlx_lm\\.server|mlx-lm|onnxruntime|onnx-genai)$|^(vllm|sglang|mlx_lm)\\.' || continue
   tr '\\n\\0' ' \\n' <"$d/cmdline" 2>/dev/null
   echo "#swapped $(awk '/^VmSwap:/ {print $2}' "$d/status" 2>/dev/null)"
 done`;
@@ -110,7 +110,7 @@ const EVERY: Rule[] = [
   ],
 ];
 
-const RULES: Record<'vllm' | 'sglang' | 'llama', Rule[]> = {
+const RULES: Record<'vllm' | 'sglang' | 'llama' | 'mlx' | 'onnx', Rule[]> = {
   vllm: [
     [
       'weights are offloaded to host memory',
@@ -187,14 +187,35 @@ const RULES: Record<'vllm' | 'sglang' | 'llama', Rule[]> = {
       (given) => given.value('-sm', '--split-mode') !== 'none',
     ],
   ],
+  mlx: [],
+  onnx: [],
 };
 
-const kindOf = (given: string[]): keyof typeof RULES =>
-  given.some((argument) => argument.endsWith('llama-server'))
-    ? 'llama'
-    : given.some((argument) => /sglang/.test(argument.split('/').at(-1)!))
-      ? 'sglang'
-      : 'vllm';
+const kindOf = (given: string[]): keyof typeof RULES => {
+  if (given.some((argument) => argument.endsWith('llama-server')))
+    return 'llama';
+  if (given.some((argument) => /sglang/.test(argument.split('/').at(-1)!)))
+    return 'sglang';
+  if (given.some((argument) => /mlx[_-]?lm/i.test(argument.split('/').at(-1)!)))
+    return 'mlx';
+  if (given.some((argument) => /onnx/i.test(argument.split('/').at(-1)!)))
+    return 'onnx';
+  return 'vllm';
+};
+
+export type DetectedEngineKind =
+  'llama.cpp' | 'vllm' | 'sglang' | 'mlx' | 'onnx' | 'other';
+
+/** Identifies a known inference engine from its argv tokens. */
+export function detectEngineKind(given: string[]): DetectedEngineKind {
+  if (given.some((arg) => /llama-server|ik_llama/i.test(arg)))
+    return 'llama.cpp';
+  if (given.some((arg) => /sglang/i.test(arg))) return 'sglang';
+  if (given.some((arg) => /mlx[_-]?lm/i.test(arg))) return 'mlx';
+  if (given.some((arg) => /onnx/i.test(arg))) return 'onnx';
+  if (given.some((arg) => /(^|\/)vllm(\b|\.)/i.test(arg))) return 'vllm';
+  return 'other';
+}
 
 /** Judges one engine by its command line. */
 export function judge(given: string[]): Pick<EngineState, 'rules' | 'reasons'> {
@@ -324,11 +345,27 @@ export interface EngineMetrics {
 }
 
 const NAMES: Record<keyof Omit<EngineMetrics, 'capacity'>, string[]> = {
-  running: ['vllm:num_requests_running', 'sglang:num_running_reqs'],
-  waiting: ['vllm:num_requests_waiting', 'sglang:num_queue_reqs'],
-  queried: ['vllm:prefix_cache_queries_total', 'sglang:prompt_tokens_total'],
+  running: [
+    'vllm:num_requests_running',
+    'sglang:num_running_reqs',
+    'llamacpp:requests_processing',
+  ],
+  waiting: [
+    'vllm:num_requests_waiting',
+    'sglang:num_queue_reqs',
+    'llamacpp:requests_deferred',
+  ],
+  queried: [
+    'vllm:prefix_cache_queries_total',
+    'sglang:prompt_tokens_total',
+    'llamacpp:prompt_tokens_total',
+  ],
   hit: ['vllm:prefix_cache_hits_total', 'sglang:cached_tokens_total'],
-  cache: ['vllm:kv_cache_usage_perc', 'sglang:token_usage'],
+  cache: [
+    'vllm:kv_cache_usage_perc',
+    'sglang:token_usage',
+    'llamacpp:kv_cache_usage_ratio',
+  ],
   preemptions: [
     'vllm:num_preemptions_total',
     'sglang:num_retracted_requests_total',

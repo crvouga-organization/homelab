@@ -232,6 +232,17 @@ npx @crvouga/homelab workload --ingest --window 30d
 rules, the assumptions, the limits and [how to measure
 hardware](docs/workload.md#measure-hardware).
 
+## Local LLM inference evaluation
+
+`homelab eval` is the unified evaluation suite for any local OpenAI-compatible
+endpoint (`llama.cpp`, `vLLM`, `SGLang`, `MLX`, `ONNX`). Use it to compare
+models, engines, configurations, and hardware/cooling setups in one
+schema-versioned bundle format (`perf`, `sweep`, `replay`, `soak` with 1 Hz
+GPU/CPU/chassis telemetry and post-load cooldown curves, and deterministic
+`quality` micro-evals), save identity-sanitized raw data into `data/` with
+`--save-data`, and compare runs with confounder checks via `homelab eval --compare`.
+See [the local LLM inference evaluation guide](docs/eval.md).
+
 ## Worker monitoring snapshot
 
 From the manager, generate and open a private local dashboard. It shows CPU

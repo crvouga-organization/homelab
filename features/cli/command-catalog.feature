@@ -59,6 +59,7 @@ Feature: The command catalog
         | rent --reconcile |
         | workload --benchmark |
         | workload --schedule |
+        | eval            |
         | replace         |
         | rename          |
         | provision       |
@@ -88,6 +89,7 @@ Feature: The command catalog
         | models         |
         | rent           |
         | workload       |
+        | eval           |
         | replace        |
         | rename         |
         | provision      |

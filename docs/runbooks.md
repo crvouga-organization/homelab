@@ -12,7 +12,7 @@ person (a login, an approval, a choice) is marked **needs a person**.
 entry here, or a `homelab` command quoted in the documents does not exist.
 It reads a code by where it stands, never by the word it ends with.
 
-There are 657 codes; 161 need a person.
+There are 667 codes; 161 need a person.
 
 ## Bootstrap of a new or returning worker
 
@@ -778,6 +778,24 @@ runaway, write `1` to that agent scope’s `cgroup.kill`.
 - `WORKLOAD_TASKS_NONE`: no merged pull request with tests is known. Ingest with `gh` signed in first.
 - `WORKLOAD_TASKS_UNCHECKED`: no task of the set was found valid. Run `homelab workload --evaluate gold` and correct the setup of those that fail.
 - `WORKLOAD_WINDOW`: `--window` is not one of the lengths it takes.
+
+## Local LLM inference evaluation
+
+- **Meaning:** `homelab eval` refused an unsafe endpoint, unreadable credential or bundle, residency violation, or identity leak before completing an evaluation or comparison (`src/cli/eval.ts`, `src/eval/`).
+- **Confirm:** Run `homelab eval --help` or inspect the bundle directory with `homelab eval --show <path>`.
+- **Fix:** Correct the endpoint, key file, engine launch flags, or bundle paths and rerun `homelab eval`.
+- **Escalate:** If `EVAL_IDENTITY_LEAK` triggers on sanitized data, inspect which provenance field contained an unredacted pattern and report it as a bug.
+
+- `EVAL_BUNDLE_INVALID`: the path given to `--show` or `--compare` is not a valid `schemaVersion: 1` eval bundle directory or `bundle.json`.
+- `EVAL_COMPARE_NEEDS_TWO`: `--compare` was given fewer than two eval bundle paths. Pass at least two bundles.
+- `EVAL_ENDPOINT_EXTERNAL`: the endpoint of `--endpoint` is outside this machine, private network or tailnet. Nothing was sent. Pass `--allow-external` to permit external endpoints.
+- `EVAL_ENDPOINT_INVALID`: `--endpoint` is not an HTTP(S) base URL or contains embedded credentials.
+- `EVAL_ENGINE_BREAKS_RULES`: with `--strict-residency`, the engine probed on `--host` splits the model across GPUs, offloads weights or KV cache to host memory/disk, or is partly swapped to disk. Restart the engine on one GPU without offloading.
+- `EVAL_ENGINE_UNREACHABLE`: `--host` is invalid or SSH could not run the read-only probe non-interactively.
+- `EVAL_IDENTITY_LEAK`: strict sanitization before writing `--save-data` detected a remaining email, tailnet name, home path or secret pattern. Nothing was written.
+- `EVAL_KEY_FILE_UNREADABLE`: the file passed to `--key-file` does not exist, cannot be read, or is empty.
+- `EVAL_MODEL_UNAVAILABLE`: `--model` was omitted and `GET /models` did not return a single served model ID. Pass `--model <name>` explicitly.
+- `EVAL_QUALITY_INVALID`: the file passed to `--quality-file` is not valid JSON matching the quality micro-eval case schema.
 
 ## The anchor's jobs
 

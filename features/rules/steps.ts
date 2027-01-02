@@ -1244,6 +1244,10 @@ Then('it contains no test file, no test directory and no feature', (world) => {
   ).toEqual([]);
 });
 
+Then('it contains no files under {string}', (world, prefix: string) => {
+  expect(world.packed.filter((path) => path.startsWith(prefix))).toEqual([]);
+});
+
 When('{string} is run in the checkout', async (world, command: string) => {
   world.output = await Bun.$`${{ raw: command }}`.cwd(root).quiet().text();
 });
