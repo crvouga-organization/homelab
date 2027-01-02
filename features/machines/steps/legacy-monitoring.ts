@@ -1,5 +1,12 @@
 import { expect } from 'bun:test';
-import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { PACKAGE_ROOT } from '../../../src/package-info';
 import { runAnsible } from '../../../src/platform/ansible';
@@ -32,6 +39,13 @@ Given(
     await chmod(join(root, 'launchctl'), 0o700);
   }
 );
+Given('the legacy monitoring job was retired before', async (world) => {
+  const { root } = states.get(world)!;
+  const path = join(root, 'state.json');
+  const jobs = JSON.parse(await readFile(path, 'utf8')) as object;
+  await writeFile(path, JSON.stringify({ ...jobs, legacy: false }));
+  await rm(join(root, 'Library/LaunchAgents/dev.devfleet.beszel-agent.plist'));
+});
 When(
   'the monitoring migration play runs in mode {string}',
   async (world, mode: string) => {

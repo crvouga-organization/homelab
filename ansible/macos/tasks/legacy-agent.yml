@@ -23,6 +23,8 @@
   check_mode: false
   failed_when: false
   register: legacy_loaded
+# Without a predecessor nothing is retired, so nothing has to run: a fleet
+# without Beszel has no replacement job at all.
 - name: Require a running replacement monitoring process
   ansible.builtin.assert:
     that:
@@ -30,7 +32,7 @@
       - "'state = running' in replacement_loaded.stdout"
       - "replacement_loaded.stdout is search('pid = [1-9][0-9]*')"
     fail_msg: The replacement monitoring job must be running before retiring its predecessor.
-  when: legacy_agent.replacement == beszelDaemon
+  when: legacy_agent.replacement == beszelDaemon and legacy_loaded.rc == 0
 - name: Unload the replaced legacy job
   ansible.builtin.command:
     argv:
@@ -62,4 +64,4 @@
     'state = running' not in replacement_after.stdout or
     (replacement_after.stdout | regex_search('pid = [0-9]+')) !=
     (replacement_loaded.stdout | regex_search('pid = [0-9]+'))
-  when: legacy_agent.replacement == beszelDaemon
+  when: legacy_agent.replacement == beszelDaemon and legacy_loaded.rc == 0
