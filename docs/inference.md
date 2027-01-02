@@ -502,6 +502,15 @@ placements and admission control without a hard memory cap. Idle engines exit
 after `idleSeconds` or earlier under memory pressure. Use conservative budgets
 on shared machines.
 
+`memoryMiB` is also the limit on the engine's RAM on Linux, even when the
+weights and KV caches are on a GPU. llama.cpp keeps up to eight context
+snapshots per slot in RAM, so its use grows with the slots in use and the
+length of their chats. At the limit the kernel kills the engine: every request
+it was answering fails, and their prompts are read again from the start. Size
+it for all slots in use, not for an engine that has just started. The alerts
+`homelab-inference-engine-memory` (over 90% of the limit, without the file
+cache) and `homelab-inference-engine-restarted` show both in Grafana.
+
 On Ubuntu with working Bubblewrap network isolation, each llama.cpp
 placement runs the built-in model router inside its resource scope. The
 router gets a single preset for the verified GGUF. Its child listens on a

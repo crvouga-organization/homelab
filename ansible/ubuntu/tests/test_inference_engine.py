@@ -396,6 +396,26 @@ class InferenceEngine(unittest.TestCase):
                     {"role": "assistant", "content": None, "tool_calls": [bad_call]}
                 ]}, "demo")
 
+    def test_memory_held_by_the_engine_leaves_out_the_cache_of_its_weights(self):
+        instance = self.instance()
+        instance._process = Mock(pid=7, **{"poll.return_value": None})
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            group = root / "homelab-inference-x.scope"
+            group.mkdir()
+            (root / "cgroup").write_text("0::/homelab-inference-x.scope\n")
+            (group / "memory.current").write_text(str(12288 * engine.MIB))
+            (group / "memory.peak").write_text(str(12288 * engine.MIB))
+            (group / "memory.stat").write_text(
+                f"anon {8000 * engine.MIB}\nactive_file {300 * engine.MIB}\n"
+                f"inactive_file {3900 * engine.MIB}\nslab_reclaimable {88 * engine.MIB}\n")
+            places = {"/proc/7/cgroup": root / "cgroup", "/sys/fs/cgroup": root}
+            for limit, expected in ((str(12288 * engine.MIB), {"limitMiB": 12288}), ("max", {})):
+                (group / "memory.max").write_text(limit + "\n")
+                with patch.object(engine, "LINUX", True), patch.object(engine, "Path", side_effect=places.get):
+                    self.assertEqual(instance.memory_usage(), dict(memoryMiB=12288, peakMiB=12288, heldMiB=8000, **expected))
+        instance._process = None
+
     def test_engine_classifies_last_failure_category(self):
         instance = self.instance()
         with self.assertRaises(RuntimeError):

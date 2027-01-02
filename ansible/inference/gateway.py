@@ -249,7 +249,12 @@ class Router:
                       mstate.get("latencyMs"))
                 gauge("homelab_inference_tokens_per_second", "Last measured decode rate for the model.", labels,
                       mstate.get("tokensPerSecond"))
-                native = (mstate.get("stats") or {}).get("llama") or {}
+                engine = mstate.get("stats") or {}
+                gauge("homelab_inference_engine_memory_mib", "Engine memory the kernel cannot take back.", labels,
+                      engine.get("heldMiB"))
+                gauge("homelab_inference_engine_memory_limit_mib", "Memory at which the kernel kills the engine.",
+                      labels, engine.get("limitMiB"))
+                native = engine.get("llama") or {}
                 counter("homelab_inference_llama_prompt_tokens_total", "Prompt tokens processed since the model was loaded.",
                         labels, native.get("promptTokensTotal"))
                 counter("homelab_inference_llama_cached_prompt_tokens_total",
@@ -516,7 +521,10 @@ class Router:
                 body["reasoning_effort"] = "low"
         outcome = "deferred"
         try:
-            with self.reserve(model, name, body, background=False, _probe=True):
+            # Not self.reserve: a launcher that wraps it to contain failures of
+            # its own would swallow this one. Recovery then never starts, and the
+            # two checks set each other off hundreds of times a second.
+            with Router.reserve(self, model, name, body, background=False, _probe=True):
                 outcome = "failed"
                 try:
                     reply = self.sessions[name].rpc("targeted-chat", model, body, timeout=45)
@@ -655,6 +663,8 @@ class Handler(BaseHTTPRequestHandler):
         payload = json.dumps(data).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        if code == 429 or code >= 500:
+            self.send_header("Retry-After", "5")  # As the edge does (edge/worker.mjs).
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)

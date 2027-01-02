@@ -1,5 +1,6 @@
 """Private HTTP and node scheduling tests. No external servers or downloads."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import http.client
 import json
 import os
@@ -991,7 +992,7 @@ sys.stdin.read()
     def test_the_exposition_is_one_node_exporter_accepts_and_a_rate_can_use(self):
         llama = dict(promptTokensTotal=2038398, cachedPromptTokensTotal=26951627, predictedTokensTotal=95445)
         for name, session in self.router.sessions.items():
-            session.status["models"]["small"]["stats"] = {"llama": llama}
+            session.status["models"]["small"]["stats"] = {"llama": llama, "heldMiB": 11000, "limitMiB": 12288}
         lines = self.router.prometheus().splitlines()
         headers = [line for line in lines if line.startswith("#")]
         self.assertGreater(len(self.router.sessions), 1)
@@ -1000,6 +1001,8 @@ sys.stdin.read()
         self.assertIn('homelab_inference_llama_prompt_tokens_total{node="first",model="small"} 2038398', lines)
         self.assertIn('homelab_inference_llama_cached_prompt_tokens_total{node="first",model="small"} 26951627', lines)
         self.assertIn('homelab_inference_llama_predicted_tokens_total{node="first",model="small"} 95445', lines)
+        self.assertIn('homelab_inference_engine_memory_mib{node="first",model="small"} 11000', lines)
+        self.assertIn('homelab_inference_engine_memory_limit_mib{node="first",model="small"} 12288', lines)
         # A model that turns busy goes on counting in the same series.
         self.assertEqual([line for line in lines if "health=" in line and "homelab_inference_model_loaded{" not in line], [])
 
@@ -1363,6 +1366,62 @@ sys.stdin.read()
         self.assertEqual(summary["health"], "recovering")
         self.assertEqual(summary["lastGenerationCheck"], "failed")
         self.assertGreater(self.router.metrics["first", "small"]["backoff"], 0)
+
+    def test_a_launcher_that_contains_failures_cannot_hide_a_dead_engine(self):
+        class Containing(gateway.Router):
+            @contextmanager
+            def reserve(self, *args, **kwargs):
+                failure = None
+                with super().reserve(*args, **kwargs) as reserved:
+                    try:
+                        yield reserved
+                    except gateway.Failure as error:
+                        failure = error
+                if failure:
+                    threading.Thread(target=self.check, daemon=True).start()
+                    raise failure
+
+            def check(self):
+                try:
+                    with super().reserve("small", "first", {}):
+                        time.sleep(0.001)
+                        raise gateway.Failure(502)
+                except gateway.Failure:
+                    pass
+
+        session = self.router.sessions["first"]
+        session.node.update(keepOneLoaded=True)
+        session.status["models"]["small"]["loaded"] = True
+        self.router.__class__ = Containing
+
+        def dead(*args, **kwargs):
+            time.sleep(0.001)
+            raise gateway.Failure(502)
+
+        with patch.object(session, "rpc", side_effect=dead):
+            with self.assertRaises(gateway.Failure):
+                with self.router.reserve("small", "first", {}):
+                    raise gateway.Failure(502)
+            time.sleep(0.3)
+        self.assertGreater(self.router.metrics["first", "small"]["backoff"], 0)
+        self.assertLess(self.router.metrics["first", "small"]["errors"], 10)
+
+    def test_a_refusal_says_when_to_try_again(self):
+        with gateway.Server(("127.0.0.1", 0), gateway.Handler) as server, ThreadPoolExecutor(1) as pool:
+            server.router, server.token, server.admin = self.router, b"Bearer client", None
+            pool.submit(server.serve_forever, 0.01)
+            try:
+                for failure, wait in ((400, None), (429, "5"), (502, "5"), (503, "5")):
+                    with self.subTest(failure=failure), patch.object(
+                            self.router, "reserve", side_effect=gateway.Failure(failure)):
+                        conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                        conn.request("POST", "/v1/chat/completions", json.dumps({"model": "small"}),
+                                     {"Authorization": "Bearer client"})
+                        with conn.getresponse() as response:
+                            self.assertEqual((response.status, response.getheader("Retry-After")), (failure, wait))
+                        conn.close()
+            finally:
+                server.shutdown()
 
     def test_background_requests_yield_to_interactive_and_cap_queue(self):
         title_body = {"model": "small", "messages": [

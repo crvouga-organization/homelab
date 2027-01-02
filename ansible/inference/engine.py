@@ -983,8 +983,18 @@ class Engine:
                 group = Path(f"/proc/{process.pid}/cgroup").read_text().strip().split("::", 1)[1]
                 path = Path("/sys/fs/cgroup") / group.lstrip("/")
                 if path.name.startswith("homelab-inference-"):
-                    return {"memoryMiB": int((path / "memory.current").read_text()) // MIB,
-                            "peakMiB": int((path / "memory.peak").read_text()) // MIB}
+                    current = int((path / "memory.current").read_text())
+                    usage = {"memoryMiB": current // MIB,
+                             "peakMiB": int((path / "memory.peak").read_text()) // MIB}
+                    # The cache of the weights fills any limit and is given back
+                    # on demand. Only the rest can get the engine killed.
+                    stats = dict(line.split() for line in (path / "memory.stat").read_text().splitlines())
+                    cache = sum(int(stats[key]) for key in ("active_file", "inactive_file", "slab_reclaimable"))
+                    usage["heldMiB"] = max(0, current - cache) // MIB
+                    limit = (path / "memory.max").read_text().strip()
+                    if limit != "max":
+                        usage["limitMiB"] = int(limit) // MIB
+                    return usage
             else:
                 rows = _read("/bin/ps", "-axo", "ppid=,rss=")
                 rss = next((r.split()[1] for r in rows.splitlines()

@@ -178,6 +178,50 @@ groups:
           severity: warning
         annotations:
           summary: '{{ $labels.model }} on {{ $labels.node }} has been at full slot use for 5 minutes.'
+      # An engine at its memory limit is killed, and every request it was
+      # answering fails with it. Recoveries count what was restarted after that.
+      - uid: homelab-inference-engine-memory
+        title: Inference engine near its memory limit
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: '(homelab_inference_engine_memory_mib / homelab_inference_engine_memory_limit_mib) > bool 0.9'
+              interval: 30s
+              instant: true
+              range: false
+              refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+        noDataState: OK
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The engine of {{ $labels.model }} on {{ $labels.node }} holds more than 90% of its memory limit. Raise memoryMiB or lower slots.'
+      - uid: homelab-inference-engine-restarted
+        title: Inference engine restarted after a failure
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: victoriametrics
+            model:
+              expr: 'increase(homelab_inference_recoveries_total[15m]) > bool 0'
+              interval: 30s
+              instant: true
+              range: false
+              refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+        noDataState: OK
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The engine of {{ $labels.model }} on {{ $labels.node }} failed and was restarted in the last 15 minutes.'
       - uid: homelab-hot
         title: Machine running hot
         condition: A

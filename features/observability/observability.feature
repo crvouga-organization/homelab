@@ -262,3 +262,5 @@ Feature: Native observability alongside Beszel
       Then the alert "homelab-inference-gateway-down" reads "homelab_gateway"
       And the alert "homelab-inference-queue" reads "homelab_inference_queue"
       And the alert "homelab-inference-slot-starved" reads "homelab_inference_active_requests"
+      And the alert "homelab-inference-engine-memory" reads "homelab_inference_engine_memory_limit_mib"
+      And the alert "homelab-inference-engine-restarted" reads "homelab_inference_recoveries_total"
