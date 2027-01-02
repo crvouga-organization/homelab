@@ -25,9 +25,8 @@ Each worker with a placement installs its origin itself, on every pull: two
 independently supervised systemd services, one for the origin and one for its
 tunnel (`ansible/inference/edge/origins.yml`). No manager takes part, and a
 release or a changed placement reaches every origin with the worker's own
-update. On a runtime or model change the origin closes its listener to new
-requests. Systemd gives existing streams up to ten minutes to finish before
-stopping the engines. Drain and price changes alone reload in place. Its
+update, [without interrupting requests](#updates-without-interruption). Drain
+and price changes alone reload in place. Its
 runtime and artifacts use a directory of their own, so plan disk space for
 both caches while an earlier SSH deployment still has one. A worker that loses
 its placement stops both services and keeps its models.
@@ -138,6 +137,33 @@ to the Cloudflare Worker. Once production traffic uses the Cloudflare Worker,
 apply the fleet configuration to retire the old manager gateway. Verify
 production requests with the old listener and connector stopped. Keep the
 previous public gateway until the new one answers `GET /v1/models`.
+
+## Updates without interruption
+
+An origin is updated as soon as its worker pulls a release, whatever it is
+serving. A reload of `homelab-inference-origin.service` starts the new origin
+beside the running one and gives it the listening sockets. The old one stops
+accepting once the new one can serve, and ends with its last request. If the
+new one does not start, the old one goes on and `converge` fails.
+
+The engine runs under the worker's node, in a unit of its own named
+`homelab-inference-node-*.service`. Each origin attaches to it. So a new
+gateway, a restart or a crash of the origin keeps the loaded model and its
+prompt cache. A node without an origin ends after a minute and frees the GPU.
+
+| What changed                                                 | What happens                                                         |
+| ------------------------------------------------------------ | -------------------------------------------------------------------- |
+| Gateway, origin or credential                                | The engine stays. No request notices                                 |
+| `memoryMiB`, `idleSeconds` or the node's budgets             | The same, and the running engine gets the new memory limit           |
+| Code or binaries the node runs, weights, context, slots, ... | The node finishes what it generates and is replaced. Streams wait    |
+| The unit itself, or any change on a Vulkan worker            | The origin restarts. It accepts nothing until its last request ended |
+
+One GPU rarely has room for the old and the new engine together, so a new
+engine costs the time to load it. A streaming request gets keepalives until
+then. Other requests are refused with `Retry-After`, because they could not
+be told to wait. Serve the model from two workers to avoid that pause.
+
+A memory limit below what the engine holds applies the next time it loads.
 
 ## Private origins
 
@@ -339,9 +365,10 @@ per node is bounded by `cacheMiB`, which defaults to twice `budgetMiB`.
 Identical digests count once. Explicitly retire old files to reclaim space. Never put credentials in a URL.
 
 Commit the configuration. Preview with `homelab converge --dry-run`, then
-run `homelab converge --no-restart-busy` on the manager. Changes to the
-gateway runtime or model placements can interrupt long generations, even
-with the worker origin's shutdown grace period.
+run `homelab converge --no-restart-busy` on the manager. A worker's own origin
+[is updated without interrupting requests](#updates-without-interruption). On
+a manager gateway, changes to its runtime or to model placements can interrupt
+long generations.
 [Drain first](worker-workloads.md#drain-move-and-recover) and
 wait for active requests to finish. The manager playbook installs engines in
 parallel. The gateway verifies and downloads models asynchronously. Check

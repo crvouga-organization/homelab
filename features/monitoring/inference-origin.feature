@@ -35,6 +35,18 @@ Feature: A worker converges its own inference origin
       And no command contains "never-output"
       And the checks do not contain "never-output"
 
+    @ansible
+    Scenario: An update restarts an origin only when it cannot be handed over
+      Then an update leaves the inference origin in these states:
+        | changed        | backend | state     |
+        | nothing        | cuda    | started   |
+        | the runtime    | cuda    | reloaded  |
+        | the placement  | cuda    | reloaded  |
+        | only its price | cuda    | started   |
+        | the credential | cpu     | reloaded  |
+        | the unit       | cuda    | restarted |
+        | the runtime    | vulkan  | restarted |
+
     Scenario: A draining rental receives the approved device and its admission policy together
       Given "worker-one" is a draining rental at 2 USD per hour
       And the manager approved "tiny" on "worker-one" device "CUDA0"

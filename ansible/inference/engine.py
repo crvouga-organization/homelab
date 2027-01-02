@@ -974,6 +974,22 @@ class Engine:
             with self._lock:
                 self._active -= 1
 
+    def resize(self, mib):
+        """Move the memory limit of the running engine. One that holds more than
+        the new limit would be killed by it: that one takes it when it loads again."""
+        usage = self.memory_usage()
+        process = self._process
+        if "heldMiB" not in usage or not process or usage["heldMiB"] * 1.1 > mib:
+            return
+        try:
+            group = Path(f"/proc/{process.pid}/cgroup").read_text().strip().split("::", 1)[1]
+            subprocess.run(["/usr/bin/systemctl", "--user", "set-property", "--runtime", group.rsplit("/", 1)[1],
+                            f"MemoryMax={mib}M"], check=True, timeout=10, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, IndexError, subprocess.SubprocessError):
+            return
+        self.spec["memoryMiB"] = mib
+
     def memory_usage(self):
         process = self._process
         if not process or process.poll() is not None:
